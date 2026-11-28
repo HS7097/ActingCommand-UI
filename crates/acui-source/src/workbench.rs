@@ -838,6 +838,18 @@ const ENTRY_TASK_SET_ASIDE: &str = "instance_entry_task_set_aside_reported";
 /// vocabulary token, `exhausted`, `update_dialog` or `worker_panicked`, runtime-host `codes.rs`
 /// 3828-3840, which the public projection keeps).
 const ENTRY_RECOVERY_END: &str = "entry_recovery_end";
+/// The codes of the records the Runtime writes, from 0.12.100 on (#503 PACE), of a task that kept
+/// failing on an instance through its longest waits and is set aside for its activity window; from
+/// 0.12.103 on (#503 FACT-R) of a scope of the instance fact store at its bound that reclaimed facts
+/// expired for more than seven days; and from 0.12.102 on (#503 MEM) of the automatic emulator
+/// starts held while the host's available commit is below their reserve, of a commit read that
+/// failed, and of the starts going on again. Each a `runtime.failed` record (runtime-host
+/// `contracts/outcome-codes/runtime-host.json` at aa6765dd).
+const TASK_FAILURE_SET_ASIDE: &str = "instance_task_failure_set_aside_reported";
+const FACTS_RECLAIMED: &str = "fact_store_expired_facts_reclaimed";
+const COMMIT_SHORT: &str = "emulator_autostart_commit_short";
+const COMMIT_UNKNOWN: &str = "emulator_autostart_commit_unknown";
+const COMMIT_READY: &str = "emulator_autostart_commit_ready";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -907,6 +919,27 @@ pub enum RuntimeNotice {
     /// `window_end_unix_ms`, `count`, `limit_count`). `cause`: the failure that reached the
     /// threshold.
     EntryTaskSetAside { cause: Option<String> },
+    /// `instance_task_failure_set_aside_reported` (warning, Runtime 0.12.100, #503 PACE): a task
+    /// kept failing on the instance through its longest waits while other runs succeeded, and is
+    /// set aside until its activity window ends; a person is told once per task, instance and
+    /// window. Which task and until when, the projection drops. `cause`: the failure that reached
+    /// the threshold.
+    TaskFailureSetAside { cause: Option<String> },
+    /// `fact_store_expired_facts_reclaimed` (warning, Runtime 0.12.103, #503 FACT-R): a scope of
+    /// the instance fact store was at its bound when a publication brought new keys, and facts
+    /// expired for more than seven days were reclaimed to make room.
+    FactsReclaimed,
+    /// `emulator_autostart_commit_short` (warning, Runtime 0.12.102, #503 MEM): automatic emulator
+    /// starts are held, the host's available commit being below the reserve a start requires; once
+    /// per such episode for the whole host.
+    CommitShort,
+    /// `emulator_autostart_commit_unknown` (warning): the host's commit could not be read, so an
+    /// automatic start goes on without the check; once per failing streak. `cause`: the read's
+    /// failure.
+    CommitUnknown { cause: Option<String> },
+    /// `emulator_autostart_commit_ready` (info): the commit is back above the reserve and the held
+    /// automatic start goes on.
+    CommitReady,
 }
 
 impl RuntimeNotice {
@@ -920,13 +953,18 @@ impl RuntimeNotice {
             Self::EntryAwaitingPerson { .. } => ENTRY_AWAITING_PERSON,
             Self::EntryRecoveryFailed { .. } => ENTRY_RECOVERY_FAILED,
             Self::EntryTaskSetAside { .. } => ENTRY_TASK_SET_ASIDE,
+            Self::TaskFailureSetAside { .. } => TASK_FAILURE_SET_ASIDE,
+            Self::FactsReclaimed => FACTS_RECLAIMED,
+            Self::CommitShort => COMMIT_SHORT,
+            Self::CommitUnknown { .. } => COMMIT_UNKNOWN,
+            Self::CommitReady => COMMIT_READY,
         }
     }
 }
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` record of the Runtime's family whose public projection's outcome has one of the
-/// seven codes on top. Any other record is none, every other `runtime.failed` among them (the
+/// twelve codes on top. Any other record is none, every other `runtime.failed` among them (the
 /// scheduler driver's `contained_task_cancelled` after a stopped run), and shows as before.
 pub fn runtime_notice(event: &ProjectedEvent) -> Option<RuntimeNotice> {
     if event.event_type != EventType::RuntimeFailed {
@@ -957,6 +995,11 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
             RuntimeNotice::EntryRecoveryFailed { end: end.map(str::to_owned), cause }
         }
         ENTRY_TASK_SET_ASIDE => RuntimeNotice::EntryTaskSetAside { cause },
+        TASK_FAILURE_SET_ASIDE => RuntimeNotice::TaskFailureSetAside { cause },
+        FACTS_RECLAIMED => RuntimeNotice::FactsReclaimed,
+        COMMIT_SHORT => RuntimeNotice::CommitShort,
+        COMMIT_UNKNOWN => RuntimeNotice::CommitUnknown { cause },
+        COMMIT_READY => RuntimeNotice::CommitReady,
         _ => return None,
     })
 }
@@ -1743,12 +1786,39 @@ impl RecordNote {
     }
 }
 
-/// What the goal records did to a package's candidates: each note once, in the order the rows
-/// first give it, and how many other reason codes they hold besides each row's `why` (counted
-/// once each), which the list counts and does not say.
+/// What the scheduler's weighing said of a candidate that its row's `why` never says (Runtime
+/// 0.12.104; policy `contracts/outcome-codes/policy.json` at ca3350c9). Each is an info reason
+/// before the decision's own, so a candidate it pressed or helped still ends with the reason that
+/// decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeighNote {
+    /// `spend_line_pressed` (#455 SL3): its run would leave a pool below the line set on it, so
+    /// its benefit was charged for the units taken from below the line.
+    LinePressed,
+    /// `list_reading_owed` (#455 RR3e): it reads a list another candidate waits on, whose pool
+    /// earlier runs left unread, so it is treated as triggered once.
+    ReadingOwed,
+}
+
+impl WeighNote {
+    /// The note of a reason code, `None` for any other.
+    pub fn of(code: &str) -> Option<Self> {
+        match code {
+            "spend_line_pressed" => Some(Self::LinePressed),
+            "list_reading_owed" => Some(Self::ReadingOwed),
+            _ => None,
+        }
+    }
+}
+
+/// What the goal records did to a package's candidates, and what the weighing said of them beyond
+/// their sentence ([`WeighNote`]): each note once, in the order the rows first give it, and how many
+/// other reason codes they hold besides each row's `why` (counted once each), which the list counts
+/// and does not say.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordNotes {
     pub notes: Vec<RecordNote>,
+    pub weighing: Vec<WeighNote>,
     pub others: usize,
 }
 
@@ -1756,22 +1826,27 @@ impl RecordNotes {
     /// The notes of `rows`, the candidate rows of one package.
     pub fn of(rows: &[&TaskRow]) -> Self {
         let mut notes = Vec::new();
+        let mut weighing = Vec::new();
         let mut others: Vec<&str> = Vec::new();
         for row in rows {
             for code in &row.reasons {
-                match RecordNote::of(code) {
-                    Some(note) if !notes.contains(&note) => notes.push(note),
-                    Some(_) => {}
-                    None => {
-                        let why = rows.iter().any(|other| other.why == *code);
-                        if !why && !others.contains(&code.as_str()) {
-                            others.push(code.as_str());
-                        }
+                if let Some(note) = RecordNote::of(code) {
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                } else if let Some(note) = WeighNote::of(code) {
+                    if !weighing.contains(&note) {
+                        weighing.push(note);
+                    }
+                } else {
+                    let why = rows.iter().any(|other| other.why == *code);
+                    if !why && !others.contains(&code.as_str()) {
+                        others.push(code.as_str());
                     }
                 }
             }
         }
-        Self { notes, others: others.len() }
+        Self { notes, weighing, others: others.len() }
     }
 }
 
@@ -3064,6 +3139,37 @@ mod tests {
         let notice = RuntimeNotice::EntryTaskSetAside { cause: entry_cause() };
         assert_eq!(notice.code(), "instance_entry_task_set_aside_reported");
         assert_eq!(notice_of(&set_aside), Some(notice));
+        // A task that kept failing through its longest waits (Runtime 0.12.100, #503 PACE), with
+        // the values the projection drops.
+        let failing = entry_record(
+            "instance_task_failure_set_aside_reported",
+            serde_json::json!({
+                "count": 7,
+                "limit_count": 7,
+                "window_end_unix_ms": 1_763_740_000_000_u64,
+            }),
+        );
+        assert!(failing.value("window_end_unix_ms").is_none());
+        let notice = RuntimeNotice::TaskFailureSetAside { cause: entry_cause() };
+        assert_eq!(notice.code(), "instance_task_failure_set_aside_reported");
+        assert_eq!(notice_of(&failing), Some(notice));
+        // Facts reclaimed (0.12.103, #503 FACT-R) and the held automatic emulator starts (0.12.102,
+        // #503 MEM): only the code chooses the words, and a failed commit read its failure.
+        for (code, category, failure, notice) in [
+            ("fact_store_expired_facts_reclaimed", "warning", None, RuntimeNotice::FactsReclaimed),
+            ("emulator_autostart_commit_short", "warning", None, RuntimeNotice::CommitShort),
+            (
+                "emulator_autostart_commit_unknown",
+                "warning",
+                Some("paired_backend_open_failed"),
+                RuntimeNotice::CommitUnknown { cause: cause() },
+            ),
+            ("emulator_autostart_commit_ready", "info", None, RuntimeNotice::CommitReady),
+        ] {
+            let record = notice_record(code, category, "publish_facts", failure).codes_only();
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&record), Some(notice), "{code}");
+        }
         // Another `runtime.failed` record: the scheduler driver's after a stopped run.
         let stopped = Outcome::new(host("contained_task_cancelled")).codes_only();
         assert_eq!(notice_of(&stopped), None);
@@ -3277,6 +3383,7 @@ mod tests {
             RecordNotes::of(&[&first, &second]),
             RecordNotes {
                 notes: vec![RecordNote::Need, RecordNote::ProgressUnknown],
+                weighing: Vec::new(),
                 others: 3,
             }
         );
@@ -3284,5 +3391,35 @@ mod tests {
         let plain = row("neutral.plain", &["trigger_false"]);
         assert_eq!(RecordNotes::of(&[&plain]), RecordNotes::default());
         assert_eq!(RecordNotes::of(&[]), RecordNotes::default());
+    }
+
+    #[test]
+    fn a_line_that_pressed_a_candidate_and_a_reading_owed_are_said_beside_the_records() {
+        use super::{RecordNote, RecordNotes, WeighNote};
+        assert_eq!(WeighNote::of("spend_line_pressed"), Some(WeighNote::LinePressed));
+        assert_eq!(WeighNote::of("list_reading_owed"), Some(WeighNote::ReadingOwed));
+        assert_eq!(WeighNote::of("goal_records_need"), None);
+        // A spender pressed by the line still ends with the code that decided (the net benefit not
+        // positive); a reader owed its reading ends with its cooldown. Each note once; neither is
+        // counted with the other codes.
+        let spender = row(
+            "neutral.spend",
+            &[
+                "task_eligible",
+                "spend_line_pressed",
+                "goal_records_need",
+                "spend_line_pressed",
+                "policy_benefit_nonpositive",
+            ],
+        );
+        let reader = row("neutral.read", &["list_reading_owed", "task_cooldown_active"]);
+        assert_eq!(
+            RecordNotes::of(&[&spender, &reader]),
+            RecordNotes {
+                notes: vec![RecordNote::Need],
+                weighing: vec![WeighNote::LinePressed, WeighNote::ReadingOwed],
+                others: 1,
+            }
+        );
     }
 }
