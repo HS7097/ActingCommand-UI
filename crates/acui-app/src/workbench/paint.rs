@@ -40,8 +40,8 @@ use acui_source::workbench::rules::{IdleChoice, IdleNow, QuietOf, QuietRead, Qui
 use acui_source::workbench::stop::{stop_time, Origin as RunOrigin, Refusal, Reset, StopTime};
 use acui_source::workbench::{
     Obstacle, PresetMember, PresetSetting, RecordNote, RecordNotes, RefusalWhy, ReportedName,
-    SettingName, SettingSource, SettingValue, TasksRead, ValueProblem, CONSOLE_PAUSE_ACCOUNT,
-    CONSOLE_PAUSE_ALL,
+    SettingName, SettingSource, SettingValue, TasksRead, ValueProblem, WeighNote,
+    CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL,
     INSTANCE_ADDED_PAUSE_REASON, MODE_FULL, MODE_OBSERVE, MODE_PACE, SETUP_FIRST_START,
 };
 use acui_source::{resumed_device, ClientFailure, PauseStage, ResumedDevice};
@@ -4349,7 +4349,7 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
 /// of each kind in the order the rows give them, then how many other reasons there are, which are
 /// not said; nothing when the records did nothing to them. The codes are never shown.
 fn records_text(labels: &Labels, records: &RecordNotes) -> String {
-    if records.notes.is_empty() {
+    if records.notes.is_empty() && records.weighing.is_empty() {
         return String::new();
     }
     let said: Vec<&str> = records
@@ -4369,7 +4369,24 @@ fn records_text(labels: &Labels, records: &RecordNotes) -> String {
             RecordNote::NotStacked => labels.tasks_record_not_stacked,
         })
         .collect();
-    let mut text = fill(labels.tasks_records, &[&said.join(labels.tasks_also_join)]);
+    let weighed: Vec<&str> = records
+        .weighing
+        .iter()
+        .map(|note| match note {
+            WeighNote::LinePressed => labels.tasks_weigh_line_pressed,
+            WeighNote::ReadingOwed => labels.tasks_weigh_reading_owed,
+        })
+        .collect();
+    // One line for the records, one for the weighing, each only when it says something (Runtime
+    // 0.12.104: the line a person set on a pool, and a list read again for a waiting task).
+    let mut parts: Vec<String> = Vec::new();
+    if !said.is_empty() {
+        parts.push(fill(labels.tasks_records, &[&said.join(labels.tasks_also_join)]));
+    }
+    if !weighed.is_empty() {
+        parts.push(fill(labels.tasks_weighing, &[&weighed.join(labels.tasks_also_join)]));
+    }
+    let mut text = parts.join("\n");
     if records.others > 0 {
         text.push_str(&fill(labels.tasks_records_others, &[&records.others.to_string()]));
     }
