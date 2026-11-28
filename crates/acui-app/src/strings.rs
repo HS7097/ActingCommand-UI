@@ -1311,6 +1311,12 @@ pub struct Labels {
     pub tasks_record_item_unweighed: &'static str,
     pub tasks_record_condition: &'static str,
     pub tasks_record_not_stacked: &'static str,
+    /// Runtime 0.12.104 on: under a package, after the records' line, what the weighing said of its
+    /// candidates: a run would leave a pool below the line set on it, so it scores lower; another
+    /// task waits on the list it reads, so it is read once.
+    pub tasks_weighing: &'static str,
+    pub tasks_weigh_line_pressed: &'static str,
+    pub tasks_weigh_reading_owed: &'static str,
     /// The daily task list's switches (UI-3f2). Above the rows, in grey: what turning one off does
     /// and that one never set goes by its standard pack's rules; that this Runtime has none; in
     /// amber, that they cannot be read now. A package only the switches' view names, for which this
@@ -3094,6 +3100,9 @@ pub const ZH: Labels = Labels {
     tasks_record_item_unweighed: "有材料没有对应的库存，只显示不计分",
     tasks_record_condition: "有前置条件要在游戏里完成，这里不算",
     tasks_record_not_stacked: "这个实例的目标是旧格式，练角色的需要没有叠加上去",
+    tasks_weighing: "调度：{}",
+    tasks_weigh_line_pressed: "花掉会低于目标页上设的底线，分数被压低",
+    tasks_weigh_reading_owed: "有任务在等这张表的读数，先读一次",
     tasks_switches_read: "关掉的任务不再安排，正在跑的那一次照常跑完。没设置过的按标准包的规则安排。",
     tasks_switches_unsupported: "这一版 Runtime 还不支持单独开关任务，下面的任务都按标准包的规则安排。",
     tasks_switches_unreadable: "任务开关暂时读不到，稍后会自动再读",
@@ -4595,6 +4604,9 @@ pub const EN: Labels = Labels {
     tasks_record_item_unweighed: "a material has no stock to count; it is shown and weighs nothing",
     tasks_record_condition: "a prerequisite is met in the game; it is not counted here",
     tasks_record_not_stacked: "this instance's goals are in the old format; the raising needs are not stacked on them",
+    tasks_weighing: "Scheduling: {}",
+    tasks_weigh_line_pressed: "spending would go below the line set on the goal page, so it scores lower",
+    tasks_weigh_reading_owed: "another task waits on this list's reading, so it is read once",
     tasks_switches_read: "A task turned off is not scheduled any more; a run of it already going finishes as usual. Tasks never set are scheduled by their standard pack's rules.",
     tasks_switches_unsupported: "This version of the Runtime cannot switch single tasks on or off; the tasks below are all scheduled by their standard pack's rules.",
     tasks_switches_unreadable: "The task switches cannot be read right now; they are read again by themselves shortly",

@@ -1829,12 +1829,39 @@ impl RecordNote {
     }
 }
 
-/// What the goal records did to a package's candidates: each note once, in the order the rows
-/// first give it, and how many other reason codes they hold besides each row's `why` (counted
-/// once each), which the list counts and does not say.
+/// What the scheduler's weighing said of a candidate that its row's `why` never says (Runtime
+/// 0.12.104; policy `contracts/outcome-codes/policy.json` at ca3350c9). Each is an info reason
+/// before the decision's own, so a candidate it pressed or helped still ends with the reason that
+/// decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeighNote {
+    /// `spend_line_pressed` (#455 SL3): its run would leave a pool below the line set on it, so
+    /// its benefit was charged for the units taken from below the line.
+    LinePressed,
+    /// `list_reading_owed` (#455 RR3e): it reads a list another candidate waits on, whose pool
+    /// earlier runs left unread, so it is treated as triggered once.
+    ReadingOwed,
+}
+
+impl WeighNote {
+    /// The note of a reason code, `None` for any other.
+    pub fn of(code: &str) -> Option<Self> {
+        match code {
+            "spend_line_pressed" => Some(Self::LinePressed),
+            "list_reading_owed" => Some(Self::ReadingOwed),
+            _ => None,
+        }
+    }
+}
+
+/// What the goal records did to a package's candidates, and what the weighing said of them beyond
+/// their sentence ([`WeighNote`]): each note once, in the order the rows first give it, and how many
+/// other reason codes they hold besides each row's `why` (counted once each), which the list counts
+/// and does not say.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordNotes {
     pub notes: Vec<RecordNote>,
+    pub weighing: Vec<WeighNote>,
     pub others: usize,
 }
 
@@ -1842,22 +1869,27 @@ impl RecordNotes {
     /// The notes of `rows`, the candidate rows of one package.
     pub fn of(rows: &[&TaskRow]) -> Self {
         let mut notes = Vec::new();
+        let mut weighing = Vec::new();
         let mut others: Vec<&str> = Vec::new();
         for row in rows {
             for code in &row.reasons {
-                match RecordNote::of(code) {
-                    Some(note) if !notes.contains(&note) => notes.push(note),
-                    Some(_) => {}
-                    None => {
-                        let why = rows.iter().any(|other| other.why == *code);
-                        if !why && !others.contains(&code.as_str()) {
-                            others.push(code.as_str());
-                        }
+                if let Some(note) = RecordNote::of(code) {
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                } else if let Some(note) = WeighNote::of(code) {
+                    if !weighing.contains(&note) {
+                        weighing.push(note);
+                    }
+                } else {
+                    let why = rows.iter().any(|other| other.why == *code);
+                    if !why && !others.contains(&code.as_str()) {
+                        others.push(code.as_str());
                     }
                 }
             }
         }
-        Self { notes, others: others.len() }
+        Self { notes, weighing, others: others.len() }
     }
 }
 
@@ -3394,6 +3426,7 @@ mod tests {
             RecordNotes::of(&[&first, &second]),
             RecordNotes {
                 notes: vec![RecordNote::Need, RecordNote::ProgressUnknown],
+                weighing: Vec::new(),
                 others: 3,
             }
         );
@@ -3401,5 +3434,35 @@ mod tests {
         let plain = row("neutral.plain", &["trigger_false"]);
         assert_eq!(RecordNotes::of(&[&plain]), RecordNotes::default());
         assert_eq!(RecordNotes::of(&[]), RecordNotes::default());
+    }
+
+    #[test]
+    fn a_line_that_pressed_a_candidate_and_a_reading_owed_are_said_beside_the_records() {
+        use super::{RecordNote, RecordNotes, WeighNote};
+        assert_eq!(WeighNote::of("spend_line_pressed"), Some(WeighNote::LinePressed));
+        assert_eq!(WeighNote::of("list_reading_owed"), Some(WeighNote::ReadingOwed));
+        assert_eq!(WeighNote::of("goal_records_need"), None);
+        // A spender pressed by the line still ends with the code that decided (the net benefit not
+        // positive); a reader owed its reading ends with its cooldown. Each note once; neither is
+        // counted with the other codes.
+        let spender = row(
+            "neutral.spend",
+            &[
+                "task_eligible",
+                "spend_line_pressed",
+                "goal_records_need",
+                "spend_line_pressed",
+                "policy_benefit_nonpositive",
+            ],
+        );
+        let reader = row("neutral.read", &["list_reading_owed", "task_cooldown_active"]);
+        assert_eq!(
+            RecordNotes::of(&[&spender, &reader]),
+            RecordNotes {
+                notes: vec![RecordNote::Need],
+                weighing: vec![WeighNote::LinePressed, WeighNote::ReadingOwed],
+                others: 1,
+            }
+        );
     }
 }
