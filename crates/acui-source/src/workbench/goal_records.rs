@@ -872,10 +872,17 @@ pub fn shown(loaded: &RecordsLoaded, tongue: Tongue) -> RecordsShown {
                 });
                 block.line.stored.push(StoredRecord { key: key.clone(), to: to.clone() });
             }
+            // The rows of the other parts: `options`, `positions`, and from runtime-client 16 on
+            // `needs`, `items` and `lines`, which no page of `records` holds.
             GoalPageRow::Column { .. }
             | GoalPageRow::Class { .. }
             | GoalPageRow::Key { .. }
-            | GoalPageRow::Position { .. } => {}
+            | GoalPageRow::Position { .. }
+            | GoalPageRow::Set { .. }
+            | GoalPageRow::Pool { .. }
+            | GoalPageRow::Note { .. }
+            | GoalPageRow::Item { .. }
+            | GoalPageRow::Line { .. } => {}
         }
     }
     let all: u64 = blocks.iter().map(|block| u64::from(block.line.total)).sum();
