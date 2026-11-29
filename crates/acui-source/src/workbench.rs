@@ -893,6 +893,18 @@ const FACTS_RECLAIMED: &str = "fact_store_expired_facts_reclaimed";
 const COMMIT_SHORT: &str = "emulator_autostart_commit_short";
 const COMMIT_UNKNOWN: &str = "emulator_autostart_commit_unknown";
 const COMMIT_READY: &str = "emulator_autostart_commit_ready";
+/// The codes of the records the Runtime writes from 0.12.105 on (#503 MEM-R) when the host's
+/// available commit stays below the relief line: it stopped one emulator that ran nothing, it
+/// could stop none, and the episode ended (runtime-host `codes.rs` 198, 203 and 208 at a05d13d5).
+/// Each a `runtime.failed` record, the first under the instance's links, the other two under the
+/// system's (`contracts/outcome-codes/runtime-host.json` at a05d13d5).
+const RELIEF_STOPPED: &str = "emulator_stopped_commit_short";
+const RELIEF_UNAVAILABLE: &str = "emulator_relief_unavailable";
+const RELIEF_ENDED: &str = "emulator_relief_ended";
+/// The value that says why relief chose the instance it stopped (contract `outcome/keys.rs` 962 at
+/// a05d13d5: a vocabulary token, `entry_blocked` or `idle`, `contracts/outcome-codes/catalog.json`
+/// 11238-11253, which the public projection keeps).
+const RELIEF_CAUSE: &str = "relief_cause";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -983,6 +995,19 @@ pub enum RuntimeNotice {
     /// `emulator_autostart_commit_ready` (info): the commit is back above the reserve and the held
     /// automatic start goes on.
     CommitReady,
+    /// `emulator_stopped_commit_short` (warning, Runtime 0.12.105, #503 MEM-R): the host's
+    /// available commit stayed below the relief line for the confirm time, and the Runtime stopped
+    /// this instance's emulator, which ran nothing, by its idle action's stop; one emulator at a
+    /// time. The instance sleeps and wakes by its idle wake, which the start gate holds until the
+    /// commit is back at the reserve. `why`: the record's `relief_cause`, `entry_blocked` (blocked
+    /// at its entry) or `idle` (idle between wakes). The projection drops the alias and the bytes.
+    ReliefStopped { why: Option<String> },
+    /// `emulator_relief_unavailable` (warning): the commit stayed below the line while emulators
+    /// were on, and the Runtime could stop none of them, each running or held; once per episode.
+    ReliefUnavailable,
+    /// `emulator_relief_ended` (info): a sample read the commit back at or above the line, and the
+    /// episode that told a person ends; what relief stopped stays stopped until its idle wake.
+    ReliefEnded,
 }
 
 impl RuntimeNotice {
@@ -1001,13 +1026,16 @@ impl RuntimeNotice {
             Self::CommitShort => COMMIT_SHORT,
             Self::CommitUnknown { .. } => COMMIT_UNKNOWN,
             Self::CommitReady => COMMIT_READY,
+            Self::ReliefStopped { .. } => RELIEF_STOPPED,
+            Self::ReliefUnavailable => RELIEF_UNAVAILABLE,
+            Self::ReliefEnded => RELIEF_ENDED,
         }
     }
 }
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` record of the Runtime's family whose public projection's outcome has one of the
-/// twelve codes on top. Any other record is none, every other `runtime.failed` among them (the
+/// fifteen codes on top. Any other record is none, every other `runtime.failed` among them (the
 /// scheduler driver's `contained_task_cancelled` after a stopped run), and shows as before.
 pub fn runtime_notice(event: &ProjectedEvent) -> Option<RuntimeNotice> {
     if event.event_type != EventType::RuntimeFailed {
@@ -1043,6 +1071,12 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
         COMMIT_SHORT => RuntimeNotice::CommitShort,
         COMMIT_UNKNOWN => RuntimeNotice::CommitUnknown { cause },
         COMMIT_READY => RuntimeNotice::CommitReady,
+        RELIEF_STOPPED => {
+            let why = outcome.value(RELIEF_CAUSE).and_then(|value| value.as_str());
+            RuntimeNotice::ReliefStopped { why: why.map(str::to_owned) }
+        }
+        RELIEF_UNAVAILABLE => RuntimeNotice::ReliefUnavailable,
+        RELIEF_ENDED => RuntimeNotice::ReliefEnded,
         _ => return None,
     })
 }
@@ -3208,11 +3242,43 @@ mod tests {
                 RuntimeNotice::CommitUnknown { cause: cause() },
             ),
             ("emulator_autostart_commit_ready", "info", None, RuntimeNotice::CommitReady),
+            ("emulator_relief_unavailable", "warning", None, RuntimeNotice::ReliefUnavailable),
+            ("emulator_relief_ended", "info", None, RuntimeNotice::ReliefEnded),
         ] {
             let record = notice_record(code, category, "publish_facts", failure).codes_only();
             assert_eq!(notice.code(), code);
             assert_eq!(notice_of(&record), Some(notice), "{code}");
         }
+        // An emulator relief stopped (0.12.105, #503 MEM-R): the projection keeps why relief chose
+        // it and drops the alias and the bytes; a record without the value says no why.
+        let relief = |why: Option<&str>| {
+            let mut values = serde_json::json!({
+                "operation": "publish_facts",
+                "alias": "alpha",
+                "commit_available_bytes": 4_000_000_000_u64,
+                "commit_limit_bytes": 110_000_000_000_u64,
+                "commit_relief_bytes": 6_442_450_944_u64,
+            });
+            if let Some(why) = why {
+                values["relief_cause"] = serde_json::json!(why);
+            }
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "emulator_stopped_commit_short",
+                "category": "warning",
+                "values": values,
+            }))
+            .expect("a record outcome's form");
+            written.codes_only()
+        };
+        for why in ["entry_blocked", "idle"] {
+            let projected = relief(Some(why));
+            assert!(projected.value("alias").is_none());
+            assert!(projected.value("commit_available_bytes").is_none());
+            let notice = RuntimeNotice::ReliefStopped { why: Some(why.to_owned()) };
+            assert_eq!(notice.code(), "emulator_stopped_commit_short");
+            assert_eq!(notice_of(&projected), Some(notice), "{why}");
+        }
+        assert_eq!(notice_of(&relief(None)), Some(RuntimeNotice::ReliefStopped { why: None }));
         // Another `runtime.failed` record: the scheduler driver's after a stopped run.
         let stopped = Outcome::new(host("contained_task_cancelled")).codes_only();
         assert_eq!(notice_of(&stopped), None);
