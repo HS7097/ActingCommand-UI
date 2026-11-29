@@ -3211,7 +3211,7 @@ mod tests {
         let relief = |why: Option<&str>| {
             let mut values = serde_json::json!({
                 "operation": "publish_facts",
-                "alias": "ark-main",
+                "alias": "alpha",
                 "commit_available_bytes": 4_000_000_000_u64,
                 "commit_limit_bytes": 110_000_000_000_u64,
                 "commit_relief_bytes": 6_442_450_944_u64,
