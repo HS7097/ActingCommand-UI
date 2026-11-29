@@ -785,6 +785,8 @@ pub struct Labels {
     /// Runtime 0.12.100 on: a task kept failing through its longest waits and is set aside for its
     /// activity window. 0.12.103 on: facts expired for over a week reclaimed for room. 0.12.102 on:
     /// automatic emulator starts held for memory, the memory not read, and the starts going on.
+    /// 0.12.105 on: an emulator that ran nothing stopped for memory (with why it was chosen, when
+    /// the record says), none free to stop, and the memory back above the relief line.
     pub notice_task_failure_set_aside: &'static str,
     pub notice_task_failure_set_aside_detail: &'static str,
     pub notice_facts_reclaimed: &'static str,
@@ -795,6 +797,14 @@ pub struct Labels {
     pub notice_commit_unknown_detail: &'static str,
     pub notice_commit_ready: &'static str,
     pub notice_commit_ready_detail: &'static str,
+    pub notice_relief_stopped: &'static str,
+    pub notice_relief_stopped_detail: &'static str,
+    pub notice_relief_stopped_blocked_detail: &'static str,
+    pub notice_relief_stopped_idle_detail: &'static str,
+    pub notice_relief_unavailable: &'static str,
+    pub notice_relief_unavailable_detail: &'static str,
+    pub notice_relief_ended: &'static str,
+    pub notice_relief_ended_detail: &'static str,
     /// The same of "pause this account": watched, confirmed late, did not hold, held and was
     /// lifted later by a resume; and still on its way, its runs finishing up or its device being
     /// handed back, once it has been watched for its longest, which is neither confirmed nor
@@ -2623,6 +2633,14 @@ pub const ZH: Labels = Labels {
     notice_commit_unknown_detail: "读不到电脑可用的内存，自动开模拟器就不看余量照常开，两次之间的间隔照旧；带原因码时，它是读不到的原因",
     notice_commit_ready: "内存回来了，自动开模拟器接着开",
     notice_commit_ready_detail: "电脑可用的内存回到了余量以上，之前等着的自动开模拟器接着开",
+    notice_relief_stopped: "内存不够，关了一台空闲的模拟器",
+    notice_relief_stopped_detail: "电脑可用的内存一直低于腾内存的线，这个实例的模拟器当时什么也没在跑，就被关掉了，一次只关一台。实例转入睡眠，有任务时按闲置设置醒来；内存回到自动开模拟器的余量以上之前，醒来要开的模拟器先等着。要它一直开着，就暂停这个实例的调度",
+    notice_relief_stopped_blocked_detail: "电脑可用的内存一直低于腾内存的线，这个实例卡在进游戏那一步、什么也派不进去，它的模拟器就被关掉了，一次只关一台。实例转入睡眠，有任务时按闲置设置醒来；内存回到自动开模拟器的余量以上之前，醒来要开的模拟器先等着。要它一直开着，就暂停这个实例的调度",
+    notice_relief_stopped_idle_detail: "电脑可用的内存一直低于腾内存的线，这个实例在两次任务之间闲着，它的模拟器就被关掉了，一次只关一台。实例转入睡眠，有任务时按闲置设置醒来；内存回到自动开模拟器的余量以上之前，醒来要开的模拟器先等着。要它一直开着，就暂停这个实例的调度",
+    notice_relief_unavailable: "内存不够，没有能关的模拟器",
+    notice_relief_unavailable_detail: "电脑可用的内存一直低于腾内存的线，但开着的模拟器都在跑任务、被按住，或者闲置设置不让关，一台也没关；正在跑的任务不会被关。之后每次采样都接着看，有空下来的就关一台。可以腾出电脑的内存，或者自己关掉一台模拟器",
+    notice_relief_ended: "内存回到线上了",
+    notice_relief_ended_detail: "电脑可用的内存回到了腾内存的线以上，这一回内存紧张结束。被关的模拟器照旧关着，等实例按闲置设置醒来；自动开模拟器要等内存回到余量以上",
     account_pause_watching: "还没收到确认，正在看它立住没有…",
     account_pause_late: "确认得晚：这个实例已暂停调度",
     account_pause_not_held: "这次暂停没有立住：现在这个实例没有暂停，可以再按一次",
@@ -4051,6 +4069,14 @@ pub const EN: Labels = Labels {
     notice_commit_unknown_detail: "The computer's available memory could not be read, so automatic emulator starts go on without the check, still spaced as before; a cause code, when given, is why it could not be read",
     notice_commit_ready: "Memory Back, Automatic Starts Go On",
     notice_commit_ready_detail: "The computer's available memory is back above the reserve, and the automatic emulator start that waited goes on",
+    notice_relief_stopped: "Low Memory, an Idle Emulator Stopped",
+    notice_relief_stopped_detail: "The computer's available memory stayed below the relief line, and this instance's emulator, which was running nothing, was stopped, one emulator at a time. The instance sleeps and wakes by its idle settings when a task is due; until memory is back above the reserve for automatic starts, the emulator that wake starts waits. To keep it on, pause this instance's scheduling",
+    notice_relief_stopped_blocked_detail: "The computer's available memory stayed below the relief line, and this instance, blocked at its entry with nothing let in, had its emulator stopped, one emulator at a time. The instance sleeps and wakes by its idle settings when a task is due; until memory is back above the reserve for automatic starts, the emulator that wake starts waits. To keep it on, pause this instance's scheduling",
+    notice_relief_stopped_idle_detail: "The computer's available memory stayed below the relief line, and this instance, idle between its tasks, had its emulator stopped, one emulator at a time. The instance sleeps and wakes by its idle settings when a task is due; until memory is back above the reserve for automatic starts, the emulator that wake starts waits. To keep it on, pause this instance's scheduling",
+    notice_relief_unavailable: "Low Memory, No Emulator Free to Stop",
+    notice_relief_unavailable_detail: "The computer's available memory stayed below the relief line, but every emulator on was running a task, held, or kept on by its idle settings, so none was stopped; a run in progress is never stopped. Each sample looks again and stops one once it is free. Free memory on the computer, or stop an emulator yourself",
+    notice_relief_ended: "Memory Back Above the Relief Line",
+    notice_relief_ended_detail: "The computer's available memory is back above the relief line, and this episode of low memory ends. A stopped emulator stays stopped until its instance wakes by its idle settings; automatic starts wait until memory is back above their reserve",
     account_pause_watching: "Not confirmed yet: watching whether the pause took hold…",
     account_pause_late: "Confirmed late: this instance's scheduling is paused",
     account_pause_not_held: "This pause did not take hold: this instance is not paused now. You can press it again",
