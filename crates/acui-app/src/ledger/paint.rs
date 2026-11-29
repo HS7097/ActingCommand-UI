@@ -997,6 +997,9 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::CommitShort => labels.notice_commit_short,
         RuntimeNotice::CommitUnknown { .. } => labels.notice_commit_unknown,
         RuntimeNotice::CommitReady => labels.notice_commit_ready,
+        RuntimeNotice::ReliefStopped { .. } => labels.notice_relief_stopped,
+        RuntimeNotice::ReliefUnavailable => labels.notice_relief_unavailable,
+        RuntimeNotice::ReliefEnded => labels.notice_relief_ended,
     }
 }
 
@@ -1045,6 +1048,16 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
             (labels.notice_commit_unknown_detail, cause.as_deref())
         }
         RuntimeNotice::CommitReady => (labels.notice_commit_ready_detail, None),
+        RuntimeNotice::ReliefStopped { why } => {
+            let detail = match why.as_deref() {
+                Some("entry_blocked") => labels.notice_relief_stopped_blocked_detail,
+                Some("idle") => labels.notice_relief_stopped_idle_detail,
+                _ => labels.notice_relief_stopped_detail,
+            };
+            (detail, None)
+        }
+        RuntimeNotice::ReliefUnavailable => (labels.notice_relief_unavailable_detail, None),
+        RuntimeNotice::ReliefEnded => (labels.notice_relief_ended_detail, None),
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
     if let Some(code) = cause {
