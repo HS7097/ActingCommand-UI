@@ -2848,10 +2848,10 @@ mod tests {
     use actingcommand_contract::{InstancePauseStage, PauseObstacle, RuntimeReceiptState};
 
     use super::{
-        failed_pause, lab_record_started, moment_of, notice_of, pause_answer, pause_verdict,
-        FailedPause, Obstacle, PauseMoment, PauseOutcome, PauseSeen, PauseStage, PauseVerdict,
-        RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES, PAUSE_WATCH_LIMIT,
-        PAUSE_WATCH_READS,
+        carries_notice, failed_pause, lab_record_started, moment_of, notice_of, pause_answer,
+        pause_verdict, EventType, FailedPause, Obstacle, PauseMoment, PauseOutcome, PauseSeen,
+        PauseStage, PauseVerdict, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
+        PAUSE_WATCH_LIMIT, PAUSE_WATCH_READS,
     };
 
     /// How long the Runtime takes to show a pause, here: an account's.
