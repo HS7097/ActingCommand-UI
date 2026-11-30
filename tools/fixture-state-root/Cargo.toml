@@ -11,12 +11,12 @@ license = "GPL-3.0-only"
 publish = false
 
 # One exact Runtime source for every Runtime crate, the one the console's
-# offline read pins (UI-W0s, Runtime v0.12.105). Without `fixture-backends`:
+# offline read pins (UI-W0t, Runtime v0.12.108). Without `fixture-backends`:
 # the fake instances resolve as physical devices, as the observe and lease
 # paths require.
 [dependencies]
-actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a05d13d57e10d07b370e84db8084286433981638" }
-actingcommand-device = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a05d13d57e10d07b370e84db8084286433981638" }
-actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a05d13d57e10d07b370e84db8084286433981638" }
-actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a05d13d57e10d07b370e84db8084286433981638" }
-actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a05d13d57e10d07b370e84db8084286433981638" }
+actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "5afab469ab6164fffdadae5e27087d55231b3ffe" }
+actingcommand-device = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "5afab469ab6164fffdadae5e27087d55231b3ffe" }
+actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "5afab469ab6164fffdadae5e27087d55231b3ffe" }
+actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "5afab469ab6164fffdadae5e27087d55231b3ffe" }
+actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "5afab469ab6164fffdadae5e27087d55231b3ffe" }

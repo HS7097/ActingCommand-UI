@@ -905,6 +905,23 @@ const RELIEF_ENDED: &str = "emulator_relief_ended";
 /// a05d13d5: a vocabulary token, `entry_blocked` or `idle`, `contracts/outcome-codes/catalog.json`
 /// 11238-11253, which the public projection keeps).
 const RELIEF_CAUSE: &str = "relief_cause";
+/// The code of the record the Runtime writes from 0.12.108 on (#503 MEM-3) when the recovery
+/// ladder's emulator restart, held at the start gate after its Stop, could not hand the stopped
+/// instance to its idle wake and started the emulator anyway (runtime-host `codes.rs` 234 at
+/// 5afab469): a `runtime.failed` record at warning under the instance's links, caused by what held
+/// the start (runtime-host `codes.rs` 218 and 224: `recovery_emulator_start_commit_short` or
+/// `recovery_emulator_start_behind_another`).
+const RECOVERY_START_FORCED: &str = "recovery_emulator_start_hand_off_refused";
+/// The codes of the records the Runtime writes when it composes a game's standard pack and finds a
+/// rule its package does not fit, once per rule (contract `codes.rs` 547 and 556 at 5afab469;
+/// runtime-host `host/standard_pack_schedule.rs` 2252 and 2309, recorded by
+/// `host/standard_pack.rs` 697-711): a `runtime.lifecycle_observed` record at info under the
+/// system's links, not a `runtime.failed` one. From 0.12.106 on, a rule names an outcome its
+/// package does not declare; from 0.12.108 on, a rule that does not opt in to its dispatch's values
+/// runs a package that presses a dialog's maximum, so it can never run under the scheduler. The
+/// projection drops the game, the rule, the package and the paths.
+const RULE_OUTCOME_UNDECLARED: &str = "standard_pack_rule_outcome_undeclared";
+const RULE_MAXIMUM_NOT_OPTED_IN: &str = "standard_pack_rule_maximum_not_opted_in";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -1008,6 +1025,23 @@ pub enum RuntimeNotice {
     /// `emulator_relief_ended` (info): a sample read the commit back at or above the line, and the
     /// episode that told a person ends; what relief stopped stays stopped until its idle wake.
     ReliefEnded,
+    /// `recovery_emulator_start_hand_off_refused` (warning, Runtime 0.12.108, #503 MEM-3): the
+    /// recovery ladder stopped the instance's emulator to restart it, the start gate held the
+    /// Start, and the instance could no longer be left asleep for its wake (a person's change of
+    /// its emulator or idle settings, or a fence, since the Stop), so the emulator was started all
+    /// the same, possibly beside another start or below the memory reserve. `held_by`: what held
+    /// the Start, the record's cause, `recovery_emulator_start_commit_short` (memory below the
+    /// reserve) or `recovery_emulator_start_behind_another` (another start under way).
+    RecoveryStartForced { held_by: Option<String> },
+    /// `standard_pack_rule_outcome_undeclared` (Runtime 0.12.106, #503 SPC-1): a rule of a game's
+    /// standard pack names an outcome its package does not declare, so every dispatch of it is
+    /// refused before it reaches the device; recorded once per rule when the game is composed.
+    RuleOutcomeUndeclared,
+    /// `standard_pack_rule_maximum_not_opted_in` (warning, Runtime 0.12.108, #506 S4): a rule does
+    /// not opt in to its dispatch's values (`dispatch_parameters`) while its package presses a
+    /// dialog's maximum, so every scheduled run of it is refused before it touches the device
+    /// (`contained_task_spend_unbounded_refused`), nothing bought; recorded once per rule.
+    RuleMaximumNotOptedIn,
 }
 
 impl RuntimeNotice {
@@ -1029,16 +1063,28 @@ impl RuntimeNotice {
             Self::ReliefStopped { .. } => RELIEF_STOPPED,
             Self::ReliefUnavailable => RELIEF_UNAVAILABLE,
             Self::ReliefEnded => RELIEF_ENDED,
+            Self::RecoveryStartForced { .. } => RECOVERY_START_FORCED,
+            Self::RuleOutcomeUndeclared => RULE_OUTCOME_UNDECLARED,
+            Self::RuleMaximumNotOptedIn => RULE_MAXIMUM_NOT_OPTED_IN,
         }
     }
 }
 
+/// Whether a record of `event_type` may carry a notice: a `runtime.failed` record, or a
+/// `runtime.lifecycle_observed` one, which is how the two findings of a standard pack's rules are
+/// recorded.
+fn carries_notice(event_type: &EventType) -> bool {
+    *event_type == EventType::RuntimeFailed || *event_type == EventType::RuntimeLifecycleObserved
+}
+
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
-/// `runtime.failed` record of the Runtime's family whose public projection's outcome has one of the
-/// fifteen codes on top. Any other record is none, every other `runtime.failed` among them (the
-/// scheduler driver's `contained_task_cancelled` after a stopped run), and shows as before.
+/// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
+/// family whose public projection's outcome has one of the eighteen codes on top. Any other record
+/// is none, every other `runtime.failed` among them (the scheduler driver's
+/// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
+/// a lifecycle record too, is read first ([`pause_moment`]).
 pub fn runtime_notice(event: &ProjectedEvent) -> Option<RuntimeNotice> {
-    if event.event_type != EventType::RuntimeFailed {
+    if !carries_notice(&event.event_type) {
         return None;
     }
     let ProjectionPayload::Public(payload) = &event.payload else {
@@ -1077,6 +1123,12 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
         }
         RELIEF_UNAVAILABLE => RuntimeNotice::ReliefUnavailable,
         RELIEF_ENDED => RuntimeNotice::ReliefEnded,
+        RECOVERY_START_FORCED => {
+            let held_by = outcome.causes().first().map(|link| link.outcome().code().as_str());
+            RuntimeNotice::RecoveryStartForced { held_by: held_by.map(str::to_owned) }
+        }
+        RULE_OUTCOME_UNDECLARED => RuntimeNotice::RuleOutcomeUndeclared,
+        RULE_MAXIMUM_NOT_OPTED_IN => RuntimeNotice::RuleMaximumNotOptedIn,
         _ => return None,
     })
 }
@@ -2796,10 +2848,10 @@ mod tests {
     use actingcommand_contract::{InstancePauseStage, PauseObstacle, RuntimeReceiptState};
 
     use super::{
-        failed_pause, lab_record_started, moment_of, notice_of, pause_answer, pause_verdict,
-        FailedPause, Obstacle, PauseMoment, PauseOutcome, PauseSeen, PauseStage, PauseVerdict,
-        RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES, PAUSE_WATCH_LIMIT,
-        PAUSE_WATCH_READS,
+        carries_notice, failed_pause, lab_record_started, moment_of, notice_of, pause_answer,
+        pause_verdict, EventType, FailedPause, Obstacle, PauseMoment, PauseOutcome, PauseSeen,
+        PauseStage, PauseVerdict, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
+        PAUSE_WATCH_LIMIT, PAUSE_WATCH_READS,
     };
 
     /// How long the Runtime takes to show a pause, here: an account's.
@@ -3279,6 +3331,51 @@ mod tests {
             assert_eq!(notice_of(&projected), Some(notice), "{why}");
         }
         assert_eq!(notice_of(&relief(None)), Some(RuntimeNotice::ReliefStopped { why: None }));
+        // An emulator restart that had to start the emulator after all (0.12.108, #503 MEM-3):
+        // what held its start is the record's cause, which the projection keeps.
+        let held_codes = [
+            ("recovery_emulator_start_commit_short", "warning"),
+            ("recovery_emulator_start_behind_another", "info"),
+        ];
+        for (held_by, held_category) in held_codes {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "recovery_emulator_start_hand_off_refused",
+                "category": "warning",
+                "values": {"operation": "publish_facts", "alias": "alpha"},
+                "causes": [{
+                    "code": held_by,
+                    "category": held_category,
+                    "relation": "caused_by",
+                    "values": {},
+                }],
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            assert!(projected.value("alias").is_none());
+            let notice = RuntimeNotice::RecoveryStartForced { held_by: Some(held_by.to_owned()) };
+            assert_eq!(notice.code(), "recovery_emulator_start_hand_off_refused");
+            assert_eq!(notice_of(&projected), Some(notice), "{held_by}");
+        }
+        // A standard pack's rule its package does not fit (0.12.106 and 0.12.108): a lifecycle
+        // record, which carries notices as a failed one does; only the code chooses the words.
+        assert!(carries_notice(&EventType::RuntimeFailed));
+        assert!(carries_notice(&EventType::RuntimeLifecycleObserved));
+        for (code, category, notice) in [
+            (
+                "standard_pack_rule_outcome_undeclared",
+                "error",
+                RuntimeNotice::RuleOutcomeUndeclared,
+            ),
+            (
+                "standard_pack_rule_maximum_not_opted_in",
+                "warning",
+                RuntimeNotice::RuleMaximumNotOptedIn,
+            ),
+        ] {
+            let record = notice_record(code, category, "publish_facts", None).codes_only();
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&record), Some(notice), "{code}");
+        }
         // Another `runtime.failed` record: the scheduler driver's after a stopped run.
         let stopped = Outcome::new(host("contained_task_cancelled")).codes_only();
         assert_eq!(notice_of(&stopped), None);
