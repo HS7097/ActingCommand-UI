@@ -16,8 +16,16 @@
 use std::fmt;
 
 use crate::child::{Spec, REDACTED};
-use crate::config::mint_salt;
+use crate::digest::hex;
 use crate::text::Said;
+
+/// 32 bytes of the operating system's random source, as 64 hex digits.
+pub fn mint_salt() -> Result<String, Said> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| Said::new("取不到系统随机数", "the system random source failed").with(error))?;
+    Ok(hex(&bytes))
+}
 
 /// The run's key salt (see the module's description).
 #[derive(Clone)]

@@ -19,28 +19,21 @@
 //! and never deletes anything: a failed step stops the install and leaves what it wrote, and
 //! says what to stop and remove before the folder is deleted ([`cleanup`]).
 
-pub mod alias;
-pub mod apps;
 pub mod archive;
-pub mod child;
 pub mod config;
 pub mod console;
 pub mod devices;
-pub mod digest;
 pub mod engine;
-pub mod key_salt;
 pub mod layout;
 pub mod log;
 pub mod manifest;
-pub mod mumu;
-pub mod occupancy;
 pub mod plan;
-pub mod platform;
 pub mod root;
 pub mod runtime;
 pub mod set;
-pub mod text;
-pub mod winpath;
+
+// What the console shares (Workflow #492 slice B), under the paths the wizard always named.
+pub use acui_host::{alias, apps, child, digest, key_salt, mumu, occupancy, platform, text, winpath};
 
 pub use engine::{cleanup, install, pre_lay_tools, Done, Event, Failure, Left, PreLaid, PreLayFailure, Request, Step};
 pub use text::{Lang, Said};

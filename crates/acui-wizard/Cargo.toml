@@ -14,6 +14,8 @@ name = "acsetup"
 path = "src/main.rs"
 
 [dependencies]
+# What the console shares with the wizard about this machine (Workflow #492 slice B).
+acui-host = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
