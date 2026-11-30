@@ -1000,6 +1000,9 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::ReliefStopped { .. } => labels.notice_relief_stopped,
         RuntimeNotice::ReliefUnavailable => labels.notice_relief_unavailable,
         RuntimeNotice::ReliefEnded => labels.notice_relief_ended,
+        RuntimeNotice::RecoveryStartForced { .. } => labels.notice_recovery_start_forced,
+        RuntimeNotice::RuleOutcomeUndeclared => labels.notice_rule_outcome_undeclared,
+        RuntimeNotice::RuleMaximumNotOptedIn => labels.notice_rule_maximum_not_opted_in,
     }
 }
 
@@ -1058,6 +1061,22 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         }
         RuntimeNotice::ReliefUnavailable => (labels.notice_relief_unavailable_detail, None),
         RuntimeNotice::ReliefEnded => (labels.notice_relief_ended_detail, None),
+        RuntimeNotice::RecoveryStartForced { held_by } => {
+            let detail = match held_by.as_deref() {
+                Some("recovery_emulator_start_commit_short") => {
+                    labels.notice_recovery_start_forced_memory_detail
+                }
+                Some("recovery_emulator_start_behind_another") => {
+                    labels.notice_recovery_start_forced_another_detail
+                }
+                _ => labels.notice_recovery_start_forced_detail,
+            };
+            (detail, None)
+        }
+        RuntimeNotice::RuleOutcomeUndeclared => (labels.notice_rule_outcome_undeclared_detail, None),
+        RuntimeNotice::RuleMaximumNotOptedIn => {
+            (labels.notice_rule_maximum_not_opted_in_detail, None)
+        }
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
     if let Some(code) = cause {

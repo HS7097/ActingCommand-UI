@@ -210,6 +210,11 @@ pub enum ReasonClass {
     /// Runtime 0.12.101 on (#503 WAKE): the instance is asleep and a pool this task uses reads
     /// below its trigger line, so it is not woken for the task until the pool reaches the line.
     AsleepBelowLine,
+    /// Runtime 0.12.107 on (#503 PLACE-R; policy `codes.rs` 459 at 5afab469): a remedy value
+    /// stored for this task's capability names an option its package no longer declares, so the
+    /// task is not dispatched by its own rule until the value is chosen again, cleared or the option
+    /// declared again; a person is to mend it, with the Lab.
+    RemedyValueInvalid,
     /// The Runtime gave a decision no reason: its fault, which the log hears of.
     ReasonMissing,
     /// No sentence of its own: a general one says it is not scheduled now, and the log
@@ -310,6 +315,7 @@ impl ReasonClass {
             "instance_task_failure_waiting" => Self::FailureWaiting,
             "instance_task_failure_set_aside" => Self::FailureSetAside,
             "instance_asleep_below_trigger_line" => Self::AsleepBelowLine,
+            "policy_remedy_parameter_invalid" => Self::RemedyValueInvalid,
             "decision_reason_missing" => Self::ReasonMissing,
             other if other.starts_with("perf_") => Self::Paced,
             _ => Self::Unlisted,
@@ -350,6 +356,7 @@ impl ReasonClass {
             | Self::RuleValueRefused
             | Self::RuleValueMissing
             | Self::FailureSetAside
+            | Self::RemedyValueInvalid
             | Self::ReasonMissing => Band::Attention,
             _ => Band::Ok,
         }

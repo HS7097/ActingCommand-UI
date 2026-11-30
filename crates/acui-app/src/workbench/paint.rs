@@ -5425,6 +5425,7 @@ fn reason_words(ui: &Ui, labels: &Labels, class: ReasonClass, why: &str) -> Stri
         ReasonClass::FailureWaiting => labels.card_why_failure_waiting,
         ReasonClass::FailureSetAside => labels.card_why_failure_set_aside,
         ReasonClass::AsleepBelowLine => labels.card_why_asleep_below_line,
+        ReasonClass::RemedyValueInvalid => labels.card_why_remedy_value_invalid,
         ReasonClass::ReasonMissing => {
             let line = format!("the Runtime gave a decision no reason: {why}");
             if ui.model.borrow_mut().first_told(&line) {
