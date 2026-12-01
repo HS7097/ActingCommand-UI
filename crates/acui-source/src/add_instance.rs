@@ -15,8 +15,11 @@
 //!   (the installation's state, or with it one operation's journal:
 //!   `contracts/lab-operations.json:3405-3423`, `crates/lab-rescue/src/install/status.rs:
 //!   220-343`). Each runs as `Lab-救急` in the root, with no variable of the Runtime's or the
-//!   Lab's inherited (`acui_host::lab`, `acui_host::child`), and is ended at its bound: it only
-//!   reads.
+//!   Lab's inherited (`acui_host::lab`, `acui_host::child`). It only reads, so it is ended at its
+//!   bound, which is well past the Lab's own bound on any program it starts: the Lab is never
+//!   ended while a child of its own still runs. A `help` that refuses the words, or answers a
+//!   shorter beginning of them, says the Lab lacks the row (`apps/actinglab/src/cli_help.rs:
+//!   568-591`); any other failure of it is not known.
 //! - **Two build manifests**, the Lab's folder's and `<root>\runtime\`'s: whether both declare
 //!   `actingd-config` revision 31, which brought an entry's `start_paused` (Runtime 0.12.60,
 //!   `contracts/component-interfaces.md:131`). Adding while the Runtime is stopped writes that
@@ -33,17 +36,31 @@
 //!   the bundle names and for which `applications.json` declares an application id the
 //!   configuration takes.
 //! - **This machine**: the emulators the other installations bind (`acui_host::occupancy::scan`,
-//!   this root left out), the `actinglab.exe` and `actingcommand-actingd.exe` processes with their
-//!   paths and command lines (a hidden CIM query of the kind the Lab's own probe runs,
-//!   `crates/lab-rescue/src/install/host.rs:236-250`), whether this console runs elevated, and
-//!   whether another console holds the root's add mutex ([`add_mutex_name`]).
+//!   this root left out); the `actinglab.exe`, `actinglab-mcp.exe`, `actingctl.exe` and
+//!   `actingcommand-actingd.exe` processes with their paths and command lines (a hidden CIM query
+//!   of the kind the Lab's own probe runs, `crates/lab-rescue/src/install/host.rs:236-250`);
+//!   whether this console runs elevated; and whether another console, in any session, holds the
+//!   root's add mutex ([`add_mutex_name`]).
+//!
+//! **Who may be at work under the root** ([`Activity`]). An `actinglab.exe` of the root whose
+//! command line is not an MCP server's child (`serve --stdio --front mcp`) is at work. The root's
+//! `actinglab-mcp.exe` serves the rescue module's rows in its own process
+//! (`apps/actinglab-mcp/src/tools.rs:69, 371-389`; `contracts/lab-two-entries.md:571-577`), and
+//! before LAB-7 `actingctl.exe install …` runs them too (`contracts/install-cli.md:1128-1131`):
+//! no command line shows what either does. So while an operation is unfinished, or an add's hold
+//! is on, and one of them runs under the root, the operation may still be going on: not known
+//! ([`Pending::MaybeRunning`], [`LeftAdd::Unsure`]). An operation counts as stopped half-way only
+//! when two reads of `op status`, one before the process query and one after it, name the same
+//! unfinished operation, nothing ran under the root in between, and its journal has not ended
+//! ([`Pending::StoppedHalfway`]).
 //!
 //! What the Runtime says, its state, the `idle.action` in effect and its pauses, is the caller's:
 //! the console's own reads, passed in as [`RuntimeNow`].
 //!
 //! **A read that fails is not known**, with its reason: never "none", never "passes" (#492 design
-//! §3). It greys the button as an unmet prerequisite does ([`Gate::Unknown`]), and its reason goes
-//! to the caller's log. The prerequisites are [`Item`]s in the design's order, and the panel names
+//! §3). So is an answer that lacks a member it must have, a process list that is empty, and a
+//! file or folder whose metadata cannot be read. It greys the button as an unmet prerequisite does
+//! ([`Gate::Unknown`]), and its reason goes to the caller's log. The prerequisites are [`Item`]s in the design's order, and the panel names
 //! the first one not met ([`first_unmet`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,15 +84,19 @@ use serde_json::Value;
 pub use acui_host::backends::{backend_problem, CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS};
 pub use acui_host::{Lang, Said};
 
-/// `help` reads only the table its build embeds (the wizard's bound for the same rows).
-const HELP_TIMEOUT: Duration = Duration::from_secs(60);
-/// `emulators` ends its own discovery at 60 s (`contracts/lab-operations.json:3930`); the Lab's
-/// start and its answer get half a minute more.
-const EMULATORS_TIMEOUT: Duration = Duration::from_secs(90);
-/// `op status` reads the root's journals and lists the processes under the root with a query whose
-/// bound is 60 s (`crates/lab-rescue/src/install/host.rs:27-28`).
-const STATUS_TIMEOUT: Duration = Duration::from_secs(120);
-/// The process query's bound, the watchdog's.
+// The bounds at which a read-only Lab is ended. Each is well past the Lab's own bound on any program
+// it starts, so the Lab is never ended while such a child still runs, which would leave the child
+// behind with no one to end it.
+
+/// `help` reads only the table its build embeds and starts nothing.
+const HELP_TIMEOUT: Duration = Duration::from_secs(120);
+/// `emulators` runs the live build's `actingd discover` and ends it at 60 s itself
+/// (`contracts/lab-operations.json:3930`): three minutes more before the Lab is ended.
+const EMULATORS_TIMEOUT: Duration = Duration::from_secs(240);
+/// `op status` reads the root's journals and lists the processes under the root with a query it
+/// ends at 60 s (`crates/lab-rescue/src/install/host.rs:27-28, 236-250`): two minutes more.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(180);
+/// The process query's bound, the watchdog's; the query is this console's own child.
 const PROCESS_QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The root's configuration file.
@@ -92,6 +113,9 @@ pub const START_PAUSED_CONFIG_REVISION: u64 = 31;
 /// The parameters `help instance add` must name: the ones the console passes. `application_id`
 /// is left out on purpose: the Lab takes the one the game declares (`instance_add.rs:441-449`).
 pub const ADD_PARAMS: [&str; 6] = ["alias", "game", "server", "mumu_index", "touch_backend", "capture_backend"];
+/// The programs that may serve the rescue module's rows in their own process, out of sight of any
+/// command line: the Lab's MCP server, and `actingctl install` until LAB-7.
+pub const RESCUE_HOSTS: [&str; 2] = ["actinglab-mcp.exe", "actingctl.exe"];
 /// The start of the reason of the hold an add takes on the other instances, `lab-instance-<ms>`
 /// (`crates/lab-rescue/src/rescue.rs:684-685, 1519`).
 pub const ADD_HOLD_PREFIX: &str = "lab-instance-";
@@ -220,13 +244,33 @@ pub fn first_unmet(gates: &[(Item, Gate)]) -> Option<&(Item, Gate)> {
     gates.iter().filter(|(_, gate)| !gate.met()).min_by_key(|(item, _)| *item)
 }
 
+/// The root's Lab, as looked for.
+#[derive(Debug, Clone)]
+pub enum LabLook {
+    Found(LabFound),
+    /// Neither place holds it: the places looked at ([`lab_places`]).
+    Missing(Vec<PathBuf>),
+    /// A place could not be looked at: why.
+    Unknown(Said),
+}
+
+impl LabLook {
+    /// The Lab's program, when it was found.
+    pub fn program(&self) -> Option<&Path> {
+        match self {
+            Self::Found(found) => Some(found.program.as_path()),
+            Self::Missing(_) | Self::Unknown(_) => None,
+        }
+    }
+}
+
 /// The root's Lab.
 #[derive(Debug, Clone)]
 pub struct LabFound {
     pub program: PathBuf,
     /// What its `help instance add` and `help emulators` lack of what the console calls (each
-    /// `<row> <parameter>`, or `<row>` for a row it does not have); empty when nothing. Why the
-    /// Lab could not be asked otherwise.
+    /// `<row> <parameter>`, or `<row>` for a row its `help` refuses or answers only a shorter
+    /// beginning of); empty when nothing. Why the Lab's answer is not known otherwise.
     pub lacking: Result<Vec<String>, Said>,
     /// Whether it and the live build declare `start_paused` (the stopped path needs both).
     pub starts_paused: Result<bool, Said>,
@@ -242,15 +286,47 @@ pub struct Operation {
     pub result: Option<String>,
 }
 
-/// The installation's state as `op status` answers it.
+/// The installation's state as `op status` answers it; an answer that lacks one of these members
+/// is not known, never "none" (`crates/lab-rescue/src/install/status.rs:320-339`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallStatus {
     /// `single`, `ab` or `unknown`.
-    pub layout: Option<String>,
-    pub adopted: Option<bool>,
+    pub layout: String,
+    pub adopted: bool,
+    /// `install\current.json`'s operation; `None` when the answer says `null`.
     pub unfinished: Option<Operation>,
     /// The newest finished operations first (at most five).
     pub last_operations: Vec<Operation>,
+}
+
+/// Who may be at work under the root (see the module's description).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity {
+    /// The root's `actinglab.exe` processes at work: every one but an MCP server's child.
+    pub labs: Vec<u32>,
+    /// The root's `actinglab-mcp.exe` and `actingctl.exe` processes ([`RESCUE_HOSTS`]), either of
+    /// which may run a rescue row in its own process.
+    pub hosts: Vec<u32>,
+}
+
+/// Where the root's unfinished installer operation stands, by two reads of `op status` around the
+/// process query.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pending {
+    /// None is unfinished: none at the first read, or none any more at the second.
+    None,
+    /// A Lab is at work under the root ([`Activity::labs`]): in progress. Its journal.
+    Running { operation: Operation, journal: Value },
+    /// No Lab, but a rescue host runs under the root ([`Activity::hosts`]): it may still be going on.
+    MaybeRunning { operation: Operation, journal: Value, hosts: Vec<u32> },
+    /// The second read names another unfinished operation than the first.
+    Changing,
+    /// Both reads name it, nothing ran under the root in between, and its journal has not ended:
+    /// stopped half-way.
+    StoppedHalfway { operation: Operation, journal: Value },
+    /// Both reads name it, but its journal has ended (its own end, or its undo's): only
+    /// `current.json` was not retired, which the Lab still refuses a new operation for.
+    Ended { operation: Operation, journal: Value },
 }
 
 /// What the root's configuration file holds for the panel.
@@ -357,6 +433,9 @@ impl GameChoice {
 pub enum LeftAdd {
     /// An add's Lab still runs under the root: shown as adding, and followed.
     Running { operation_id: Option<String> },
+    /// An add may still be going on in a rescue host under the root ([`RESCUE_HOSTS`]), which no
+    /// command line shows: not known, so neither interrupted nor left with its hold.
+    Unsure { operation_id: Option<String>, why: Said },
     /// Its `config_replace` operation is unfinished and no Lab runs: interrupted.
     Interrupted { operation_id: String, journal: Value },
     /// The Runtime shows the add's hold (`lab-instance-<ms>`) and no Lab runs. The add's own
@@ -375,10 +454,19 @@ pub enum LeftAdd {
 }
 
 impl LeftAdd {
+    /// What it makes of prerequisite 4: unknown when [`LeftAdd::Unsure`], else not met.
+    pub fn gate(&self) -> Gate {
+        match self {
+            Self::Unsure { why, .. } => Gate::Unknown(why.clone()),
+            other => Gate::Unmet(other.said()),
+        }
+    }
+
     /// The panel's sentence for it.
     pub fn said(&self) -> Said {
         match self {
             Self::Running { operation_id } => operation_running(operation_id.as_deref()),
+            Self::Unsure { why, .. } => why.clone(),
             Self::Interrupted { operation_id, .. } => Said::new(
                 format!("上一次添加在半路中断了（编号 {operation_id}），看门狗在这期间不管 Runtime。先把它处理完。"),
                 format!("The last add was interrupted half-way (operation {operation_id}); meanwhile the watchdog leaves the Runtime alone. Deal with it first."),
@@ -401,9 +489,11 @@ pub struct Panel {
     pub root: PathBuf,
     /// The way an add would go now; `None` while the Runtime's state is not settled.
     pub path: Option<AddPath>,
-    /// The Lab; the sentence that it is not there otherwise.
-    pub lab: Result<LabFound, Said>,
+    pub lab: LabLook,
+    /// The newest `op status` read: the second when one was made and read, else the first.
     pub install: Result<InstallStatus, Said>,
+    pub activity: Result<Activity, Said>,
+    pub pending: Result<Pending, Said>,
     pub config: Result<RootConfig, Said>,
     pub emulators: Result<Vec<EmulatorRow>, Said>,
     pub games: Result<Vec<GameChoice>, Said>,
@@ -442,13 +532,17 @@ pub fn read_panel(ask: &Ask<'_>, log: &mut dyn FnMut(Said)) -> Panel {
     let root = ask.root;
     let path = add_path(&ask.runtime);
     let mut notes = Vec::new();
-    let lab = find_lab(root).map(|program| {
-        let lacking = lab_lacking(&program, root);
-        let starts_paused = starts_paused(&program, root);
-        LabFound { program, lacking, starts_paused }
-    });
-    let program = lab.as_ref().ok().map(|found| found.program.clone());
-    let install = match &program {
+    let lab = match look_for_lab(root) {
+        Ok(Some(program)) => LabLook::Found(LabFound {
+            lacking: lab_lacking(&program, root),
+            starts_paused: starts_paused(&program, root),
+            program,
+        }),
+        Ok(None) => LabLook::Missing(lab_places(root).to_vec()),
+        Err(why) => LabLook::Unknown(why),
+    };
+    let program = lab.program().map(Path::to_path_buf);
+    let first = match &program {
         Some(program) => read_status(program, root),
         None => Err(no_lab()),
     };
@@ -463,24 +557,26 @@ pub fn read_panel(ask: &Ask<'_>, log: &mut dyn FnMut(Said)) -> Panel {
         Ok(config) => read_games(config, &mut notes),
         Err(why) => Err(why.clone()),
     };
+    // The first `op status` above, the process query here, the second `op status` right after it.
     let processes = list_processes();
-    let lab_pids = match &processes {
-        Ok(seen) => lab_running(seen, root),
+    let activity = match &processes {
+        Ok(seen) => activity_under(seen, root),
         Err(why) => Err(why.clone()),
     };
+    let (pending, install) = settle(program.as_deref(), root, first, &activity);
     let elevated = platform::elevated();
     let other_console = if ask.adding_here {
         Ok(false)
     } else {
         platform::mutex_exists(&add_mutex_name(root))
     };
-    let left = read_left(program.as_deref(), root, &install, &lab_pids, &ask.runtime, ask.adding_here);
+    let left = read_left(program.as_deref(), root, &install, &pending, &activity, &ask.runtime, ask.adding_here);
 
     let gates = vec![
         (Item::Lab, lab_gate(&lab, path)),
         (Item::Layout, layout_gate(&install)),
         (Item::Config, config_gate(&config)),
-        (Item::NoOperation, operation_gate(&install, &lab_pids, &left)),
+        (Item::NoOperation, operation_gate(&install, &pending, &activity, &left)),
         (Item::OneAdd, one_add_gate(ask.adding_here, &other_console)),
         (Item::RuntimeSettled, runtime_gate(&ask.runtime)),
         (Item::IdleAction, idle_gate(&config, &ask.runtime)),
@@ -512,6 +608,8 @@ pub fn read_panel(ask: &Ask<'_>, log: &mut dyn FnMut(Said)) -> Panel {
         path,
         lab,
         install,
+        activity,
+        pending,
         config,
         emulators,
         games,
@@ -644,6 +742,10 @@ pub fn alias_trouble(alias: &str, limit: usize, taken: &BTreeSet<String>) -> Opt
 pub fn existing_alias_trouble(aliases: &[String], limit: usize) -> Option<Said> {
     aliases.iter().find_map(|alias| {
         let issue = alias_issue(alias, limit)?;
+        // On purpose against the #492 design §6, which runs every rule of `alias_issue` here: a
+        // leading `-` makes a name unusable only as a word of the Lab's command line, which an
+        // existing instance's alias never is when another is added, while the schedule's
+        // `<id>@<alias>` takes it. Refusing it would stop adds for no reason.
         if issue == AliasIssue::LeadingDash {
             return None;
         }
@@ -667,14 +769,17 @@ pub fn existing_alias_trouble(aliases: &[String], limit: usize) -> Option<Said> 
 }
 
 /// The name of the mutex a console holds while it adds an instance to `root`, which another
-/// console looks up (#492 design §3 item 5): the root's path as Windows compares it, hashed.
+/// console looks up (#492 design §3 item 5): the root's path as Windows compares it, hashed, in
+/// the `Global\` namespace, so that a console in another session sees it too. Looking it up only
+/// opens it, never creates it ([`platform::mutex_exists`]: one another user's console holds and
+/// this one may not open counts as there); only the console that adds creates it.
 pub fn add_mutex_name(root: &Path) -> String {
     let mut hasher = Hasher::new();
     hasher
         .write_all(fold(&root.to_string_lossy()).as_bytes())
         .expect("a hash in memory takes every byte");
     let (digest, _) = hasher.finish();
-    format!("Local\\ActingCommand-UI-add-instance-{}", &digest[..32])
+    format!("Global\\ActingCommand-UI-add-instance-{}", &digest[..32])
 }
 
 /// The words for a phone: `instance add` takes an emulator only (`contracts/install-cli.md:
@@ -711,13 +816,22 @@ fn operation_running(operation_id: Option<&str>) -> Said {
     }
 }
 
-fn lab_gate(lab: &Result<LabFound, Said>, path: Option<AddPath>) -> Gate {
+fn lab_gate(lab: &LabLook, path: Option<AddPath>) -> Gate {
     let found = match lab {
-        Err(missing) => return Gate::Unmet(missing.clone()),
-        Ok(found) => found,
+        LabLook::Missing(looked) => {
+            return Gate::Unmet(
+                Said::new(
+                    "这个安装里找不到 Lab，不能从这里添加。",
+                    "This installation has no Lab, so nothing can be added from here.",
+                )
+                .with(looked.iter().map(|place| place.display().to_string()).collect::<Vec<_>>().join(", ")),
+            )
+        }
+        LabLook::Unknown(why) => return Gate::Unknown(why.clone()),
+        LabLook::Found(found) => found,
     };
     match &found.lacking {
-        Err(why) => return Gate::Unknown(Said::new("问不了这个安装的 Lab", "this installation's Lab cannot be asked").with_said(why)),
+        Err(why) => return Gate::Unknown(why.clone()),
         Ok(lacking) if !lacking.is_empty() => {
             let lacking = lacking.join(", ");
             return Gate::Unmet(Said::new(
@@ -749,7 +863,7 @@ fn lab_gate(lab: &Result<LabFound, Said>, path: Option<AddPath>) -> Gate {
 fn layout_gate(install: &Result<InstallStatus, Said>) -> Gate {
     match install {
         Err(why) => Gate::Unknown(why.clone()),
-        Ok(status) if status.layout.as_deref() == Some("single") && status.adopted == Some(true) => Gate::Met,
+        Ok(status) if status.layout == "single" && status.adopted => Gate::Met,
         Ok(_) => Gate::Unmet(Said::new(
             "这个安装不是单目录布局，或还没被安装器接管，Lab 的添加实例用不了。",
             "This installation is not a single-location root, or the installer has not adopted it, so the Lab cannot add an instance to it.",
@@ -767,31 +881,77 @@ fn config_gate(config: &Result<RootConfig, Said>) -> Gate {
     }
 }
 
-fn operation_gate(install: &Result<InstallStatus, Said>, lab_pids: &Result<Vec<u32>, Said>, left: &Result<Option<LeftAdd>, Said>) -> Gate {
-    let status = match install {
-        Err(why) => return Gate::Unknown(why.clone()),
-        Ok(status) => status,
+/// An operation that may still go on inside a rescue host under the root.
+fn maybe_running(operation_id: Option<&str>, hosts: &[u32]) -> Said {
+    let pids = hosts.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    let (zh, en) = match operation_id {
+        Some(id) => (format!("（编号 {id}）"), format!(" (operation {id})")),
+        None => (String::new(), String::new()),
     };
-    let pids = match lab_pids {
-        Err(why) => return Gate::Unknown(why.clone()),
-        Ok(pids) => pids,
-    };
-    if let Some(operation) = &status.unfinished {
-        if !pids.is_empty() {
-            return Gate::Unmet(operation_running(Some(operation.operation_id.as_str())));
-        }
-        let id = &operation.operation_id;
-        return Gate::Unmet(Said::new(
-            format!("有一次安装操作停在半路（编号 {id}），先把它处理完。"),
-            format!("An installer operation stopped half-way (operation {id}); deal with it first."),
-        ));
+    Said::new(
+        format!(
+            "这个安装的 actinglab-mcp.exe 或 actingctl.exe 正在运行（进程 {pids}），一次 Lab 操作{zh}可能还在它里面进行，看不出有没有做完。等它停下，或稍后点「刷新」。"
+        ),
+        format!(
+            "This installation's actinglab-mcp.exe or actingctl.exe is running (pid {pids}), and a Lab operation{en} may still be going on inside it; whether it is done cannot be told. Wait for it to stop, or press \"Refresh\" later."
+        ),
+    )
+}
+
+fn changing() -> Said {
+    Said::new(
+        "两次读安装状态之间，没收尾的安装操作换了一个，状态还在变。稍后点「刷新」。",
+        "The unfinished installer operation changed between two reads of the installation's state, which is still changing. Press \"Refresh\" later.",
+    )
+}
+
+fn operation_gate(
+    install: &Result<InstallStatus, Said>,
+    pending: &Result<Pending, Said>,
+    activity: &Result<Activity, Said>,
+    left: &Result<Option<LeftAdd>, Said>,
+) -> Gate {
+    if let Err(why) = install {
+        return Gate::Unknown(why.clone());
     }
-    if !pids.is_empty() {
+    let pending = match pending {
+        Err(why) => return Gate::Unknown(why.clone()),
+        Ok(pending) => pending,
+    };
+    match pending {
+        Pending::None => {}
+        Pending::Running { operation, .. } => {
+            return Gate::Unmet(operation_running(Some(operation.operation_id.as_str())))
+        }
+        Pending::MaybeRunning { operation, hosts, .. } => {
+            return Gate::Unknown(maybe_running(Some(operation.operation_id.as_str()), hosts))
+        }
+        Pending::Changing => return Gate::Unknown(changing()),
+        Pending::StoppedHalfway { operation, .. } => {
+            let id = &operation.operation_id;
+            return Gate::Unmet(Said::new(
+                format!("有一次安装操作停在半路（编号 {id}），先把它处理完。"),
+                format!("An installer operation stopped half-way (operation {id}); deal with it first."),
+            ));
+        }
+        Pending::Ended { operation, .. } => {
+            let id = &operation.operation_id;
+            return Gate::Unmet(Said::new(
+                format!("有一次安装操作的记录已经结束，但还没收尾（编号 {id}），Lab 会先拒绝新的操作。先把它处理完。"),
+                format!("An installer operation's journal has ended but it was not wrapped up (operation {id}), so the Lab refuses any other operation first. Deal with it first."),
+            ));
+        }
+    }
+    let activity = match activity {
+        Err(why) => return Gate::Unknown(why.clone()),
+        Ok(activity) => activity,
+    };
+    if !activity.labs.is_empty() {
         return Gate::Unmet(operation_running(None));
     }
     match left {
         Err(why) => Gate::Unknown(why.clone()),
-        Ok(Some(left)) => Gate::Unmet(left.said()),
+        Ok(Some(left)) => left.gate(),
         Ok(None) => Gate::Met,
     }
 }
@@ -970,21 +1130,21 @@ pub fn lab_places(root: &Path) -> [PathBuf; 2] {
     [lab::actinglab(root), root.join("runtime").join(ACTINGLAB_EXE)]
 }
 
-fn find_lab(root: &Path) -> Result<PathBuf, Said> {
-    let places = lab_places(root);
-    places.iter().find(|place| place.is_file()).cloned().ok_or_else(|| {
-        Said::new(
-            "这个安装里找不到 Lab，不能从这里添加。",
-            "This installation has no Lab, so nothing can be added from here.",
-        )
-        .with(
-            places
-                .iter()
-                .map(|place| place.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", "),
-        )
-    })
+/// The first of [`lab_places`] that is a file; `None` when neither is there. A place whose metadata
+/// cannot be read, for any reason but its absence, makes the answer not known.
+fn look_for_lab(root: &Path) -> Result<Option<PathBuf>, Said> {
+    for place in lab_places(root) {
+        match fs::metadata(&place) {
+            Ok(metadata) if metadata.is_file() => return Ok(Some(place)),
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Said::new("查不了这个安装的 Lab 在不在", "whether this installation's Lab is there cannot be told")
+                    .with(format!("{}: {error}", place.display())))
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// `<program> --json <words…>` as `Lab-救急` in the root, ended at `timeout`. An answer whose
@@ -1016,29 +1176,57 @@ fn answered_line(answer: &Answer, what: Said) -> Result<&Value, Said> {
     }
 }
 
-/// The parameters a `help <row>` answer lists for `row`; `None` when it answers another row (a
-/// Lab without the row answers the longest beginning that names one) or lists none.
-fn row_params(line: &Value, row: &str) -> Option<Vec<String>> {
-    let command = line.get("command")?;
-    if command.get("name").and_then(Value::as_str) != Some(row) {
-        return None;
+/// The parameters `help <row>`'s answer names for `row`: `Ok(Some(…))` when it describes the row;
+/// `Ok(None)` when the Lab lacks it, that is when `help` answers a shorter beginning of the words
+/// (another command, or a group) or refuses the words as its unknown word, `validation_failed`
+/// with `argument_problem` `unknown` (`apps/actinglab/src/cli_help.rs:568-591`,
+/// `apps/actinglab/src/cli_module.rs:264-288`). Every other answer (a crash, exit 2, an operation
+/// table that does not read, a line of another shape) is not known, with the answer's reason.
+fn help_row(answer: &Answer, row: &str) -> Result<Option<Vec<String>>, Said> {
+    let unknown = || {
+        Said::new(
+            format!("问不了这个安装的 Lab 有没有 {row}"),
+            format!("whether this installation's Lab has {row} cannot be told"),
+        )
+        .with(answer.reason())
+    };
+    let line = answer.line.as_ref().ok_or_else(unknown)?;
+    if answer.ok() {
+        if let Some(command) = line.get("command") {
+            if command.get("name").and_then(Value::as_str) != Some(row) {
+                return Ok(None);
+            }
+            let params = command.get("params").and_then(Value::as_array).ok_or_else(unknown)?;
+            return params
+                .iter()
+                .map(|param| param.get("name").and_then(Value::as_str).map(str::to_owned))
+                .collect::<Option<Vec<String>>>()
+                .map(Some)
+                .ok_or_else(unknown);
+        }
+        if line.get("group").is_some_and(Value::is_string) {
+            return Ok(None);
+        }
+        return Err(unknown());
     }
-    let params = command.get("params")?.as_array()?;
-    Some(params.iter().filter_map(|param| param.get("name")?.as_str().map(str::to_owned)).collect())
+    let refused_word = answer.code == Some(1)
+        && line.pointer("/outcome/code").and_then(Value::as_str) == Some("validation_failed")
+        && [line.pointer("/details/argument_problem"), line.pointer("/outcome/values/argument_problem")]
+            .into_iter()
+            .flatten()
+            .any(|problem| problem.as_str() == Some("unknown"));
+    if refused_word {
+        Ok(None)
+    } else {
+        Err(unknown())
+    }
 }
 
 fn lab_lacking(program: &Path, root: &Path) -> Result<Vec<String>, Said> {
     let add = run_lab(program, root, &["help", "instance", "add"], HELP_TIMEOUT)?;
     let emulators = run_lab(program, root, &["help", "emulators"], HELP_TIMEOUT)?;
-    let named = |answer: &Answer, row: &str| {
-        answer
-            .line
-            .as_ref()
-            .filter(|_| answer.ok())
-            .and_then(|line| row_params(line, row))
-    };
     let mut lacking = Vec::new();
-    match named(&add, "instance add") {
+    match help_row(&add, "instance add")? {
         None => lacking.push("instance add".to_owned()),
         Some(params) => {
             for wanted in ADD_PARAMS {
@@ -1048,7 +1236,7 @@ fn lab_lacking(program: &Path, root: &Path) -> Result<Vec<String>, Said> {
             }
         }
     }
-    if named(&emulators, "emulators").is_none() {
+    if help_row(&emulators, "emulators")?.is_none() {
         lacking.push("emulators".to_owned());
     }
     Ok(lacking)
@@ -1091,37 +1279,143 @@ fn starts_paused(program: &Path, root: &Path) -> Result<bool, Said> {
     Ok(lab >= START_PAUSED_CONFIG_REVISION && live >= START_PAUSED_CONFIG_REVISION)
 }
 
+/// An operation of `op status`: its id and kind, both text, and its result code when it has one.
 fn operation_of(value: &Value) -> Option<Operation> {
     Some(Operation {
         operation_id: value.get("operation_id")?.as_str()?.to_owned(),
-        kind: value.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        kind: value.get("kind")?.as_str()?.to_owned(),
         result: value.get("result").and_then(Value::as_str).map(str::to_owned),
     })
 }
 
+/// `op status` without an operation id: every member the panel reads, or not known.
 fn read_status(program: &Path, root: &Path) -> Result<InstallStatus, Said> {
     let answer = run_lab(program, root, &["op", "status"], STATUS_TIMEOUT)?;
     let line = answered_line(&answer, Said::new("Lab 读不出这个安装的状态", "the Lab cannot read this installation's state"))?;
-    let unfinished = match line.get("unfinished") {
-        None | Some(Value::Null) => None,
-        Some(current) => Some(operation_of(current).unwrap_or_else(|| Operation {
-            operation_id: current.to_string(),
-            kind: String::new(),
-            result: None,
-        })),
+    let lacks = |member: &str| {
+        Said::new(
+            format!("Lab 的 op status 回答缺少或写错了 {member}"),
+            format!("the Lab's op status answer lacks {member}, or has it of another shape"),
+        )
+        .with(answer.reason())
     };
+    let layout = line.get("layout").and_then(Value::as_str).ok_or_else(|| lacks("layout"))?;
+    let adopted = line.get("adopted").and_then(Value::as_bool).ok_or_else(|| lacks("adopted"))?;
+    let unfinished = match line.get("unfinished") {
+        None => return Err(lacks("unfinished")),
+        Some(Value::Null) => None,
+        Some(current) => Some(operation_of(current).ok_or_else(|| lacks("unfinished"))?),
+    };
+    let last_operations = line
+        .get("last_operations")
+        .and_then(Value::as_array)
+        .ok_or_else(|| lacks("last_operations"))?
+        .iter()
+        .map(|operation| operation_of(operation).ok_or_else(|| lacks("last_operations")))
+        .collect::<Result<Vec<Operation>, Said>>()?;
     Ok(InstallStatus {
-        layout: line.get("layout").and_then(Value::as_str).map(str::to_owned),
-        adopted: line.get("adopted").and_then(Value::as_bool),
+        layout: layout.to_owned(),
+        adopted,
         unfinished,
-        last_operations: line
-            .get("last_operations")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(operation_of)
-            .collect(),
+        last_operations,
     })
+}
+
+/// Whether an operation's journal has ended, as the installer reads it: its undo's end when an undo
+/// began, else its own (`crates/lab-rescue/src/install/journal.rs:623-628`); a journal without the
+/// members is not known.
+fn journal_ended(journal: &Value) -> Result<bool, Said> {
+    let lacks = |member: &str| {
+        Said::new(format!("操作记录缺少 {member}"), format!("the operation's journal lacks {member}"))
+    };
+    let finished = |record: &Value| match record.get("finished_at_unix_ms") {
+        Some(Value::Null) => Ok(false),
+        Some(at) if at.is_u64() => Ok(true),
+        _ => Err(lacks("finished_at_unix_ms")),
+    };
+    match journal.get("undo") {
+        Some(Value::Null) => finished(journal),
+        Some(undo) if undo.is_object() => finished(undo),
+        _ => Err(lacks("undo")),
+    }
+}
+
+/// Whether a journal is an add's: a `config_replace` whose input names `instance_add`
+/// (`crates/lab-rescue/src/install/config_swap.rs:113-117, 245-252`); a journal without inputs is
+/// not known.
+fn journal_adds(journal: &Value) -> Result<bool, Said> {
+    let inputs = journal
+        .get("inputs")
+        .filter(|inputs| inputs.is_object())
+        .ok_or_else(|| Said::new("操作记录缺少 inputs", "the operation's journal lacks inputs"))?;
+    Ok(inputs.get("instance_add").is_some_and(Value::is_object))
+}
+
+/// Whether an add's journal swapped the configuration file: a `swap_file` step done.
+fn journal_swapped(journal: &Value) -> Result<bool, Said> {
+    let steps = journal
+        .get("steps")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Said::new("操作记录缺少 steps", "the operation's journal lacks steps"))?;
+    Ok(steps.iter().any(|step| {
+        step.get("kind").and_then(Value::as_str) == Some("swap_file")
+            && step.get("state").and_then(Value::as_str) == Some("done")
+    }))
+}
+
+/// The first `op status` (`first`), already read, the process query's `activity`, then, when an
+/// operation was unfinished and nothing works under the root, a second `op status`: where the
+/// unfinished operation stands, and the newest `op status` read.
+fn settle(
+    program: Option<&Path>,
+    root: &Path,
+    first: Result<InstallStatus, Said>,
+    activity: &Result<Activity, Said>,
+) -> (Result<Pending, Said>, Result<InstallStatus, Said>) {
+    let status = match &first {
+        Err(why) => return (Err(why.clone()), first),
+        Ok(status) => status,
+    };
+    let Some(operation) = status.unfinished.clone() else {
+        return (Ok(Pending::None), first);
+    };
+    let Some(program) = program else {
+        return (Err(no_lab()), first);
+    };
+    let activity = match activity {
+        Err(why) => return (Err(why.clone()), first),
+        Ok(activity) => activity,
+    };
+    if !activity.labs.is_empty() || !activity.hosts.is_empty() {
+        let pending = op_journal(program, root, &operation.operation_id).map(|journal| {
+            if activity.labs.is_empty() {
+                Pending::MaybeRunning {
+                    operation,
+                    journal,
+                    hosts: activity.hosts.clone(),
+                }
+            } else {
+                Pending::Running { operation, journal }
+            }
+        });
+        return (pending, first);
+    }
+    let second = match read_status(program, root) {
+        Err(why) => return (Err(why), first),
+        Ok(second) => second,
+    };
+    let pending = match &second.unfinished {
+        None => Ok(Pending::None),
+        Some(again) if again.operation_id != operation.operation_id => Ok(Pending::Changing),
+        Some(_) => op_journal(program, root, &operation.operation_id).and_then(|journal| {
+            Ok(if journal_ended(&journal)? {
+                Pending::Ended { operation, journal }
+            } else {
+                Pending::StoppedHalfway { operation, journal }
+            })
+        }),
+    };
+    (pending, Ok(second))
 }
 
 /// The journal of the operation `id` (`op status <id>`'s `journal`).
@@ -1388,10 +1682,21 @@ fn read_games(config: &RootConfig, notes: &mut Vec<Said>) -> Result<Vec<GameChoi
     for entry in fs::read_dir(packs).map_err(&unlisted)? {
         let entry = entry.map_err(&unlisted)?;
         let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
         let folder = entry.file_name().to_string_lossy().into_owned();
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) => {
+                notes.push(
+                    Said::new(
+                        format!("游戏目录 {folder} 查不了，不知道它是不是一个游戏"),
+                        format!("The entry {folder} of the standard-pack root cannot be looked at, so whether it is a game is not known"),
+                    )
+                    .with(format!("{}: {error}", path.display())),
+                );
+                continue;
+            }
+        }
         match read_game(&path, &folder, &config.document) {
             Ok(game) => games.push(game),
             Err(why) => notes.push(
@@ -1463,8 +1768,9 @@ fn read_game(path: &Path, folder: &str, config: &Value) -> Result<GameChoice, Sa
 // ---------------------------------------------------------------------------------------------
 // This machine's processes.
 
-/// One `actinglab.exe` or `actingcommand-actingd.exe` process: its path and its command line, each
-/// `None` when this user cannot read it (another user's, or an elevated one).
+/// One `actinglab.exe`, `actinglab-mcp.exe`, `actingctl.exe` or `actingcommand-actingd.exe`
+/// process: its path and its command line, each `None` when this user cannot read it (another
+/// user's, or an elevated one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessSeen {
     pub pid: u32,
@@ -1474,11 +1780,12 @@ pub struct ProcessSeen {
 }
 
 /// The query: one line for `powershell.exe -Command`, single quotes only, answering a JSON array
-/// on stdout in UTF-8.
+/// on stdout in UTF-8, `[]` when no such process runs.
 const PROCESS_QUERY: &str = "$ErrorActionPreference = 'Stop'; \
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; \
+    $names = @('actinglab.exe', 'actinglab-mcp.exe', 'actingctl.exe', 'actingcommand-actingd.exe'); \
     $rows = @(Get-CimInstance -ClassName Win32_Process | \
-    Where-Object { $_.Name -eq 'actinglab.exe' -or $_.Name -eq 'actingcommand-actingd.exe' } | \
+    Where-Object { $names -contains $_.Name } | \
     ForEach-Object { [pscustomobject]@{ pid = [uint32]$_.ProcessId; name = [string]$_.Name; path = $_.ExecutablePath; command_line = $_.CommandLine } }); \
     ConvertTo-Json -InputObject $rows -Depth 3 -Compress";
 
@@ -1513,15 +1820,24 @@ fn list_processes() -> Result<Vec<ProcessSeen>, Said> {
     }
     let stdout = output.stdout_text();
     let text = stdout.trim_start_matches('\u{feff}').trim();
+    // The query answers `[]` when nothing runs: nothing at all, or `null`, is no answer, never
+    // "none runs".
     if text.is_empty() {
-        return Ok(Vec::new());
+        return Err(failed().with("the query printed nothing"));
     }
     let shape = || failed().with(child::clipped(text, 300));
     let rows = match serde_json::from_str::<Value>(text).map_err(|_| shape())? {
         Value::Array(rows) => rows,
-        Value::Null => Vec::new(),
         row @ Value::Object(_) => vec![row],
         _ => return Err(shape()),
+    };
+    // A member the query always writes, `null` when this user cannot read it; absent is no answer.
+    let text_or_null = |row: &Value, member: &str| -> Result<Option<String>, Said> {
+        match row.get(member) {
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(Value::Null) => Ok(None),
+            _ => Err(shape()),
+        }
     };
     rows.iter()
         .map(|row| -> Result<ProcessSeen, Said> {
@@ -1531,9 +1847,9 @@ fn list_processes() -> Result<Vec<ProcessSeen>, Said> {
                     .and_then(Value::as_u64)
                     .and_then(|pid| u32::try_from(pid).ok())
                     .ok_or_else(|| shape())?,
-                name: row.get("name").and_then(Value::as_str).unwrap_or_default().to_owned(),
-                path: row.get("path").and_then(Value::as_str).map(str::to_owned),
-                command_line: row.get("command_line").and_then(Value::as_str).map(str::to_owned),
+                name: row.get("name").and_then(Value::as_str).ok_or_else(|| shape())?.to_owned(),
+                path: text_or_null(row, "path")?,
+                command_line: text_or_null(row, "command_line")?,
             })
         })
         .collect()
@@ -1551,21 +1867,37 @@ pub fn serves_mcp(command_line: &str) -> bool {
         && words.windows(2).any(|pair| pair[0] == "--front" && pair[1] == "mcp")
 }
 
-/// The `actinglab.exe` processes at work under `root`, an MCP server's children left out
-/// (#492 design §3 item 4). One whose path, or under the root whose command line, cannot be read
-/// makes the answer not known.
-fn lab_running(seen: &[ProcessSeen], root: &Path) -> Result<Vec<u32>, Said> {
+/// Who may be at work under `root` (see the module's description): its `actinglab.exe` processes
+/// but an MCP server's children, and its rescue hosts ([`RESCUE_HOSTS`]). Only this root's count. A
+/// process of one of those names whose path cannot be read, or an `actinglab.exe` of this root
+/// whose command line cannot be read, makes the answer not known.
+fn activity_under(seen: &[ProcessSeen], root: &Path) -> Result<Activity, Said> {
     let root_text = root.to_string_lossy();
-    let mut pids = Vec::new();
-    for process in seen.iter().filter(|process| process.name.eq_ignore_ascii_case(ACTINGLAB_EXE)) {
+    let mut activity = Activity {
+        labs: Vec::new(),
+        hosts: Vec::new(),
+    };
+    for process in seen {
+        let lab = process.name.eq_ignore_ascii_case(ACTINGLAB_EXE);
+        let host = RESCUE_HOSTS.iter().any(|name| process.name.eq_ignore_ascii_case(name));
+        if !lab && !host {
+            continue;
+        }
         let Some(image) = &process.path else {
             return Err(Said::new(
-                "有一个 actinglab.exe 读不到程序路径（别的用户或管理员权限在跑），不知道它是不是这个安装的",
-                "an actinglab.exe's program path cannot be read (another user's, or elevated), so whether it is this installation's is not known",
+                format!("有一个 {} 读不到程序路径（别的用户或管理员权限在跑），不知道它是不是这个安装的", process.name),
+                format!(
+                    "the program path of an {} cannot be read (another user's, or elevated), so whether it is this installation's is not known",
+                    process.name
+                ),
             )
             .with(format!("pid {}", process.pid)));
         };
         if !within(image, &root_text) {
+            continue;
+        }
+        if host {
+            activity.hosts.push(process.pid);
             continue;
         }
         let Some(command_line) = &process.command_line else {
@@ -1576,78 +1908,89 @@ fn lab_running(seen: &[ProcessSeen], root: &Path) -> Result<Vec<u32>, Said> {
             .with(format!("pid {}", process.pid)));
         };
         if !serves_mcp(command_line) {
-            pids.push(process.pid);
+            activity.labs.push(process.pid);
         }
     }
-    Ok(pids)
+    Ok(activity)
 }
 
 // ---------------------------------------------------------------------------------------------
 // An add left half-done (#492 design §8).
 
-fn is_add(journal: &Value) -> bool {
-    journal.pointer("/inputs/instance_add").is_some_and(Value::is_object)
+/// `left` when the unfinished `operation` is an add, by its kind and its journal; `None` otherwise.
+fn pending_add(operation: &Operation, journal: &Value, left: LeftAdd) -> Result<Option<LeftAdd>, Said> {
+    Ok((operation.kind == "config_replace" && journal_adds(journal)?).then_some(left))
 }
 
-fn swapped(journal: &Value) -> bool {
-    journal
-        .get("steps")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .any(|step| {
-            step.get("kind").and_then(Value::as_str) == Some("swap_file")
-                && step.get("state").and_then(Value::as_str) == Some("done")
+/// What the root's processes make of an add that would otherwise be left half-done: a Lab at work
+/// under the root makes it running, a rescue host unsure; `None` when neither runs.
+fn at_work(activity: &Result<Activity, Said>) -> Result<Option<LeftAdd>, Said> {
+    let activity = activity.as_ref().map_err(Clone::clone)?;
+    Ok(if !activity.labs.is_empty() {
+        Some(LeftAdd::Running { operation_id: None })
+    } else if !activity.hosts.is_empty() {
+        Some(LeftAdd::Unsure {
+            operation_id: None,
+            why: maybe_running(None, &activity.hosts),
         })
+    } else {
+        None
+    })
 }
 
-/// What an earlier console left of an add: an unfinished `config_replace` that adds; else, while the
-/// Runtime runs, an add's hold it shows; else, while it is stopped, a newest operation that is an
-/// add which swapped the file and did not end done. The journals are read through `op status <id>`
+/// What an earlier console left of an add: the unfinished operation when it is an add ([`Pending`]);
+/// else, while the Runtime runs, an add's hold it shows; else, while it is stopped, a newest
+/// operation that is an add which swapped the file and did not end done. Wherever a Lab is at work
+/// under the root, or a rescue host runs there, the add is running or unsure, never interrupted or
+/// left. The journals are read through `op status <id>`
 /// (`crates/lab-rescue/src/install/config_swap.rs:113-117, 245-252`): `inputs.instance_add`,
 /// `inputs.hold`, `inputs.backup`.
 fn read_left(
     program: Option<&Path>,
     root: &Path,
     install: &Result<InstallStatus, Said>,
-    lab_pids: &Result<Vec<u32>, Said>,
+    pending: &Result<Pending, Said>,
+    activity: &Result<Activity, Said>,
     runtime: &RuntimeNow,
     adding_here: bool,
 ) -> Result<Option<LeftAdd>, Said> {
     if adding_here {
         return Ok(None);
     }
+    match pending.as_ref().map_err(Clone::clone)? {
+        Pending::Running { operation, journal } => {
+            let running = LeftAdd::Running {
+                operation_id: Some(operation.operation_id.clone()),
+            };
+            return pending_add(operation, journal, running);
+        }
+        Pending::MaybeRunning { operation, journal, hosts } => {
+            let unsure = LeftAdd::Unsure {
+                operation_id: Some(operation.operation_id.clone()),
+                why: maybe_running(Some(operation.operation_id.as_str()), hosts),
+            };
+            return pending_add(operation, journal, unsure);
+        }
+        Pending::Changing => return Err(changing()),
+        Pending::StoppedHalfway { operation, journal } => {
+            let interrupted = LeftAdd::Interrupted {
+                operation_id: operation.operation_id.clone(),
+                journal: journal.clone(),
+            };
+            return pending_add(operation, journal, interrupted);
+        }
+        Pending::Ended { .. } | Pending::None => {}
+    }
     let program = program.ok_or_else(no_lab)?;
     let status = install.as_ref().map_err(Clone::clone)?;
-    if let Some(unfinished) = &status.unfinished {
-        if unfinished.kind != "config_replace" {
-            return Ok(None);
-        }
-        let journal = op_journal(program, root, &unfinished.operation_id)?;
-        if !is_add(&journal) {
-            return Ok(None);
-        }
-        let pids = lab_pids.as_ref().map_err(Clone::clone)?;
-        return Ok(Some(if pids.is_empty() {
-            LeftAdd::Interrupted {
-                operation_id: unfinished.operation_id.clone(),
-                journal,
-            }
-        } else {
-            LeftAdd::Running {
-                operation_id: Some(unfinished.operation_id.clone()),
-            }
-        }));
-    }
     match runtime {
         RuntimeNow::Online(online) => {
             let pauses = online.pauses.as_ref().map_err(Clone::clone)?;
             let Some(hold) = pauses.iter().find(|pause| pause.reason.starts_with(ADD_HOLD_PREFIX)) else {
                 return Ok(None);
             };
-            let pids = lab_pids.as_ref().map_err(Clone::clone)?;
-            if !pids.is_empty() {
-                return Ok(Some(LeftAdd::Running { operation_id: None }));
+            if let Some(working) = at_work(activity)? {
+                return Ok(Some(working));
             }
             let reason = hold.reason.clone();
             let mut add = None;
@@ -1667,7 +2010,7 @@ fn read_left(
                 }
                 if operation.kind == "release_hold" {
                     release = Some(operation.clone());
-                } else if is_add(&journal) {
+                } else if journal_adds(&journal)? {
                     add = Some((operation.operation_id.clone(), journal));
                 }
             }
@@ -1694,14 +2037,16 @@ fn read_left(
                 return Ok(None);
             }
             let journal = op_journal(program, root, &newest.operation_id)?;
-            if is_add(&journal) && swapped(&journal) {
-                Ok(Some(LeftAdd::FailedStopped {
-                    operation_id: newest.operation_id.clone(),
-                    journal,
-                }))
-            } else {
-                Ok(None)
+            if !(journal_adds(&journal)? && journal_swapped(&journal)?) {
+                return Ok(None);
             }
+            if let Some(working) = at_work(activity)? {
+                return Ok(Some(working));
+            }
+            Ok(Some(LeftAdd::FailedStopped {
+                operation_id: newest.operation_id.clone(),
+                journal,
+            }))
         }
         _ => Ok(None),
     }
