@@ -5598,6 +5598,9 @@ export component WorkbenchWindow inherits Window {
                         ScrollView {
                             viewport-width: self.visible-width;
                             VerticalLayout {
+                                // Packed at the top: while a first read is out and the panel
+                                // has little to show, nothing of it is stretched to the height.
+                                alignment: LayoutAlignment.start;
                                 padding: 12px;
                                 AddInstancePanel {
                                     data: root.add;
