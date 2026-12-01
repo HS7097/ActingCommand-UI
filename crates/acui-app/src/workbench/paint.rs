@@ -2924,6 +2924,10 @@ fn cause_text(labels: &Labels, failure: &OpenFailure) -> String {
             let why = match why {
                 CaptureCause::AppNotRunning => labels.backend_why_app_not_running,
                 CaptureCause::Unreachable => labels.backend_why_unreachable,
+                CaptureCause::PortMismatch => labels.backend_why_port_mismatch,
+                CaptureCause::ManagerVersion => labels.backend_why_manager_version,
+                CaptureCause::VendorBusy => labels.backend_why_vendor_busy,
+                CaptureCause::ProbeFailed => labels.backend_why_probe_failed,
                 CaptureCause::Other => labels.backend_why_other,
             };
             fill(labels.backend_paren, &[&step, why])
