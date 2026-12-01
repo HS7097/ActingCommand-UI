@@ -202,7 +202,11 @@ pub enum ReasonClass {
     IdleClosed,
     /// Runtime 0.12.100 on (#503 PACE; `contracts/scheduling-blackout.md`, "Order of the
     /// deferrals", position 4b at aa6765dd): this task failed several times in a row on the
-    /// instance and waits before it is tried again; it kept failing through its longest waits
+    /// instance and waits before it is tried again. From 0.12.112 on (#503 LADDER-HOLD,
+    /// `contracts/policy-suspension.md` 842-866 at ec9ccfc3) one failure that met the recovery
+    /// ladder, the first in a row too, makes it wait the same way, under the same code, until the
+    /// instance's cool-down window and its kept recovery are over; so its words say it failed, not
+    /// how often. A plain wait, not one for a person. It kept failing through its longest waits
     /// while other runs succeeded and is set aside until its activity window ends, which a person
     /// is told of.
     FailureWaiting,

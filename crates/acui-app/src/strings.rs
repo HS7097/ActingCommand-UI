@@ -1330,8 +1330,9 @@ pub struct Labels {
     /// it, so this reading waits for its next wake.
     pub card_why_rule_value_missing: &'static str,
     pub card_why_idle_closed: &'static str,
-    /// Runtime 0.12.100 on: this task keeps failing on the instance and waits before it is tried
-    /// again; it kept failing through its longest waits and is set aside for this period. Runtime
+    /// Runtime 0.12.100 on: this task failed on the instance and waits before it is tried again,
+    /// after failures in a row, and from 0.12.112 on also after one failure that met the recovery
+    /// ladder; it kept failing through its longest waits and is set aside for this period. Runtime
     /// 0.12.101 on: the instance sleeps until a pool this task uses reaches its trigger line.
     pub card_why_failure_waiting: &'static str,
     pub card_why_failure_set_aside: &'static str,
@@ -3214,7 +3215,7 @@ pub const ZH: Labels = Labels {
     card_why_rule_value_refused: "规则带的值，任务包已经不收了，先不跑",
     card_why_rule_value_missing: "任务包要一个只能由规则给的值，这条规则没带，先不跑",
     card_why_idle_closed: "实例按闲置设置关着，这项读数等它下次醒来再做",
-    card_why_failure_waiting: "这个任务在这台上连着失败，先等一阵再试",
+    card_why_failure_waiting: "这个任务在这台上失败了，先等一阵再试",
     card_why_failure_set_aside: "这个任务在这台上一直失败，本时段先放下",
     card_why_asleep_below_line: "实例睡着，这个任务要用的资源还没回到触发线，到线再叫醒",
     card_why_remedy_value_invalid: "存的补救参数选了任务包里已经没有的选项，先不派；用 Lab 改对或清掉这个值就好",
@@ -4791,7 +4792,7 @@ pub const EN: Labels = Labels {
     card_why_rule_value_refused: "The package no longer takes the value its rule carries; held back",
     card_why_rule_value_missing: "The package needs a value only its rule gives, and the rule carries none; held back",
     card_why_idle_closed: "The instance is closed by its idle setting; this reading waits for its next wake",
-    card_why_failure_waiting: "This task keeps failing on this instance; it waits a while before trying again",
+    card_why_failure_waiting: "This task failed on this instance; it waits a while before trying again",
     card_why_failure_set_aside: "This task keeps failing on this instance; set aside for this period",
     card_why_asleep_below_line: "The instance sleeps until the resource this task uses is back at its trigger line",
     card_why_remedy_value_invalid: "A stored remedy value names an option the package no longer has; not dispatched until the value is set right or cleared with the Lab",
