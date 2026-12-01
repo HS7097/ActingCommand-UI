@@ -272,6 +272,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "acui-host"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows",
+]
+
+[[package]]
 name = "acui-installation"
 version = "0.1.0"
 dependencies = [
@@ -319,6 +330,7 @@ dependencies = [
 name = "acui-wizard"
 version = "0.1.0"
 dependencies = [
+ "acui-host",
  "getrandom 0.4.3",
  "raw-window-handle",
  "serde",

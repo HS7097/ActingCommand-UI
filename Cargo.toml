@@ -6,6 +6,8 @@ members = [
     "crates/acui-app",
     "crates/acui-glass",
     "crates/acui-installation",
+    # What the wizard and the console share about this machine (Workflow #492 slice B).
+    "crates/acui-host",
     # The 0.12 setup wizard (UI-W2), program acsetup.
     "crates/acui-wizard",
 ]
@@ -24,6 +26,7 @@ acui-rows = { path = "crates/acui-rows" }
 acui-source = { path = "crates/acui-source" }
 acui-model = { path = "crates/acui-model" }
 acui-glass = { path = "crates/acui-glass" }
+acui-host = { path = "crates/acui-host" }
 acui-installation = { path = "crates/acui-installation" }
 anyhow = "1"
 # Only the PNG decoder: the console decodes exactly two kinds of image, a

@@ -1,0 +1,19 @@
+[package]
+name = "acui-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# What the setup wizard and the console share about this machine, with no window of their own
+# (Workflow #492 slice B): the emulators and the installations on it, aliases, the backends an
+# emulator takes, child processes and the root's Lab run as `Lab-救急`. The wizard used to hold
+# all of it; the console needs it to add an instance, and must not link the wizard (its build
+# script compiles the wizard's window).
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+getrandom = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
