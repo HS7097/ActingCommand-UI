@@ -12,9 +12,14 @@
 //! The `Ui` projection the console reads carries no sampling regions: they are a member of the
 //! full payload (`crates/actingcommand-contract/src/event/payload.rs:5357-5365`), and the public
 //! summary keeps the task fact alone (same file, 14043). So the input is converted without its
-//! boxes. Under the scales the input side sends under, those `admit_input` lets through, no legal
-//! point is refused for its box, and the point is the same with its box as without
-//! (`contracts/display-adapter.md:439-452`).
+//! boxes, each point bound by the frame alone. Since Workflow #392 DA-NEAREST (Runtime 0.12.111,
+//! cb351317 `contracts/display-adapter.md:452-470`; `crates/display-adapter/src/lib.rs:1370-1391`)
+//! the host sends under every pure scale, and a point drawn in a box whose pixel rounds outside
+//! that box's device box goes to the box's nearest pixel, at most one device pixel along each
+//! axis; a point bound by the frame alone never moves. So under a factor whose double is whole,
+//! where no point rounds out of its box, the console draws the point where it is sent; under any
+//! other factor (5/4; 667/640 and 25/24) it may draw a point one device pixel from where the host
+//! sent it, on an edge of its box.
 
 use std::collections::BTreeMap;
 
@@ -33,41 +38,38 @@ pub enum DrawnInput {
     AsAsked,
     /// The input as the product sends it, in device-frame pixels.
     Converted(InputAction),
-    /// An input the product refuses under the map in effect (a scale it does not send under, a
-    /// point outside the device frame; Runtime 945727d4
-    /// `crates/display-adapter/src/lib.rs:975-1004, 1046-1058`): it pairs with nothing, and none
-    /// of its points is drawn.
+    /// An input the product refuses under the map in effect, or a map that does not build (a
+    /// frame not of the base's shape within a pixel, a turned frame, a frame smaller than the
+    /// base; a point outside the frame: Runtime cb351317
+    /// `crates/display-adapter/src/lib.rs:645-657, 1024-1036, 1370-1391`): it pairs with nothing,
+    /// and none of its points is drawn. Since Workflow #392 DA-NEAREST no pure scale is refused.
     NotConverted,
 }
 
 /// `action`, an effect intent's input in base pixels, as the console draws it on the effect
 /// intent's device frame (`frame_extent`) under `display_map`, the run's map in effect
-/// (`RunMaps::in_effect`). Step for step the conversion of `sent_as_asked` (Runtime 945727d4
-/// `crates/ledger-forensics/src/input_pairing.rs:106-155`): without the frame's size or a map the
+/// (`RunMaps::in_effect`). Step for step the conversion of `sent_as_asked` (Runtime cb351317
+/// `crates/ledger-forensics/src/input_pairing.rs:107-156`): without the frame's size or a map the
 /// input as asked; else the map of the record's base on that frame, the frame its own display,
 /// with no rotation, crop or insets and no rule, a map that does not build refusing the input;
 /// under the plain identity the input as asked; else the input side's admission, then the input
 /// for a backend that takes display coordinates. Its boxes are none (module documentation).
 ///
 /// A limit, shared with that reading: the map is rebuilt with no rule, while the host builds the
-/// run's map with the game's declared layout (Runtime 945727d4
-/// `crates/runtime-host/src/host/contained_task.rs:2990-2997`; the reading's own build,
-/// `crates/ledger-forensics/src/input_pairing.rs:116-130`). For a game that declares a layout the
-/// two differ on some displays within a pixel of its base's shape: those where the rule's map is a
-/// pure scale (the other side, scaled, rounds back to the base's;
-/// `crates/display-adapter/src/lib.rs:697-703`) by one factor the input side sends under (twice it
-/// is whole), while without the rule the other axis's own factor is not such a factor. A
-/// 1280x720 base scaled by its width on a 2560x1439 display is one factor, 2/1, on both axes
-/// under the rule, and the host sends the input (`lib.rs:636-660, 995`), but without a rule each
-/// axis has its own factor, 2/1 across and 1439/720 down (`lib.rs:624-634`), the latter's double
-/// not whole: here the input is not converted, and `actingledger task-evidence` says its input
-/// intent's source step is `source_mismatch` (`crates/ledger-forensics/src/lib.rs:1010-1035,
-/// 1207-1208`). On the others the host refuses the input too: on 1334x750 and 1366x768, say, the
-/// rule's one factor by width, 667/640 or 683/640, is not one it sends under, and by height the
-/// rule's map is a translation (`contracts/display-adapter.md:691-694, 747-749`;
-/// `crates/display-adapter/src/lib.rs:993-995`). The console keeps that one reading, and draws no
-/// point of an input it does
-/// not convert.
+/// run's map with the game's declared layout (Runtime cb351317
+/// `crates/runtime-host/src/host/contained_task.rs:3078-3084`; the reading's own build,
+/// `crates/ledger-forensics/src/input_pairing.rs:117-131`). For a game that declares a layout the
+/// two differ on some displays within a pixel of its base's shape, where without a rule each axis
+/// has its own factor (`crates/display-adapter/src/lib.rs:645-657`). Where the rule's map is a
+/// pure scale by one factor, the console scales the other axis by that axis's own: a 1280x720
+/// base scaled by its width on a 2560x1439 display is 2/1 on both axes under the rule, but 2/1
+/// across and 1439/720 down without it, so the base's last row, 719, is sent at 1438 and drawn at
+/// 1437. Where the rule's map is a translation the host refuses the input
+/// (`translation_unsupported`; 1334x750 or 1366x768 by height,
+/// `contracts/display-adapter.md:799-803`), while the console converts it by the two factors:
+/// since Workflow #392 DA-NEAREST every pure scale is sent under
+/// (`crates/display-adapter/src/lib.rs:1024-1036`), where before neither side converted such an
+/// input. The console keeps that one reading.
 pub fn drawn_input(
     action: &InputAction,
     frame_extent: Option<CaptureExtent>,
@@ -327,41 +329,70 @@ mod tests {
         );
     }
 
-    /// At s = 5/4 (16x12 on 20x15), a scale the input side does not send under, the tap (1, 0)
-    /// is not converted, though `round_half_up(1.25)` would put it at (1, 0).
+    /// Workflow #392 DA-NEAREST (Runtime cb351317 `contracts/display-adapter.md:452-470`): at
+    /// s = 5/4 (16x12 on 20x15), a scale the input side sends under since then, the tap (6, 5) is
+    /// drawn at (8, 6), `round_half_up(7.5)` = 8 and `round_half_up(6.25)` = 6; the tap (1, 0),
+    /// refused there before, at (1, 0), `round_half_up(1.25)` = 1.
     #[test]
-    fn an_input_the_product_refuses_is_not_converted() {
+    fn a_scale_whose_double_is_not_whole_is_drawn_where_the_product_sends_it() {
+        let quarters = scale_record((16, 12), 5, 4);
+        let device = Some(extent(20, 15));
         assert_eq!(
-            drawn_input(&tap(1, 0), Some(extent(20, 15)), Some(&scale_record((16, 12), 5, 4))),
-            DrawnInput::NotConverted
+            drawn_input(&tap(6, 5), device, Some(&quarters)),
+            DrawnInput::Converted(tap(8, 6))
+        );
+        assert_eq!(
+            drawn_input(&tap(1, 0), device, Some(&quarters)),
+            DrawnInput::Converted(tap(1, 0))
         );
     }
 
-    /// Section 13 (`contracts/display-adapter.md:691-694, 732-737`): on a 1280x720 base a
-    /// 1334x750 display is a pure scale of 667/640 across and 25/24 down, whose doubles are not
-    /// whole, so the input side refuses every press there: the tap (1, 0) is not converted. Its
-    /// record names the width's factor (Runtime 945727d4 `crates/display-adapter/src/lib.rs:814-836`).
+    /// Workflow #479 F-3b with DA-NEAREST (Runtime cb351317
+    /// `contracts/display-adapter.md:782-789`): on a 1280x720 base a 1334x750 display is the base
+    /// scaled by 667/640 across and 25/24 down, sent under since DA-NEAREST. The tap (640, 360) is
+    /// drawn at (667, 375), both exact; the base's far corner (1279, 719) at (1333, 749),
+    /// 1279 · 667/640 = 1332.96 and 719 · 25/24 = 748.96 up. Its record names the width's factor.
     #[test]
-    fn a_1334x750_display_on_a_1280x720_base_is_not_converted() {
+    fn a_1334x750_display_on_a_1280x720_base_is_drawn_by_two_factors() {
+        let record = scale_record((1280, 720), 667, 640);
+        let device = Some(extent(1334, 750));
         assert_eq!(
-            drawn_input(
-                &tap(1, 0),
-                Some(extent(1334, 750)),
-                Some(&scale_record((1280, 720), 667, 640))
-            ),
-            DrawnInput::NotConverted
+            drawn_input(&tap(640, 360), device, Some(&record)),
+            DrawnInput::Converted(tap(667, 375))
+        );
+        assert_eq!(
+            drawn_input(&tap(1279, 719), device, Some(&record)),
+            DrawnInput::Converted(tap(1333, 749))
         );
     }
 
-    /// Section 13, as above: a 1366x768 display on a 1280x720 base, 683/640 across and 16/15
-    /// down; the tap (1, 0) is not converted.
+    /// As above, a 1366x768 display on a 1280x720 base, 683/640 across and 16/15 down: the tap
+    /// (640, 360) is drawn at (683, 384), both exact; (1279, 719) at (1365, 767),
+    /// 1279 · 683/640 = 1364.93 and 719 · 16/15 = 766.93 up.
     #[test]
-    fn a_1366x768_display_on_a_1280x720_base_is_not_converted() {
+    fn a_1366x768_display_on_a_1280x720_base_is_drawn_by_two_factors() {
+        let record = scale_record((1280, 720), 683, 640);
+        let device = Some(extent(1366, 768));
+        assert_eq!(
+            drawn_input(&tap(640, 360), device, Some(&record)),
+            DrawnInput::Converted(tap(683, 384))
+        );
+        assert_eq!(
+            drawn_input(&tap(1279, 719), device, Some(&record)),
+            DrawnInput::Converted(tap(1365, 767))
+        );
+    }
+
+    /// A frame not of the base's shape within a pixel builds no map without a rule
+    /// (`layout_undeclared`; Runtime cb351317 `crates/display-adapter/src/lib.rs:645-649`): on a
+    /// 1280x720 base a 1300x750 frame, 1280 · 750/720 = 1333.3 across, draws no point.
+    #[test]
+    fn a_frame_of_another_shape_is_not_converted() {
         assert_eq!(
             drawn_input(
                 &tap(1, 0),
-                Some(extent(1366, 768)),
-                Some(&scale_record((1280, 720), 683, 640))
+                Some(extent(1300, 750)),
+                Some(&scale_record((1280, 720), 65, 64))
             ),
             DrawnInput::NotConverted
         );
