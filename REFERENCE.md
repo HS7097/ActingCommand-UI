@@ -952,19 +952,22 @@ On the frame, beside the event's own geometry:
   its own. When that record names no `display_map` (the plain identity; no earlier one counts), when the
   run has no such record before it, or when the effect intent states no `frame_extent`, the points are
   drawn as asked: base and device are one. The `Ui` projection the console reads carries no sampling
-  regions, so the conversion has no boxes; under the scales the Runtime sends under (those `admit_input`
-  lets through: twice the scale is a whole number) no legal point is refused for its box, and the point is
-  the one it is with its box (section 10, "Points"). An input the product refuses has no point drawn, and
-  says "this step's input was not converted" — such as one on a display within a pixel of its base's shape
-  (1334×750 or 1366×768 for a 1280×720 base: from Runtime v0.12.75 a pure scale whose presses are refused,
-  `input_scale_unsupported`). Like `actingledger task-evidence`, the console rebuilds the map without the
-  game's declared layout, which the host builds the run's map with. For a game that declares one, the two
-  can differ on some displays within a pixel of its base's shape: where the layout's map is a pure scale
-  by one factor the host sends under, while without the layout the other axis's own factor is one it does
-  not. With a 1280×720 base scaled by its width on a 2560×1439 display, for example, the host sends the
-  input at one factor, 2/1, while the map without the layout has 1439/720 down, so the step says "this
-  step's input was not converted", as `actingledger task-evidence` reports it (`source_mismatch`). On
-  1334×750 or 1366×768 the host refuses such a game's press too, and the two agree. A vertical-brake drag
+  regions, so the conversion has no boxes and each point is bound by the frame alone. From Runtime
+  v0.12.111 (Workflow #392 DA-NEAREST) the Runtime sends under every pure scale, and a point drawn in a
+  box whose pixel rounds outside that box's device box goes to the box's nearest pixel, at most one device
+  pixel along each axis (section 10, "Points"); a point bound by the frame alone never moves. So under a
+  scale whose double is a whole number the point drawn is the one sent, and under any other (5/4; on a
+  1280×720 base 667/640 across and 25/24 down for 1334×750, 683/640 and 16/15 for 1366×768) a point on a
+  box's edge may be drawn one device pixel from where it was sent. Until v0.12.111 the presses on such
+  displays were refused (`input_scale_unsupported`), and their steps said "this step's input was not
+  converted". An input the product refuses (a point outside the base, a display not of the base's shape)
+  has no point drawn, and says so. Like `actingledger task-evidence`, the console rebuilds the map without
+  the game's declared layout, which the host builds the run's map with. For a game that declares one, the
+  two can differ on some displays within a pixel of its base's shape: where the layout's map is a pure
+  scale by one factor, the console scales the other axis by its own (with a 1280×720 base scaled by its
+  width on a 2560×1439 display the host sends row 719 at 1438, and the console draws it at 1437); where
+  the layout's map is a translation (1334×750 or 1366×768 by height), the host refuses the press and the
+  console draws it by the two factors. A vertical-brake drag
   under a scale is drawn as the drag with a pause and a brake the product sends, three points; a path
   drag through each point it passes, as the product sends them (as asked under the identity). The target
   boxes are the device frame's pixels already (section 8, "Evidence"), and are not converted.
