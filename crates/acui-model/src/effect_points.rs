@@ -383,11 +383,22 @@ mod tests {
         );
     }
 
-    /// A frame not of the base's shape within a pixel builds no map without a rule
-    /// (`layout_undeclared`; Runtime cb351317 `crates/display-adapter/src/lib.rs:645-649`): on a
-    /// 1280x720 base a 1300x750 frame, 1280 · 750/720 = 1333.3 across, draws no point.
+    /// What the product still refuses is not converted. On a 1280x720 base on 1334x750, a scale it
+    /// sends under, the tap (1280, 0) lies outside the base: its point is outside the scale frame,
+    /// 1280x720, and the product refuses it (`outside_frame`; Runtime cb351317
+    /// `crates/display-adapter/src/lib.rs:920-928`), where (1279, 0) is drawn at (1333, 0). A frame
+    /// not of the base's shape within a pixel builds no map without a rule (`layout_undeclared`;
+    /// same file, 645-649): on a 1280x720 base a 1300x750 frame, against 1334 for that height,
+    /// draws no point.
     #[test]
-    fn a_frame_of_another_shape_is_not_converted() {
+    fn an_input_the_product_refuses_is_not_converted() {
+        let record = scale_record((1280, 720), 667, 640);
+        let device = Some(extent(1334, 750));
+        assert_eq!(drawn_input(&tap(1280, 0), device, Some(&record)), DrawnInput::NotConverted);
+        assert_eq!(
+            drawn_input(&tap(1279, 0), device, Some(&record)),
+            DrawnInput::Converted(tap(1333, 0))
+        );
         assert_eq!(
             drawn_input(
                 &tap(1, 0),
