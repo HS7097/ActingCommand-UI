@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# What the panel that adds an instance reads of this machine and of the root's Lab (Workflow
+# #492 slice C1, `add_instance`): the emulators the other installations use, aliases, backends,
+# the Lab run as `Lab-救急`.
+acui-host = { workspace = true }
 acui-model = { workspace = true }
 acui-rows = { workspace = true }
 actingcommand-contract = { workspace = true }

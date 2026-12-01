@@ -31,6 +31,12 @@
 //! be told to be, is not connected to at all. The workbench's own reads, which
 //! follow the Runtime across restarts, are in `workbench`; where the console
 //! belongs, as plain judgment, is in `place`.
+//!
+//! One part of this crate does spawn programs, and reads files of an installation folder
+//! besides `runtime-info.json`: the panel that adds an instance (`add_instance`, Workflow #492
+//! slice C1). It reads the folder's own Lab through its read-only rows `help`, `emulators` and
+//! `op status`, the folder's configuration and standard packs, and what this machine runs;
+//! it never touches a state root and writes nothing.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
@@ -71,6 +77,7 @@ use actingcommand_runtime_client::{
 use anyhow::{anyhow, bail, Result};
 use crate::workbench::Obstacle;
 
+pub mod add_instance;
 pub mod place;
 pub mod workbench;
 
