@@ -103,6 +103,15 @@ const CAPTURE_CHECK: &str = DeviceSelfCheckFailure::CaptureCheckFailed.as_str();
 const CAPTURE_OPEN_CAUSE: &str = "capture_open_cause";
 const DISPLAY_MISSING: &str = "display_missing";
 const CONNECTION_FAILED: &str = "connection_failed";
+/// The steps of a paired open that failed before its session wrote its own open report, words of
+/// `capture_open_cause` since Runtime 0.12.110 (#503; `contracts/outcome-codes/catalog.json`,
+/// vocabulary `capture_open_cause`, at efbb67a5).
+const PORT_CHECK_FAILED: &str = "port_check_failed";
+const MANAGER_VERSION_FAILED: &str = "manager_version_failed";
+const MANAGER_VERSION_TIMEOUT: &str = "manager_version_timeout";
+const VENDOR_STDIO_BUSY: &str = "vendor_stdio_busy";
+const PROBE_FAILED: &str = "probe_failed";
+const PROBE_TIMEOUT: &str = "probe_timeout";
 const NEMU_APP_INDEX_MISSING: &str = "nemu_app_index_missing";
 const NEMU_APP_INDEX_PROBLEM: &str = "nemu_app_index_problem";
 const PACKAGE_NOT_INSTALLED: &str = "package_not_installed";
@@ -973,6 +982,18 @@ pub enum CaptureCause {
     AppNotRunning,
     /// `connection_failed`: the emulator could not be reached.
     Unreachable,
+    /// `port_check_failed` (Runtime 0.12.110): the instance is bound off its index's base port,
+    /// and MuMuManager's information of the instance could not be read or names another port.
+    PortMismatch,
+    /// `manager_version_failed` or `manager_version_timeout`: MuMuManager's version could not be
+    /// read, or not within its bound.
+    ManagerVersion,
+    /// `vendor_stdio_busy`: another call of MuMu's library in the Runtime (another instance's
+    /// capture or open) held it past its bound.
+    VendorBusy,
+    /// `probe_failed` or `probe_timeout`: loading MuMu's library, finding the display or probing
+    /// its resolution failed, or did not answer within the capture timeout.
+    ProbeFailed,
     /// `other`, or a word this file does not know.
     Other,
 }
@@ -1157,6 +1178,10 @@ fn capture_cause(outcome: &Outcome) -> Option<CaptureCause> {
     Some(match word {
         DISPLAY_MISSING => CaptureCause::AppNotRunning,
         CONNECTION_FAILED => CaptureCause::Unreachable,
+        PORT_CHECK_FAILED => CaptureCause::PortMismatch,
+        MANAGER_VERSION_FAILED | MANAGER_VERSION_TIMEOUT => CaptureCause::ManagerVersion,
+        VENDOR_STDIO_BUSY => CaptureCause::VendorBusy,
+        PROBE_FAILED | PROBE_TIMEOUT => CaptureCause::ProbeFailed,
         _ => CaptureCause::Other,
     })
 }
