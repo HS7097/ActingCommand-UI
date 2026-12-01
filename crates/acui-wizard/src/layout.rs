@@ -19,10 +19,12 @@ pub const BUNDLE_FILE: &str = "bundle.json";
 pub const INTERFACES_FILE: &str = "interfaces.json";
 pub const APPLICATIONS_FILE: &str = "applications.json";
 pub const SCHEDULE_FILE: &str = "schedule.json";
-/// The root files a bundle zip may carry (Runtime `place.rs` `ROOT_FILES`; `goals.json` since
-/// Runtime 0.12.60, Workflow #455 G-R1, version 2 and `package` 14 since 0.12.61, Workflow #463 V1;
-/// `pack-catalog.json` in place of `ui.json` since 0.12.68, Workflow #477 PC-1).
-pub const ROOT_FILES: [&str; 10] = [
+/// The root files a bundle zip may carry (Runtime `crates/lab-rescue/src/install/place.rs`
+/// `ROOT_FILES`, 210-222 at efbb67a5; `goals.json` since Runtime 0.12.60, Workflow #455 G-R1,
+/// version 2 and `package` 14 since 0.12.61, Workflow #463 V1; `pack-catalog.json` in place of
+/// `ui.json` since 0.12.68, Workflow #477 PC-1; `goal-tables.json`, the tables the goal page's
+/// records entries name, since `package` 28, Workflow #455 RR1).
+pub const ROOT_FILES: [&str; 11] = [
     "bundle.json",
     "pages.json",
     "interrupts.json",
@@ -31,6 +33,7 @@ pub const ROOT_FILES: [&str; 10] = [
     "loading.json",
     "applications.json",
     "schedule.json",
+    "goal-tables.json",
     "goals.json",
     "pack-catalog.json",
 ];
@@ -260,6 +263,8 @@ mod tests {
             "interfaces.json",
             "pages.json",
             "schedule.json",
+            "goal-tables.json",
+            "goals.json",
             "loading.json",
             "loading/title.png",
             "tables/drops.json",
@@ -275,6 +280,9 @@ mod tests {
         assert_eq!(laid.get("interfaces.json"), None);
         assert_eq!(laid["bundle.json"], "bundle.json");
         assert_eq!(laid["applications.json"], "applications.json");
+        // The goal page's tables (Runtime `package` 28, Workflow #455 RR1) and its declaration.
+        assert_eq!(laid["goal-tables.json"], "goal-tables.json");
+        assert_eq!(laid["goals.json"], "goals.json");
         assert_eq!(laid["loading/title.png"], "loading/title.png");
         assert_eq!(laid["tables/drops.json"], "tables/drops.json");
         assert_eq!(laid["notices/licenses/assets.txt"], "notices/licenses/assets.txt");
