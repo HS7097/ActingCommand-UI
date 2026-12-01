@@ -2,7 +2,9 @@
 //! What the wizard asks of Windows itself: a volume's free space, where the desktop and the
 //! Start menu are (asked of the shell, so a redirected or OneDrive desktop is found where
 //! Explorer finds it), a shortcut written through the shell's own IShellLink, the running
-//! processes with their image paths, and the uninstall entries of the registry, read only.
+//! processes with their image paths, and the uninstall entries of the registry, read only. The
+//! console asks two more things, read only too (Workflow #492): whether this process runs
+//! elevated, and whether a named mutex exists.
 //!
 //! On any other platform each of them fails loud, and the crate still builds there.
 
@@ -77,6 +79,8 @@ mod imp {
         fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> Handle;
         fn QueryFullProcessImageNameW(process: Handle, flags: u32, name: *mut u16, size: *mut u32) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
+        fn GetCurrentProcess() -> Handle;
+        fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> Handle;
     }
 
     #[link(name = "advapi32")]
@@ -101,8 +105,21 @@ mod imp {
             data_length: *mut u32,
         ) -> i32;
         fn RegCloseKey(key: Handle) -> i32;
+        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+        fn GetTokenInformation(
+            token: Handle,
+            class: u32,
+            information: *mut c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
     }
 
+    const TOKEN_QUERY: u32 = 0x0008;
+    /// `TOKEN_INFORMATION_CLASS::TokenElevation`, answered as a `TOKEN_ELEVATION` (one DWORD).
+    const TOKEN_ELEVATION: u32 = 20;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const ERROR_ACCESS_DENIED: i32 = 5;
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const ERROR_NO_MORE_FILES: i32 = 18;
@@ -223,6 +240,61 @@ mod imp {
             return Err(error.to_string());
         }
         Ok(PathBuf::from(String::from_utf16_lossy(&buffer[..size as usize])))
+    }
+
+    /// Whether this process runs elevated (its token's `TokenElevation`).
+    pub fn elevated() -> Result<bool, Said> {
+        let failed = |stage: &str, error: io::Error| {
+            Said::new("读不出监控台是不是以管理员权限运行", "whether this program runs elevated cannot be read")
+                .with(format!("{stage}: {error}"))
+        };
+        let mut token: Handle = std::ptr::null_mut();
+        // SAFETY: GetCurrentProcess answers a pseudo handle that needs no closing; `token` is a
+        // valid out pointer, closed below once the call succeeded.
+        let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        if opened == 0 {
+            return Err(failed("OpenProcessToken", io::Error::last_os_error()));
+        }
+        let mut elevation = 0u32;
+        let mut returned = 0u32;
+        // SAFETY: `elevation` is the four bytes of a TOKEN_ELEVATION and the length says so;
+        // `token` is the handle opened above.
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TOKEN_ELEVATION,
+                (&mut elevation as *mut u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+                &mut returned,
+            )
+        };
+        let error = io::Error::last_os_error();
+        // SAFETY: closes the token opened above, once.
+        unsafe { CloseHandle(token) };
+        if ok == 0 {
+            return Err(failed("GetTokenInformation", error));
+        }
+        Ok(elevation != 0)
+    }
+
+    /// Whether a mutex named `name` exists: opened (then closed at once), or there and not this
+    /// user's to open; `false` when no object has the name. Nothing is created or waited for.
+    pub fn mutex_exists(name: &str) -> Result<bool, Said> {
+        let wide_name = wide_str(name);
+        // SAFETY: `wide_name` is NUL-terminated UTF-16 that outlives the call; a handle answered
+        // is closed below.
+        let handle = unsafe { OpenMutexW(SYNCHRONIZE, 0, wide_name.as_ptr()) };
+        if !handle.is_null() {
+            // SAFETY: closes the handle opened above, once.
+            unsafe { CloseHandle(handle) };
+            return Ok(true);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(ERROR_FILE_NOT_FOUND) => Ok(false),
+            Some(ERROR_ACCESS_DENIED) => Ok(true),
+            _ => Err(Said::new("读不出系统互斥量", "a named mutex cannot be looked up").with(format!("{name}: {error}"))),
+        }
     }
 
     struct Key(Handle);
@@ -465,9 +537,20 @@ mod imp {
     pub fn create_shortcut(_lnk: &Path, _target: &Path, _workdir: &Path, _description: &str) -> Result<(), Said> {
         Err(windows_only())
     }
+
+    pub fn elevated() -> Result<bool, Said> {
+        Err(windows_only())
+    }
+
+    pub fn mutex_exists(_name: &str) -> Result<bool, Said> {
+        Err(windows_only())
+    }
 }
 
-pub use imp::{create_shortcut, desktop_dir, free_space, processes, start_menu_programs_dir, uninstall_entries};
+pub use imp::{
+    create_shortcut, desktop_dir, elevated, free_space, mutex_exists, processes, start_menu_programs_dir,
+    uninstall_entries,
+};
 
 /// The processes whose image file name is `name` (ASCII case folded).
 pub fn processes_named(name: &str) -> Result<Vec<ProcessInfo>, Said> {

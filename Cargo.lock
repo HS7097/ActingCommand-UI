@@ -320,6 +320,7 @@ dependencies = [
  "actingcommand-ledger-forensics",
  "actingcommand-runtime-client",
  "actingcommand-runtime-config",
+ "acui-host",
  "acui-model",
  "acui-rows",
  "anyhow",
