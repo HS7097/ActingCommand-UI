@@ -219,6 +219,18 @@ pub enum ReasonClass {
     /// task is not dispatched by its own rule until the value is chosen again, cleared or the option
     /// declared again; a person is to mend it, with the Lab.
     RemedyValueInvalid,
+    /// Runtime 0.12.116 on (#479 PERSON; `contracts/scheduling-blackout.md` 282-298 at e73bb1ac,
+    /// `person_required_pending` in `contracts/outcome-codes/runtime-host.json`): a run of the
+    /// instance met a page only a person can handle, and every task of the instance waits, with no
+    /// wake of its own, until a person deals with the page and resumes the instance saying so
+    /// (`person_dealt_with`; the Lab's `resume <instance> --dealt-with`). Nothing ends it by time,
+    /// and the instance need not be paused, so the words say what to do.
+    PersonRequired,
+    /// Runtime 0.12.56 on (#437 MAPP-1; `device_group_waiting` in
+    /// `contracts/outcome-codes/policy.json` at e73bb1ac): another member of the instance's device
+    /// group has the device (it won it this round, holds it, is held by a person or fenced, or, from
+    /// 0.12.116 on, waits for a person), so this member waits for it; a plain wait.
+    DeviceGroupWait,
     /// The Runtime gave a decision no reason: its fault, which the log hears of.
     ReasonMissing,
     /// No sentence of its own: a general one says it is not scheduled now, and the log
@@ -320,6 +332,8 @@ impl ReasonClass {
             "instance_task_failure_set_aside" => Self::FailureSetAside,
             "instance_asleep_below_trigger_line" => Self::AsleepBelowLine,
             "policy_remedy_parameter_invalid" => Self::RemedyValueInvalid,
+            "person_required_pending" => Self::PersonRequired,
+            "device_group_waiting" => Self::DeviceGroupWait,
             "decision_reason_missing" => Self::ReasonMissing,
             other if other.starts_with("perf_") => Self::Paced,
             _ => Self::Unlisted,
@@ -343,6 +357,8 @@ impl ReasonClass {
                 | Self::NoProfile
                 | Self::NoTask
                 | Self::EntryBlocked
+                | Self::PersonRequired
+                | Self::DeviceGroupWait
                 | Self::ReasonMissing
         )
     }
@@ -361,6 +377,7 @@ impl ReasonClass {
             | Self::RuleValueMissing
             | Self::FailureSetAside
             | Self::RemedyValueInvalid
+            | Self::PersonRequired
             | Self::ReasonMissing => Band::Attention,
             _ => Band::Ok,
         }
