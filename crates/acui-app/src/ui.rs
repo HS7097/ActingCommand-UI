@@ -506,6 +506,7 @@ impl Ui {
         workbench::paint::settings(self);
         workbench::paint::start(self);
         workbench::paint::autostart(self);
+        workbench::add::paint(self);
     }
 
     /// Why the workbench's left column has no account to show, if it has none.
@@ -968,6 +969,59 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.open_ledger(SourceMode::Auto, None);
         }
     });
+    // The panel "add an instance" (Workflow #492 C2): "+ Add Instance" opens it; on it "read
+    // again" and "close", an emulator, a game or a server picked (by its key), the name as typed,
+    // "advanced" opened or closed, and a backend picked (its index).
+    window.on_add_opened(|| {
+        if let Some(ui) = current() {
+            workbench::add::opened(&ui);
+        }
+    });
+    window.on_add_reread(|| {
+        if let Some(ui) = current() {
+            workbench::add::reread(&ui);
+        }
+    });
+    window.on_add_closed(|| {
+        if let Some(ui) = current() {
+            workbench::add::closed(&ui);
+        }
+    });
+    window.on_add_emulator_picked(|key| {
+        if let Some(ui) = current() {
+            workbench::add::emulator_picked(&ui, &key);
+        }
+    });
+    window.on_add_game_picked(|key| {
+        if let Some(ui) = current() {
+            workbench::add::game_picked(&ui, &key);
+        }
+    });
+    window.on_add_server_picked(|key| {
+        if let Some(ui) = current() {
+            workbench::add::server_picked(&ui, &key);
+        }
+    });
+    window.on_add_alias_edited(|text| {
+        if let Some(ui) = current() {
+            workbench::add::alias_edited(&ui, &text);
+        }
+    });
+    window.on_add_advanced_toggled(|| {
+        if let Some(ui) = current() {
+            workbench::add::advanced_toggled(&ui);
+        }
+    });
+    window.on_add_touch_picked(|index| {
+        if let Some(ui) = current() {
+            workbench::add::touch_picked(&ui, index);
+        }
+    });
+    window.on_add_capture_picked(|index| {
+        if let Some(ui) = current() {
+            workbench::add::capture_picked(&ui, index);
+        }
+    });
     window.on_text_size_changed(|index| {
         if let Some(ui) = current() {
             ui.set_text_size(TextSize::from_index(index));
@@ -1094,6 +1148,19 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_open_ledger(labels.open_ledger.into());
     global.set_add_instance(labels.add_instance.into());
     global.set_add_instance_note(labels.add_instance_note.into());
+    global.set_add_title(labels.add_title.into());
+    global.set_add_reread(labels.add_reread.into());
+    global.set_add_close(labels.add_close.into());
+    global.set_add_emulators(labels.add_emulators.into());
+    global.set_add_game(labels.add_game.into());
+    global.set_add_server(labels.add_server.into());
+    global.set_add_alias(labels.add_alias.into());
+    global.set_add_advanced_show(labels.add_advanced_show.into());
+    global.set_add_advanced_hide(labels.add_advanced_hide.into());
+    global.set_add_backends_note(labels.add_backends_note.into());
+    global.set_add_confirm(labels.add_confirm.into());
+    global.set_add_later(labels.add_later.into());
+    global.set_add_left_title(labels.add_left_title.into());
     global.set_config_file(labels.config_file.into());
     global.set_start_log(labels.start_log.into());
     global.set_open_settings(labels.open_settings.into());

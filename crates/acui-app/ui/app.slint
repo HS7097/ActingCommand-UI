@@ -521,6 +521,53 @@ export struct RulesData {
 // is not one (Alice's ruling 157).
 export enum IdlePick { do-nothing, close-game }
 
+// One choice on the panel "add an instance" (Workflow #492 C2): an emulator, a game or a server,
+// by the key its press says. What it is; under it in grey what it is like; why it cannot be picked,
+// or in amber what to wait for; whether it can be picked, and whether it is.
+export struct AddChoice {
+    key: string,
+    title: string,
+    note: string,
+    why: string,
+    warning: bool,
+    enabled: bool,
+    selected: bool,
+}
+
+// The panel "add an instance" (Workflow #492 C2), in words: whether it is open; whether a read is
+// out, and what the reads say, red when none came; which way an add would go; the first
+// prerequisite not met, red when it is not known, and under it which operation it names and where
+// to look; under the emulators why they are not listed, red when that is a failure, and that a
+// phone is not added here; the same of the games; whether the game picked offers servers; what is
+// wrong with the name, in red, and in grey what it waits for or the name offered; whether
+// "advanced" is open, its two boxes' choices and what is wrong with the pair; an earlier add left
+// unfinished, whether it shows, its lines, red when that cannot be told.
+export struct AddPanelData {
+    open: bool,
+    reading: bool,
+    status: string,
+    status-failed: bool,
+    path: string,
+    blocker: string,
+    blocker-failed: bool,
+    blocker-detail: string,
+    emulators-line: string,
+    emulators-failed: bool,
+    phones: string,
+    games-line: string,
+    games-failed: bool,
+    servers-shown: bool,
+    alias-trouble: string,
+    alias-note: string,
+    advanced-open: bool,
+    touch-index: int,
+    capture-index: int,
+    backend-trouble: string,
+    left-shown: bool,
+    left: string,
+    left-failed: bool,
+}
+
 export struct OverlayItem {
     kind: string,
     x: float,
@@ -630,6 +677,23 @@ export global Strings {
     in property <string> open-ledger;
     in property <string> add-instance;
     in property <string> add-instance-note;
+    // The panel "add an instance" (Workflow #492 C2): its title, "read again" and "close"; the
+    // captions of its lists and of the name; "advanced" opened and closed, and in grey what the
+    // backends offered are; the add's own button, off, and beside it when it comes; the title of an
+    // earlier add left unfinished.
+    in property <string> add-title;
+    in property <string> add-reread;
+    in property <string> add-close;
+    in property <string> add-emulators;
+    in property <string> add-game;
+    in property <string> add-server;
+    in property <string> add-alias;
+    in property <string> add-advanced-show;
+    in property <string> add-advanced-hide;
+    in property <string> add-backends-note;
+    in property <string> add-confirm;
+    in property <string> add-later;
+    in property <string> add-left-title;
     in property <string> config-file;
     in property <string> start-log;
     // The top bar's way to the settings page and back; the settings page's groups.
@@ -3903,6 +3967,325 @@ component SettingLine {
     }
 }
 
+// A caption over one part of the panel "add an instance".
+component AddHeading inherits Text {
+    font-size: Scale.body-font;
+    font-weight: 700;
+    color: Look.text;
+    wrap: word-wrap;
+    min-height: self.preferred-height;
+    vertical-stretch: 0;
+}
+
+// One row of a list on the panel "add an instance" (Workflow #492 C2), an emulator or a game: a
+// click picks it, and so do Return and Space once Tab has reached it. One that cannot be picked is
+// grey, with why under it; the one picked is edged in the accent.
+component AddChoiceView inherits Rectangle {
+    in property <AddChoice> choice;
+    callback picked();
+    vertical-stretch: 0;
+    background: root.choice.selected ? Look.selection : Look.control-background;
+    border-radius: Look.radius;
+    border-width: root.choice.selected ? 2px : 1px;
+    border-color: root.choice.selected ? Look.accent : Look.control-border;
+    accessible-role: list-item;
+    accessible-label: root.choice.title;
+    accessible-enabled: root.choice.enabled;
+    accessible-item-selectable: root.choice.enabled;
+    accessible-item-selected: root.choice.selected;
+    accessible-action-default => {
+        if (root.choice.enabled) {
+            root.picked();
+        }
+    }
+    TouchArea {
+        enabled: root.choice.enabled;
+        clicked => {
+            root.picked();
+        }
+    }
+    VerticalLayout {
+        padding: 6px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 2px;
+        Text {
+            text: root.choice.title;
+            font-size: Scale.body-font;
+            font-weight: 700;
+            color: root.choice.enabled ? Look.text : Look.text-faint;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
+        if root.choice.note != "": Notice {
+            text: root.choice.note;
+            font-size: Scale.grey-font;
+        }
+        if root.choice.why != "": Notice {
+            text: root.choice.why;
+            warning: root.choice.warning;
+        }
+    }
+    focus-scope := FocusScope {
+        enabled: root.choice.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == Key.Space) {
+                root.picked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if focus-scope.has-focus && root.choice.enabled: FocusRing {
+        x: 2px;
+        y: 2px;
+        width: root.width - 4px;
+        height: root.height - 4px;
+        border-radius: max(0px, Look.radius - 2px);
+    }
+}
+
+// The panel "add an instance" (Workflow #492 C2): it only shows. At its top its title, "read again"
+// while no read is out, and "close"; under them what the reads say, which way an add would go, and
+// the first prerequisite not met with which operation it names and where to look. Then the
+// emulators to pick from, that a phone is not added here; the games, and the game picked's
+// servers; the name, as typed or offered, with what is wrong with it; "advanced", with the touch
+// and capture backends; in amber what could not be read but stops nothing; an earlier add left
+// unfinished; and last the add's own button, off, with when it comes.
+component AddInstancePanel {
+    in property <AddPanelData> data;
+    in property <[AddChoice]> emulators;
+    in property <[AddChoice]> games;
+    in property <[AddChoice]> servers;
+    in property <[string]> notes;
+    in property <[string]> touch-options;
+    in property <[string]> capture-options;
+    in-out property <string> alias;
+    callback reread();
+    callback closed();
+    callback emulator-picked(string);
+    callback game-picked(string);
+    callback server-picked(string);
+    callback alias-edited(string);
+    callback advanced-toggled();
+    callback touch-picked(int);
+    callback capture-picked(int);
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 0;
+            CardTitle {
+                text: Strings.add-title;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            SkinButton {
+                text: Strings.add-reread;
+                enabled: !root.data.reading;
+                clicked => {
+                    root.reread();
+                }
+            }
+            SkinButton {
+                text: Strings.add-close;
+                clicked => {
+                    root.closed();
+                }
+            }
+        }
+        if root.data.status != "": Notice {
+            text: root.data.status;
+            failed: root.data.status-failed;
+        }
+        if root.data.path != "": Notice {
+            text: root.data.path;
+        }
+        if root.data.blocker != "": Text {
+            text: root.data.blocker;
+            font-size: Scale.body-font;
+            font-weight: 700;
+            color: root.data.blocker-failed ? Severity.error : Look.text;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
+        if root.data.blocker-detail != "": Notice {
+            text: root.data.blocker-detail;
+        }
+        // The emulators.
+        AddHeading {
+            text: Strings.add-emulators;
+        }
+        for item in root.emulators: AddChoiceView {
+            choice: item;
+            picked => {
+                root.emulator-picked(item.key);
+            }
+        }
+        if root.data.emulators-line != "": Notice {
+            text: root.data.emulators-line;
+            failed: root.data.emulators-failed;
+        }
+        Notice {
+            text: root.data.phones;
+            font-size: Scale.grey-font;
+        }
+        // The game, and its server.
+        AddHeading {
+            text: Strings.add-game;
+        }
+        for item in root.games: AddChoiceView {
+            choice: item;
+            picked => {
+                root.game-picked(item.key);
+            }
+        }
+        if root.data.games-line != "": Notice {
+            text: root.data.games-line;
+            failed: root.data.games-failed;
+        }
+        if root.data.servers-shown: AddHeading {
+            text: Strings.add-server;
+        }
+        if root.data.servers-shown: HorizontalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+            for item in root.servers: SkinSegment {
+                label: item.title;
+                selected: item.selected;
+                enabled: item.enabled;
+                clicked => {
+                    root.server-picked(item.key);
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // The name.
+        AddHeading {
+            text: Strings.add-alias;
+        }
+        LineEdit {
+            text <=> root.alias;
+            accessible-label: Strings.add-alias;
+            font-size: Scale.body-font;
+            min-width: 160px * Scale.factor;
+            horizontal-stretch: 1;
+            edited(text) => {
+                root.alias-edited(text);
+            }
+        }
+        if root.data.alias-trouble != "": Notice {
+            text: root.data.alias-trouble;
+            failed: true;
+        }
+        if root.data.alias-note != "": Notice {
+            text: root.data.alias-note;
+            font-size: Scale.grey-font;
+        }
+        // "Advanced": the touch and capture backends.
+        HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            SkinButton {
+                text: root.data.advanced-open ? Strings.add-advanced-hide : Strings.add-advanced-show;
+                clicked => {
+                    root.advanced-toggled();
+                }
+            }
+        }
+        if root.data.advanced-open: VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: Strings.touch-backend;
+                    font-size: Scale.body-font;
+                    color: Look.text;
+                    vertical-alignment: center;
+                    width: 160px * Scale.factor;
+                }
+                SkinDropDown {
+                    options: root.touch-options;
+                    chosen: root.data.touch-index;
+                    label: Strings.touch-backend;
+                    min-width: 150px * Scale.factor;
+                    preferred-width: 200px * Scale.factor;
+                    horizontal-stretch: 0;
+                    picked(index) => {
+                        root.touch-picked(index);
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: Strings.capture-backend;
+                    font-size: Scale.body-font;
+                    color: Look.text;
+                    vertical-alignment: center;
+                    width: 160px * Scale.factor;
+                }
+                SkinDropDown {
+                    options: root.capture-options;
+                    chosen: root.data.capture-index;
+                    label: Strings.capture-backend;
+                    min-width: 150px * Scale.factor;
+                    preferred-width: 200px * Scale.factor;
+                    horizontal-stretch: 0;
+                    picked(index) => {
+                        root.capture-picked(index);
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.data.backend-trouble != "": Notice {
+                text: root.data.backend-trouble;
+                failed: true;
+            }
+            Notice {
+                text: Strings.add-backends-note;
+                font-size: Scale.grey-font;
+            }
+        }
+        // What could not be read but stops nothing.
+        for note in root.notes: Notice {
+            text: note;
+            warning: true;
+        }
+        // An earlier add left unfinished.
+        if root.data.left-shown: AddHeading {
+            text: Strings.add-left-title;
+        }
+        if root.data.left-shown: Notice {
+            text: root.data.left;
+            failed: root.data.left-failed;
+        }
+        // The add itself: the next slice's.
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 0;
+            SkinButton {
+                text: Strings.add-confirm;
+                enabled: false;
+            }
+            Notice {
+                text: Strings.add-later;
+                vertical-alignment: center;
+                min-width: 40px * Scale.factor;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
 // The main window. At the top the bar: the Runtime's lamp and its state in plain
 // words, Start, the two writes on every account's scheduling, the way into the ledger
 // window, and at the far end the way to the settings page and back; on a second row
@@ -3912,12 +4295,15 @@ component SettingLine {
 // one has two columns: on the left the accounts, one of them picked, and where one is
 // added for now; on the right the settings file's problems, what falls short of the theme
 // and where the technical log is, then the live view of the account picked, with its rescue bar,
-// and while that bar says so the account's rules panel in its picture's place. The settings page has those same lines, then the Runtime's
+// and while that bar says so the account's rules panel in its picture's place. While it is open,
+// the panel "add an instance" shows in the main page's place, and only shows (Workflow #492 C2).
+// The settings page has those same lines, then the Runtime's
 // settings as it reads them, with what its start report says of them, the editor of every
 // account's quiet times heading them and a field for the evidence days, and each device's
 // backends in boxes, then Request Shutdown and whether a
 // Runtime gone is started again, then the display settings. No code, pid or wire name shows here; those stay in the ledger
-// window's technical lines.
+// window's technical lines. The panel that adds an instance is the exception: an installer
+// operation's id and file, a process's pid and a backend's own word are what a person looks up.
 // Closing it ends the program.
 export component WorkbenchWindow inherits Window {
     title: Strings.window-title;
@@ -4086,6 +4472,21 @@ export component WorkbenchWindow inherits Window {
     // selectable so it can be copied; or why there is none.
     in property <string> config-path;
     in property <string> config-note;
+    // Whether "+ Add Instance" can be pressed: only with an installation folder to read, and why
+    // not when it cannot. While open, in the main page's place, the panel it opens (Workflow #492
+    // C2), in words: its lines; its emulators, its games and the game picked's servers; in amber
+    // what could not be read but stops nothing; the two backends' boxes' choices; and the name's
+    // field, both ways, set from Rust only when it says otherwise.
+    in property <bool> add-offered;
+    in property <string> add-unavailable;
+    in property <AddPanelData> add;
+    in property <[AddChoice]> add-emulator-rows;
+    in property <[AddChoice]> add-game-rows;
+    in property <[AddChoice]> add-server-rows;
+    in property <[string]> add-notes;
+    in property <[string]> add-touch-options;
+    in property <[string]> add-capture-options;
+    in-out property <string> add-alias-text;
     // Under how the windows look: the installation folder this console's paths come
     // from, if any, and the settings file the three boxes there save to, in one plain line.
     in property <string> place-note;
@@ -4252,6 +4653,19 @@ export component WorkbenchWindow inherits Window {
     callback start-acknowledged();
     callback request-shutdown();
     callback open-ledger();
+    // "+ Add Instance"; on the panel it opens, "read again" and "close", an emulator, a game or a
+    // server picked (by its key), the name as typed, "advanced" opened or closed, a backend picked
+    // (its index among the box's choices).
+    callback add-opened();
+    callback add-reread();
+    callback add-closed();
+    callback add-emulator-picked(string);
+    callback add-game-picked(string);
+    callback add-server-picked(string);
+    callback add-alias-edited(string);
+    callback add-advanced-toggled();
+    callback add-touch-picked(int);
+    callback add-capture-picked(int);
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
@@ -4528,9 +4942,9 @@ export component WorkbenchWindow inherits Window {
             Rectangle {
                 vertical-stretch: 1;
 
-                // the main page
+                // the main page, but while the panel "add an instance" is open in its place
                 Rectangle {
-                    visible: root.page == WorkbenchPage.main;
+                    visible: root.page == WorkbenchPage.main && !root.add.open;
                     HorizontalLayout {
                         spacing: 8px;
 
@@ -4565,16 +4979,24 @@ export component WorkbenchWindow inherits Window {
                                         spacing: 6px;
                                         HorizontalLayout {
                                             alignment: start;
-                                            // Off: an emulator instance is added with the Lab's
-                                            // `instance add` (Runtime 945727d4
-                                            // `contracts/install-cli.md:758-765`); the console's
-                                            // own button comes later.
+                                            // Opens the panel "add an instance" (Workflow #492
+                                            // C2), which only shows: until the add of the next
+                                            // slice, an emulator instance is added with the Lab's
+                                            // `instance add` (Runtime 5afab469
+                                            // `contracts/install-cli.md:820-827`).
                                             SkinButton {
                                                 text: Strings.add-instance;
-                                                enabled: false;
+                                                enabled: root.add-offered;
+                                                clicked => {
+                                                    root.add-opened();
+                                                }
                                             }
                                         }
                                         Notice { text: Strings.add-instance-note; }
+                                        if root.add-unavailable != "": Notice {
+                                            text: root.add-unavailable;
+                                            warning: true;
+                                        }
                                         Caption {
                                             text: Strings.config-file;
                                             vertical-stretch: 0;
@@ -5159,6 +5581,62 @@ export component WorkbenchWindow inherits Window {
                                     // size. The rules panel has its own, just under it.
                                     if !root.picture-tab || !root.rescue.rules-open: Rectangle {
                                         vertical-stretch: 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // The panel "add an instance" (Workflow #492 C2), in the main page's place while
+                // it is open: nothing of that page takes a click or the focus meanwhile. The top bar
+                // stays, and the settings page shows as ever when it is gone to.
+                if root.page == WorkbenchPage.main && root.add.open: Card {
+                    width: parent.width;
+                    height: parent.height;
+                    VerticalLayout {
+                        ScrollView {
+                            viewport-width: self.visible-width;
+                            VerticalLayout {
+                                // Packed at the top: while a first read is out and the panel
+                                // has little to show, nothing of it is stretched to the height.
+                                alignment: LayoutAlignment.start;
+                                padding: 12px;
+                                AddInstancePanel {
+                                    data: root.add;
+                                    emulators: root.add-emulator-rows;
+                                    games: root.add-game-rows;
+                                    servers: root.add-server-rows;
+                                    notes: root.add-notes;
+                                    touch-options: root.add-touch-options;
+                                    capture-options: root.add-capture-options;
+                                    alias <=> root.add-alias-text;
+                                    reread => {
+                                        root.add-reread();
+                                    }
+                                    closed => {
+                                        root.add-closed();
+                                    }
+                                    emulator-picked(key) => {
+                                        root.add-emulator-picked(key);
+                                    }
+                                    game-picked(key) => {
+                                        root.add-game-picked(key);
+                                    }
+                                    server-picked(key) => {
+                                        root.add-server-picked(key);
+                                    }
+                                    alias-edited(text) => {
+                                        root.add-alias-edited(text);
+                                    }
+                                    advanced-toggled => {
+                                        root.add-advanced-toggled();
+                                    }
+                                    touch-picked(index) => {
+                                        root.add-touch-picked(index);
+                                    }
+                                    capture-picked(index) => {
+                                        root.add-capture-picked(index);
                                     }
                                 }
                             }
