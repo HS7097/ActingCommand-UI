@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The console's panel "add an instance" (Workflow #492), its read-only part (slice C1): one
-//! function, [`read_panel`], reads everything the panel shows, and the next slice draws it.
+//! function, [`read_panel`], reads everything the panel shows, and the console draws it (slice C2,
+//! whose "Read Again" reads it once more).
 //! Nothing here writes a file, starts or stops a program of the installation, or adds an
 //! instance: the add itself, the root's Lab run as `Lab-救急`, is a later slice's.
 //!
@@ -890,18 +891,18 @@ fn maybe_running(operation_id: Option<&str>, hosts: &[u32]) -> Said {
     };
     Said::new(
         format!(
-            "这个安装的 actinglab-mcp.exe 或 actingctl.exe 正在运行（进程 {pids}），一次 Lab 操作{zh}可能还在它里面进行，看不出有没有做完。等它停下，或稍后点「刷新」。"
+            "这个安装的 actinglab-mcp.exe 或 actingctl.exe 正在运行（进程 {pids}），一次 Lab 操作{zh}可能还在它里面进行，看不出有没有做完。等它停下，或稍后点「重读」。"
         ),
         format!(
-            "This installation's actinglab-mcp.exe or actingctl.exe is running (pid {pids}), and a Lab operation{en} may still be going on inside it; whether it is done cannot be told. Wait for it to stop, or press \"Refresh\" later."
+            "This installation's actinglab-mcp.exe or actingctl.exe is running (pid {pids}), and a Lab operation{en} may still be going on inside it; whether it is done cannot be told. Wait for it to stop, or press \"Read Again\" later."
         ),
     )
 }
 
 fn changing() -> Said {
     Said::new(
-        "两次读安装状态之间，没收尾的安装操作换了一个，状态还在变。稍后点「刷新」。",
-        "The unfinished installer operation changed between two reads of the installation's state, which is still changing. Press \"Refresh\" later.",
+        "两次读安装状态之间，没收尾的安装操作换了一个，状态还在变。稍后点「重读」。",
+        "The unfinished installer operation changed between two reads of the installation's state, which is still changing. Press \"Read Again\" later.",
     )
 }
 
@@ -1027,8 +1028,8 @@ fn idle_gate(config: &Result<RootConfig, Said>, runtime: &RuntimeNow) -> Gate {
 
 fn starting_said() -> Said {
     Said::new(
-        "有模拟器正在启动，等它完全开好后点「刷新」。",
-        "An emulator is starting; once it is fully up, press \"Refresh\".",
+        "有模拟器正在启动，等它完全开好后点「重读」。",
+        "An emulator is starting; once it is fully up, press \"Read Again\".",
     )
 }
 
@@ -1100,8 +1101,8 @@ fn choices_gate(emulators: &Result<Vec<EmulatorRow>, Said>, games: &Result<Vec<G
         Err(why) => return Gate::Unknown(why.clone()),
         Ok(rows) if !rows.iter().any(|row| row.take == Take::Free) => {
             return Gate::Unmet(Said::new(
-                "这台机器上的 MuMu 模拟器都已经绑了实例，或被别的安装占着。先在 MuMu 里新建一个；如果打开了它，等它完全开好，再点「刷新」。",
-                "Every MuMu emulator on this machine is bound to an instance already, or used by another installation. Create one in MuMu first; if you start it, wait until it is fully up, then press \"Refresh\".",
+                "这台机器上的 MuMu 模拟器都已经绑了实例，或被别的安装占着。先在 MuMu 里新建一个；如果打开了它，等它完全开好，再点「重读」。",
+                "Every MuMu emulator on this machine is bound to an instance already, or used by another installation. Create one in MuMu first; if you start it, wait until it is fully up, then press \"Read Again\".",
             ))
         }
         Ok(_) => {}

@@ -167,6 +167,11 @@ impl Launcher {
     pub fn unlocking(&self) -> bool {
         self.unlocking.load(Ordering::SeqCst)
     }
+
+    /// Whether a start pressed here is still in flight.
+    pub fn starting(&self) -> bool {
+        self.starting.load(Ordering::SeqCst)
+    }
 }
 
 /// What a person reads about the launcher, in plain words: no key, code, pid

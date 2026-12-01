@@ -1010,7 +1010,8 @@ acui --help
 The main window is the **workbench**. Its top bar has a lamp with the Runtime in plain words, Start, a
 "Troubleshooting and Ledger" button and, at its far end, Settings; under it is the plain-words result of
 the last press. Then one of two pages. The main page has two columns: the left one is for the instances,
-with an "Add Instance" button that is off (see "Instance configuration"); the right one has the
+with an "Add Instance" button that opens a panel which only shows, in the page's place (see "Instance
+configuration"); the right one has the
 settings file's problems, what falls short of the theme and, only when it cannot be written, the
 technical log. Settings switches
 to the settings page, where the same button reads "Back to Workbench": first those same lines, with
@@ -2138,9 +2139,23 @@ added with the Lab's rescue module's `instance add` (Runtime `contracts/install-
 first slice"), which writes the entry and commits the configuration in one call and pauses the instance it
 adds (`instance.added`) until a person resumes it; any other change to the `instances` of the actingd
 configuration (`actingd_config`) is made by hand as the Runtime's installation notes describe, then the
-Runtime is restarted. The workbench's "Add Instance" button stays off until the console's own comes in a
-later version, with a note under it that says so and the path of that configuration file below,
-selectable to copy. Finding instances comes back with the console's own instance page in a later version.
+Runtime is restarted. The workbench's "Add Instance" button opens the panel "Add an Instance" in the
+main page's place (Workflow #492, slice C2), when the console was opened from an installation folder;
+the note under the button says that the panel only shows for now, and the path of that configuration
+file is below it, selectable to copy. The panel reads, once as it opens and once more at each "Read
+Again", on a thread of its own and never on a clock, what `acui_source::add_instance::read_panel` reads
+of the installation folder and its Lab, told what the console last read of the Runtime (its pid and
+pauses from `Status`, the idle action in effect from the fact snapshot's `config.parameters.idle`). It
+shows the first prerequisite of an add that is not met, red when a read failed and the answer is not
+known, and under one that names an installer operation not wrapped up, the operation's kind and id
+and where to look (its journal, copied into the technical log, and its file under
+`install\operations\`); the MuMu emulators the Lab lists, those this installation binds or another
+installation uses greyed with why; the games of the standard-pack root and their servers, each
+picked beforehand when it is the only one; a name, offered from the game and the emulator and checked
+as it is typed; under "Show Advanced Settings" the touch and capture backends, checked as they are
+picked; in amber what could not be read but stops nothing; and an earlier add left unfinished. Its
+"Add" button stays off, saying that adding from here comes in the next version. Finding instances
+comes back with the console's own instance page in a later version.
 
 ## Setup wizard acsetup
 

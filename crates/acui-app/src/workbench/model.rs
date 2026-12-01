@@ -23,9 +23,11 @@ use acui_source::workbench::{
     ActivityKind, ConfigRead, ExplainRead, FenceFact, InstanceLive, LiveRead, LiveSnapshot,
     PresetProblem, RunKey, StartRead, TasksRead,
 };
+use acui_source::add_instance::SeenPause;
 use acui_source::{ClientFailure, PauseFact};
 
 use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, RulesView};
+use super::add::AddPanel;
 use super::card::{self, CardView, Down, Schedule};
 use super::goals::{
     picker_view, GoalPressed, GoalRequest, GoalsView, OrderDraft, PickAnswer, PickRequest, Picker,
@@ -371,6 +373,9 @@ pub struct Model {
     /// The pauses the top bar and the cards offer no resume for, by the settings file: fixed
     /// for the run.
     resume_elsewhere: ResumeElsewhere,
+    /// The panel "add an instance" (Workflow #492 C2): whether it shows, what it read, and what a
+    /// person picked on it (`super::add`).
+    add: AddPanel,
 }
 
 /// What of an account's device is out from here (`Model::device_busy`).
@@ -510,6 +515,7 @@ impl Model {
             ledger_head: None,
             rules_open: false,
             resume_elsewhere,
+            add: AddPanel::default(),
         }
     }
 
@@ -667,6 +673,29 @@ impl Model {
     /// The newest fact snapshot of this owner epoch.
     pub fn config_read(&self) -> Option<&ConfigRead> {
         self.config.value.as_ref()
+    }
+
+    /// Every scheduling pause the newest `Status` shows, the global one without an alias and each
+    /// instance's by its alias, with its reason; none while it is not online. What the panel "add
+    /// an instance" is told of the Runtime's pauses (Workflow #492, `super::add`).
+    pub fn pauses_seen(&self) -> Vec<SeenPause> {
+        let global = self
+            .global_pause
+            .iter()
+            .map(|pause| SeenPause { alias: None, reason: pause.reason.clone() });
+        let instances = self.instances.iter().filter_map(|instance| {
+            let pause = instance.pause.as_ref()?;
+            Some(SeenPause { alias: Some(instance.alias.clone()), reason: pause.reason.clone() })
+        });
+        global.chain(instances).collect()
+    }
+
+    pub fn add_panel(&self) -> &AddPanel {
+        &self.add
+    }
+
+    pub fn add_panel_mut(&mut self) -> &mut AddPanel {
+        &mut self.add
     }
 
     /// The settings' version a write is based on: of the newest snapshot, or of a write's

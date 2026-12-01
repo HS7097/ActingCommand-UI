@@ -1817,7 +1817,7 @@ fn put_flag(now: bool, on: bool, set: impl FnOnce(bool)) {
 }
 
 /// A field of the window set to `text`, through `set`, only when it holds otherwise (`now`).
-fn put_text(now: SharedString, text: &str, set: impl FnOnce(SharedString)) {
+pub(super) fn put_text(now: SharedString, text: &str, set: impl FnOnce(SharedString)) {
     if now != text {
         set(text.into());
     }
@@ -5018,7 +5018,7 @@ fn task_said_text(ui: &Ui, labels: &Labels, said: &TaskSaid) -> (String, TaskTon
 
 /// Puts `items` into the list the window already shows, a row at a time; only the
 /// list it starts with is replaced.
-fn sync<T: Clone + PartialEq + 'static>(
+pub(super) fn sync<T: Clone + PartialEq + 'static>(
     current: ModelRc<T>,
     items: Vec<T>,
     replace: impl FnOnce(ModelRc<T>),

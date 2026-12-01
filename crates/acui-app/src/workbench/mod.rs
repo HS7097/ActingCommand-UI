@@ -77,8 +77,14 @@
 //! A read that fails is no event to log each time: the log gets a change, as it
 //! happens, so a failure that repeats every few seconds is one line, and its end
 //! another.
+//!
+//! "+ Add Instance" opens the panel that adds an instance (`add`, Workflow #492 C2) in the main
+//! page's place. It reads nothing of the running Runtime: what it reads, of the installation folder
+//! and its Lab, is read on a thread of its own as it opens and as "read again" is pressed, never on
+//! a clock, and it is told what the reads here last found of the Runtime. It writes nothing.
 
 pub mod actions;
+pub mod add;
 pub mod card;
 pub mod goals;
 pub mod model;

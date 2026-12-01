@@ -575,13 +575,78 @@ pub struct Labels {
     /// The workbench's red bar when this run has no state root: why, as
     /// `InstallIssue::text` says it.
     pub install_issue: &'static str,
-    /// The workbench: the way into the ledger window; the instance entry that
-    /// waits for the Runtime and what to do meanwhile; the caption of the
-    /// configuration file to edit, and what it says when none is set; the
-    /// caption of a failed start's log.
+    /// The workbench: the way into the ledger window; the button that opens the panel to add an
+    /// instance, what it is and how one is added meanwhile, and why it is off when this console
+    /// has no installation folder; the caption of the configuration file to edit, and what it says
+    /// when none is set; the caption of a failed start's log.
     pub open_ledger: &'static str,
     pub add_instance: &'static str,
     pub add_instance_note: &'static str,
+    pub add_instance_unavailable: &'static str,
+    /// The panel "add an instance" (Workflow #492 C2), in the main page's place while it is open.
+    /// Its title, "read again" and "close"; the captions of its lists and of the name; "advanced"
+    /// opened and closed, and in grey what the backends offered are; the add's own button, off,
+    /// and beside it when it comes; the title of an earlier add left unfinished.
+    pub add_title: &'static str,
+    pub add_reread: &'static str,
+    pub add_close: &'static str,
+    pub add_emulators: &'static str,
+    pub add_game: &'static str,
+    pub add_server: &'static str,
+    pub add_alias: &'static str,
+    pub add_advanced_show: &'static str,
+    pub add_advanced_hide: &'static str,
+    pub add_backends_note: &'static str,
+    pub add_confirm: &'static str,
+    pub add_later: &'static str,
+    pub add_left_title: &'static str,
+    /// The panel's lines: a read out, and one that failed (why); which way an add would go, the
+    /// Runtime running or not; every prerequisite met.
+    pub add_reading: &'static str,
+    pub add_read_failed: &'static str,
+    pub add_path_running: &'static str,
+    pub add_path_stopped: &'static str,
+    pub add_all_met: &'static str,
+    /// Under a prerequisite that names an installer operation not wrapped up: which (its kind's
+    /// words and its id, or its id alone), then where to look: its journal, copied into the
+    /// technical log as the panel read it, and its file (the path); or the file alone, when the
+    /// read did not have the journal. Never a command to run: a person runs none.
+    pub add_operation: &'static str,
+    pub add_operation_id: &'static str,
+    pub add_look_log: &'static str,
+    pub add_look_file: &'static str,
+    /// An installer operation's kind (`op status`'s `kind`) in words; one not here shows as its
+    /// code.
+    pub add_kinds: [(&'static str, &'static str); 8],
+    /// An emulator's row: its index and its name; running or not, its Android version; that it is
+    /// still starting; and that the Lab lists none.
+    pub add_emulator_title: &'static str,
+    pub add_emulator_on: &'static str,
+    pub add_emulator_off: &'static str,
+    pub add_emulator_android: &'static str,
+    pub add_emulator_starting: &'static str,
+    pub add_no_emulators: &'static str,
+    /// A game's row: how many instances it has now.
+    pub add_game_note: &'static str,
+    /// Under the name: that one is offered once an emulator and a game are picked; the one offered,
+    /// while another is typed.
+    pub add_alias_waits: &'static str,
+    pub add_alias_offered: &'static str,
+    /// An earlier add left unfinished: its operation, or that none of the latest is it; the
+    /// operation releasing the others' hold (its id, then ended with what or not ended); whether the
+    /// new instance is paused; that it cannot be told (why).
+    pub add_left_add: &'static str,
+    pub add_left_add_missing: &'static str,
+    pub add_left_release: &'static str,
+    pub add_left_ended: &'static str,
+    pub add_left_not_ended: &'static str,
+    pub add_left_new_paused: &'static str,
+    pub add_left_new_unpaused: &'static str,
+    pub add_left_unknown: &'static str,
+    /// Why the idle action in effect is not known as the panel reads (both languages go to the
+    /// read): no fact snapshot of this owner epoch yet, or none that reports it.
+    pub add_idle_unread: &'static str,
+    pub add_idle_unreported: &'static str,
     pub config_file: &'static str,
     pub config_path_missing: &'static str,
     /// The same place when this run has no paths at all: the red bar above says why.
@@ -2634,7 +2699,59 @@ pub const ZH: Labels = Labels {
     install_issue: "这次运行没有可用的状态根：「启动」「请求关闭」和「排障与账本」暂时不能用，语言、字号和主题仍可在「设置」里修改。\n原因：{}",
     open_ledger: "排障与账本",
     add_instance: "+ 添加实例",
-    add_instance_note: "实例：一台模拟器或一部手机，上面是登录好的游戏。现在可以用 Lab 的 instance add 添加模拟器实例（Runtime 0.12.52 起）；监控台里的这个按钮以后再做",
+    add_instance_note: "实例：一台模拟器或一部手机，上面是登录好的游戏。上面的按钮打开添加面板：能看这台机器上的模拟器、装着的游戏，以及现在能不能加；从面板里添加要等下一版，在那之前模拟器实例用 Runtime Tools 里的 actinglab instance add 添加（Runtime 0.12.52 起）",
+    add_instance_unavailable: "这个监控台不是从安装文件夹打开的，打不开添加面板",
+    add_title: "添加实例",
+    add_reread: "重读",
+    add_close: "关闭",
+    add_emulators: "模拟器",
+    add_game: "游戏",
+    add_server: "服",
+    add_alias: "名字",
+    add_advanced_show: "展开高级设置",
+    add_advanced_hide: "收起高级设置",
+    add_backends_note: "触控和截图后端默认照抄这个游戏已有的模拟器实例，没有就都用 nemu_ipc；触控用 nemu_ipc 时，截图也必须是 nemu_ipc",
+    add_confirm: "添加",
+    add_later: "下一版才能从这里添加",
+    add_left_title: "上次没收尾的添加",
+    add_reading: "正在读取：要问这个安装的 Lab，并列出这台机器上的模拟器，可能要几分钟",
+    add_read_failed: "这次没能读取：{}",
+    add_path_running: "Runtime 正在运行：添加时会先按住其他实例，再带着新实例重启 Runtime",
+    add_path_stopped: "Runtime 没在运行：添加只改配置文件，新实例在下次启动时先暂停着",
+    add_all_met: "前提都满足了",
+    add_operation: "没收尾的操作：{}，编号 {}",
+    add_operation_id: "没收尾的操作：编号 {}",
+    add_look_log: "它的操作记录已抄进技术日志（位置见窗口上方），原文件是 {}",
+    add_look_file: "它的操作记录在 {}",
+    add_kinds: [
+        ("config_replace", "换配置"),
+        ("release_hold", "放开其他实例"),
+        ("update", "更新"),
+        ("rollback", "回退"),
+        ("release_stage", "准备发布件"),
+        ("adopt", "接管安装"),
+        ("stop", "停止 Runtime"),
+        ("start", "启动 Runtime"),
+    ],
+    add_emulator_title: "{} 号：{}",
+    add_emulator_on: "开着",
+    add_emulator_off: "关着",
+    add_emulator_android: "安卓 {}",
+    add_emulator_starting: "正在启动：等它完全开好，再点「重读」",
+    add_no_emulators: "Lab 没有列出这台机器上的任何 MuMu 模拟器",
+    add_game_note: "现在有 {} 个实例",
+    add_alias_waits: "选好模拟器和游戏后，这里会给出一个名字",
+    add_alias_offered: "给出的名字是 {}",
+    add_left_add: "那次添加的操作编号：{}",
+    add_left_add_missing: "最近几次操作里找不到那次添加的记录",
+    add_left_release: "放开其他实例的操作：编号 {}，{}",
+    add_left_ended: "已结束（{}）",
+    add_left_not_ended: "还没结束",
+    add_left_new_paused: "新实例的调度已经先暂停着",
+    add_left_new_unpaused: "新实例的调度还没有暂停",
+    add_left_unknown: "读不出之前有没有没收尾的添加：{}",
+    add_idle_unread: "Runtime 的设置还没读到",
+    add_idle_unreported: "Runtime 报来的设置里没有它",
     config_file: "配置文件",
     config_path_missing: "还没有配置 Runtime 的配置文件：请按安装说明填写设置文件，或从安装文件夹里的 ui\\acui.exe 启动",
     config_see_issue: "这次运行用不了 Runtime 的配置文件：原因见上方红条",
@@ -2654,7 +2771,7 @@ pub const ZH: Labels = Labels {
     settings_table_reading: "正在读取 Runtime 的设置…",
     settings_table_unreadable: "Runtime 的设置暂时读不到",
     settings_table_rows_unreadable: "有 {} 项设置读不出，下面没有列出；详情在技术日志里",
-    accounts_none: "这个配置里还没有实例。怎么添加见下方说明",
+    accounts_none: "这个配置里还没有实例。下方「+ 添加实例」的面板现在只能看，怎么添加见它下面的说明",
     accounts_not_running: "Runtime 没有运行，看不到实例",
     accounts_unreachable: "现在读不到 Runtime，看不到实例",
     names_unreadable: "任务名称读不到，先显示编号",
@@ -4155,7 +4272,59 @@ pub const EN: Labels = Labels {
     install_issue: "This run has no state root to use: Start, Request Shutdown and Troubleshooting and Ledger are off for now, and the language, the text size and the theme can still be changed under Settings.\nWhy: {}",
     open_ledger: "Troubleshooting and Ledger",
     add_instance: "+ Add Instance",
-    add_instance_note: "An instance is one emulator or one phone, with the games signed in on it. An emulator instance can be added now with the Lab's instance add (Runtime 0.12.52 on); this button in the console comes later",
+    add_instance_note: "An instance is one emulator or one phone, with the games signed in on it. The button above opens the panel to add one: it shows this machine's emulators, the games installed and whether one can be added now. Adding from the panel comes in the next version; until then an emulator instance is added with actinglab instance add from the Runtime's Tools (Runtime 0.12.52 on)",
+    add_instance_unavailable: "This console was not opened from an installation folder, so the panel to add an instance cannot open",
+    add_title: "Add an Instance",
+    add_reread: "Read Again",
+    add_close: "Close",
+    add_emulators: "Emulator",
+    add_game: "Game",
+    add_server: "Server",
+    add_alias: "Name",
+    add_advanced_show: "Show Advanced Settings",
+    add_advanced_hide: "Hide Advanced Settings",
+    add_backends_note: "By default the touch and capture backends are those of an emulator instance of this game, and nemu_ipc for both when it has none; Nemu touch needs Nemu capture",
+    add_confirm: "Add",
+    add_later: "Adding from here comes in the next version",
+    add_left_title: "An Earlier Add Left Unfinished",
+    add_reading: "Reading: this asks the installation's Lab and lists this machine's emulators, which can take a few minutes",
+    add_read_failed: "This read failed: {}",
+    add_path_running: "The Runtime is running: an add holds the other instances, then restarts the Runtime with the new one",
+    add_path_stopped: "The Runtime is not running: an add only changes the configuration file, and the new instance is paused at the next start",
+    add_all_met: "Every prerequisite is met",
+    add_operation: "The operation not wrapped up: {}, operation {}",
+    add_operation_id: "The operation not wrapped up: operation {}",
+    add_look_log: "Its journal is copied into the technical log (the top of the window says where); the file itself is {}",
+    add_look_file: "Its journal is {}",
+    add_kinds: [
+        ("config_replace", "replacing the configuration"),
+        ("release_hold", "releasing the other instances"),
+        ("update", "an update"),
+        ("rollback", "a rollback"),
+        ("release_stage", "staging a release"),
+        ("adopt", "adopting the installation"),
+        ("stop", "stopping the Runtime"),
+        ("start", "starting the Runtime"),
+    ],
+    add_emulator_title: "#{} {}",
+    add_emulator_on: "running",
+    add_emulator_off: "stopped",
+    add_emulator_android: "Android {}",
+    add_emulator_starting: "Starting: once it is fully up, press \"Read Again\"",
+    add_no_emulators: "The Lab lists no MuMu emulator on this machine",
+    add_game_note: "Instances now: {}",
+    add_alias_waits: "Once an emulator and a game are picked, a name is offered here",
+    add_alias_offered: "The name offered: {}",
+    add_left_add: "That add's operation: {}",
+    add_left_add_missing: "None of the latest operations is that add's",
+    add_left_release: "The operation releasing the other instances: {}, {}",
+    add_left_ended: "ended ({})",
+    add_left_not_ended: "not ended",
+    add_left_new_paused: "The new instance's scheduling is paused already",
+    add_left_new_unpaused: "The new instance's scheduling is not paused yet",
+    add_left_unknown: "Whether an earlier add was left unfinished cannot be read: {}",
+    add_idle_unread: "the Runtime's settings have not been read yet",
+    add_idle_unreported: "the Runtime's settings do not report it",
     config_file: "Configuration File",
     config_path_missing: "No Runtime configuration file is set: fill in the settings file as the installation guide says, or start ui\\acui.exe inside the installation folder",
     config_see_issue: "This run cannot use the Runtime's configuration file; the red bar above says why",
@@ -4175,7 +4344,7 @@ pub const EN: Labels = Labels {
     settings_table_reading: "Reading the Runtime's settings…",
     settings_table_unreadable: "The Runtime's settings cannot be read for now",
     settings_table_rows_unreadable: "Settings that did not read and are not listed below: {}; the technical log has the details",
-    accounts_none: "This configuration has no instances yet. See below for how to add one",
+    accounts_none: "This configuration has no instances yet. The \"+ Add Instance\" panel below only shows for now; the note under it says how to add one",
     accounts_not_running: "The Runtime is not running, so no instances can be seen",
     accounts_unreachable: "The Runtime cannot be read right now, so no instances can be seen",
     names_unreadable: "Task names cannot be read; showing their IDs for now",
@@ -5281,6 +5450,11 @@ impl Labels {
 
     pub fn provenance<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.provenances, wire).unwrap_or(wire)
+    }
+
+    /// An installer operation's kind in words, or the kind itself.
+    pub fn operation_kind<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.add_kinds, wire).unwrap_or(wire)
     }
 }
 

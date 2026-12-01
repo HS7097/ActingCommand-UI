@@ -2069,6 +2069,12 @@ pub struct ConfigRead {
     /// backend row names. Empty from a Runtime before 0.12.39, which has no such keys, and of a
     /// fixture, whose file names none: neither is an error.
     pub backends: BTreeMap<String, backends::InstanceBackends>,
+    /// The section's `idle.action` in effect, as `config.parameters.idle` reports it (Runtime
+    /// `contracts/runtime-config.md:1291-1292`): what the panel that adds an instance (Workflow
+    /// #492) judges the Runtime's idle action by. Hidden in the console's tiers, so no setting row
+    /// shows it. `None` when it does not read: no such section, no row of the key, or a value that
+    /// is not text.
+    pub idle_action: Option<String>,
 }
 
 /// What a snapshot says of the settings the console shows, by the Runtime's own tiers of
@@ -2584,7 +2590,27 @@ fn config_read(epoch: String, snapshot: &RuntimeFactSnapshot, version: Option<u6
         servers: servers(&snapshot.records),
         settings: settings_read(&snapshot.records),
         backends: backends::read(&snapshot.records),
+        idle_action: idle_action_read(&snapshot.records),
     }
+}
+
+/// The row of `idle.action` in the snapshot's `config.parameters.idle`, when its value is text
+/// ([`ConfigRead::idle_action`]).
+fn idle_action_read(records: &[RuntimeFactRecord]) -> Option<String> {
+    let key = config_parameters_fact_key(idle::SECTION);
+    let record = records
+        .iter()
+        .find(|record| record.scope == RuntimeFactScope::Runtime && record.key == key)?;
+    let FactValue::RecordList(rows) = &record.value else {
+        return None;
+    };
+    rows.iter()
+        .filter_map(presets::parameter_of_row)
+        .find(|parameter| parameter.key == idle::ACTION)
+        .and_then(|parameter| match parameter.value {
+            FactScalar::String(action) => Some(action),
+            _ => None,
+        })
 }
 
 /// The rows of the two sections the presets' keys are in, the table's row among them,
@@ -2841,16 +2867,21 @@ fn dispatch_stage(state: ScheduleDispatchState) -> DispatchStage {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::time::Duration;
 
     use actingcommand_contract::codes::ReceiptCode;
     use actingcommand_contract::outcome::{Code, IoOp, Outcome};
-    use actingcommand_contract::{InstancePauseStage, PauseObstacle, RuntimeReceiptState};
+    use actingcommand_contract::{
+        InstancePauseStage, OriginModule, PauseObstacle, RuntimeReceiptState,
+    };
 
     use super::{
-        carries_notice, failed_pause, lab_record_started, moment_of, notice_of, pause_answer,
-        pause_verdict, EventType, FailedPause, Obstacle, PauseMoment, PauseOutcome, PauseSeen,
-        PauseStage, PauseVerdict, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
+        carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
+        lab_record_started, moment_of, notice_of, pause_answer, pause_verdict,
+        ConfigParameterSource, EventType, FactScalar, FactValue, FailedPause, Obstacle,
+        PauseMoment, PauseOutcome, PauseSeen, PauseStage, PauseVerdict, RuntimeFactRecord,
+        RuntimeFactScope, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
         PAUSE_WATCH_LIMIT, PAUSE_WATCH_READS,
     };
 
@@ -3627,5 +3658,45 @@ mod tests {
                 others: 1,
             }
         );
+    }
+
+    /// A `config.parameters` row `{key, value, source, settable}`.
+    fn parameter(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
+        let source = ConfigParameterSource::Default.as_str().to_owned();
+        BTreeMap::from([
+            ("key".to_owned(), FactScalar::String(key.to_owned())),
+            ("value".to_owned(), value),
+            ("source".to_owned(), FactScalar::String(source)),
+            ("settable".to_owned(), FactScalar::Boolean(true)),
+        ])
+    }
+
+    /// The snapshot's record of `config.parameters.<section>`.
+    fn parameters(section: &str, rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
+        RuntimeFactRecord {
+            scope: RuntimeFactScope::Runtime,
+            key: config_parameters_fact_key(section),
+            value: FactValue::RecordList(rows),
+            observed_at_unix_ms: 1,
+            source: OriginModule::RuntimeFacts,
+            ttl_ms: None,
+        }
+    }
+
+    #[test]
+    fn the_idle_action_in_effect_is_the_idle_sections_row_of_it() {
+        let word = |text: &str| FactScalar::String(text.to_owned());
+        let gap = || parameter(idle::MIN_GAP_MS, FactScalar::Integer(1_800_000));
+        let records = vec![
+            // An instance's own action is no row of the section's.
+            parameters("instance", vec![parameter("instance.i1.idle.action", word("none"))]),
+            parameters(idle::SECTION, vec![gap(), parameter(idle::ACTION, word("stop_emulator"))]),
+        ];
+        assert_eq!(idle_action_read(&records).as_deref(), Some("stop_emulator"));
+        // No such section, no row of the key, or a value that is not text: not known.
+        assert_eq!(idle_action_read(&records[..1]), None);
+        assert_eq!(idle_action_read(&[parameters(idle::SECTION, vec![gap()])]), None);
+        let number = parameters(idle::SECTION, vec![parameter(idle::ACTION, FactScalar::Integer(1))]);
+        assert_eq!(idle_action_read(&[number]), None);
     }
 }
