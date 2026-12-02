@@ -149,9 +149,8 @@ pub fn longest_item_id(bytes: &[u8]) -> Result<usize, Said> {
 }
 
 /// The alias the window offers for MuMu instance `index` playing a game: `<name>-<index>`, the
-/// name being the game's display name `label`, else its folder name `folder`, without
-/// whitespace, control characters or a leading `-` (the rules of [`alias_issue`]), and cut at a
-/// character so the whole stays within `limit` bytes.
+/// name being the game's display name `label`, else its folder name `folder`, as [`plain_name`]
+/// keeps it, and cut at a character so the whole stays within `limit` bytes.
 pub fn default_alias(label: &str, folder: &str, index: u16, limit: usize) -> String {
     suffixed(label, folder, &index.to_string(), limit)
 }
@@ -163,18 +162,35 @@ pub fn default_phone_alias(label: &str, folder: &str, number: usize, limit: usiz
     suffixed(label, folder, &format!("phone{number}"), limit)
 }
 
+/// The part of a display name or a folder name an offered alias takes: of its parts between `/`,
+/// the first that keeps anything (a label that names the game in two languages,
+/// "少女前线2：追放 / Girls' Frontline 2: Exilium", gives its first), and of that part only the
+/// letters and digits of any script, `-`, `_` and `.`, without a leading `-`.
+///
+/// Narrower than [`alias_issue`], which takes any name a person types without whitespace,
+/// control characters or a leading `-`: an offered name is a plain word. The Lab lays an
+/// instance's environment detection under `<env dir>\<instance id>\` (Runtime e5079fad
+/// `crates/lab/src/env_detection.rs:1169-1171`), where a `/` would make a folder of its own and a
+/// `:` is no part of a Windows file name; and a label's punctuation and second language make a
+/// long name for nothing.
+fn plain_name(text: &str) -> String {
+    text.split('/')
+        .map(|part| {
+            let kept: String = part
+                .chars()
+                .filter(|character| character.is_alphanumeric() || matches!(character, '-' | '_' | '.'))
+                .collect();
+            kept.trim_start_matches('-').to_owned()
+        })
+        .find(|kept| !kept.is_empty())
+        .unwrap_or_default()
+}
+
 /// `<name>-<tail>` as [`default_alias`] describes it; `tail` alone when the name has no room.
 fn suffixed(label: &str, folder: &str, tail: &str, limit: usize) -> String {
-    let clean = |text: &str| -> String {
-        let kept: String = text
-            .chars()
-            .filter(|character| !character.is_whitespace() && !character.is_control())
-            .collect();
-        kept.trim_start_matches('-').to_owned()
-    };
-    let mut name = clean(label);
+    let mut name = plain_name(label);
     if name.is_empty() {
-        name = clean(folder);
+        name = plain_name(folder);
     }
     if name.is_empty() {
         name = "instance".to_owned();
@@ -304,12 +320,34 @@ mod tests {
         assert_eq!(default_alias("-碧蓝", "azurlane", 5, 97), "碧蓝-5");
         assert_eq!(default_alias("--", "-azurlane", 5, 97), "azurlane-5");
         assert_eq!(default_alias("-", "--", 5, 97), "instance-5");
-        for (label, limit) in [("碧蓝航线", 97), ("Azur Lane", 5), ("明日方舟", 10), ("x", 256), ("--明日方舟", 20), ("-", 97)] {
+        // A label in two languages gives its first part, without its punctuation.
+        assert_eq!(
+            default_alias("少女前线2：追放 / Girls' Frontline 2: Exilium", "girlsfrontline2", 2, 97),
+            "少女前线2追放-2"
+        );
+        assert_eq!(default_alias("Girls' Frontline 2: Exilium", "gf2", 2, 97), "GirlsFrontline2Exilium-2");
+        // A part with nothing kept gives way to the next; `-`, `_` and `.` stay inside a name.
+        assert_eq!(default_alias(" / Azur Lane", "azurlane", 1, 97), "AzurLane-1");
+        assert_eq!(default_alias("：/", "blue_archive.jp", 1, 97), "blue_archive.jp-1");
+        assert_eq!(default_alias("A.B_C-D", "x", 1, 97), "A.B_C-D-1");
+        for (label, limit) in [
+            ("碧蓝航线", 97),
+            ("Azur Lane", 5),
+            ("明日方舟", 10),
+            ("x", 256),
+            ("--明日方舟", 20),
+            ("-", 97),
+            ("少女前线2：追放 / Girls' Frontline 2: Exilium", 97),
+        ] {
             for index in [0u16, 7, 65535] {
                 let alias = default_alias(label, "folder", index, limit);
                 if limit >= 2 + index.to_string().len() {
                     assert_eq!(alias_issue(&alias, limit), None, "{alias} within {limit}");
                 }
+                assert!(
+                    alias.chars().all(|character| character.is_alphanumeric() || matches!(character, '-' | '_' | '.')),
+                    "{alias}"
+                );
             }
         }
     }
@@ -319,6 +357,12 @@ mod tests {
         assert_eq!(default_phone_alias("碧蓝航线", "azurlane", 1, 97), "碧蓝航线-phone1");
         assert_eq!(default_phone_alias("-Pixel", "", 2, 97), "Pixel-phone2");
         assert_eq!(default_phone_alias("--", "-x", 2, 97), "x-phone2");
+        assert_eq!(
+            default_phone_alias("少女前线2：追放 / Girls' Frontline 2: Exilium", "", 1, 97),
+            "少女前线2追放-phone1"
+        );
+        // A phone's model before a game is chosen keeps its dashes.
+        assert_eq!(default_phone_alias("Model-X1", "", 1, 97), "Model-X1-phone1");
         // No room for the name: the tail alone, which never begins with `-`.
         assert_eq!(default_phone_alias("Azur Lane", "azurlane", 12, 8), "phone12");
         for (label, limit) in [("-x", 97), ("Azur Lane", 8), ("--", 20), ("明日方舟", 248)] {
