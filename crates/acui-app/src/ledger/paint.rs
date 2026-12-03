@@ -1223,10 +1223,10 @@ pub fn decode_failed(error: String) -> Phrase {
 }
 
 /// Why the read face gave no material, in one sentence a person reads, by its state: a frame
-/// cleaned up by its retention (an eviction observed, or the limit victed or
-/// pending_eviction), gone, or never kept is the ordinary case and says only that; a check, a
+/// cleaned up by its retention (an eviction observed, or the limit `evicted` or
+/// `pending_eviction`), gone, or never kept is the ordinary case and says only that; a check, a
 /// whole copy, a request or a read that went wrong says so and points at the technical log
-/// ([log_outcome]). The codes and the reader's own failure text are not shown: until UI v0.12.46
+/// ([`log_outcome`]). The codes and the reader's own failure text are not shown: until UI v0.12.46
 /// they were, the client's English and all.
 pub fn outcome_phrase(outcome: &MaterialOutcome) -> Phrase {
     let state = outcome.state;
@@ -1243,7 +1243,7 @@ pub fn outcome_phrase(outcome: &MaterialOutcome) -> Phrase {
             RuntimeMaterialReadState::IntegrityFailed => labels.frame_material_integrity_failed,
             RuntimeMaterialReadState::SourceIncomplete => labels.frame_material_incomplete,
             RuntimeMaterialReadState::RequestDenied => labels.frame_material_denied,
-            // erified without the bytes is no answer a read face gives; said as a failed read.
+            // `Verified` without the bytes is no answer a read face gives; said as a failed read.
             RuntimeMaterialReadState::ReadFailed | RuntimeMaterialReadState::Verified => {
                 labels.frame_material_read_failed
             }
@@ -1252,7 +1252,7 @@ pub fn outcome_phrase(outcome: &MaterialOutcome) -> Phrase {
     })
 }
 
-/// What [outcome_phrase] leaves out, into the technical log, verbatim: the state and the limit
+/// What [`outcome_phrase`] leaves out, into the technical log, verbatim: the state and the limit
 /// as their codes, the eviction observed (its disposition and positions) and the reader's own
 /// failure text. A frame gone or never kept goes in quietly; any other state puts the log's place
 /// on the windows, as the pane's sentence says.
