@@ -109,7 +109,10 @@ impl FrameSlot {
                 Ok(None) => return,
                 Ok(Some(outcome)) => match &outcome.bytes {
                     Some(bytes) => decode_png(bytes),
-                    None => Err(paint::outcome_phrase(&outcome)),
+                    None => {
+                        paint::log_outcome(&outcome);
+                        Err(paint::outcome_phrase(&outcome))
+                    }
                 },
             };
             let note = match &painted {
