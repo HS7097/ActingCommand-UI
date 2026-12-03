@@ -17,7 +17,8 @@ use acui_rows::outcome::CONSOLE_RUNTIME_OWNER_CHANGED;
 use acui_rows::{
     code, event_type_names, format_bytes, format_clock, format_full, links_named, module_names,
     seconds_since, short_id, ArtifactEvictionObservation, EventSeverity, LedgerCount,
-    OriginModule, ProjectedEvent, Sensitivity, WriterFacts,
+    OriginModule, ProjectedEvent, RuntimeMaterialReadLimit, RuntimeMaterialReadState, Sensitivity,
+    WriterFacts,
 };
 use acui_source::workbench::{pause_moment, runtime_notice, PauseMoment, RuntimeNotice};
 use acui_source::{
@@ -37,6 +38,7 @@ use crate::ledger::state::{
 use crate::ledger::LedgerHandle;
 use crate::phrase::{phrase, Phrase};
 use crate::strings::{fill, outcome_sentence, outcome_short, Labels, Language};
+use crate::report;
 use crate::ui::Ui;
 use crate::workbench::paint::obstacle_text;
 use crate::{ArtifactItem, FieldLine, LedgerWindow, OverlayItem, RowItem, Strings, TargetItem};
@@ -1109,8 +1111,10 @@ fn update_frame(
         clear_frame(window, slot, none_note);
         return;
     };
-    if let Some(eviction) = &target.eviction {
-        clear_frame(window, slot, eviction_text(labels, eviction));
+    // The record names its material's eviction: the same sentence as a read that finds it cleaned
+    // up, the eviction's positions left to the event's own detail.
+    if target.eviction.is_some() {
+        clear_frame(window, slot, labels.frame_material_cleaned.to_owned());
         return;
     }
     if target.artifact.byte_count > MAX_FRAME_BYTES {
@@ -1218,30 +1222,63 @@ pub fn decode_failed(error: String) -> Phrase {
     phrase(move |labels| fill(labels.frame_decode_failed, &[&error]))
 }
 
-/// Why the read face gave no material, as the worker found it: the state and
-/// limit codes verbatim, the eviction it observed, and its own failure text.
+/// Why the read face gave no material, in one sentence a person reads, by its state: a frame
+/// cleaned up by its retention (an eviction observed, or the limit `evicted` or
+/// `pending_eviction`), gone, or never kept is the ordinary case and says only that; a check, a
+/// whole copy, a request or a read that went wrong says so and points at the technical log
+/// ([`log_outcome`]). The codes and the reader's own failure text are not shown: until UI v0.12.46
+/// they were, the client's English and all.
 pub fn outcome_phrase(outcome: &MaterialOutcome) -> Phrase {
-    let state = code(&outcome.state);
-    let limit = outcome.limit.as_ref().map(code);
-    let eviction = outcome.eviction.as_ref().map(Eviction::of);
-    let failure = outcome.failure.clone();
+    let state = outcome.state;
+    let cleaned = outcome.eviction.is_some()
+        || matches!(
+            outcome.limit,
+            Some(RuntimeMaterialReadLimit::Evicted | RuntimeMaterialReadLimit::PendingEviction)
+        );
     phrase(move |labels| {
-        let mut text = fill(labels.frame_unavailable, &[&state]);
-        if let Some(limit) = &limit {
-            text.push_str(&format!(" · {limit}"));
+        match state {
+            RuntimeMaterialReadState::Missing if cleaned => labels.frame_material_cleaned,
+            RuntimeMaterialReadState::Missing => labels.frame_material_missing,
+            RuntimeMaterialReadState::NotProvided => labels.frame_material_not_provided,
+            RuntimeMaterialReadState::IntegrityFailed => labels.frame_material_integrity_failed,
+            RuntimeMaterialReadState::SourceIncomplete => labels.frame_material_incomplete,
+            RuntimeMaterialReadState::RequestDenied => labels.frame_material_denied,
+            // `Verified` without the bytes is no answer a read face gives; said as a failed read.
+            RuntimeMaterialReadState::ReadFailed | RuntimeMaterialReadState::Verified => {
+                labels.frame_material_read_failed
+            }
         }
-        if let Some(eviction) = &eviction {
-            text.push_str(&format!(" · {}", eviction.text(labels)));
-        }
-        if let Some(failure) = &failure {
-            text.push_str(&format!(" · {failure}"));
-        }
-        text
+        .to_owned()
     })
 }
 
-fn eviction_text(labels: &Labels, eviction: &ArtifactEvictionObservation) -> String {
-    Eviction::of(eviction).text(labels)
+/// What [`outcome_phrase`] leaves out, into the technical log, verbatim: the state and the limit
+/// as their codes, the eviction observed (its disposition and positions) and the reader's own
+/// failure text. A frame gone or never kept goes in quietly; any other state puts the log's place
+/// on the windows, as the pane's sentence says.
+pub fn log_outcome(outcome: &MaterialOutcome) {
+    let mut line = format!("no frame material: state {}", code(&outcome.state));
+    if let Some(limit) = &outcome.limit {
+        line.push_str(&format!(", limit {}", code(limit)));
+    }
+    if let Some(eviction) = &outcome.eviction {
+        let eviction = Eviction::of(eviction);
+        let disposition = eviction.disposition.as_deref().unwrap_or("none");
+        line.push_str(&format!(", eviction {disposition} intent #{}", eviction.intent));
+        if let Some(terminal) = eviction.terminal {
+            line.push_str(&format!(" -> #{terminal}"));
+        }
+        line.push_str(&format!(" through #{}", eviction.through));
+    }
+    if let Some(failure) = &outcome.failure {
+        line.push_str(&format!(", {failure}"));
+    }
+    match outcome.state {
+        RuntimeMaterialReadState::Missing | RuntimeMaterialReadState::NotProvided => {
+            report::log_quiet("acui-frame", &line);
+        }
+        _ => report::log("acui-frame", &line),
+    }
 }
 
 /// What an eviction observation says, as plain values a worker can hand back.
@@ -1262,17 +1299,6 @@ impl Eviction {
         }
     }
 
-    fn text(&self, labels: &Labels) -> String {
-        fill(
-            labels.frame_evicted,
-            &[
-                self.disposition.as_deref().unwrap_or(labels.none),
-                &self.intent.to_string(),
-                &self.terminal.map(|terminal| format!(" → #{terminal}")).unwrap_or_default(),
-                &self.through.to_string(),
-            ],
-        )
-    }
 }
 
 fn recovery_text(labels: &Labels, group: &RecoveryGroup) -> String {
