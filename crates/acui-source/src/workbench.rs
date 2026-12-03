@@ -165,6 +165,14 @@ pub const CONSOLE_PAUSE_ACCOUNT: &str = "console_pause_account";
 /// own.
 pub use actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON;
 
+/// The reason of the pause of an instance whose device was changed (Runtime 0.12.117 on, Workflow
+/// #479 INST-H; e40c7a78 `crates/lab-rescue/src/install/instance_device.rs:70-72`,
+/// `contracts/install-cli.md:1104-1107`): after the Runtime's start the Lab's `instance device`
+/// leaves the instance paused with it until a person resumes it, as an added instance is with
+/// [`INSTANCE_ADDED_PAUSE_REASON`]. The Runtime keeps the name to its own crate, so it is spelt
+/// here. Another tool's pause in who lifts it and where; only the words for it are its own.
+pub const INSTANCE_DEVICE_CHANGED_PAUSE_REASON: &str = "instance.device_changed";
+
 /// Whether `reason` is a name the Runtime takes as a pause's reason, by the contract's own
 /// check (`SchedulingPauseReason::new`: 1 to 64 bytes of `[a-z0-9_.-]`). The console's
 /// settings name reasons it offers no resume for, and one no pause can carry names none.

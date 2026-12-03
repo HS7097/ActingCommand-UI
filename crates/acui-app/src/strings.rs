@@ -456,6 +456,9 @@ pub struct Labels {
     /// An instance's pause of a newly added instance (`instance.added`), which this window
     /// resumes as another tool's: its own words, the same values.
     pub pause_instance_added: &'static str,
+    /// An instance's pause after its device was changed (`instance.device_changed`), which this
+    /// window resumes as another tool's: its own words, the same values.
+    pub pause_device_changed: &'static str,
     pub pause_draining: &'static str,
     pub pause_releasing: &'static str,
     pub pause_in_the_way: &'static str,
@@ -1225,6 +1228,9 @@ pub struct Labels {
     /// 15-20`; or the Lab's `instance add`, `crates/lab-rescue/src/rescue.rs:1739-1823`), when the
     /// ledger window resumes it: said as what it is, not as another tool's with its raw reason.
     pub card_paused_instance_added: &'static str,
+    /// The pause of an instance whose device was changed (`instance.device_changed`, Runtime
+    /// 0.12.117 on): held until a person resumes it, as a newly added one is.
+    pub card_paused_device_changed: &'static str,
     pub card_all_accounts: &'static str,
     pub card_running: &'static str,
     pub card_finishing: &'static str,
@@ -1375,6 +1381,7 @@ pub struct Labels {
     /// A newly added instance's pause (`instance.added`), below the task list, when the ledger
     /// window resumes it.
     pub tasks_paused_instance_added: &'static str,
+    pub tasks_paused_device_changed: &'static str,
     pub tasks_evaluated: &'static str,
     pub tasks_names_unreadable: &'static str,
     pub tasks_cut_short: &'static str,
@@ -2633,6 +2640,7 @@ pub const ZH: Labels = Labels {
     pause_other_tool: "{}：被其他工具暂停（理由 {}，修订 {}，自 {}）",
     pause_console: "{}：被这个监控台暂停（理由 {}，修订 {}，自 {}）",
     pause_instance_added: "{}：新加实例的暂停（理由 {}，修订 {}，自 {}）",
+    pause_device_changed: "{}：换过设备的实例的暂停（理由 {}，修订 {}，自 {}）",
     pause_draining: "正在等进行中的任务收尾",
     pause_releasing: "正在交还设备",
     pause_in_the_way: "；上次检查时挡着：{}",
@@ -3140,6 +3148,7 @@ pub const ZH: Labels = Labels {
     card_paused_first_start: "装好后先暂停着；看过没问题就按「全部开始执勤」",
     card_paused_account: "已用「暂停这个实例的调度」暂停，可用下面的「恢复这个实例的调度」恢复",
     card_paused_instance_added: "新加的实例，调度先暂停着；看过没问题后，可在「排障与账本」里恢复",
+    card_paused_device_changed: "这个实例换过设备，调度先暂停着；看过没问题后，可在「排障与账本」里恢复",
     card_all_accounts: "全部实例{}",
     card_running: "正在运行：{}",
     card_finishing: "正在收尾：{}",
@@ -3242,6 +3251,7 @@ pub const ZH: Labels = Labels {
     tasks_paused_other: "已被其他工具暂停，可在「排障与账本」里恢复",
     tasks_paused_other_all: "已被其他工具暂停，可用「全部开始执勤」恢复",
     tasks_paused_instance_added: "新加的实例，调度先暂停着，可在「排障与账本」里恢复",
+    tasks_paused_device_changed: "这个实例换过设备，调度先暂停着，可在「排障与账本」里恢复",
     tasks_evaluated: "按 {} 那一轮评估",
     tasks_names_unreadable: "任务名称读不到，下面按编号显示",
     tasks_cut_short: "还有任务没列出（超过一次能读的上限）",
@@ -4212,6 +4222,7 @@ pub const EN: Labels = Labels {
     pause_other_tool: "{}: Paused by Another Tool (Reason {}, Revision {}, Since {})",
     pause_console: "{}: Paused by This Console (Reason {}, Revision {}, Since {})",
     pause_instance_added: "{}: Pause of a Newly Added Instance (Reason {}, Revision {}, Since {})",
+    pause_device_changed: "{}: Pause of an Instance Moved to Another Device (Reason {}, Revision {}, Since {})",
     pause_draining: "Waiting for the Running Tasks to Finish",
     pause_releasing: "Handing the Device Back",
     pause_in_the_way: "; in the way at the last check: {}",
@@ -4719,6 +4730,7 @@ pub const EN: Labels = Labels {
     card_paused_first_start: "Paused after setup; press Put All on Duty once all looks right",
     card_paused_account: "Paused with Pause This Instance's Scheduling; Resume This Instance's Scheduling below resumes it",
     card_paused_instance_added: "Newly added instance: its scheduling is held until you resume it in Troubleshooting and Ledger",
+    card_paused_device_changed: "This instance was moved to another device: its scheduling is held until you resume it in Troubleshooting and Ledger",
     card_all_accounts: "All instances: {}",
     card_running: "Running: {}",
     card_finishing: "Finishing up: {}",
@@ -4821,6 +4833,7 @@ pub const EN: Labels = Labels {
     tasks_paused_other: "Paused by another tool; it can be resumed in Troubleshooting and Ledger",
     tasks_paused_other_all: "Paused by another tool; Put All on Duty resumes it",
     tasks_paused_instance_added: "Newly added instance: its scheduling is held until it is resumed in Troubleshooting and Ledger",
+    tasks_paused_device_changed: "Instance moved to another device: its scheduling is held until it is resumed in Troubleshooting and Ledger",
     tasks_evaluated: "As evaluated in the round of {}",
     tasks_names_unreadable: "Task names cannot be read; the tasks below show their IDs",
     tasks_cut_short: "Some tasks are not listed (more than one read can hold)",

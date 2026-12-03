@@ -1,32 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Where an effect intent's input lands on its frame (UI-PT1). The effect intent keeps the input
 //! the package asked for in base pixels, while its `frame_extent`, the frame and the recognition's
-//! boxes are the device frame's (Runtime 945727d4 `contracts/display-adapter.md:458-464`). The
-//! scale between the two is the one of the run's `task.geometry_observed` record in effect (its
-//! `display_map`), looked up as `actingledger task-evidence` looks it up, and the input is put on
-//! the device frame by the product's own conversion, the display adapter's
-//! `DisplayMap::admit_input` and `DisplayMap::device_input`, as that command converts it
-//! (`crates/ledger-forensics/src/input_pairing.rs:78-155`; `contracts/display-adapter.md:471-484`).
-//! Nothing here converts a coordinate by itself.
+//! boxes are the device frame's (Runtime 945727d4 `contracts/display-adapter.md:458-464`). The map
+//! between the two is the one of the run's `task.geometry_observed` record in effect, looked up as
+//! `actingledger task-evidence` looks it up, and the input goes on the device frame through the
+//! one function that reading pairs inputs by, `ledger-forensics` `input_as_sent` (Workflow #392
+//! DA-2b-R; Runtime e40c7a78 `crates/ledger-forensics/src/input_pairing.rs:121-168`, `lib.rs:49`). It builds the map again from the whole record, under the rule
+//! the record declares (its `scale_by`, `scale_area` and `anchor_area`, and the insets its frame
+//! carried when the rule measures on the safe area), and converts the input as the host sends it.
+//! So a translated frame (a special resolution under the game's or the instance's layout) gets
+//! its points too. Nothing here builds a map or converts a coordinate by itself.
 //!
 //! The `Ui` projection the console reads carries no sampling regions: they are a member of the
-//! full payload (`crates/actingcommand-contract/src/event/payload.rs:5357-5365`), and the public
-//! summary keeps the task fact alone (same file, 14043). So the input is converted without its
-//! boxes, each point bound by the frame alone. Since Workflow #392 DA-NEAREST (Runtime 0.12.111,
-//! cb351317 `contracts/display-adapter.md:452-470`; `crates/display-adapter/src/lib.rs:1370-1391`)
-//! the host sends under every pure scale, and a point drawn in a box whose pixel rounds outside
-//! that box's device box goes to the box's nearest pixel, at most one device pixel along each
-//! axis; a point bound by the frame alone never moves. So under a factor whose double is whole,
-//! where no point rounds out of its box, the console draws the point where it is sent; under any
-//! other factor (5/4; 667/640 and 25/24) it may draw a point one device pixel from where the host
-//! sent it, on an edge of its box.
+//! task payload beside its fact (Runtime 389fb65c
+//! `crates/actingcommand-contract/src/event/payload.rs:5421-5445`), and the public projection
+//! keeps the fact alone (same file, 14020-14025). So the input is converted without its boxes:
+//! each point takes the zone of its own place and is bound by the frame alone. A point drawn in a
+//! box takes the box's zones (DA-2b-B), and, when its pixel rounds outside the box's device box,
+//! that box's nearest pixel (DA-NEAREST, at most one device pixel along each axis); a box with no
+//! whole device pixel takes the one holding its centre (DA-2b-B fix round 1). So the console may
+//! draw a point one device pixel from where the host sent it: near a third line, on a box's edge,
+//! or in a 1x1 box under a factor that is not whole. And where a box crosses a third line so that
+//! its centre lies in another zone than the point, by the room a translation leaves between those
+//! zones: 1 column on a 1334x750 frame by height, but 140 on a 1560x720. The boxes come to the
+//! console once the Runtime gives them on request (`runtime-client` 20, planned); then only the
+//! `None` given here changes.
 
 use std::collections::BTreeMap;
 
 use acui_rows::{
-    code, CaptureExtent, InputAction, ProjectedEvent, TaskGeometryDisplayMap, TaskSemanticFact,
+    code, CaptureExtent, InputAction, ProjectedEvent, TaskGeometryObservation, TaskSemanticFact,
 };
-use actingcommand_display_adapter::{DisplayMap, DisplayObservation, InputCoordinates};
+use actingcommand_ledger_forensics::{input_as_sent, SentInput};
 
 use crate::task_fact;
 
@@ -38,74 +43,33 @@ pub enum DrawnInput {
     AsAsked,
     /// The input as the product sends it, in device-frame pixels.
     Converted(InputAction),
-    /// An input the product refuses under the map in effect, or a map that does not build (a
-    /// frame not of the base's shape within a pixel, a turned frame, a frame smaller than the
-    /// base; a point outside the frame: Runtime cb351317
-    /// `crates/display-adapter/src/lib.rs:645-657, 1024-1036, 1370-1391`): it pairs with nothing,
-    /// and none of its points is drawn. Since Workflow #392 DA-NEAREST no pure scale is refused.
+    /// An input the product refuses under the map in effect, or a map that does not build again
+    /// from the record (a frame not of the base's shape within a pixel without a rule, a turned
+    /// frame, a frame smaller than the base; a point outside the frame): it pairs with nothing,
+    /// and none of its points is drawn.
     NotConverted,
 }
 
 /// `action`, an effect intent's input in base pixels, as the console draws it on the effect
-/// intent's device frame (`frame_extent`) under `display_map`, the run's map in effect
-/// (`RunMaps::in_effect`). Step for step the conversion of `sent_as_asked` (Runtime cb351317
-/// `crates/ledger-forensics/src/input_pairing.rs:107-156`): without the frame's size or a map the
-/// input as asked; else the map of the record's base on that frame, the frame its own display,
-/// with no rotation, crop or insets and no rule, a map that does not build refusing the input;
-/// under the plain identity the input as asked; else the input side's admission, then the input
-/// for a backend that takes display coordinates. Its boxes are none (module documentation).
-///
-/// A limit, shared with that reading: the map is rebuilt with no rule, while the host builds the
-/// run's map with the game's declared layout (Runtime cb351317
-/// `crates/runtime-host/src/host/contained_task.rs:3078-3084`; the reading's own build,
-/// `crates/ledger-forensics/src/input_pairing.rs:117-131`). For a game that declares a layout the
-/// two differ on some displays within a pixel of its base's shape, where without a rule each axis
-/// has its own factor (`crates/display-adapter/src/lib.rs:645-657`). Where the rule's map is a
-/// pure scale by one factor, the console scales the other axis by that axis's own: a 1280x720
-/// base scaled by its width on a 2560x1439 display is 2/1 on both axes under the rule, but 2/1
-/// across and 1439/720 down without it, so the base's last row, 719, is sent at 1438 and drawn at
-/// 1437. Where the rule's map is a translation the host refuses the input
-/// (`translation_unsupported`; 1334x750 or 1366x768 by height,
-/// `contracts/display-adapter.md:799-803`), while the console converts it by the two factors:
-/// since Workflow #392 DA-NEAREST every pure scale is sent under
-/// (`crates/display-adapter/src/lib.rs:1024-1036`), where before neither side converted such an
-/// input. The console keeps that one reading.
+/// intent's device frame (`frame_extent`) under `recorded`, the run's geometry record in effect
+/// (`RunMaps::in_effect`): the product's `input_as_sent`, given no boxes (module documentation).
 pub fn drawn_input(
     action: &InputAction,
     frame_extent: Option<CaptureExtent>,
-    display_map: Option<&TaskGeometryDisplayMap>,
+    recorded: Option<&TaskGeometryObservation>,
 ) -> DrawnInput {
-    let (Some(frame), Some(recorded)) = (frame_extent, display_map) else {
-        return DrawnInput::AsAsked;
-    };
-    let map = CaptureExtent::new(recorded.base_width, recorded.base_height).and_then(|base| {
-        DisplayMap::build(
-            base,
-            DisplayObservation { frame, display: frame, rotation: None, crop: None, insets: None },
-            None,
-        )
-        .ok()
-    });
-    let Some(map) = map else {
-        return DrawnInput::NotConverted;
-    };
-    if map.is_plain_identity() {
-        return DrawnInput::AsAsked;
-    }
-    if map.admit_input(action).is_err() {
-        return DrawnInput::NotConverted;
-    }
-    match map.device_input(action, &[], InputCoordinates::Display) {
-        Ok(device) => DrawnInput::Converted(device),
-        Err(_) => DrawnInput::NotConverted,
+    match input_as_sent(action, None, frame_extent, recorded) {
+        SentInput::AsAsked => DrawnInput::AsAsked,
+        SentInput::Converted(device) => DrawnInput::Converted(device),
+        SentInput::Refused => DrawnInput::NotConverted,
     }
 }
 
-/// The display map in effect for an effect intent, as far as the records read of its run say.
+/// The geometry record in effect for an effect intent, as far as the records read of its run say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InEffect<'a> {
-    /// The run's last `task.geometry_observed` record before it names this map.
-    Map(&'a TaskGeometryDisplayMap),
+    /// The run's last `task.geometry_observed` record before it, which names a map.
+    Map(&'a TaskGeometryObservation),
     /// The plain identity: that record names no map, or the run has no such record before it.
     Identity,
     /// Not known: the run's records are not read up to the effect intent, or not read whole.
@@ -113,8 +77,8 @@ pub enum InEffect<'a> {
 }
 
 /// The `task.geometry_observed` records read of some runs, by run (its id as `code` writes it):
-/// each record's position and the `display_map` it names, and up to where every record of the
-/// run is among them.
+/// each record, whole, at its position (the map it names and the frame whose insets a safe-area
+/// rule's map takes), and up to where every record of the run is among them.
 #[derive(Debug, Clone, Default)]
 pub struct RunMaps {
     runs: BTreeMap<String, RunRecords>,
@@ -122,7 +86,7 @@ pub struct RunMaps {
 
 #[derive(Debug, Clone, Default)]
 struct RunRecords {
-    records: BTreeMap<u64, Option<TaskGeometryDisplayMap>>,
+    records: BTreeMap<u64, TaskGeometryObservation>,
     /// Every record of the run at or below this position is in `records`: they were read from
     /// the run's start up to there.
     whole_to: Option<u64>,
@@ -137,13 +101,13 @@ impl RunMaps {
         let Some(run) = event.links.run_id() else {
             return false;
         };
-        self.add(&code(run), event.sequence, observation.display_map);
+        self.add(&code(run), event.sequence, observation.as_ref().clone());
         true
     }
 
-    /// One geometry record of `run`, at `sequence`, naming `display_map`.
-    pub fn add(&mut self, run: &str, sequence: u64, display_map: Option<TaskGeometryDisplayMap>) {
-        self.runs.entry(run.to_owned()).or_default().records.insert(sequence, display_map);
+    /// One geometry record of `run`, at `sequence`.
+    pub fn add(&mut self, run: &str, sequence: u64, record: TaskGeometryObservation) {
+        self.runs.entry(run.to_owned()).or_default().records.insert(sequence, record);
     }
 
     /// Every record of `run` at or below `position` has been taken in: a read of them from the
@@ -177,16 +141,17 @@ impl RunMaps {
                 continue;
             }
             if let Some(theirs) = page.runs.get(run) {
-                ours.records.extend(theirs.records.iter().map(|(sequence, map)| (*sequence, *map)));
+                ours.records
+                    .extend(theirs.records.iter().map(|(sequence, record)| (*sequence, record.clone())));
             }
             ours.whole_to = ours.whole_to.max(Some(snapshot));
         }
     }
 
-    /// The map in effect for an effect intent of `run` at `effect`, its position: the
-    /// `display_map` of the run's last geometry record before it, as `last_display_map` takes it
-    /// (Runtime 945727d4 `crates/ledger-forensics/src/input_pairing.rs:78-97`), and never one
-    /// further back when that record names none. Known only once every record of the run before
+    /// The record in effect for an effect intent of `run` at `effect`, its position: the run's
+    /// last geometry record before it, as `RunDisplayMaps::in_effect` takes it (Runtime e40c7a78
+    /// `crates/ledger-forensics/src/input_pairing.rs:78-119`), and the plain identity when that
+    /// record names no map, never one further back. Known only once every record of the run before
     /// the effect intent is.
     pub fn in_effect(&self, run: &str, effect: u64) -> InEffect<'_> {
         let Some(records) = self.runs.get(run) else {
@@ -196,8 +161,8 @@ impl RunMaps {
             return InEffect::Unknown;
         }
         match records.records.range(..effect).next_back() {
-            Some((_, Some(map))) => InEffect::Map(map),
-            Some((_, None)) | None => InEffect::Identity,
+            Some((_, record)) if record.display_map.is_some() => InEffect::Map(record),
+            Some(_) | None => InEffect::Identity,
         }
     }
 
@@ -215,22 +180,41 @@ impl RunMaps {
 #[cfg(test)]
 mod tests {
     //! The contract's examples at the console's pure level (`contracts/display-adapter.md`
-    //! sections 10 and 13; Runtime 945727d4 `crates/ledger-forensics/src/input_pairing.rs:209-387`).
+    //! sections 10 and 13; Runtime e40c7a78 `crates/ledger-forensics/src/input_pairing.rs:285-814`).
     //! Every expected device point is worked out by hand from the rounding table
-    //! (`round_half_up(v · s)`), never by the code under test.
+    //! (`round_half_up(v · s)`) and, under a translation, the zones and their offsets, never by the
+    //! code under test.
 
     use super::*;
     use crate::frame_group::points;
-    use acui_rows::{DisplayArea, DisplayMapKind, DisplayScaleBy, InputPathPoint};
+    use acui_rows::{
+        DisplayArea, DisplayMapKind, DisplayScaleBy, InputPathPoint, TaskGeometryConclusion,
+        TaskGeometryDisplayMap, TaskGeometryPhase,
+    };
 
     fn extent(width: u32, height: u32) -> CaptureExtent {
         CaptureExtent::new(width, height).expect("a test extent has two positive sides")
     }
 
+    /// A run's geometry record naming `display_map`, with nothing else a map is built from: no
+    /// frame, so no insets.
+    fn geometry(display_map: Option<TaskGeometryDisplayMap>) -> TaskGeometryObservation {
+        TaskGeometryObservation {
+            phase: TaskGeometryPhase::Initial,
+            frame: None,
+            observation: None,
+            conclusion: TaskGeometryConclusion::Pass,
+            trigger: None,
+            original_failure: None,
+            unavailable: None,
+            display_map,
+        }
+    }
+
     /// The `display_map` a geometry record names for an undeclared pure scale `num / den` of a
-    /// `base` package, as `input_pairing.rs:174-189` builds it.
-    fn scale_record(base: (u32, u32), num: u32, den: u32) -> TaskGeometryDisplayMap {
-        TaskGeometryDisplayMap {
+    /// `base` package.
+    fn scale_record(base: (u32, u32), num: u32, den: u32) -> TaskGeometryObservation {
+        geometry(Some(TaskGeometryDisplayMap {
             kind: DisplayMapKind::Scale,
             scale_num: num,
             scale_den: den,
@@ -243,7 +227,27 @@ mod tests {
             anchor_area: DisplayArea::Screen,
             insets_source: None,
             declared: false,
-        }
+        }))
+    }
+
+    /// The record of a 1280x720 package's run on a frame its declared rule, by height on the
+    /// screen with the anchors on the screen, maps by `num / den` onto a scale space of `scale`:
+    /// a translation when that space is wider than the base.
+    fn by_height(num: u32, den: u32, scale: (u32, u32), declared: bool) -> TaskGeometryObservation {
+        geometry(Some(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: num,
+            scale_den: den,
+            scale_width: scale.0,
+            scale_height: scale.1,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Height,
+            scale_area: DisplayArea::Screen,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared,
+        }))
     }
 
     fn tap(x: i32, y: i32) -> InputAction {
@@ -255,7 +259,7 @@ mod tests {
     }
 
     /// The kernel's vertical-brake drag from the press to the corner, its brake of 100 straight
-    /// above the corner, with the interface's times and slopes (`input_pairing.rs:331-346`).
+    /// above the corner, with the interface's times and slopes.
     fn vertical(x1: i32, y1: i32, x2: i32, y2: i32) -> InputAction {
         InputAction::SingleTouchDragWithVerticalBrakeV1 {
             x1,
@@ -274,7 +278,7 @@ mod tests {
     }
 
     /// A drag with a pause and a brake through the press, the corner and the brake's end: drag
-    /// 200 ms, pause 150 ms, brake 200 ms (`input_pairing.rs:350-362`).
+    /// 200 ms, pause 150 ms, brake 200 ms.
     fn paused((x1, y1): (i32, i32), (x2, y2): (i32, i32), (x3, y3): (i32, i32)) -> InputAction {
         InputAction::SingleTouchDragWithPauseAndBrakeV1 {
             x1,
@@ -290,7 +294,7 @@ mod tests {
     }
 
     /// The path drag in the box (2, 2, 12, 6) through (3, 3) and (13, 7), its one segment 600 ms
-    /// and its corner hold 40 ms, every coordinate `k` times (`input_pairing.rs:241-255`).
+    /// and its corner hold 40 ms, every coordinate `k` times.
     fn path(k: i32) -> InputAction {
         InputAction::SingleTouchPathDragV1 {
             box_x: 2 * k,
@@ -329,10 +333,9 @@ mod tests {
         );
     }
 
-    /// Workflow #392 DA-NEAREST (Runtime cb351317 `contracts/display-adapter.md:452-470`): at
-    /// s = 5/4 (16x12 on 20x15), a scale the input side sends under since then, the tap (6, 5) is
-    /// drawn at (8, 6), `round_half_up(7.5)` = 8 and `round_half_up(6.25)` = 6; the tap (1, 0),
-    /// refused there before, at (1, 0), `round_half_up(1.25)` = 1.
+    /// Workflow #392 DA-NEAREST: at s = 5/4 (16x12 on 20x15) the tap (6, 5) is drawn at (8, 6),
+    /// `round_half_up(7.5)` = 8 and `round_half_up(6.25)` = 6; the tap (1, 0) at (1, 0),
+    /// `round_half_up(1.25)` = 1.
     #[test]
     fn a_scale_whose_double_is_not_whole_is_drawn_where_the_product_sends_it() {
         let quarters = scale_record((16, 12), 5, 4);
@@ -347,11 +350,10 @@ mod tests {
         );
     }
 
-    /// Workflow #479 F-3b with DA-NEAREST (Runtime cb351317
-    /// `contracts/display-adapter.md:782-789`): on a 1280x720 base a 1334x750 display is the base
-    /// scaled by 667/640 across and 25/24 down, sent under since DA-NEAREST. The tap (640, 360) is
-    /// drawn at (667, 375), both exact; the base's far corner (1279, 719) at (1333, 749),
-    /// 1279 · 667/640 = 1332.96 and 719 · 25/24 = 748.96 up. Its record names the width's factor.
+    /// Workflow #479 F-3b, a record without a declared rule: on a 1280x720 base a 1334x750
+    /// display is the base scaled by 667/640 across and 25/24 down. The tap (640, 360) is drawn at
+    /// (667, 375), both exact; the base's far corner (1279, 719) at (1333, 749),
+    /// 1279 · 667/640 = 1332.96 and 719 · 25/24 = 748.96 up.
     #[test]
     fn a_1334x750_display_on_a_1280x720_base_is_drawn_by_two_factors() {
         let record = scale_record((1280, 720), 667, 640);
@@ -383,13 +385,61 @@ mod tests {
         );
     }
 
-    /// What the product still refuses is not converted. On a 1280x720 base on 1334x750, a scale it
-    /// sends under, the tap (1280, 0) lies outside the base: its point is outside the scale frame,
-    /// 1280x720, and the product refuses it (`outside_frame`; Runtime cb351317
-    /// `crates/display-adapter/src/lib.rs:920-928`), where (1279, 0) is drawn at (1333, 0). A frame
-    /// not of the base's shape within a pixel builds no map without a rule (`layout_undeclared`;
-    /// same file, 645-649): on a 1280x720 base a 1300x750 frame, against 1334 for that height,
-    /// draws no point.
+    /// Workflow #392 DA-2b-B: a 1334x750 frame under the rule by height on the screen. s = 25/24;
+    /// the scale space is `round_half_up(1334 · 24/25)` = 1281 by 720, one column more than the
+    /// base, so the start zone keeps its place, the middle moves by `1 div 2` = 0 and the end by 1
+    /// (zones by thirds: `3v < 1280` the start, `3v > 2560` the end; Runtime 389fb65c
+    /// `crates/display-adapter/src/lib.rs:186-196, 473-478, 1706-1714`). The first three are
+    /// what the phone instance recorded on 2026-12-03, each in its own 1x1 or wider box, whose
+    /// zone and centre pixel give the same points:
+    /// - (22, 234), start: 22 · 25/24 = 22.92 and 234 · 25/24 = 243.75, so (23, 244);
+    /// - (466, 283), middle: 485.42 and 294.79, so (485, 295);
+    /// - (1229, 24), end, 1230 in the scale space: 1281.25 and 25, so (1281, 25);
+    /// - (640, 360), middle: 666.67 and 375, so (667, 375);
+    /// - (1270, 700), end, 1271: 1324.46 and 729.17, so (1324, 729).
+    #[test]
+    fn a_translated_1334x750_frame_is_drawn_zone_by_zone() {
+        let record = by_height(25, 24, (1281, 720), true);
+        let device = Some(extent(1334, 750));
+        for ((x, y), (dx, dy)) in [
+            ((22, 234), (23, 244)),
+            ((466, 283), (485, 295)),
+            ((1229, 24), (1281, 25)),
+            ((640, 360), (667, 375)),
+            ((1270, 700), (1324, 729)),
+        ] {
+            assert_eq!(
+                drawn_input(&tap(x, y), device, Some(&record)),
+                DrawnInput::Converted(tap(dx, dy)),
+                "({x}, {y})"
+            );
+        }
+    }
+
+    /// As above on a 1560x720 frame: s = 1, a scale space of 1560 by 720, 280 columns more than
+    /// the base, so the middle moves by 140 and the end by 280: (100, 100) stays, (640, 360) goes
+    /// to (780, 360) and (1200, 700) to (1480, 700). The same frame under a record that declares
+    /// no rule builds no map (not of the base's shape within a pixel, `layout_undeclared`): no
+    /// point.
+    #[test]
+    fn a_translated_1560x720_frame_is_drawn_zone_by_zone() {
+        let device = Some(extent(1560, 720));
+        let declared = by_height(1, 1, (1560, 720), true);
+        for ((x, y), (dx, dy)) in [((100, 100), (100, 100)), ((640, 360), (780, 360)), ((1200, 700), (1480, 700))] {
+            assert_eq!(
+                drawn_input(&tap(x, y), device, Some(&declared)),
+                DrawnInput::Converted(tap(dx, dy)),
+                "({x}, {y})"
+            );
+        }
+        let undeclared = by_height(1, 1, (1560, 720), false);
+        assert_eq!(drawn_input(&tap(640, 360), device, Some(&undeclared)), DrawnInput::NotConverted);
+    }
+
+    /// What the product still refuses is not converted. On a 1280x720 base on 1334x750 without a
+    /// rule the tap (1280, 0) lies outside the base and so outside the scale space
+    /// (`outside_frame`), where (1279, 0) is drawn at (1333, 0); a 1300x750 frame, not of the
+    /// base's shape within a pixel, builds no map without a rule (`layout_undeclared`).
     #[test]
     fn an_input_the_product_refuses_is_not_converted() {
         let record = scale_record((1280, 720), 667, 640);
@@ -410,9 +460,8 @@ mod tests {
     }
 
     /// At s = 3 (16x9 on 48x27) the path drag in (2, 2, 12, 6) through (3, 3) and (13, 7) is
-    /// drawn as the product sends it, its box and its points three times
-    /// (`input_pairing.rs:241-262`), so its points are (9, 9) and (39, 21); as asked, its points
-    /// are its own.
+    /// drawn as the product sends it, its box and its points three times, so its points are
+    /// (9, 9) and (39, 21); as asked, its points are its own.
     #[test]
     fn a_scaled_path_drag_is_drawn_through_its_points() {
         let drawn =
@@ -432,21 +481,25 @@ mod tests {
     fn under_the_identity_the_input_is_drawn_as_asked() {
         let double = scale_record((16, 9), 2, 1);
         assert_eq!(drawn_input(&tap(5, 3), Some(extent(32, 18)), None), DrawnInput::AsAsked);
+        assert_eq!(
+            drawn_input(&tap(5, 3), Some(extent(32, 18)), Some(&geometry(None))),
+            DrawnInput::AsAsked
+        );
         assert_eq!(drawn_input(&tap(5, 3), None, Some(&double)), DrawnInput::AsAsked);
         assert_eq!(drawn_input(&tap(5, 3), Some(extent(16, 9)), Some(&double)), DrawnInput::AsAsked);
         let mut runs = RunMaps::default();
         runs.read_to("run_a", 100);
         assert_eq!(runs.in_effect("run_a", 50), InEffect::Identity);
-        runs.add("run_a", 10, None);
+        runs.add("run_a", 10, geometry(None));
         assert_eq!(runs.in_effect("run_a", 50), InEffect::Identity);
         assert_eq!(points(&tap(5, 3)), vec![(5.0, 3.0)]);
     }
 
     /// A scaled run's vertical-brake step is drawn as the drag with a pause and a brake the
-    /// product sends (`input_pairing.rs:364-387`): at s = 2 (320x180 on 640x360) the drag (300,
-    /// 150) → (20, 150) as (600, 300) → (40, 300) → (40, 100), its times 200, 150 and 200; at
-    /// s = 3/2 (1280x720 on 1920x1080) the drag (201, 601) → (901, 501) as (302, 902) →
-    /// (1352, 752) → (1352, 602) (301.5, 901.5, 1351.5 and 751.5 up, its brake 150).
+    /// product sends: at s = 2 (320x180 on 640x360) the drag (300, 150) → (20, 150) as
+    /// (600, 300) → (40, 300) → (40, 100), its times 200, 150 and 200; at s = 3/2 (1280x720 on
+    /// 1920x1080) the drag (201, 601) → (901, 501) as (302, 902) → (1352, 752) → (1352, 602)
+    /// (301.5, 901.5, 1351.5 and 751.5 up, its brake 150).
     #[test]
     fn a_scaled_vertical_brake_step_is_drawn_as_the_drag_sent() {
         assert_eq!(
@@ -469,23 +522,23 @@ mod tests {
         assert_eq!(points(&sent), vec![(302.0, 902.0), (1352.0, 752.0), (1352.0, 602.0)]);
     }
 
-    /// The map in effect is the run's last record before the effect intent: not another run's,
-    /// not one after it, and not an earlier one's map when the last names none.
+    /// The record in effect is the run's last before the effect intent: not another run's, not one
+    /// after it, and not an earlier one's when the last names no map.
     #[test]
     fn the_map_in_effect_is_the_runs_last_record_before_the_intent() {
         let double = scale_record((16, 9), 2, 1);
         let triple = scale_record((16, 9), 3, 1);
         let mut runs = RunMaps::default();
-        runs.add("run_a", 10, Some(double));
-        runs.add("run_a", 20, Some(triple));
-        runs.add("run_a", 40, Some(double));
-        runs.add("run_b", 30, Some(double));
+        runs.add("run_a", 10, double.clone());
+        runs.add("run_a", 20, triple.clone());
+        runs.add("run_a", 40, double.clone());
+        runs.add("run_b", 30, double.clone());
         runs.read_to("run_a", 100);
         runs.read_to("run_b", 100);
         assert_eq!(runs.in_effect("run_a", 35), InEffect::Map(&triple));
         assert_eq!(runs.in_effect("run_a", 15), InEffect::Map(&double));
         assert_eq!(runs.in_effect("run_a", 5), InEffect::Identity);
-        runs.add("run_a", 25, None);
+        runs.add("run_a", 25, geometry(None));
         assert_eq!(runs.in_effect("run_a", 35), InEffect::Identity);
         assert_eq!(runs.in_effect("run_a", 50), InEffect::Map(&double));
         assert_eq!(runs.in_effect("run_c", 50), InEffect::Unknown);
@@ -498,15 +551,15 @@ mod tests {
     fn a_run_not_read_up_to_the_intent_is_unknown() {
         let double = scale_record((16, 9), 2, 1);
         let mut runs = RunMaps::default();
-        runs.add("run_a", 10, Some(double));
+        runs.add("run_a", 10, double.clone());
         assert_eq!(runs.in_effect("run_a", 20), InEffect::Unknown);
         runs.read_to("run_a", 50);
         assert_eq!(runs.in_effect("run_a", 51), InEffect::Map(&double));
         assert_eq!(runs.in_effect("run_a", 60), InEffect::Unknown);
         runs.read_to("run_b", 30);
         let mut page = RunMaps::default();
-        page.add("run_a", 55, None);
-        page.add("run_b", 55, Some(double));
+        page.add("run_a", 55, geometry(None));
+        page.add("run_b", 55, double.clone());
         runs.follow(&page, 50, 80);
         assert_eq!(runs.in_effect("run_a", 60), InEffect::Identity);
         assert_eq!(runs.in_effect("run_b", 60), InEffect::Unknown);

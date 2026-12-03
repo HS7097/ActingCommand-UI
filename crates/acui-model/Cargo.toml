@@ -6,6 +6,6 @@ license.workspace = true
 
 [dependencies]
 acui-rows = { workspace = true }
-actingcommand-display-adapter = { workspace = true }
+actingcommand-ledger-forensics = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
