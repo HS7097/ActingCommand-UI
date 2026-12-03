@@ -46,7 +46,8 @@ use acui_source::workbench::{
     Obstacle, PresetMember, PresetSetting, RecordNote, RecordNotes, RefusalWhy, ReportedName,
     SettingName, SettingSource, SettingValue, TasksRead, ValueProblem, WeighNote,
     CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL,
-    INSTANCE_ADDED_PAUSE_REASON, MODE_FULL, MODE_OBSERVE, MODE_PACE, SETUP_FIRST_START,
+    INSTANCE_ADDED_PAUSE_REASON, INSTANCE_DEVICE_CHANGED_PAUSE_REASON, MODE_FULL, MODE_OBSERVE,
+    MODE_PACE, SETUP_FIRST_START,
 };
 use acui_source::{resumed_device, ClientFailure, PauseStage, ResumedDevice};
 use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -4746,6 +4747,7 @@ fn held_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
         (true, _) => labels.tasks_paused_other_all,
         (false, CONSOLE_PAUSE_ACCOUNT) => labels.tasks_paused_account,
         (false, INSTANCE_ADDED_PAUSE_REASON) => labels.tasks_paused_instance_added,
+        (false, INSTANCE_DEVICE_CHANGED_PAUSE_REASON) => labels.tasks_paused_device_changed,
         (false, _) => labels.tasks_paused_other,
     };
     if *everyone {
@@ -5281,6 +5283,10 @@ fn line_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
                 // without its raw reason; the ledger window resumes it as another tool's.
                 Lifter::Window if reason.as_str() == INSTANCE_ADDED_PAUSE_REASON => {
                     labels.card_paused_instance_added.to_owned()
+                }
+                // An instance whose device was changed, held the same way (Runtime 0.12.117 on).
+                Lifter::Window if reason.as_str() == INSTANCE_DEVICE_CHANGED_PAUSE_REASON => {
+                    labels.card_paused_device_changed.to_owned()
                 }
                 Lifter::Window => fill(labels.card_paused_other, &[reason.as_str()]),
             };

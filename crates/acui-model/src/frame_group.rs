@@ -6,9 +6,9 @@
 //! does not carry; that one is found through the last effect intent of its run.
 //!
 //! An effect intent's input is in base pixels and its frame is the device's: its
-//! points are put on the frame by its run's display map, as the records read of
-//! the run (`RunMaps`) know it, through the product's own conversion
-//! (`effect_points`).
+//! points are put on the frame by its run's geometry record in effect, as the
+//! records read of the run (`RunMaps`) know it, through the product's own
+//! function, the one its evidence reading pairs inputs by (`effect_points`).
 
 use acui_rows::{
     code, ArtifactKind, InputAction, LedgerEventPosition, ProjectedEvent, TaskSemanticFact,
@@ -228,7 +228,7 @@ pub fn effect_mark(event: &ProjectedEvent, runs: &RunMaps) -> Option<Mark> {
     let drawn = match in_effect {
         InEffect::Unknown => None,
         InEffect::Identity => Some(drawn_input(action, *frame_extent, None)),
-        InEffect::Map(map) => Some(drawn_input(action, *frame_extent, Some(map))),
+        InEffect::Map(record) => Some(drawn_input(action, *frame_extent, Some(record))),
     };
     let (conversion, at) = match drawn {
         None => (MarkConversion::Unknown, Vec::new()),

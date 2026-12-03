@@ -74,6 +74,7 @@
 use acui_rows::format_full;
 use acui_source::workbench::{
     lab_record_started, CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL, INSTANCE_ADDED_PAUSE_REASON,
+    INSTANCE_DEVICE_CHANGED_PAUSE_REASON,
 };
 use acui_source::{
     resume_paused, resume_taken, resumed_device, ClientFailure, PauseFact, PauseStage,
@@ -154,6 +155,12 @@ fn console_set(pause: &PauseFact) -> bool {
 /// `instance.added` (`INSTANCE_ADDED_PAUSE_REASON`). Only its words are its own.
 fn instance_added(pause: &PauseFact) -> bool {
     pause.target.instance_alias().is_some() && pause.reason == INSTANCE_ADDED_PAUSE_REASON
+}
+
+/// Whether `pause` is that of an instance whose device was changed: an instance's, with the reason
+/// `instance.device_changed` (`INSTANCE_DEVICE_CHANGED_PAUSE_REASON`). Only its words are its own.
+fn device_changed(pause: &PauseFact) -> bool {
+    pause.target.instance_alias().is_some() && pause.reason == INSTANCE_DEVICE_CHANGED_PAUSE_REASON
 }
 
 /// Who lifts a pause.
@@ -389,6 +396,7 @@ fn pause_text(labels: &Labels, fact: &PauseFact, by: Lifter) -> (String, bool) {
         // A newly added instance's pause, an instance's: said as what it is, resumed as another
         // tool's.
         Lifter::Window if instance_added(fact) => fill(labels.pause_instance_added, &values),
+        Lifter::Window if device_changed(fact) => fill(labels.pause_device_changed, &values),
         Lifter::Window => fill(labels.pause_other_tool, &values),
     };
     // This console's own, by reason and scope, as its card's button has it: an unconfirmed

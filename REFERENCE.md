@@ -945,29 +945,26 @@ On the frame, beside the event's own geometry:
   that effect intent's own converted points are), and the payload's JSON keeps it, in base pixels, as
   recorded. The effect intent keeps its points in the package's base pixels, while the frame, its
   `frame_extent` and the target boxes are the device's (Runtime `contracts/display-adapter.md`, section 10,
-  "Records"), so the points are put on the device frame by the run's display map: the `display_map` of
-  the run's last `task.geometry_observed` record before the effect intent, read as `actingledger
-  task-evidence` reads it, converted by the product's own functions (the display adapter's
-  `DisplayMap::admit_input` and `device_input`, for display coordinates); the console has no conversion of
-  its own. When that record names no `display_map` (the plain identity; no earlier one counts), when the
-  run has no such record before it, or when the effect intent states no `frame_extent`, the points are
-  drawn as asked: base and device are one. The `Ui` projection the console reads carries no sampling
-  regions, so the conversion has no boxes and each point is bound by the frame alone. From Runtime
-  v0.12.111 (Workflow #392 DA-NEAREST) the Runtime sends under every pure scale, and a point drawn in a
-  box whose pixel rounds outside that box's device box goes to the box's nearest pixel, at most one device
-  pixel along each axis (section 10, "Points"); a point bound by the frame alone never moves. So under a
-  scale whose double is a whole number the point drawn is the one sent, and under any other (5/4; on a
-  1280×720 base 667/640 across and 25/24 down for 1334×750, 683/640 and 16/15 for 1366×768) a point on a
-  box's edge may be drawn one device pixel from where it was sent. Until v0.12.111 the presses on such
-  displays were refused (`input_scale_unsupported`), and their steps said "this step's input was not
-  converted". An input the product refuses (a point outside the base, a display not of the base's shape)
-  has no point drawn, and says so. Like `actingledger task-evidence`, the console rebuilds the map without
-  the game's declared layout, which the host builds the run's map with. For a game that declares one, the
-  two can differ on some displays within a pixel of its base's shape: where the layout's map is a pure
-  scale by one factor, the console scales the other axis by its own (with a 1280×720 base scaled by its
-  width on a 2560×1439 display the host sends row 719 at 1438, and the console draws it at 1437); where
-  the layout's map is a translation (1334×750 or 1366×768 by height), the host refuses the press and the
-  console draws it by the two factors. A vertical-brake drag
+  "Records"), so the points are put on the device frame by the run's geometry record in effect: the run's
+  last `task.geometry_observed` record before the effect intent, read as `actingledger task-evidence`
+  reads it, and converted by the one function that reading pairs inputs by (`ledger-forensics`
+  `input_as_sent`); the console has no conversion of its own. That function builds the map again from the
+  record, under the layout rule the record declares (the game's or the instance's: its `scale_by`,
+  `scale_area` and `anchor_area`, and the insets its frame carried when the rule measures on the safe
+  area), so from UI v0.12.45 on a translated frame, a special resolution such as an iPhone's 1334×750
+  under a rule by height, has its points drawn too, where before it said "this step's input was not
+  converted". When that record names no `display_map` (the plain identity; no earlier one counts), when
+  the run has no such record before it, or when the effect intent states no `frame_extent`, the points
+  are drawn as asked: base and device are one. An input the product refuses (a point outside the base, a
+  frame of another shape without a rule) has no point drawn, and says "this step's input was not
+  converted". The `Ui` projection the console reads carries no sampling regions, so each point is
+  converted without its box: it takes the zone of its own place and is bound by the frame alone. The
+  Runtime sends a point drawn in a box by the box's zones, moves one whose pixel rounds outside the box's
+  device box to that box's nearest pixel, and takes for a box with no whole device pixel the one holding
+  its centre (section 10, "Points"). So the console may draw a point one device pixel from where it was
+  sent, on a box's edge; and where a box crosses a third line so that its centre lies in another zone than
+  the point, by the room the translation leaves between those zones: 1 column on 1334×750 by height, 140
+  on 1560×720. A vertical-brake drag
   under a scale is drawn as the drag with a pause and a brake the product sends, three points; a path
   drag through each point it passes, as the product sends them (as asked under the identity). The target
   boxes are the device frame's pixels already (section 8, "Evidence"), and are not converted.

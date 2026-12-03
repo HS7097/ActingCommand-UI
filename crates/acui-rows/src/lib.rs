@@ -22,7 +22,8 @@ pub use actingcommand_contract::{
     PolicyExecutionOutcome, ProjectedArtifactReference, ProjectedEvent, ProjectionPayload,
     ProjectionProfile, PublicEventPayload, RuntimeErrorCode, RuntimeEventQueryCursor,
     RuntimeEventQueryPage, RuntimeEventQueryPageRequest, RuntimeMaterialReadLimit,
-    RuntimeMaterialReadState, Sensitivity, TaskGeometryDisplayMap, TaskSemanticFact,
+    RuntimeMaterialReadState, Sensitivity, TaskGeometryConclusion, TaskGeometryDisplayMap,
+    TaskGeometryObservation, TaskGeometryPhase, TaskSemanticFact,
 };
 use actingcommand_contract::LedgerPageLimit;
 
