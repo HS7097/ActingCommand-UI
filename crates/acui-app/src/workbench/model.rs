@@ -318,6 +318,9 @@ pub struct Model {
     /// The picture proportions each game declares, from the same run of `packs` as the
     /// names; none while it did not answer.
     displays: Option<Displays>,
+    /// The aliases of the instances the newest `Status` listed, by which the names were last
+    /// asked for or found current; none before the first one.
+    names_listed: Option<BTreeSet<String>>,
     /// Whether the workbench is not minimized. The slow thread does not read while
     /// it is, so no read is late then.
     shown: bool,
@@ -397,7 +400,8 @@ pub struct LiveLanded {
     pub connected: bool,
     /// `link` names another owner epoch than the last one online, or the first.
     pub epoch_changed: bool,
-    /// The task names were let go with that epoch, and are to be read again.
+    /// The task names are to be read again: let go with that epoch, or, kept meanwhile, since
+    /// the instances this read lists are not those of the read they were last asked at.
     pub names_stale: bool,
     /// The thread's fault is over.
     pub fault_cleared: bool,
@@ -488,6 +492,7 @@ impl Model {
             start: StartSlice::default(),
             names: Names::NotAsked,
             displays: None,
+            names_listed: None,
             shown: true,
             epoch: None,
             live_fault: None,
@@ -2197,11 +2202,22 @@ impl Model {
         let connected = !matches!(previous, Link::Online { .. });
         // The run's first answer comes as its first run of `packs` is out or just in:
         // nothing has changed since then.
-        let names_stale = epoch_changed && previous != Link::Unknown;
-        if names_stale {
+        let restarted = epoch_changed && previous != Link::Unknown;
+        if restarted {
             self.names = Names::NotAsked;
             self.displays = None;
         }
+        // Since Runtime 0.12.132 the Lab adds an instance to a running Runtime: the instances
+        // change in the same owner epoch, and the composed task ids with them, since a game's
+        // second instance suffixes every task id of each copy with its alias (Runtime 0.12.132
+        // `crates/policy/src/compose.rs:1238-1246`). So `packs` runs again whenever the instances
+        // this read lists are not the ones the names were last asked for, the names read before
+        // standing until it answers.
+        let listed: BTreeSet<String> =
+            self.instances.iter().map(|instance| instance.alias.clone()).collect();
+        let instances_changed = self.names_listed.as_ref().is_some_and(|before| *before != listed);
+        self.names_listed = Some(listed);
+        let names_stale = restarted || instances_changed;
         self.rescue_reviewed();
         self.rules_reviewed();
         LiveLanded {

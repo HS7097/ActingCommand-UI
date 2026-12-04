@@ -9,8 +9,10 @@
 //! frame with): the only reader a client has of the display part of a game root's
 //! `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one `packs` answers under `ui`. It
 //! reads the selected configuration from disk, so it neither connects to the Runtime
-//! nor writes to the ledger, and it runs at the start of the run and when another
-//! Runtime comes up. What it says is of the selected configuration, which a running
+//! nor writes to the ledger, and it runs at the start of the run, when another
+//! Runtime comes up, and when the instances a `Status` lists change without one (the Lab
+//! adds an instance to a running Runtime since 0.12.132, which changes the composed task
+//! ids). What it says is of the selected configuration, which a running
 //! Runtime may not have loaded yet; good enough for a name or a hint. So a run of it names
 //! no owner epoch, and one that was out across a restart counts until the run the restart
 //! asked for lands.
