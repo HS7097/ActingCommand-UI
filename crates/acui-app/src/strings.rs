@@ -125,15 +125,14 @@ pub struct Labels {
     /// The task box (Workflow #512), online with one instance picked: its
     /// first item, and that item when the instance's list was cut short; a
     /// task's item when two tasks share a name (name, task id); and the one
-    /// item it shows when there is nothing to pick, and why: the list is being
-    /// read, the instance has no task now, the Runtime declares an interface
-    /// revision (the number) that takes no task, its declaration cannot be
-    /// read, the read failed (its code), no thread for the read (the system's
-    /// words).
+    /// item it shows when there is nothing to pick, and why: the instance has
+    /// no task now, the Runtime declares an interface revision (the number)
+    /// that takes no task, its declaration cannot be read, the read failed
+    /// (its code), no thread for the read (the system's words). While the list
+    /// is read it says the Daily Tasks tab's `tasks_reading`.
     pub all_tasks: &'static str,
     pub all_tasks_cut: &'static str,
     pub task_option: &'static str,
-    pub tasks_reading: &'static str,
     pub tasks_none: &'static str,
     pub tasks_runtime_too_old: &'static str,
     pub tasks_undeclared: &'static str,
@@ -2372,7 +2371,6 @@ pub const ZH: Labels = Labels {
     all_tasks: "全部任务",
     all_tasks_cut: "全部任务（这个实例的任务没列全）",
     task_option: "{} · {}",
-    tasks_reading: "正在读这个实例的任务…",
     tasks_none: "这个实例现在没有排上的任务",
     tasks_runtime_too_old: "这版 Runtime 还不能按任务筛（接口版本 {}，要 20）",
     tasks_undeclared: "读不出 Runtime 的接口版本，没法按任务筛，见技术日志",
@@ -3968,7 +3966,6 @@ pub const EN: Labels = Labels {
     all_tasks: "All Tasks",
     all_tasks_cut: "All Tasks (This Instance's List Is Cut Short)",
     task_option: "{} · {}",
-    tasks_reading: "Reading This Instance's Tasks…",
     tasks_none: "No Task Scheduled on This Instance Now",
     tasks_runtime_too_old: "This Runtime Cannot Filter by Task (Interface Revision {}, Needs 20)",
     tasks_undeclared: "The Runtime's Interface Revision Cannot Be Read; See the Technical Log",

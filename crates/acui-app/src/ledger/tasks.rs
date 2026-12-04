@@ -230,6 +230,7 @@ pub fn paint(
             window.set_task_shown(false);
             return;
         }
+        // The Daily Tasks tab's words for the same read.
         TaskList::Reading { .. } => (Vec::new(), false, labels.tasks_reading.to_owned()),
         TaskList::Found { found, .. } => match found {
             Found::Tasks { ids, cut_short } => (ids.clone(), *cut_short, labels.tasks_none.to_owned()),
@@ -241,7 +242,9 @@ pub fn paint(
                 let code = failure.runtime_code.as_deref().unwrap_or(failure.code);
                 (Vec::new(), false, fill(labels.tasks_unread, &[code]))
             }
-            Found::NoThread(error) => (Vec::new(), false, fill(labels.tasks_no_thread, &[error])),
+            Found::NoThread(error) => {
+                (Vec::new(), false, fill(labels.tasks_no_thread, &[error.as_str()]))
+            }
         },
     };
     if let Some(task) = &picked {
@@ -278,7 +281,7 @@ fn names(ui: &Ui, labels: &Labels, ids: &[String]) -> Vec<String> {
         .map(|(name, id)| {
             let shared = named.iter().filter(|other| *other == name).count() > 1;
             if shared && name != id {
-                fill(labels.task_option, &[name, id])
+                fill(labels.task_option, &[name.as_str(), id.as_str()])
             } else {
                 name.clone()
             }
