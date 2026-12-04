@@ -1113,7 +1113,10 @@ the console has no words for says "Not scheduled right now", and the technical l
 With that file the rows go by its groups and its order, the rest under "Other"; without one, by name.
 Which package a task runs comes from the `task_ids` of the same `actingctl packs` run the names come from:
 a task no row of it lists, and every task when that run failed or had warnings, is listed by its task id
-under "This instance: some plans do not match a task pack", which opens. Above the rows: the instance's
+under "This instance: some plans do not match a task pack", which opens. That run is made when the console
+starts, when another Runtime comes up, and when the instances a status read lists change without one: from
+Runtime v0.12.132 the Lab adds an instance to a running Runtime, and a game's second instance renames the
+task ids of every copy (`id@alias`); the names read before stand until it answers. Above the rows: the instance's
 pause or fence in its card's words (another tool's pause without the reason it wrote), which round of the
 evaluation the rows are of ("As evaluated in the round of hh:mm"), and whether the names cannot be read or
 not every task is listed. The list reads one
