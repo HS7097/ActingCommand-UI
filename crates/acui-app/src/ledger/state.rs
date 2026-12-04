@@ -229,13 +229,15 @@ impl PortMap {
     /// instance again, and the map keeps which went, with its alias when
     /// `before`, the map it was picked from, names it. Only the online map
     /// holds a pick; offline no status read gives one, and a pick there goes
-    /// too. Whether a pick went.
+    /// too. Whether a pick went. The task picked for the instance (#512) goes
+    /// with it: the ledger takes a task only beside an instance.
     pub fn check_pick(&mut self, filters: &mut Filters, before: &PortMap) -> bool {
         let Some(PortChoice::Instance(id)) = box_pick(filters) else {
             return false;
         };
         let Self::Online { instances, dropped } = self else {
             filters.instance_ids.clear();
+            filters.policy_task = None;
             return true;
         };
         let reported = match instances {
@@ -246,6 +248,7 @@ impl PortMap {
             return false;
         }
         filters.instance_ids.clear();
+        filters.policy_task = None;
         *dropped = Some(DroppedPick { instance_id: id, alias: before.alias_of(&id) });
         true
     }
@@ -259,7 +262,7 @@ impl PortMap {
     }
 
     /// The alias the online list gives `id`, when it lists it.
-    fn alias_of(&self, id: &InstanceId) -> Option<String> {
+    pub(crate) fn alias_of(&self, id: &InstanceId) -> Option<String> {
         let Self::Online { instances: Ok(list), .. } = self else {
             return None;
         };

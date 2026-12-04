@@ -21,6 +21,7 @@ pub mod frame;
 pub mod paint;
 pub mod resume;
 pub mod state;
+pub mod tasks;
 pub mod worker;
 
 use std::cell::{Cell, RefCell};
@@ -93,6 +94,9 @@ pub struct LedgerHandle {
     pauses: RefCell<Vec<Option<PauseTarget>>>,
     /// A person's conditional resume in this window (`resume`).
     resume: RefCell<Resume>,
+    /// The task box's list for the instance picked online, and what its items
+    /// pick as painted (`tasks`, Workflow #512).
+    tasks: RefCell<tasks::TaskBox>,
     /// Runs the follow ticks while "follow latest" is on.
     follow: Timer,
     /// Reloads once the time cursor's handle rests.
@@ -177,6 +181,7 @@ impl LedgerHandle {
             module_choices: RefCell::new(Vec::new()),
             pauses: RefCell::new(Vec::new()),
             resume: RefCell::new(Resume::default()),
+            tasks: RefCell::new(tasks::TaskBox::default()),
             follow: Timer::default(),
             cursor_rest: Timer::default(),
             busy_tick: Timer::default(),
@@ -543,7 +548,9 @@ impl LedgerHandle {
             self.apply(effects);
             let lookup = wanted_frame_events(state);
             let runs = wanted_run_maps(state);
+            tasks::sync(self, tasks::wanted(state));
             paint::refresh(&self.window, self, state, labels, runtime_ready);
+            tasks::paint(&self.window, self, ui, labels, state);
             (lookup, runs, state.busy.is_some())
         };
         // A failure the window shows may have made the technical log; the top
@@ -806,8 +813,18 @@ pub fn install_callbacks(handle: &Rc<LedgerHandle>) {
             };
             model.filters.port = port;
             model.filters.instance_ids = instance_ids;
+            // A task belongs to the instance it was picked for (#512).
+            model.filters.policy_task = None;
             port_map.forget_dropped();
-        })
+        });
+        // Each pick reads the instance's tasks anew, a failed read's too.
+        tasks::forget(&ledger)
+    });
+    // The task box (#512), by name against the list it shows now: the first
+    // item, and any name not on the list, clears the task.
+    on!(on_task_changed, |ledger, ui, name| {
+        let task = tasks::choice(&ledger, &name);
+        ledger.restart(|model, _| model.filters.policy_task = task)
     });
     // Shown or hidden again from the pin: the performance monitor's routine
     // events are left out by the query or dropped as each window is read, never

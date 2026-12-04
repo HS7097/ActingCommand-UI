@@ -122,6 +122,23 @@ pub struct Labels {
     /// or the fact snapshot read with it failed, so it cannot confirm it.
     pub instance_pick_gone: &'static str,
     pub instance_pick_unconfirmed: &'static str,
+    /// The task box (Workflow #512), online with one instance picked: its
+    /// first item, and that item when the instance's list was cut short; a
+    /// task's item when two tasks share a name (name, task id); and the one
+    /// item it shows when there is nothing to pick, and why: the list is being
+    /// read, the instance has no task now, the Runtime declares an interface
+    /// revision (the number) that takes no task, its declaration cannot be
+    /// read, the read failed (its code), no thread for the read (the system's
+    /// words).
+    pub all_tasks: &'static str,
+    pub all_tasks_cut: &'static str,
+    pub task_option: &'static str,
+    pub tasks_reading: &'static str,
+    pub tasks_none: &'static str,
+    pub tasks_runtime_too_old: &'static str,
+    pub tasks_undeclared: &'static str,
+    pub tasks_unread: &'static str,
+    pub tasks_no_thread: &'static str,
     /// The port column of a row that links no instance.
     pub host: &'static str,
     pub id_placeholder: &'static str,
@@ -2352,6 +2369,15 @@ pub const ZH: Labels = Labels {
     port_status_unread: "实例没读全（状态或事实快照），见实例卡",
     instance_pick_gone: "最近一次读到的状态里已经没有所选的实例 {}，实例框已改回「全部实例」",
     instance_pick_unconfirmed: "最近一次没读全实例（状态或事实快照读取失败），没法确认所选的实例 {} 还在，实例框已改回「全部实例」",
+    all_tasks: "全部任务",
+    all_tasks_cut: "全部任务（这个实例的任务没列全）",
+    task_option: "{} · {}",
+    tasks_reading: "正在读这个实例的任务…",
+    tasks_none: "这个实例现在没有排上的任务",
+    tasks_runtime_too_old: "这版 Runtime 还不能按任务筛（接口版本 {}，要 20）",
+    tasks_undeclared: "读不出 Runtime 的接口版本，没法按任务筛，见技术日志",
+    tasks_unread: "这个实例的任务没读出来（{}），重选实例再读",
+    tasks_no_thread: "没能起读任务的线程：{}",
     host: "宿主",
     id_placeholder: "完整的 correlation_ / request_ / run_ / task_ / instance_ 编号",
     continue_reading: "读更早",
@@ -3939,6 +3965,15 @@ pub const EN: Labels = Labels {
     port_status_unread: "Instances Not Fully Read (Status or Fact Snapshot); See the Card",
     instance_pick_gone: "The last status read no longer reports the picked instance {}; the instance box is back on All Instances",
     instance_pick_unconfirmed: "The last instance read failed (status or fact snapshot), so the picked instance {} cannot be confirmed; the instance box is back on All Instances",
+    all_tasks: "All Tasks",
+    all_tasks_cut: "All Tasks (This Instance's List Is Cut Short)",
+    task_option: "{} · {}",
+    tasks_reading: "Reading This Instance's Tasks…",
+    tasks_none: "No Task Scheduled on This Instance Now",
+    tasks_runtime_too_old: "This Runtime Cannot Filter by Task (Interface Revision {}, Needs 20)",
+    tasks_undeclared: "The Runtime's Interface Revision Cannot Be Read; See the Technical Log",
+    tasks_unread: "This Instance's Tasks Were Not Read ({}); Pick the Instance Again",
+    tasks_no_thread: "No Thread to Read the Tasks: {}",
     host: "Host",
     id_placeholder: "Whole correlation_ / request_ / run_ / task_ / instance_ id",
     continue_reading: "Read Earlier",
