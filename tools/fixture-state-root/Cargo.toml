@@ -19,4 +19,7 @@ actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtim
 actingcommand-device = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
 actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
 actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
-actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
+# `test-hooks` for `with_frame_cleaner_held_for_test` (Runtime #513 A1 retired the switch the
+# configuration had). It turns on the ledger's test hooks too: this tool is outside the console's
+# workspace and builds on its own, and the build checks that no released crate has them.
+actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e", features = ["test-hooks"] }

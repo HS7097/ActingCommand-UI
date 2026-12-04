@@ -176,10 +176,11 @@ fn run(args: &Args) -> Result<(), String> {
         instances,
         device: Arc::clone(&device),
     };
-    // The frame cleaner is off, so no committed frame is evicted before the
-    // root is packed.
+    // The frame cleaner is held, so no committed frame is evicted before the
+    // root is packed (the configuration's switch for it is retired, Runtime
+    // #513 A1; the hold is the Runtime's test hook).
     let host = RuntimeHost::start(
-        RuntimeHostConfig::new(&root, FINGERPRINT_SALT).with_frame_retention_enabled(false),
+        RuntimeHostConfig::new(&root, FINGERPRINT_SALT).with_frame_cleaner_held_for_test(),
         Arc::new(provider),
     )
     .map_err(|error| failure("start runtime host", &error))?;
