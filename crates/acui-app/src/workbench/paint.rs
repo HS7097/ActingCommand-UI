@@ -5354,7 +5354,7 @@ fn task_name(ui: &Ui, labels: &Labels, package: &Option<String>) -> String {
 /// A not-running row's task `task`, as the daily task list names its row: the package the newest
 /// `packs` answer puts the task to, by its name in the language shown or its id; while no answer
 /// puts it to one, the task's own id.
-fn row_task_name(ui: &Ui, labels: &Labels, task: &str) -> String {
+pub(crate) fn row_task_name(ui: &Ui, labels: &Labels, task: &str) -> String {
     let package = ui.model.borrow().package_of_task(task).map(str::to_owned);
     match package {
         Some(package) => package_name(ui, labels, &package),

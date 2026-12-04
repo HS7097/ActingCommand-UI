@@ -882,6 +882,13 @@ export component LedgerWindow inherits Window {
     // single item that says why when there is nothing to pick.
     in property <[string]> port-options;
     in property <bool> port-enabled;
+    // The task box (Workflow #512): shown only online, with one instance
+    // picked. Disabled with a single item that says why when there is nothing
+    // to pick.
+    in property <bool> task-shown;
+    in property <[string]> task-options;
+    in property <bool> task-enabled;
+    in-out property <int> task-index;
     in property <[RowItem]> rows;
     in property <string> filter-error;
     // Set only while the read face is not open — opening (grey), unopened or
@@ -972,6 +979,8 @@ export component LedgerWindow inherits Window {
     // is not a lasting way to say which module was picked.
     callback module-changed(string);
     callback port-changed(string);
+    // By name, as the module box: the list is the picked instance's.
+    callback task-changed(string);
     callback id-changed(string);
     callback cursor-changed(float);
     callback row-clicked(int);
@@ -1386,6 +1395,16 @@ export component LedgerWindow inherits Window {
                                 model: root.port-options;
                                 selected => {
                                     root.port-changed(self.current-value);
+                                }
+                            }
+                            if root.task-shown: SkinComboBox {
+                                min-width: 90px * Scale.factor;
+                                preferred-width: 180px * Scale.factor;
+                                enabled: root.task-enabled && root.ledger-live;
+                                model: root.task-options;
+                                current-index <=> root.task-index;
+                                selected => {
+                                    root.task-changed(self.current-value);
                                 }
                             }
                             LineEdit {

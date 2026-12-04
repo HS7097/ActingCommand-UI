@@ -94,6 +94,13 @@ pub struct Filters {
     /// The port that set stands for, offline only; display only, the query
     /// carries the set.
     pub port: Option<u16>,
+    /// Workflow #512: the task the instance picked online is narrowed to, by
+    /// its policy task id: the query's `policy_task_prefix`, which keeps the
+    /// records of the scheduled runs whose task id starts with it (Runtime
+    /// 0bd80623 `crates/actingcommand-contract/src/event.rs:846-856`). The
+    /// ledger refuses it without an instance condition (`event.rs:935-946`):
+    /// whatever takes the instance pick away clears it too.
+    pub policy_task: Option<String>,
 }
 
 impl Filters {
@@ -131,6 +138,7 @@ impl Filters {
             return Err(QueryError::InstanceFilterConflict);
         }
         query.instance_ids = self.instance_ids.clone();
+        query.policy_task_prefix = self.policy_task.clone();
         query
             .validate()
             .map_err(|error| QueryError::Rejected(error.code().to_string()))?;
@@ -870,6 +878,32 @@ fn stopped(event_type: EventType, top_code: Option<&str>, policy_stopped: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Workflow #512: the task picked goes into the query as its policy task prefix beside the
+    /// instance picked; without the instance the ledger's own rule refuses the query, by its code.
+    #[test]
+    fn a_picked_task_narrows_the_picked_instance() {
+        let instance: InstanceId =
+            parse_id("instance_0123456789abcdef0123456789abcdef").expect("an instance id");
+        let mut filters = Filters {
+            instance_ids: vec![instance],
+            policy_task: Some("neutral.daily.collect".to_owned()),
+            ..Filters::default()
+        };
+        let query = filters.query(LedgerView::Events).expect("a query");
+        assert_eq!(query.policy_task_prefix.as_deref(), Some("neutral.daily.collect"));
+        assert_eq!(query.instance_ids, vec![instance]);
+        filters.instance_ids.clear();
+        match filters.query(LedgerView::Events) {
+            Err(QueryError::Rejected(code)) => {
+                assert_eq!(code, "invalid_event_query_policy_task_prefix_filter")
+            }
+            other => panic!("not refused by the ledger's rule: {other:?}"),
+        }
+        filters.policy_task = None;
+        let query = filters.query(LedgerView::Events).expect("a query");
+        assert_eq!(query.policy_task_prefix, None);
+    }
 
     #[test]
     fn a_failed_terminal_of_a_stop_is_marked() {

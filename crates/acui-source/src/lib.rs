@@ -1519,6 +1519,27 @@ pub fn probe_runtime(state_root: &Path) -> Result<RuntimeFacts, ClientFailure> {
     Ok(RuntimeFacts::of(client.runtime_info()))
 }
 
+/// Workflow #512: the first `runtime-client` revision whose event query takes a policy task
+/// prefix. A Runtime that declares less cannot decode such a query and ends the connection
+/// without a receipt (Runtime 0bd80623 `contracts/component-interfaces.md:181`).
+pub const POLICY_TASK_PREFIX_REVISION: u64 = 20;
+
+/// The highest `runtime-client` revision the Runtime installed at `state_root` declares: the
+/// second number of `interfaces.speaks.runtime-client` in `runtime/BUILD-MANIFEST.json`, where
+/// the installation wizard puts the Runtime's build. Why not, with the file, when it cannot be
+/// read, does not parse or declares none.
+pub fn runtime_client_revision(state_root: &Path) -> Result<u64, String> {
+    let path = state_root.join("runtime").join("BUILD-MANIFEST.json");
+    let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    manifest
+        .pointer("/interfaces/speaks/runtime-client/1")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| format!("{}: no interfaces.speaks.runtime-client", path.display()))
+}
+
 /// What the guard of a console in root mode (`guard_connections`) says of the Runtime a
 /// state root names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

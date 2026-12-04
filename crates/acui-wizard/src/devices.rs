@@ -148,8 +148,6 @@ pub struct DeviceRow {
     /// As adb reports it: `device`, `unauthorized`, `offline`, `no` (no permissions), …
     pub state: String,
     pub model: Option<String>,
-    /// The alias the state root's private file binds it to, when one was read.
-    pub bound_alias: Option<String>,
 }
 
 /// Whether a phone's instance may take a row, and what to do about one it may not.
@@ -227,7 +225,6 @@ pub fn read_listing(code: Option<i32>, line: Option<&Value>) -> Result<Listing, 
                 transport: row["transport"].as_str().unwrap_or_default().to_owned(),
                 state: row["state"].as_str().unwrap_or_default().to_owned(),
                 model: text(row, "model"),
-                bound_alias: text(row, "bound_alias"),
             })
             .collect(),
         bindings_unread: text(&line["bindings_unread"], "why"),
@@ -399,7 +396,6 @@ mod tests {
             transport: transport.to_owned(),
             state: state.to_owned(),
             model: None,
-            bound_alias: None,
         }
     }
 

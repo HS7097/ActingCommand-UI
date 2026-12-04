@@ -781,6 +781,24 @@ version exists only in the tag.
   so; a failed status or fact snapshot read leaves it saying the instances were not fully read (status or
   fact snapshot), see the instance card; either way the box is disabled, and the id box still takes an
   `instance_` id. A picked instance and an `instance_` id are mutually exclusive, as offline.
+- **Task filtering online** (Workflow #512): with one instance picked online, a task box appears beside
+  the instance box. It lists that instance's tasks as the Daily Tasks tab reads them (the one instance's
+  `ScheduleExplanation`, with its candidate rows): "all tasks" first, the default, then the task selected
+  for the instance and its candidate rows in the Runtime's order, each once, by the name the Daily Tasks
+  tab gives it, with the task id beside it where two share a name. A task the instance no longer
+  schedules is not listed, though its runs stay in the ledger. Picking one queries the ledger again with
+  its task id as `EventQuery.policy_task_prefix` beside the instance: the Runtime keeps the records of the
+  scheduled runs whose policy task id starts with it, AND with every other filter, for the timeline,
+  "read earlier" and following alike, so the view shows every run of that task one after another; a run
+  started by hand and a record of no run are not kept. "All tasks" clears it, and so does any change of
+  the instance pick, a status read that takes the pick away included. The list is read on a thread and a
+  connection of its own, each time the instance is picked; while it is read, and when it cannot be, the
+  box holds one item that says so and is disabled: the read's code (picking the instance again reads it
+  again), an instance with no task now, or a Runtime that cannot take a task. A Runtime whose build
+  manifest declares `runtime-client` below 20 (before v0.12.130) cannot decode the query member and ends
+  the connection, so before the list is read the console reads `interfaces.speaks.runtime-client` from
+  `runtime/BUILD-MANIFEST.json` under the state root: below 20 the box names the revision, and a manifest
+  that cannot be read is said in the box and written to the technical log. Offline there is no task box.
 - **Reading from the latest end**: the ledger query has no descending order, so the timeline reads
   backward windows down from the pinned position, starting at 256 positions. A window that size holds no
   more events than one page's event limit, so one query reads it, every filter applied by the ledger. A
