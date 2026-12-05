@@ -11,15 +11,15 @@ license = "GPL-3.0-only"
 publish = false
 
 # One exact Runtime source for every Runtime crate, the one the console's
-# offline read pins (UI-512, Runtime main 0bd80623). Without `fixture-backends`:
+# offline read pins (UI-22, Runtime v0.12.137 7e337049). Without `fixture-backends`:
 # the fake instances resolve as physical devices, as the observe and lease
 # paths require.
 [dependencies]
-actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
-actingcommand-device = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
-actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
-actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e" }
+actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "7e337049083891e90e743d12077808b58c329b6d" }
+actingcommand-device = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "7e337049083891e90e743d12077808b58c329b6d" }
+actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "7e337049083891e90e743d12077808b58c329b6d" }
+actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "7e337049083891e90e743d12077808b58c329b6d" }
 # `test-hooks` for `with_frame_cleaner_held_for_test` (Runtime #513 A1 retired the switch the
 # configuration had). It turns on the ledger's test hooks too: this tool is outside the console's
 # workspace and builds on its own, and the build checks that no released crate has them.
-actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "0bd80623152a67a6f11485eb1048f11bc3fd3c7e", features = ["test-hooks"] }
+actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "7e337049083891e90e743d12077808b58c329b6d", features = ["test-hooks"] }
