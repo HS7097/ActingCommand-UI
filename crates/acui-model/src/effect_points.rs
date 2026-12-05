@@ -11,25 +11,26 @@
 //! So a translated frame (a special resolution under the game's or the instance's layout) gets
 //! its points too. Nothing here builds a map or converts a coordinate by itself.
 //!
-//! The `Ui` projection the console reads carries no sampling regions: they are a member of the
-//! task payload beside its fact (Runtime 389fb65c
-//! `crates/actingcommand-contract/src/event/payload.rs:5421-5445`), and the public projection
-//! keeps the fact alone (same file, 14020-14025). So the input is converted without its boxes:
-//! each point takes the zone of its own place and is bound by the frame alone. A point drawn in a
-//! box takes the box's zones (DA-2b-B), and, when its pixel rounds outside the box's device box,
-//! that box's nearest pixel (DA-NEAREST, at most one device pixel along each axis); a box with no
-//! whole device pixel takes the one holding its centre (DA-2b-B fix round 1). So the console may
-//! draw a point one device pixel from where the host sent it: near a third line, on a box's edge,
-//! or in a 1x1 box under a factor that is not whole. And where a box crosses a third line so that
-//! its centre lies in another zone than the point, by the room a translation leaves between those
-//! zones: 1 column on a 1334x750 frame by height, but 140 on a 1560x720. The boxes come to the
-//! console once the Runtime gives them on request (`runtime-client` 20, planned); then only the
-//! `None` given here changes.
+//! The boxes the input's points were drawn in, its sampling evidence, come with the effect intent
+//! on a page asked `with_sampling` (Workflow #392, `runtime-client` 22, Runtime v0.12.137
+//! `crates/actingcommand-contract/src/runtime.rs:3778-3785`, `event/payload.rs:14252, 14258`): the
+//! console asks for them offline always and online of a Runtime whose manifest declares 22 or later
+//! (`acui-source` `SAMPLING_REVISION`), and the input is converted with them, as the host sent it:
+//! a point drawn in a box takes the box's zones (DA-2b-B), and, when its pixel rounds outside the
+//! box's device box, that box's nearest pixel (DA-NEAREST); a box with no whole device pixel takes
+//! the one holding its centre (DA-2b-B fix round 1). An effect intent without them (one of an
+//! earlier Runtime's page, or recorded without evidence) is converted without its boxes: each point
+//! takes the zone of its own place and is bound by the frame alone. Then the console may draw a
+//! point one device pixel from where the host sent it (near a third line, on a box's edge, or in a
+//! 1x1 box under a factor that is not whole) and, where a box crosses a third line so that its
+//! centre lies in another zone than the point, by the room a translation leaves between those
+//! zones: 1 column on a 1334x750 frame by height, but 140 on a 1560x720.
 
 use std::collections::BTreeMap;
 
 use acui_rows::{
-    code, CaptureExtent, InputAction, ProjectedEvent, TaskGeometryObservation, TaskSemanticFact,
+    code, CaptureExtent, InputAction, InputSamplingEvidence, ProjectedEvent,
+    TaskGeometryObservation, TaskSemanticFact,
 };
 use actingcommand_ledger_forensics::{input_as_sent, SentInput};
 
@@ -52,13 +53,15 @@ pub enum DrawnInput {
 
 /// `action`, an effect intent's input in base pixels, as the console draws it on the effect
 /// intent's device frame (`frame_extent`) under `recorded`, the run's geometry record in effect
-/// (`RunMaps::in_effect`): the product's `input_as_sent`, given no boxes (module documentation).
+/// (`RunMaps::in_effect`): the product's `input_as_sent`, with the boxes its points were drawn in
+/// (`sampling`) when the page brought them (module documentation).
 pub fn drawn_input(
     action: &InputAction,
+    sampling: Option<&InputSamplingEvidence>,
     frame_extent: Option<CaptureExtent>,
     recorded: Option<&TaskGeometryObservation>,
 ) -> DrawnInput {
-    match input_as_sent(action, None, frame_extent, recorded) {
+    match input_as_sent(action, sampling, frame_extent, recorded) {
         SentInput::AsAsked => DrawnInput::AsAsked,
         SentInput::Converted(device) => DrawnInput::Converted(device),
         SentInput::Refused => DrawnInput::NotConverted,
@@ -188,9 +191,33 @@ mod tests {
     use super::*;
     use crate::frame_group::points;
     use acui_rows::{
-        DisplayArea, DisplayMapKind, DisplayScaleBy, InputPathPoint, TaskGeometryConclusion,
-        TaskGeometryDisplayMap, TaskGeometryPhase,
+        DisplayArea, DisplayMapKind, DisplayScaleBy, InputPathPoint, InputSamplingRegion,
+        TaskGeometryConclusion, TaskGeometryDisplayMap, TaskGeometryPhase,
     };
+
+    /// `drawn_input` of an effect intent whose page brought no boxes.
+    fn drawn(
+        action: &InputAction,
+        frame_extent: Option<CaptureExtent>,
+        recorded: Option<&TaskGeometryObservation>,
+    ) -> DrawnInput {
+        drawn_input(action, None, frame_extent, recorded)
+    }
+
+    /// An effect intent's sampling evidence: one draw in each of `regions`, as the Runtime's own
+    /// tests make it (v0.12.137 `crates/ledger-forensics/src/input_pairing.rs:392-404`).
+    fn sampling(regions: &[(i32, i32, i32, i32)]) -> InputSamplingEvidence {
+        InputSamplingEvidence::new(
+            7,
+            regions
+                .iter()
+                .map(|(x, y, width, height)| {
+                    InputSamplingRegion::new(*x, *y, *width, *height).expect("a sampling region")
+                })
+                .collect(),
+        )
+        .expect("sampling evidence")
+    }
 
     fn extent(width: u32, height: u32) -> CaptureExtent {
         CaptureExtent::new(width, height).expect("a test extent has two positive sides")
@@ -318,17 +345,17 @@ mod tests {
         let double = scale_record((16, 9), 2, 1);
         let device = Some(extent(32, 18));
         assert_eq!(
-            drawn_input(&tap(5, 3), device, Some(&double)),
+            drawn(&tap(5, 3), device, Some(&double)),
             DrawnInput::Converted(tap(10, 6))
         );
-        let swiped = drawn_input(&swipe(1, 5, 11, 5), device, Some(&double));
+        let swiped = drawn(&swipe(1, 5, 11, 5), device, Some(&double));
         assert_eq!(swiped, DrawnInput::Converted(swipe(2, 10, 22, 10)));
         let DrawnInput::Converted(sent) = swiped else {
             unreachable!("asserted converted above");
         };
         assert_eq!(points(&sent), vec![(2.0, 10.0), (22.0, 10.0)]);
         assert_eq!(
-            drawn_input(&tap(1, 0), Some(extent(1920, 1080)), Some(&scale_record((1280, 720), 3, 2))),
+            drawn(&tap(1, 0), Some(extent(1920, 1080)), Some(&scale_record((1280, 720), 3, 2))),
             DrawnInput::Converted(tap(2, 0))
         );
     }
@@ -341,11 +368,11 @@ mod tests {
         let quarters = scale_record((16, 12), 5, 4);
         let device = Some(extent(20, 15));
         assert_eq!(
-            drawn_input(&tap(6, 5), device, Some(&quarters)),
+            drawn(&tap(6, 5), device, Some(&quarters)),
             DrawnInput::Converted(tap(8, 6))
         );
         assert_eq!(
-            drawn_input(&tap(1, 0), device, Some(&quarters)),
+            drawn(&tap(1, 0), device, Some(&quarters)),
             DrawnInput::Converted(tap(1, 0))
         );
     }
@@ -359,11 +386,11 @@ mod tests {
         let record = scale_record((1280, 720), 667, 640);
         let device = Some(extent(1334, 750));
         assert_eq!(
-            drawn_input(&tap(640, 360), device, Some(&record)),
+            drawn(&tap(640, 360), device, Some(&record)),
             DrawnInput::Converted(tap(667, 375))
         );
         assert_eq!(
-            drawn_input(&tap(1279, 719), device, Some(&record)),
+            drawn(&tap(1279, 719), device, Some(&record)),
             DrawnInput::Converted(tap(1333, 749))
         );
     }
@@ -376,11 +403,11 @@ mod tests {
         let record = scale_record((1280, 720), 683, 640);
         let device = Some(extent(1366, 768));
         assert_eq!(
-            drawn_input(&tap(640, 360), device, Some(&record)),
+            drawn(&tap(640, 360), device, Some(&record)),
             DrawnInput::Converted(tap(683, 384))
         );
         assert_eq!(
-            drawn_input(&tap(1279, 719), device, Some(&record)),
+            drawn(&tap(1279, 719), device, Some(&record)),
             DrawnInput::Converted(tap(1365, 767))
         );
     }
@@ -409,7 +436,7 @@ mod tests {
             ((1270, 700), (1324, 729)),
         ] {
             assert_eq!(
-                drawn_input(&tap(x, y), device, Some(&record)),
+                drawn(&tap(x, y), device, Some(&record)),
                 DrawnInput::Converted(tap(dx, dy)),
                 "({x}, {y})"
             );
@@ -427,13 +454,35 @@ mod tests {
         let declared = by_height(1, 1, (1560, 720), true);
         for ((x, y), (dx, dy)) in [((100, 100), (100, 100)), ((640, 360), (780, 360)), ((1200, 700), (1480, 700))] {
             assert_eq!(
-                drawn_input(&tap(x, y), device, Some(&declared)),
+                drawn(&tap(x, y), device, Some(&declared)),
                 DrawnInput::Converted(tap(dx, dy)),
                 "({x}, {y})"
             );
         }
         let undeclared = by_height(1, 1, (1560, 720), false);
-        assert_eq!(drawn_input(&tap(640, 360), device, Some(&undeclared)), DrawnInput::NotConverted);
+        assert_eq!(drawn(&tap(640, 360), device, Some(&undeclared)), DrawnInput::NotConverted);
+    }
+
+    /// Workflow #392 (`runtime-client` 22): with its boxes the input is drawn as the host sent it,
+    /// the Runtime's own cases on 1560x720 under the rule by height (v0.12.137
+    /// `crates/ledger-forensics/src/input_pairing.rs:749-813`). (440, 320) drawn in
+    /// (420, 300, 40, 40), whose centre 440 is in the middle third, goes to (580, 320). The tap
+    /// (500, 320) drawn in (100, 300, 40, 40) lies outside its box: nothing is sent, and no point is
+    /// drawn; without the box the same tap takes the zone of its own place, the middle
+    /// (3 · 500 = 1500, between 1280 and 2560), and is drawn at (640, 320), moved by 140.
+    #[test]
+    fn an_input_with_its_boxes_is_drawn_as_the_host_sent_it() {
+        let device = Some(extent(1560, 720));
+        let declared = by_height(1, 1, (1560, 720), true);
+        assert_eq!(
+            drawn_input(&tap(440, 320), Some(&sampling(&[(420, 300, 40, 40)])), device, Some(&declared)),
+            DrawnInput::Converted(tap(580, 320))
+        );
+        assert_eq!(
+            drawn_input(&tap(500, 320), Some(&sampling(&[(100, 300, 40, 40)])), device, Some(&declared)),
+            DrawnInput::NotConverted
+        );
+        assert_eq!(drawn(&tap(500, 320), device, Some(&declared)), DrawnInput::Converted(tap(640, 320)));
     }
 
     /// What the product still refuses is not converted. On a 1280x720 base on 1334x750 without a
@@ -444,13 +493,13 @@ mod tests {
     fn an_input_the_product_refuses_is_not_converted() {
         let record = scale_record((1280, 720), 667, 640);
         let device = Some(extent(1334, 750));
-        assert_eq!(drawn_input(&tap(1280, 0), device, Some(&record)), DrawnInput::NotConverted);
+        assert_eq!(drawn(&tap(1280, 0), device, Some(&record)), DrawnInput::NotConverted);
         assert_eq!(
-            drawn_input(&tap(1279, 0), device, Some(&record)),
+            drawn(&tap(1279, 0), device, Some(&record)),
             DrawnInput::Converted(tap(1333, 0))
         );
         assert_eq!(
-            drawn_input(
+            drawn(
                 &tap(1, 0),
                 Some(extent(1300, 750)),
                 Some(&scale_record((1280, 720), 65, 64))
@@ -465,7 +514,7 @@ mod tests {
     #[test]
     fn a_scaled_path_drag_is_drawn_through_its_points() {
         let drawn =
-            drawn_input(&path(1), Some(extent(48, 27)), Some(&scale_record((16, 9), 3, 1)));
+            drawn(&path(1), Some(extent(48, 27)), Some(&scale_record((16, 9), 3, 1)));
         assert_eq!(drawn, DrawnInput::Converted(path(3)));
         let DrawnInput::Converted(sent) = drawn else {
             unreachable!("asserted converted above");
@@ -480,13 +529,13 @@ mod tests {
     #[test]
     fn under_the_identity_the_input_is_drawn_as_asked() {
         let double = scale_record((16, 9), 2, 1);
-        assert_eq!(drawn_input(&tap(5, 3), Some(extent(32, 18)), None), DrawnInput::AsAsked);
+        assert_eq!(drawn(&tap(5, 3), Some(extent(32, 18)), None), DrawnInput::AsAsked);
         assert_eq!(
-            drawn_input(&tap(5, 3), Some(extent(32, 18)), Some(&geometry(None))),
+            drawn(&tap(5, 3), Some(extent(32, 18)), Some(&geometry(None))),
             DrawnInput::AsAsked
         );
-        assert_eq!(drawn_input(&tap(5, 3), None, Some(&double)), DrawnInput::AsAsked);
-        assert_eq!(drawn_input(&tap(5, 3), Some(extent(16, 9)), Some(&double)), DrawnInput::AsAsked);
+        assert_eq!(drawn(&tap(5, 3), None, Some(&double)), DrawnInput::AsAsked);
+        assert_eq!(drawn(&tap(5, 3), Some(extent(16, 9)), Some(&double)), DrawnInput::AsAsked);
         let mut runs = RunMaps::default();
         runs.read_to("run_a", 100);
         assert_eq!(runs.in_effect("run_a", 50), InEffect::Identity);
@@ -503,20 +552,20 @@ mod tests {
     #[test]
     fn a_scaled_vertical_brake_step_is_drawn_as_the_drag_sent() {
         assert_eq!(
-            drawn_input(
+            drawn(
                 &vertical(300, 150, 20, 150),
                 Some(extent(640, 360)),
                 Some(&scale_record((320, 180), 2, 1))
             ),
             DrawnInput::Converted(paused((600, 300), (40, 300), (40, 100)))
         );
-        let drawn = drawn_input(
+        let braked = drawn(
             &vertical(201, 601, 901, 501),
             Some(extent(1920, 1080)),
             Some(&scale_record((1280, 720), 3, 2)),
         );
-        assert_eq!(drawn, DrawnInput::Converted(paused((302, 902), (1352, 752), (1352, 602))));
-        let DrawnInput::Converted(sent) = drawn else {
+        assert_eq!(braked, DrawnInput::Converted(paused((302, 902), (1352, 752), (1352, 602))));
+        let DrawnInput::Converted(sent) = braked else {
             unreachable!("asserted converted above");
         };
         assert_eq!(points(&sent), vec![(302.0, 902.0), (1352.0, 752.0), (1352.0, 602.0)]);

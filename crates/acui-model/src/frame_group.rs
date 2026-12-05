@@ -16,7 +16,7 @@ use acui_rows::{
 use serde_json::Value;
 
 use crate::effect_points::{drawn_input, DrawnInput, InEffect, RunMaps};
-use crate::{task_fact, FrameTarget};
+use crate::{effect_sampling, task_fact, FrameTarget};
 
 /// How the frame of an event was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,10 +225,12 @@ pub fn effect_mark(event: &ProjectedEvent, runs: &RunMaps) -> Option<Mark> {
         Some(run) => runs.in_effect(run, event.sequence),
         None => InEffect::Identity,
     };
+    // The boxes its points were drawn in, when the page brought them (`runtime-client` 22).
+    let sampling = effect_sampling(event);
     let drawn = match in_effect {
         InEffect::Unknown => None,
-        InEffect::Identity => Some(drawn_input(action, *frame_extent, None)),
-        InEffect::Map(record) => Some(drawn_input(action, *frame_extent, Some(record))),
+        InEffect::Identity => Some(drawn_input(action, sampling, *frame_extent, None)),
+        InEffect::Map(record) => Some(drawn_input(action, sampling, *frame_extent, Some(record))),
     };
     let (conversion, at) = match drawn {
         None => (MarkConversion::Unknown, Vec::new()),

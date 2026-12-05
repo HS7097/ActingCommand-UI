@@ -975,14 +975,18 @@ On the frame, beside the event's own geometry:
   the run has no such record before it, or when the effect intent states no `frame_extent`, the points
   are drawn as asked: base and device are one. An input the product refuses (a point outside the base, a
   frame of another shape without a rule) has no point drawn, and says "this step's input was not
-  converted". The `Ui` projection the console reads carries no sampling regions, so each point is
-  converted without its box: it takes the zone of its own place and is bound by the frame alone. The
-  Runtime sends a point drawn in a box by the box's zones, moves one whose pixel rounds outside the box's
-  device box to that box's nearest pixel, and takes for a box with no whole device pixel the one holding
-  its centre (section 10, "Points"). So the console may draw a point one device pixel from where it was
-  sent, on a box's edge; and where a box crosses a third line so that its centre lies in another zone than
-  the point, by the room the translation leaves between those zones: 1 column on 1334×750 by height, 140
-  on 1560×720. A vertical-brake drag
+  converted". From UI v0.12.49 the pages the console reads ask for each effect intent's sampling
+  evidence (`with_sampling`, `runtime-client` 22): offline always, online of a Runtime whose build
+  manifest declares 22 or later (v0.12.137 on; a manifest that cannot be read asks nothing, and the
+  technical log says why). With it each point is converted with its box, as the Runtime sends it: by the
+  box's zones, one whose pixel rounds outside the box's device box moved to that box's nearest pixel, and
+  for a box with no whole device pixel the one holding its centre (section 10, "Points"); an input drawn
+  outside its box is sent nothing and has no point drawn. Without it (an earlier Runtime, or a record
+  that keeps none) each point is converted without its box: it takes the zone of its own place and is
+  bound by the frame alone, so the console may draw a point one device pixel from where it was sent, on a
+  box's edge; and where a box crosses a third line so that its centre lies in another zone than the
+  point, by the room the translation leaves between those zones: 1 column on 1334×750 by height, 140 on
+  1560×720. A vertical-brake drag
   under a scale is drawn as the drag with a pause and a brake the product sends, three points; a path
   drag through each point it passes, as the product sends them (as asked under the identity). The target
   boxes are the device frame's pixels already (section 8, "Evidence"), and are not converted.

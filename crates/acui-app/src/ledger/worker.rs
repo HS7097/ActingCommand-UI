@@ -397,6 +397,15 @@ impl Worker {
                 port_map.check_pick(&mut model.filters, &PortMap::Opening);
             }
         }
+        // Workflow #392: a Runtime's build manifest the online face could not read leaves the
+        // pages without their effect intents' boxes; the log says why.
+        if let Some(why) = source.sampling_unread() {
+            let line = format!(
+                "acui-ledger-{}: the pages ask no sampling evidence: the Runtime's runtime-client revision is not read: {why}",
+                self.id
+            );
+            report::log("acui-ledger", &line);
+        }
         let reader = source.material_reader();
         let tag = self.in_session(|state| {
             state.phase = Phase::Open(facts);
