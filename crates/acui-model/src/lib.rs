@@ -26,7 +26,8 @@ pub use tabs::{tab_from_name, tab_name, ALL_TABS};
 use acui_rows::outcome::CONSOLE_ROUTINE_PERFORMANCE_TYPE_UNKNOWN;
 use acui_rows::{
     code, page_source_complete, payload_value, ArtifactEvictionObservation, ArtifactKind,
-    EventQuery, EventSeverity, EventType, InstanceId, LedgerCount, LedgerEventPosition,
+    EventQuery, EventSeverity, EventType, InputSamplingEvidence, InstanceId, LedgerCount,
+    LedgerEventPosition,
     LedgerRecoveryGap, LedgerRecoveryState, LedgerRunRecovery, LedgerView, OpenReport,
     OriginModule, PolicyExecutionOutcome, PortBindings, PortEntry, ProjectedArtifactReference,
     ProjectedEvent, ProjectionPayload, PublicEventPayload, RuntimeErrorCode,
@@ -832,6 +833,18 @@ fn task_fact(event: &ProjectedEvent) -> Option<&TaskSemanticFact> {
         return None;
     };
     task.task_semantic_fact()
+}
+
+/// Workflow #392 (`runtime-client` 22): the input sampling evidence an effect intent's record
+/// keeps, on a page asked `with_sampling`; none on any other page or record.
+fn effect_sampling(event: &ProjectedEvent) -> Option<&InputSamplingEvidence> {
+    let ProjectionPayload::Public(payload) = &event.payload else {
+        return None;
+    };
+    let PublicEventPayload::Task(task) = payload.as_ref() else {
+        return None;
+    };
+    task.sampling()
 }
 
 /// The top code of the outcome a stopped scheduled run's records carry: on a scheduled run only a

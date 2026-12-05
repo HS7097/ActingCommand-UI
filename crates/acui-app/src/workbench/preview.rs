@@ -619,9 +619,24 @@ impl Line {
         }
     }
 
+    /// One round's pages, and then, when the Runtime's build manifest could not be read for
+    /// them, why their points go without their boxes, in the log: once for each owner epoch
+    /// (Workflow #392, `PreviewLane::take_sampling_unread`).
+    fn round(&mut self, lane: &mut PreviewLane, tally: &PreviewTally) -> Result<(), Halt> {
+        let ran = self.round_pages(lane, tally);
+        if let Some(why) = lane.take_sampling_unread() {
+            let line = format!(
+                "{}: the pages ask no sampling evidence: the Runtime's runtime-client revision is not read: {why}",
+                self.target.alias
+            );
+            report::log(THREAD, &line);
+        }
+        ran
+    }
+
     /// A lookup until one went well, then a poll; before the first poll, what came of a
     /// task's frame the order carried.
-    fn round(&mut self, lane: &mut PreviewLane, tally: &PreviewTally) -> Result<(), Halt> {
+    fn round_pages(&mut self, lane: &mut PreviewLane, tally: &PreviewTally) -> Result<(), Halt> {
         let Some(after) = self.after else {
             return self.look_up(lane, tally);
         };

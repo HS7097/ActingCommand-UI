@@ -52,8 +52,8 @@ use actingcommand_runtime_client::{RuntimeClientError, RuntimeFlowOutput};
 
 use super::{connection_ended, InstanceKey, ReadLane, Unreached};
 use crate::{
-    ClientFailure, MaterialOutcome, MaterialReader, NoConnection, OnlineSource, Spelling,
-    MAX_FRAME_BYTES, RUNTIME_RESULT_UNEXPECTED,
+    asks_sampling, ClientFailure, MaterialOutcome, MaterialReader, NoConnection, OnlineSource,
+    Spelling, MAX_FRAME_BYTES, RUNTIME_RESULT_UNEXPECTED,
 };
 
 /// The lane's io timeout: how long a page or a material range waits for its receipt,
@@ -382,11 +382,38 @@ pub enum FrameFailure {
 /// read makes it.
 pub struct PreviewLane {
     lane: ReadLane,
+    /// Workflow #392: whether the pages ask for their effect intents' sampling evidence, by the
+    /// Runtime's build manifest, read again for each owner epoch the lane meets (`asks_sampling`).
+    sampling: Option<(String, bool)>,
+    /// Why that manifest could not be read, until the caller takes it for the log.
+    sampling_unread: Option<String>,
 }
 
 impl PreviewLane {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { lane: ReadLane::new(root, PREVIEW_IO) }
+        Self { lane: ReadLane::new(root, PREVIEW_IO), sampling: None, sampling_unread: None }
+    }
+
+    /// Why the pages ask for no sampling evidence, once for each owner epoch whose Runtime's build
+    /// manifest could not be read.
+    pub fn take_sampling_unread(&mut self) -> Option<String> {
+        self.sampling_unread.take()
+    }
+
+    /// Whether the pages of the Runtime of `epoch` ask for the sampling evidence: its manifest read
+    /// the first time the lane meets that epoch.
+    fn asks_sampling(&mut self, epoch: &str) -> bool {
+        if self.sampling.as_ref().map(|(seen, _)| seen.as_str()) != Some(epoch) {
+            let asks = match asks_sampling(&self.lane.root) {
+                Ok(asks) => asks,
+                Err(why) => {
+                    self.sampling_unread = Some(why);
+                    false
+                }
+            };
+            self.sampling = Some((epoch.to_owned(), asks));
+        }
+        self.sampling.as_ref().is_some_and(|(_, asks)| *asks)
     }
 
     /// The instance's frames, capture failures, recognitions, inputs meant and its runs'
@@ -701,9 +728,16 @@ impl PreviewLane {
         query: &EventQuery,
         request: &RuntimeEventQueryPageRequest,
     ) -> Result<(String, RuntimeEventQueryPage), NoConnection> {
+        let epoch = code(&self.lane.connection()?.runtime_info().owner_epoch());
+        // Workflow #392: each effect intent with the boxes its points were drawn in, of a Runtime
+        // that takes the member; unasked, the request serializes as before.
+        let request = if self.asks_sampling(&epoch) {
+            request.clone().with_sampling()
+        } else {
+            request.clone()
+        };
         let client = self.lane.connection()?;
-        let epoch = code(&client.runtime_info().owner_epoch());
-        match client.query_event_page(query.clone(), ProjectionProfile::Ui, request.clone()) {
+        match client.query_event_page(query.clone(), ProjectionProfile::Ui, request) {
             Ok(page) => Ok((epoch, page)),
             Err(error) => Err(NoConnection::Failed(self.lane.settled(error))),
         }

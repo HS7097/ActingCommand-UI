@@ -256,7 +256,8 @@ impl EvidenceSource {
 
     /// One formal page: events, their view membership, read scope, cursor,
     /// run recovery groups (unless `recovery` skips them) and artifact
-    /// eviction facts.
+    /// eviction facts. Each effect intent with its sampling evidence: the
+    /// pinned reader projects it, whatever Runtime wrote the ledger.
     pub fn query(
         &self,
         query: &EventQuery,
@@ -264,7 +265,7 @@ impl EvidenceSource {
         cursor: Option<RuntimeEventQueryCursor>,
         recovery: RunRecovery,
     ) -> Result<RuntimeEventQueryPage> {
-        let request = page_request(limit, cursor, self.snapshot_position(), recovery)?;
+        let request = page_request(limit, cursor, self.snapshot_position(), recovery, true)?;
         actingcommand_ledger_forensics::query_view_page(
             &self.snapshot_for_read(),
             query,
@@ -426,6 +427,10 @@ pub struct OnlineSource {
     /// Starts over whenever the pin moves.
     read_complete: Cell<Option<bool>>,
     instances: RefCell<Result<RuntimeInstances, ClientFailure>>,
+    /// Workflow #392: whether every page asks for its effect intents' sampling evidence, by the
+    /// Runtime's build manifest as the session opened (`asks_sampling`); why not, when that
+    /// manifest could not be read, and then no page asks.
+    sampling: Result<bool, String>,
 }
 
 /// How a kept connection is made again: `OnlineSource::connect` for the main
@@ -1018,6 +1023,7 @@ impl OnlineSource {
         let snapshot = read.head.map_err(|unstated| {
             unstated.into_error("在线读面不可用 / online source unavailable: ")
         })?;
+        let sampling = asks_sampling(&root);
         Ok(Self {
             root,
             main,
@@ -1026,7 +1032,14 @@ impl OnlineSource {
             snapshot: Cell::new(snapshot),
             read_complete: Cell::new(None),
             instances: RefCell::new(read.instances),
+            sampling,
         })
+    }
+
+    /// Why the pages ask for no sampling evidence, when the Runtime's build manifest could not be
+    /// read as the session opened.
+    pub fn sampling_unread(&self) -> Option<&str> {
+        self.sampling.as_ref().err().map(String::as_str)
     }
 
     /// The material connection at open, to the Runtime of the session's owner
@@ -1156,7 +1169,7 @@ impl OnlineSource {
     ) -> Result<RuntimeEventQueryPage> {
         let pin = self.snapshot.get();
         check_online_page(query, pin)?;
-        let request = page_request(limit, cursor, pin, recovery)?;
+        let request = page_request(limit, cursor, pin, recovery, matches!(self.sampling, Ok(true)))?;
         let page = self.pages.exchange(&self.root, |client| {
             client.query_event_page(query.clone(), ProjectionProfile::Ui, request.clone())
         })?;
@@ -1226,15 +1239,19 @@ fn page_request(
     cursor: Option<RuntimeEventQueryCursor>,
     snapshot: u64,
     recovery: RunRecovery,
+    sampling: bool,
 ) -> Result<RuntimeEventQueryPageRequest> {
     let request = RuntimeEventQueryPageRequest::new(limit, cursor)
         .map_err(|error| anyhow!("页请求无效：{}", error.code()))?
         .at_snapshot(snapshot)
         .map_err(|error| anyhow!("快照位置无效：{}", error.code()))?;
-    Ok(match recovery {
+    let request = match recovery {
         RunRecovery::Derived => request,
         RunRecovery::Skipped => request.without_run_recovery(),
-    })
+    };
+    // Workflow #392: each effect intent with the boxes its points were drawn in; unasked, the
+    // request serializes as before.
+    Ok(if sampling { request.with_sampling() } else { request })
 }
 
 /// Which read face `--source` asks for.
@@ -1411,6 +1428,15 @@ impl ReadSource {
         }
     }
 
+    /// Workflow #392: why the pages ask for no sampling evidence, when the online face could not
+    /// read the Runtime's build manifest; the offline face always asks.
+    pub fn sampling_unread(&self) -> Option<&str> {
+        match self {
+            Self::Offline { .. } => None,
+            Self::Online(source) => source.sampling_unread(),
+        }
+    }
+
     /// The port map, offline only: the Runtime does not derive bindings
     /// through its page, so online is `Ok(None)`, not a read.
     pub fn instance_bindings(&self) -> Result<Option<PortBindings>> {
@@ -1523,6 +1549,19 @@ pub fn probe_runtime(state_root: &Path) -> Result<RuntimeFacts, ClientFailure> {
 /// prefix. A Runtime that declares less cannot decode such a query and ends the connection
 /// without a receipt (Runtime 0bd80623 `contracts/component-interfaces.md:181`).
 pub const POLICY_TASK_PREFIX_REVISION: u64 = 20;
+
+/// Workflow #392: the first `runtime-client` revision whose event page carries each effect intent's
+/// input sampling evidence when asked (`RuntimeEventQueryPageRequest::with_sampling`). A Runtime
+/// that declares less cannot decode a page request that names it and ends the connection (Runtime
+/// v0.12.137 `crates/actingcommand-contract/src/runtime.rs:3778-3785`).
+pub const SAMPLING_REVISION: u64 = 22;
+
+/// Whether the pages asked of the Runtime installed at `state_root` may ask for the sampling
+/// evidence: its build manifest declares `SAMPLING_REVISION` or later. Why not, when the manifest
+/// cannot be read (`runtime_client_revision`).
+pub fn asks_sampling(state_root: &Path) -> Result<bool, String> {
+    runtime_client_revision(state_root).map(|revision| revision >= SAMPLING_REVISION)
+}
 
 /// The highest `runtime-client` revision the Runtime installed at `state_root` declares: the
 /// second number of `interfaces.speaks.runtime-client` in `runtime/BUILD-MANIFEST.json`, where
