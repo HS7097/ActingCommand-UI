@@ -32,7 +32,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use acui_model::{DisplayRow, Filters, InEffect, ViewModel, ALL_TABS};
+use acui_model::{Filters, InEffect, ViewModel, ALL_TABS};
 use acui_rows::{code, EventQuery, EventSeverity, EventType, LedgerView, OriginModule};
 use acui_source::{PauseTarget, SourceMode, FRAME_LOOKUP_REACH};
 use slint::{SharedString, Timer, TimerMode};
@@ -835,16 +835,9 @@ pub fn install_callbacks(handle: &Rc<LedgerHandle>) {
     on!(on_id_changed, |ledger, ui, text| {
         ledger.restart(|model, _| model.filters.id_text = text.to_string())
     });
+    // An event's row selects it; a burst's line (#524) opens or closes it.
     on!(on_row_clicked, |ledger, ui, index| {
-        ledger.edit(|model| {
-            let selected = match model.display_rows().get(index.max(0) as usize) {
-                Some(DisplayRow::Event { event, .. }) => Some(event.sequence),
-                _ => None,
-            };
-            if selected.is_some() {
-                model.selected_sequence = selected;
-            }
-        })
+        ledger.edit(|model| model.click_row(index.max(0) as usize))
     });
     {
         let weak = Rc::downgrade(handle);

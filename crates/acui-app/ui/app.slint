@@ -25,6 +25,12 @@ export struct RowItem {
     // A recovery header's line; else a folded row's "recovered", a row of a
     // run a person stopped "stopped" (UI-3e3), or empty.
     note: string,
+    // A burst's line (#524): alike rows close in time shown as one, its
+    // newest row's columns and a capsule with their positions and count; a
+    // click opens it, its rows following it with `member` set, or closes it.
+    burst: bool,
+    member: bool,
+    capsule: string,
 }
 
 // A scheduling pause of the last status read: its line, and its resume entry
@@ -1510,7 +1516,7 @@ export component LedgerWindow inherits Window {
                                         ? Look.selection
                                         : transparent;
                                 HorizontalLayout {
-                                    padding-left: row.folded ? 22px : Column.margin;
+                                    padding-left: row.folded || row.member ? 22px : Column.margin;
                                     padding-right: Column.margin;
                                     spacing: Column.spacing;
                                     if row.recovery: Text {
@@ -1520,7 +1526,7 @@ export component LedgerWindow inherits Window {
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }
-                                    if !row.recovery: Text { text: row.sequence-text; font-size: Scale.list-font; width: row.folded ? max(head.w-seq - 22px, 8px) : head.w-seq; overflow: elide; color: Look.text-caption; vertical-alignment: center; }
+                                    if !row.recovery: Text { text: row.sequence-text; font-size: Scale.list-font; width: row.folded || row.member ? max(head.w-seq - 22px, 8px) : head.w-seq; overflow: elide; color: Look.text-caption; vertical-alignment: center; }
                                     if !row.recovery: Text { text: row.clock; font-size: Scale.list-font; width: head.w-time; overflow: elide; color: Look.text; vertical-alignment: center; }
                                     if !row.recovery: Text {
                                         text: row.level;
@@ -1537,6 +1543,28 @@ export component LedgerWindow inherits Window {
                                     if !row.recovery: Text { text: row.event-raw; font-size: Scale.grey-font; width: head.w-raw; overflow: elide; color: Look.text-faint; vertical-alignment: center; }
                                     if !row.recovery: Text { text: row.port; font-size: Scale.list-font; width: head.w-port; overflow: elide; vertical-alignment: center; color: Look.text-strong; }
                                     if !row.recovery && row.note != "": Text { text: row.note; font-size: Scale.grey-font; color: row.folded ? Severity.warning : Severity.info; vertical-alignment: center; }
+                                    // A burst's capsule: as wide as its words, in the row's middle.
+                                    if row.burst: Rectangle {
+                                        min-width: capsule-words.preferred-width + 16px;
+                                        horizontal-stretch: 0;
+                                        Rectangle {
+                                            y: 3px;
+                                            height: parent.height - 6px;
+                                            border-radius: self.height / 2;
+                                            background: Look.control-background;
+                                            border-width: 1px;
+                                            border-color: Look.card-border;
+                                            capsule-words := Text {
+                                                width: parent.width;
+                                                height: parent.height;
+                                                text: row.capsule;
+                                                font-size: Scale.grey-font;
+                                                color: Look.text-secondary;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
                                     if !row.recovery: Text { text: row.link-id; font-size: Scale.grey-font; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; color: Look.text-caption; overflow: elide; }
                                 }
                                 TouchArea {

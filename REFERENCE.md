@@ -864,6 +864,15 @@ version exists only in the tag.
   failure events. Across pages it **merges by run id**: a later page only adds evidence into it, positions
   given by earlier pages are all kept, and "recovered" rows already collapsed are not re-expanded by a
   later page.
+- **Short bursts of alike rows fold into one line**: among the rows outside a recovery group, 3 or more
+  alike rows in a row, each at most 120 s from the one before, show as one line: the newest row's
+  columns, then a capsule "#oldest–#newest · ×count Folded · Click to Expand". Alike means the same
+  linked instance (or none), event type, level, top outcome code and "stopped" mark, by the ledger's
+  values alone. A click opens the line in place, each row on its own line as usual (milliseconds and
+  link id included), and the capsule says "Click to Collapse"; a second click closes it. An open burst
+  stays open as newer or earlier rows join it; a new filter, tab or time cursor reads the view anew with
+  every burst closed. While the selected row is inside a closed burst, the highlight is on its line. This
+  is display only: every record stays in the ledger.
 - **Time cursor (both read faces)**: "Show up to" picks a ledger **position** to read down from, never a
   time condition; no page of the window, online or offline, carries one. The slider's starting position
   is the state it represents — the far right is "all", the view reads down from the pin — and the first
