@@ -142,7 +142,7 @@ fn read(ledger: &LedgerHandle, alias: String) -> TaskList {
 /// What the read of `alias`'s list finds, on the reading thread: the revision the Runtime
 /// declares first, then, when it takes a task, the list, on a connection made for it.
 fn found(root: &Path, alias: &str) -> Found {
-    match runtime_client_revision(root) {
+    match runtime_client_revision() {
         Err(why) => Found::Undeclared(why),
         Ok(revision) if revision < POLICY_TASK_PREFIX_REVISION => Found::TooOld(revision),
         Ok(_) => match ReadLane::new(root, TASKS_IO).read_tasks(alias) {

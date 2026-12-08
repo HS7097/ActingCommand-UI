@@ -213,6 +213,22 @@ fn run(
         report::log_quiet("place", &text);
     }
     let launcher = resolved.map(Launcher::new);
+    // The Runtime's build manifest lies beside its programs, not under the state root: the folder
+    // of the `actingd.exe` this run resolved, for every read of the Runtime's declared revisions.
+    let programs = launcher
+        .as_ref()
+        .ok()
+        .and_then(|launcher| launcher.actingd_exe.as_ref())
+        .and_then(|exe| exe.parent())
+        .map(|folder| folder.to_path_buf());
+    match programs {
+        Some(folder) => {
+            if !acui_source::name_runtime_programs(folder) {
+                report::log("place", "the folder of the Runtime's programs was named already");
+            }
+        }
+        None => report::log_quiet("place", "no actingd_exe: the Runtime's build manifest is not read"),
+    }
     if let Some(root) = launcher.as_ref().ok().and_then(|launcher| launcher.checked_root.clone()) {
         if !acui_source::guard_connections(move |facts| identity::admit(&root, facts)) {
             report::log("place", "the check of the Runtime's connections was set already");

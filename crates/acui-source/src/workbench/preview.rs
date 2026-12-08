@@ -404,7 +404,7 @@ impl PreviewLane {
     /// the first time the lane meets that epoch.
     fn asks_sampling(&mut self, epoch: &str) -> bool {
         if self.sampling.as_ref().map(|(seen, _)| seen.as_str()) != Some(epoch) {
-            let asks = match asks_sampling(&self.lane.root) {
+            let asks = match asks_sampling() {
                 Ok(asks) => asks,
                 Err(why) => {
                     self.sampling_unread = Some(why);

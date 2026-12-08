@@ -797,8 +797,12 @@ version exists only in the tag.
   again), an instance with no task now, or a Runtime that cannot take a task. A Runtime whose build
   manifest declares `runtime-client` below 20 (before v0.12.130) cannot decode the query member and ends
   the connection, so before the list is read the console reads `interfaces.speaks.runtime-client` from
-  `runtime/BUILD-MANIFEST.json` under the state root: below 20 the box names the revision, and a manifest
-  that cannot be read is said in the box and written to the technical log. Offline there is no task box.
+  the `BUILD-MANIFEST.json` beside the Runtime's programs, in the folder of the `actingd.exe` this run
+  resolved (a single-location root's `runtime\`, or the folder acui.toml's `actingd_exe` names; never
+  under the state root, which a configuration may put elsewhere): below 20 the box names the revision, and
+  a manifest that cannot be read, or a run that resolved no `actingd.exe`, is said in the box and written
+  to the technical log. The pages' sampling evidence below goes by the same manifest. Offline there is no
+  task box.
 - **Reading from the latest end**: the ledger query has no descending order, so the timeline reads
   backward windows down from the pinned position, starting at 256 positions. A window that size holds no
   more events than one page's event limit, so one query reads it, every filter applied by the ledger. A
