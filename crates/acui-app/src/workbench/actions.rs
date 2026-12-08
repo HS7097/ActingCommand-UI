@@ -2782,6 +2782,27 @@ pub fn account_resume_pressed(ui: &Ui, alias: &str) {
     }
 }
 
+/// A device row's "pause the whole device" (#524 509d): this console's own pause of each of its
+/// members, one after another, each as its card's press, so only a member that card offers the
+/// pause now (one still scheduled, with no press out) is sent for. The Runtime pauses accounts
+/// and all, never a device. A member that is refused stays scheduled and the others stay paused:
+/// nothing is rolled back, its card says why, and the device row says which did not take.
+pub fn device_pause_pressed(ui: &Ui, name: &str) {
+    let members = ui.model.borrow().device_members(name);
+    for alias in members {
+        account_pause_pressed(ui, &alias);
+    }
+}
+
+/// A device row's "resume the whole device": the lift of this console's own pause of each member,
+/// each as its card's press; a member under another's pause keeps it, which the row says.
+pub fn device_resume_pressed(ui: &Ui, name: &str) {
+    let members = ui.model.borrow().device_members(name);
+    for alias in members {
+        account_resume_pressed(ui, &alias);
+    }
+}
+
 /// What the thread of an account card's press hands back.
 enum AccountWritten {
     Pause(PauseOutcome),

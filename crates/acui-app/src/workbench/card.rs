@@ -22,7 +22,7 @@ use acui_source::workbench::{
 };
 use acui_source::{PauseFact, PauseStage};
 
-use super::actions::AccountView;
+use super::actions::{AccountEntry, AccountSaid, AccountView, AccountWrite};
 use super::model::Link;
 use crate::ledger::resume::{lifter, Lifter, ResumeElsewhere};
 
@@ -489,6 +489,159 @@ pub enum Line {
 pub enum Runner {
     Scheduler,
     Direct,
+}
+
+/// One place on the left rail (#524 509d): an account's card on its own or under its device, or
+/// the row of a device that serves several applications, above its members' cards.
+pub enum RailItem {
+    Card { view: CardView, member: bool },
+    Device(DeviceView),
+}
+
+/// A device that serves several applications, each an account of its device group (#524 509d):
+/// its name as the configuration gives it, how many, which one uses it now, how far its
+/// members' pauses stand, and its own button. Nothing here is the Runtime's word for the device:
+/// the Runtime pauses accounts and all, never a device (`contracts/device-group.md` 1334-1337 at
+/// 9a35798f), so "pause the whole device" is this console's own pause of each member that is
+/// still scheduled, and "resume the whole device" lifts this console's own of each, no other.
+pub struct DeviceView {
+    pub name: String,
+    pub count: usize,
+    /// The member the newest `Status` names an activity of, the first if several: the one using
+    /// the device now. None when it names none: nothing is guessed.
+    pub in_use: Option<String>,
+    pub pause: DevicePause,
+    pub entry: DeviceEntry,
+    /// Members still scheduled whose own last pause did not take (refused, failed, never sent,
+    /// never held): their cards say why.
+    pub not_paused: Vec<String>,
+    /// Members under a pause that is not this console's, with that pause as its card says it:
+    /// "resume the whole device" leaves each.
+    pub others: Vec<(String, Line)>,
+    pub band: Band,
+}
+
+/// How far a device's members' pauses stand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DevicePause {
+    /// No member is paused.
+    Scheduled,
+    /// A member's pause still drains its run or hands the device back: the run in flight, a
+    /// startup package's too (Runtime 0.12.146), ends first.
+    Stopping,
+    /// Some are paused, by whomever, and the rest still scheduled.
+    Part { paused: Vec<String>, scheduled: Vec<String> },
+    /// Every member is paused, in full effect.
+    All,
+}
+
+/// A device row's own button: "pause the whole device" while any member is still scheduled, else
+/// "resume the whole device" while any member is under this console's own pause; whether it can
+/// be pressed is whether every member it would send for can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceEntry {
+    Off,
+    Pause { offered: bool },
+    Resume { offered: bool },
+}
+
+/// The row of the device `name` over `members`, each account of the newest `Status` with its
+/// card. `elsewhere` says who lifts a pause, as on the cards.
+pub fn device_view(
+    name: &str,
+    members: &[(&InstanceLive, &CardView)],
+    elsewhere: &ResumeElsewhere,
+) -> DeviceView {
+    let in_use = members
+        .iter()
+        .find(|(instance, _)| instance.activity.is_some())
+        .map(|(instance, _)| instance.alias.clone());
+    let stopping = members.iter().any(|(instance, _)| {
+        instance
+            .pause
+            .as_ref()
+            .is_some_and(|pause| matches!(pause.stage, Some(PauseStage::Draining | PauseStage::Paused)))
+    });
+    let (paused, scheduled): (Vec<_>, Vec<_>) =
+        members.iter().partition(|(instance, _)| instance.pause.is_some());
+    let names = |list: &[&(&InstanceLive, &CardView)]| {
+        list.iter().map(|(instance, _)| instance.alias.clone()).collect::<Vec<_>>()
+    };
+    let pause = if stopping {
+        DevicePause::Stopping
+    } else if paused.is_empty() {
+        DevicePause::Scheduled
+    } else if scheduled.is_empty() {
+        DevicePause::All
+    } else {
+        DevicePause::Part { paused: names(&paused), scheduled: names(&scheduled) }
+    };
+    let entries: Vec<AccountEntry> =
+        members.iter().map(|(_, card)| card.account.entry.clone()).collect();
+    let pausable: Vec<bool> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            AccountEntry::Pause { offered } => Some(*offered),
+            _ => None,
+        })
+        .collect();
+    let resumable: Vec<bool> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            AccountEntry::Resume { offered, .. } => Some(*offered),
+            _ => None,
+        })
+        .collect();
+    let entry = if !pausable.is_empty() {
+        DeviceEntry::Pause { offered: pausable.iter().all(|offered| *offered) }
+    } else if !resumable.is_empty() {
+        DeviceEntry::Resume { offered: resumable.iter().all(|offered| *offered) }
+    } else {
+        DeviceEntry::Off
+    };
+    let not_paused = members
+        .iter()
+        .filter(|(instance, card)| {
+            instance.pause.is_none() && card.account.said.as_ref().is_some_and(pause_did_not_take)
+        })
+        .map(|(instance, _)| instance.alias.clone())
+        .collect();
+    let others = members
+        .iter()
+        .filter(|(_, card)| card.account.entry == AccountEntry::Off)
+        .filter_map(|(instance, _)| {
+            let pause = instance.pause.as_ref()?;
+            Some((instance.alias.clone(), paused_line(pause, false, elsewhere)))
+        })
+        .collect();
+    let band = if members.iter().any(|(_, card)| card.band == Band::Attention) {
+        Band::Attention
+    } else {
+        Band::Ok
+    };
+    DeviceView {
+        name: name.to_owned(),
+        count: members.len(),
+        in_use,
+        pause,
+        entry,
+        not_paused,
+        others,
+        band,
+    }
+}
+
+/// Whether a card's last press was a pause that did not take: refused, failed, never sent, or
+/// never held.
+fn pause_did_not_take(said: &AccountSaid) -> bool {
+    matches!(
+        said,
+        AccountSaid::PauseFailed { .. }
+            | AccountSaid::Refused { write: AccountWrite::Pause, .. }
+            | AccountSaid::PauseNotHeld
+            | AccountSaid::NotSent { .. }
+            | AccountSaid::NoThread { .. }
+    )
 }
 
 /// An account no Runtime answers about now: grey, with nothing an earlier answer

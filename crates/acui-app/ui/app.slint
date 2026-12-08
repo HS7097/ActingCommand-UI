@@ -133,6 +133,10 @@ export struct AccountCard {
     entry-offered: bool,
     said: string,
     said-failed: bool,
+    // #524 509d: the row of a device that serves several applications (its name in `alias`, its
+    // own button of each member's pause), or a card of one of them, under that row.
+    head: bool,
+    member: bool,
 }
 
 // One performance preset on the top bar: what a press names it by, its name in words, and
@@ -681,6 +685,11 @@ export global Strings {
     // An account card's own button, of that account's pause.
     in property <string> pause-account;
     in property <string> resume-account;
+    // A device row's own button (#524 509d), and a member card's under it.
+    in property <string> pause-device;
+    in property <string> resume-device;
+    in property <string> pause-app;
+    in property <string> resume-app;
     in property <string> performance-preset;
     in property <string> back-to-file;
     in property <string> preset-confirm;
@@ -1839,7 +1848,11 @@ component AccountCardView {
             if root.account.pause-shown || root.account.resume-shown: HorizontalLayout {
                 alignment: start;
                 SkinButton {
-                    text: root.account.pause-shown ? Strings.pause-account : Strings.resume-account;
+                    text: root.account.head
+                        ? (root.account.pause-shown ? Strings.pause-device : Strings.resume-device)
+                        : root.account.member
+                            ? (root.account.pause-shown ? Strings.pause-app : Strings.resume-app)
+                            : (root.account.pause-shown ? Strings.pause-account : Strings.resume-account);
                     enabled: root.account.entry-offered;
                     clicked => {
                         if (root.account.pause-shown) {
@@ -4652,6 +4665,9 @@ export component WorkbenchWindow inherits Window {
     callback account-picked(string);
     callback account-pause(string);
     callback account-resume(string);
+    // A device row's own button, by its device group's name (#524 509d).
+    callback device-pause(string);
+    callback device-resume(string);
     // A tab of the right column; the daily task list's line of tasks without a package; a
     // package's switch on it, by its package, pressed to on or off (UI-3f2).
     callback right-tab-picked(WorkbenchTab);
@@ -5055,16 +5071,31 @@ export component WorkbenchWindow inherits Window {
                                 if root.accounts-note != "": Notice {
                                     text: root.accounts-note;
                                 }
-                                for item in root.account-cards: AccountCardView {
-                                    account: item;
-                                    picked => {
-                                        root.account-picked(item.alias);
-                                    }
-                                    pause-pressed => {
-                                        root.account-pause(item.alias);
-                                    }
-                                    resume-pressed => {
-                                        root.account-resume(item.alias);
+                                // A device's applications sit indented under its row (#524
+                                // 509d), whose own button goes by the device's name.
+                                for item in root.account-cards: HorizontalLayout {
+                                    padding-left: item.member ? 14px : 0px;
+                                    AccountCardView {
+                                        account: item;
+                                        picked => {
+                                            if (!item.head) {
+                                                root.account-picked(item.alias);
+                                            }
+                                        }
+                                        pause-pressed => {
+                                            if (item.head) {
+                                                root.device-pause(item.alias);
+                                            } else {
+                                                root.account-pause(item.alias);
+                                            }
+                                        }
+                                        resume-pressed => {
+                                            if (item.head) {
+                                                root.device-resume(item.alias);
+                                            } else {
+                                                root.account-resume(item.alias);
+                                            }
+                                        }
                                     }
                                 }
                                 Card {
