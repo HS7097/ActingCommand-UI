@@ -363,10 +363,10 @@ impl ReasonClass {
         )
     }
 
-    /// A person is the one to act, or is the reason: amber, on a card and on the task list.
-    /// Whether a not-running row of this class says only that its task has nothing to do now: it
-    /// ran enough or recently, its time or trigger has not come, its window is shut, it is not
-    /// worth a run, or it is not there for this instance (#524, Workflow #509 section 3.3). Then,
+    /// Whether a not-running row of this class says only that nothing is due now: no task is due
+    /// at all, or its task ran enough or recently, its time or trigger has not come, its window is
+    /// shut, it is not worth a run, or it is not there for this instance (#524, Workflow #509
+    /// section 3.3). Then,
     /// with nothing running, no other task is due either, and the card says so with the row's
     /// wake instead of one task's reason; the daily task list keeps each row's. A task lined up
     /// to run, a reason that needs a person, one of the instance's own, a read that is missing
@@ -374,7 +374,9 @@ impl ReasonClass {
     pub(super) fn nothing_due(self) -> bool {
         matches!(
             self,
-            Self::Closed
+            // No due row at all (`due_task_missing`), its wake the instance's earliest.
+            Self::NoTask
+                | Self::Closed
                 | Self::BenefitNonpositive
                 | Self::NoProgress
                 | Self::NotMet
@@ -400,6 +402,7 @@ impl ReasonClass {
         )
     }
 
+    /// A person is the one to act, or is the reason: amber, on a card and on the task list.
     pub(super) fn band(self) -> Band {
         match self {
             Self::Held
