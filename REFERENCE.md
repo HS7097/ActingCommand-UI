@@ -8,7 +8,8 @@
 
 This is ActingCommand's **human console**, a native program. On one Runtime state root it opens
 the ledger's **official read face**, and renders the view pages the ledger itself hands out into a
-three-column interface: instance card, timeline, detail pane; it reads the ledger and never writes it.
+an interface of a timeline and a detail pane, with the instance card in a left pane shown on a press (#509);
+it reads the ledger and never writes it.
 Through the Runtime's `ui` channel it also pauses and resumes scheduling, sets goals on its goals tab, and
 starts the Runtime or asks it to close.
 
@@ -781,8 +782,10 @@ version exists only in the tag.
   so; a failed status or fact snapshot read leaves it saying the instances were not fully read (status or
   fact snapshot), see the instance card; either way the box is disabled, and the id box still takes an
   `instance_` id. A picked instance and an `instance_` id are mutually exclusive, as offline.
-- **Task filtering online** (Workflow #512): with one instance picked online, a task box appears beside
-  the instance box. It lists that instance's tasks as the Daily Tasks tab reads them (the one instance's
+- **Task filtering online** (Workflow #512): the task box stands beside the instance box on the filters'
+  second row (#509: level, module and the performance switch on the first; instance, task and id on the
+  second, each box named). Until an instance is picked online it is greyed out and says to pick one
+  first. With one picked, it lists that instance's tasks as the Daily Tasks tab reads them (the one instance's
   `ScheduleExplanation`, with its candidate rows): "all tasks" first, the default, then the task selected
   for the instance and its candidate rows in the Runtime's order, each once, by the name the Daily Tasks
   tab gives it, with the task id beside it where two share a name. A task the instance no longer
@@ -801,8 +804,8 @@ version exists only in the tag.
   resolved (a single-location root's `runtime\`, or the folder acui.toml's `actingd_exe` names; never
   under the state root, which a configuration may put elsewhere): below 20 the box names the revision, and
   a manifest that cannot be read, or a run that resolved no `actingd.exe`, is said in the box and written
-  to the technical log. The pages' sampling evidence below goes by the same manifest. Offline there is no
-  task box.
+  to the technical log. The pages' sampling evidence below goes by the same manifest. Offline the box is
+  greyed out and says the offline face takes no task.
 - **Reading from the latest end**: the ledger query has no descending order, so the timeline reads
   backward windows down from the pinned position, starting at 256 positions. A window that size holds no
   more events than one page's event limit, so one query reads it, every filter applied by the ledger. A

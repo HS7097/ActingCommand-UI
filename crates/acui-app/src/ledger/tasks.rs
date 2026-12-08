@@ -30,7 +30,7 @@ use acui_source::{runtime_client_revision, ClientFailure, POLICY_TASK_PREFIX_REV
 use slint::SharedString;
 
 use crate::ledger::paint::models;
-use crate::ledger::state::{box_pick, LedgerState, PortChoice};
+use crate::ledger::state::{box_pick, LedgerState, PortChoice, PortMap};
 use crate::ledger::{find, LedgerHandle};
 use crate::strings::{fill, Labels};
 use crate::ui::{self, Ui};
@@ -52,7 +52,7 @@ pub struct TaskBox {
 /// The list of the instance it is read for, by that instance's alias.
 #[derive(Default)]
 enum TaskList {
-    /// No instance picked online: no box.
+    /// No instance picked online: the box says to pick one (offline: that it takes no task).
     #[default]
     Unasked,
     /// Asked of `acui-ledger-tasks`, not answered yet.
@@ -208,8 +208,10 @@ fn log_found(id: u64, alias: &str, found: &Found) {
     report::log("acui-ledger-tasks", &format!("ledger window {id}, instance {alias}: {said}"));
 }
 
-/// The box as the list stands, in the language shown: hidden while no instance is picked online;
-/// with nothing to pick, one item that says why, and disabled; else every task first, then each
+/// The box as the list stands, in the language shown. It is always there beside the instance box
+/// (Workflow #509): while no instance is picked online, one greyed item says to pick one, or,
+/// offline, that the offline face takes no task; with nothing to pick, one item that says why, and
+/// disabled; else every task first, then each
 /// task by its name in the account's task list, with its id beside it where two share a name. A
 /// task picked that the list does not hold stays on it, so the box never shows another task than
 /// the one the view is narrowed to.
@@ -225,9 +227,16 @@ pub fn paint(
     let tasks = &mut *held;
     let (mut ids, cut_short, why) = match &tasks.list {
         TaskList::Unasked => {
-            tasks.options.clear();
+            let why = match state.port_map {
+                PortMap::Read(_) => labels.tasks_offline,
+                _ => labels.tasks_pick_instance,
+            };
+            let options = vec![SharedString::from(why)];
+            window.set_task_enabled(false);
+            window.set_task_options(models(options.clone()));
+            window.set_task_index(0);
+            tasks.options = options;
             tasks.choices.clear();
-            window.set_task_shown(false);
             return;
         }
         // The Daily Tasks tab's words for the same read.
@@ -263,7 +272,6 @@ pub fn paint(
         .and_then(|task| ids.iter().position(|id| *id == task))
         .map(|index| index as i32 + 1)
         .unwrap_or(0);
-    window.set_task_shown(true);
     window.set_task_enabled(!ids.is_empty());
     window.set_task_options(models(options.clone()));
     window.set_task_index(index);

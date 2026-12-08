@@ -1105,6 +1105,13 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_severity_min_options(shared(&labels.severity_min));
     global.set_severity_max_options(shared(&labels.severity_max));
     global.set_id_placeholder(labels.id_placeholder.into());
+    global.set_filter_level(labels.filter_level.into());
+    global.set_filter_module(labels.filter_module.into());
+    global.set_filter_instance(labels.filter_instance.into());
+    global.set_filter_task(labels.filter_task.into());
+    global.set_filter_id(labels.filter_id.into());
+    global.set_card_show(labels.card_show.into());
+    global.set_card_hide(labels.card_hide.into());
     global.set_continue_reading(labels.continue_reading.into());
     global.set_show_performance(labels.show_performance.into());
     global.set_jump_latest(labels.jump_latest.into());
