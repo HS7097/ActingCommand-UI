@@ -122,6 +122,9 @@ export struct AccountCard {
     game-line: string,
     tone: StatusTone,
     main: string,
+    // The word at the right of the main line (#524): a run under way or finishing up, or when an
+    // idle instance is next looked at; empty for none.
+    side: string,
     main-failed: bool,
     note: string,
     selected: bool,
@@ -1804,14 +1807,27 @@ component AccountCardView {
                     horizontal-stretch: 1;
                 }
             }
-            // As tall as its wrapped lines, as a Notice is, for the same reason.
-            Text {
-                text: root.account.main;
-                font-size: Scale.body-font;
-                color: root.account.main-failed ? Severity.error : Look.text;
-                wrap: word-wrap;
-                min-height: self.preferred-height;
-                vertical-stretch: 0;
+            HorizontalLayout {
+                spacing: 8px;
+                // As tall as its wrapped lines, as a Notice is, for the same reason.
+                Text {
+                    text: root.account.main;
+                    font-size: Scale.body-font;
+                    color: root.account.main-failed ? Severity.error : Look.text;
+                    wrap: word-wrap;
+                    min-height: self.preferred-height;
+                    vertical-stretch: 0;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+                if root.account.side != "": Text {
+                    text: root.account.side;
+                    font-size: Scale.grey-font;
+                    color: Look.text-secondary;
+                    horizontal-alignment: right;
+                    vertical-alignment: top;
+                    horizontal-stretch: 0;
+                }
             }
             if root.account.note != "": Notice {
                 text: root.account.note;

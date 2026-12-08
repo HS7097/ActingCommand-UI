@@ -363,6 +363,45 @@ impl ReasonClass {
         )
     }
 
+    /// Whether a not-running row of this class says only that nothing is due now: no task is due
+    /// at all, or its task ran enough or recently, its time or trigger has not come, its window is
+    /// shut, it is not worth a run, or it is not there for this instance (#524, Workflow #509
+    /// section 3.3). Then,
+    /// with nothing running, no other task is due either, and the card says so with the row's
+    /// wake instead of one task's reason; the daily task list keeps each row's. A task lined up
+    /// to run, a reason that needs a person, one of the instance's own, a read that is missing
+    /// or a code the console has no words for keeps its reason on the card.
+    pub(super) fn nothing_due(self) -> bool {
+        matches!(
+            self,
+            // No due row at all (`due_task_missing`), its wake the instance's earliest.
+            Self::NoTask
+                | Self::Closed
+                | Self::BenefitNonpositive
+                | Self::NoProgress
+                | Self::NotMet
+                | Self::NotTime
+                | Self::Cooling
+                | Self::Missed
+                | Self::Served
+                | Self::Enough
+                | Self::Locked
+                | Self::OutOfHours
+                | Self::NotCapable
+                | Self::TurnedOff
+                | Self::GateUnmet
+                | Self::Reserve
+                | Self::HardLine
+                | Self::BetterFirst
+                | Self::DependencyWait
+                | Self::WithinTolerance
+                | Self::Budget
+                | Self::OtherValueSet
+                | Self::IdleClosed
+                | Self::AsleepBelowLine
+        )
+    }
+
     /// A person is the one to act, or is the reason: amber, on a card and on the task list.
     pub(super) fn band(self) -> Band {
         match self {
@@ -412,7 +451,8 @@ pub enum Line {
     /// A pause in full effect: an instance's handed back, or the global one
     /// (`everyone`).
     Paused { everyone: bool, by: Lifter, reason: String },
-    Running { package: Option<String> },
+    /// A run of the package, and who asked for it (#524): the scheduler, or a client directly.
+    Running { package: Option<String>, by: Runner },
     /// A dispatched run that goes on under a global pause, which only lets it end.
     Finishing { package: Option<String> },
     HostRun,
@@ -435,9 +475,20 @@ pub enum Line {
     /// `task` the row's task when its reason is the task's own ([`ReasonClass::names_task`]),
     /// which the card names before the reason.
     Reason { class: ReasonClass, why: String, wake: Option<u64>, task: Option<String> },
+    /// Nothing runs, and the first row says only that its task has nothing to do now
+    /// ([`ReasonClass::nothing_due`]): no task is due, until that row's `wake`.
+    Idle { wake: Option<u64> },
     NotEvaluated,
     /// The latest evaluation decided nothing for this account.
     NotPlanned,
+}
+
+/// Who asked for a run the status names (`InstanceActivityKind`): the scheduler, or a client
+/// directly (a task run of `actingctl`, the Lab's or another tool's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runner {
+    Scheduler,
+    Direct,
 }
 
 /// An account no Runtime answers about now: grey, with nothing an earlier answer
@@ -558,6 +609,10 @@ pub(super) fn said(
         Schedule::NotEvaluated => (Band::Ok, Line::NotEvaluated),
         Schedule::Evaluated(_) => match row {
             Some(row) if row.preparing => (Band::Ok, Line::Preparing),
+            // #524: one task's reason for not running is the daily task list's to say.
+            Some(row) if row_class(row).nothing_due() => {
+                (Band::Ok, Line::Idle { wake: row.next_wake })
+            }
             Some(row) => (row_class(row).band(), reason_line(row)),
             None => (Band::Ok, Line::NotPlanned),
         },
@@ -613,7 +668,8 @@ fn doing_line(activity: &ActivityFact, global_pause: bool) -> Line {
     let package = activity.package_id.clone();
     match activity.kind {
         ActivityKind::PolicyRun if global_pause => Line::Finishing { package },
-        ActivityKind::PolicyRun | ActivityKind::DirectRun => Line::Running { package },
+        ActivityKind::PolicyRun => Line::Running { package, by: Runner::Scheduler },
+        ActivityKind::DirectRun => Line::Running { package, by: Runner::Direct },
         ActivityKind::HostRun => Line::HostRun,
         ActivityKind::Reconnect => Line::Reconnecting,
         ActivityKind::Selfcheck => Line::SelfChecking,

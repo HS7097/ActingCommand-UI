@@ -306,8 +306,10 @@ nine codes, two locations (`instance_entry_block`, `take_up_entry_recoveries`) a
 `entry_recovery_end` (3 words), and retires one code, `resource_target_package_irreversible`, which the
 console never named; no new name is `console_` or `setup_`. Of the nine, four are reasons a candidate is
 not dispatched, which an instance card and the daily task list now say in words of their own:
-`instance_entry_blocked` (a run on the instance failed at its entry, and the instance waits for its
-recovery), `instance_entry_task_waiting` (this task failed at its entry and is tried again later, its
+`instance_entry_blocked` (the instance cannot get tasks in, and waits for its recovery; from Runtime
+v0.12.144 one task's failure alone no longer blocks it: two tasks failing at their entry within the
+reminder time with no run let in between do, or a failure whose own recovery did not recover),
+`instance_entry_task_waiting` (this task failed at its entry and is tried again later, its
 earliest time shown), `instance_entry_task_set_aside` (it keeps failing at its entry while other tasks
 get in, so it is set aside until its activity window ends, in amber) and `instance_asleep_wake_due` (the
 emulator its idle action stopped is being woken for the task). Three are `runtime.failed` warnings of an
@@ -1130,6 +1132,16 @@ instance or the Runtime that holds every task of it alike (its pause, its device
 short of resources, an entry block), the task's name before it, "Mail: This task is closed", by the
 package the task runs as named here, else the task's id. No reason code, count or scheduler number shows: a code
 the console has no words for says "Not scheduled right now", and the technical log hears of it once.
+An instance card's main line says the state of the whole instance (#524). While it runs:
+"Scheduler · <task>" or "Manual · <task>" (a client's direct run, such as `actingctl` or the Lab), and
+"Running" at its right, or "Finishing Up" for a run that ends under a global pause. While a pause is in
+full effect: "Scheduling Paused" ("Scheduling Paused for All Instances" for the global one), and whose
+pause it is and what lifts it first in the small print. With nothing running and the first candidate row
+saying only that nothing is due now (no task due at all, or its task cooling down, not its time yet, done
+enough, its trigger not met, its window shut, not worth a run, not there or turned off for this instance
+and the like): "Nothing to Run Now", and "Next hh:mm" at its right, that row's wake. A task lined up for its turn, a reason a
+person must act on, one of the whole instance, a missing read and a code the console has no words for keep
+their sentence on the card; every task's own reason is on the Daily Tasks tab.
 With that file the rows go by its groups and its order, the rest under "Other"; without one, by name.
 Which package a task runs comes from the `task_ids` of the same `actingctl packs` run the names come from:
 a task no row of it lists, and every task when that run failed or had warnings, is listed by its task id
@@ -2169,6 +2181,14 @@ through or was stopped.
   `instance_entry_task_set_aside_reported`, "A Task Keeps Failing to Get In, Set Aside for Now": one task
   keeps failing to get in while other tasks get in, and reached its failure threshold, so it is not
   scheduled again before its activity window ends; placing its mended package schedules it again at once.
+  From Runtime v0.12.144, a fourth: `instance_entry_task_failing_awaiting_person`, "A Task Keeps Failing
+  to Get In, Needs a Look": one task keeps failing at its entry and no run has got in on the instance
+  since its first failure, for the configured reminder time. Unlike the first, the instance is not
+  blocked by it: the other tasks are scheduled as before, and the Runtime goes on trying this task at its
+  intervals. Look at the task's package and its entry (placing a mended package starts its count again),
+  or bring the game to a known screen and run a task on the instance. Which task, how many times and for
+  how long are in the Runtime's own log, not in the row. It is told once per such series; a run let in
+  on the instance ends the series.
   Each names the failure at the entry as its cause code when the record does. The public projection
   keeps `operation`, `failure_code` and `entry_recovery_end` and drops the rest, so a row cannot say
   which task, for how long, or when the next try is.

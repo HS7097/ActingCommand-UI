@@ -58,7 +58,7 @@ use super::actions::{
     QuietTarget, Reread, ResumeEntry, RowEdit, RuleItem, RulesHold, RulesView, Said, StartRule,
     StepperView, Write, PRESET_ADAPTIVE, PRESET_LIGHT, PRESET_STANDARD,
 };
-use super::card::{reason_logged, Band, CardView, Down, Line, ReasonClass};
+use super::card::{reason_logged, Band, CardView, Down, Line, ReasonClass, Runner};
 use super::goals::{GoalSaid, GoalsView, PickSaid, PickerView, WritesNow};
 use super::model::{Fault, Page, RightTab};
 use super::picture::{
@@ -5046,7 +5046,26 @@ pub(super) fn sync<T: Clone + PartialEq + 'static>(
 }
 
 fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
-    let notes: Vec<String> = view.notes.iter().map(|line| line_text(ui, labels, line)).collect();
+    // A run in the small print (under a pause, or beside a fence) says its side word after it.
+    let mut notes: Vec<String> = view
+        .notes
+        .iter()
+        .map(|line| match card_side(labels, line) {
+            side if side.is_empty() => line_text(ui, labels, line),
+            side => format!("{} · {side}", line_text(ui, labels, line)),
+        })
+        .collect();
+    // A pause in full effect is its main line in short (#524), and whose it is and what lifts it
+    // the first of its small print.
+    let main = match &view.main {
+        Line::Paused { everyone, .. } => {
+            notes.insert(0, line_text(ui, labels, &view.main));
+            let short =
+                if *everyone { labels.card_paused_all_short } else { labels.card_paused_short };
+            short.to_owned()
+        }
+        main => line_text(ui, labels, main),
+    };
     // A server remembered from an earlier snapshot says so after it, in the same small print.
     let server = view.server.as_deref().map(|server| {
         if view.server_last_seen {
@@ -5074,7 +5093,8 @@ fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
             Band::Attention => StatusTone::Attention,
             Band::Offline => StatusTone::Offline,
         },
-        main: line_text(ui, labels, &view.main).into(),
+        main: main.into(),
+        side: card_side(labels, &view.main).into(),
         main_failed: matches!(view.main, Line::ScheduleUnreadable),
         note: notes.join(" · ").into(),
         selected: view.selected,
@@ -5296,7 +5316,13 @@ fn line_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
                 said
             }
         }
-        Line::Running { package } => fill(labels.card_running, &[&task_name(ui, labels, package)]),
+        Line::Running { package, by } => {
+            let template = match by {
+                Runner::Scheduler => labels.card_running,
+                Runner::Direct => labels.card_running_direct,
+            };
+            fill(template, &[&task_name(ui, labels, package)])
+        }
         Line::Finishing { package } => {
             fill(labels.card_finishing, &[&task_name(ui, labels, package)])
         }
@@ -5327,8 +5353,21 @@ fn line_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
                 None => words,
             }
         }
+        // Its wake is the card's side word (`card_side`), not the line's.
+        Line::Idle { .. } => labels.card_idle.to_owned(),
         Line::NotEvaluated => labels.card_not_evaluated.to_owned(),
         Line::NotPlanned => labels.card_not_planned.to_owned(),
+    }
+}
+
+/// The word at the right of a card's main line (#524, Workflow #509 section 3.3): that its run is
+/// under way or finishing up, or when an idle instance is next looked at; else none.
+fn card_side(labels: &Labels, main: &Line) -> String {
+    match main {
+        Line::Running { .. } => labels.card_side_running.to_owned(),
+        Line::Finishing { .. } => labels.card_side_finishing.to_owned(),
+        Line::Idle { wake: Some(wake) } => fill(labels.card_side_next, &[&format_minute(*wake)]),
+        _ => String::new(),
     }
 }
 
