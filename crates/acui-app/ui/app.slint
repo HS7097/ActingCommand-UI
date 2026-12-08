@@ -627,6 +627,15 @@ export global Strings {
     in property <[string]> severity-min-options;
     in property <[string]> severity-max-options;
     in property <string> id-placeholder;
+    // Workflow #509: what each box of the ledger window's filters picks.
+    in property <string> filter-level;
+    in property <string> filter-module;
+    in property <string> filter-instance;
+    in property <string> filter-task;
+    in property <string> filter-id;
+    // Workflow #509: the ledger window's left pane, shown on a press.
+    in property <string> card-show;
+    in property <string> card-hide;
     in property <string> continue-reading;
     in property <string> show-performance;
     in property <string> jump-latest;
@@ -882,13 +891,15 @@ export component LedgerWindow inherits Window {
     // single item that says why when there is nothing to pick.
     in property <[string]> port-options;
     in property <bool> port-enabled;
-    // The task box (Workflow #512): shown only online, with one instance
-    // picked. Disabled with a single item that says why when there is nothing
-    // to pick.
-    in property <bool> task-shown;
+    // The task box (Workflow #512): always there beside the instance box
+    // (#509); it lists tasks online with one instance picked. Disabled with a
+    // single item that says why when there is nothing to pick: pick an
+    // instance first, not offline, or why the list is not read.
     in property <[string]> task-options;
     in property <bool> task-enabled;
-    in-out property <int> task-index;
+    // Workflow #509: the left pane with the ledger's facts, folded away until a
+    // person asks for it, so the timeline and its filters have the width.
+    in-out property <bool> card-open: false;
     in property <[RowItem]> rows;
     in property <string> filter-error;
     // Set only while the read face is not open — opening (grey), unopened or
@@ -968,6 +979,7 @@ export component LedgerWindow inherits Window {
     // after the option list is rebuilt, without ever losing the box's own state.
     in-out property <int> module-index <=> module-box.current-index;
     in-out property <int> port-index <=> port-box.current-index;
+    in-out property <int> task-index <=> task-box.current-index;
     in-out property <int> text-size-index <=> text-size-box.current-index;
     in-out property <int> language-index <=> language-box.current-index;
     in-out property <int> theme-index <=> theme-box.current-index;
@@ -1278,8 +1290,8 @@ export component LedgerWindow inherits Window {
             HorizontalLayout {
                 spacing: 8px;
 
-                // left: instance card
-                Card {
+                // left: instance card, folded away until asked for (#509)
+                if root.card-open: Card {
                     horizontal-stretch: 0;
                     min-width: 200px;
                     preferred-width: 240px;
@@ -1345,10 +1357,22 @@ export component LedgerWindow inherits Window {
                                     root.tab-changed(index);
                                 }
                             }
+                            // The left pane, folded away until asked for (#509).
+                            SkinButton {
+                                text: root.card-open ? Strings.card-hide : Strings.card-show;
+                                clicked => {
+                                    root.card-open = !root.card-open;
+                                }
+                            }
                         }
+                        // The filters on two rows, each box named (#509): what
+                        // the events are (level, module), then whose they are
+                        // (instance, task, id). The boxes take the row's width,
+                        // so an item is shown whole.
                         HorizontalLayout {
                             spacing: 6px;
                             vertical-stretch: 0;
+                            Caption { text: Strings.filter-level; }
                             SkinComboBox {
                                 // The floor scales with the text: at 特大 an 80px
                                 // box holds two characters and an ellipsis.
@@ -1371,9 +1395,11 @@ export component LedgerWindow inherits Window {
                                     root.maximum-severity-changed(self.current-index);
                                 }
                             }
+                            Caption { text: Strings.filter-module; }
                             module-box := SkinComboBox {
-                                min-width: 90px * Scale.factor;
-                                preferred-width: 180px * Scale.factor;
+                                min-width: 140px * Scale.factor;
+                                preferred-width: 220px * Scale.factor;
+                                horizontal-stretch: 1;
                                 enabled: root.ledger-live;
                                 model: root.module-options;
                                 selected => {
@@ -1388,27 +1414,35 @@ export component LedgerWindow inherits Window {
                                     root.show-performance-changed(self.checked);
                                 }
                             }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            vertical-stretch: 0;
+                            Caption { text: Strings.filter-instance; }
                             port-box := SkinComboBox {
-                                min-width: 90px * Scale.factor;
-                                preferred-width: 180px * Scale.factor;
+                                min-width: 160px * Scale.factor;
+                                preferred-width: 220px * Scale.factor;
+                                horizontal-stretch: 1;
                                 enabled: root.port-enabled;
                                 model: root.port-options;
                                 selected => {
                                     root.port-changed(self.current-value);
                                 }
                             }
-                            if root.task-shown: SkinComboBox {
-                                min-width: 90px * Scale.factor;
-                                preferred-width: 180px * Scale.factor;
+                            Caption { text: Strings.filter-task; }
+                            task-box := SkinComboBox {
+                                min-width: 180px * Scale.factor;
+                                preferred-width: 300px * Scale.factor;
+                                horizontal-stretch: 2;
                                 enabled: root.task-enabled && root.ledger-live;
                                 model: root.task-options;
-                                current-index <=> root.task-index;
                                 selected => {
                                     root.task-changed(self.current-value);
                                 }
                             }
+                            Caption { text: Strings.filter-id; }
                             LineEdit {
-                                min-width: 70px * Scale.factor;
+                                min-width: 90px * Scale.factor;
                                 horizontal-stretch: 1;
                                 enabled: root.ledger-live;
                                 placeholder-text: Strings.id-placeholder;
