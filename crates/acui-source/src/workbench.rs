@@ -3759,7 +3759,7 @@ mod tests {
                 parameter("instance.i4.device_group", FactScalar::Integer(1)),
             ],
         )];
-        let named = groups::read(&records);
+        let named = super::groups::read(&records);
         let phone = |instance: &str| (instance.to_owned(), "phone".to_owned());
         assert_eq!(named, BTreeMap::from([phone("i1"), phone("i2")]));
     }
