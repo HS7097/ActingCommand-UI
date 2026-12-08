@@ -598,6 +598,17 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::account_resume_pressed(&ui, &alias);
         }
     });
+    // #524 509d: a device row's own button, by the device group's name.
+    window.on_device_pause(|name| {
+        if let Some(ui) = current() {
+            workbench::actions::device_pause_pressed(&ui, &name);
+        }
+    });
+    window.on_device_resume(|name| {
+        if let Some(ui) = current() {
+            workbench::actions::device_resume_pressed(&ui, &name);
+        }
+    });
     window.on_picture_overlays_toggled(|on| {
         if let Some(ui) = current() {
             workbench::preview::overlays_toggled(&ui, on);
@@ -1146,6 +1157,10 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_resume_all(labels.resume_all.into());
     global.set_pause_account(labels.pause_account.into());
     global.set_resume_account(labels.resume_account.into());
+    global.set_pause_device(labels.pause_device.into());
+    global.set_resume_device(labels.resume_device.into());
+    global.set_pause_app(labels.pause_app.into());
+    global.set_resume_app(labels.resume_app.into());
     global.set_performance_preset(labels.performance_preset.into());
     global.set_back_to_file(labels.back_to_file.into());
     global.set_preset_confirm(labels.preset_confirm.into());

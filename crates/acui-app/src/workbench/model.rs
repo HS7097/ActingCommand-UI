@@ -15,6 +15,7 @@ use acui_source::workbench::device::DeviceOp;
 use acui_source::workbench::goal_records::{
     key_matches, records_key, Came, PartAnswer, RecordsLoaded, Room,
 };
+use acui_source::workbench::groups::{self, Place};
 use acui_source::workbench::goals::{
     self, GoalAct, GoalLine, GoalsAnswer, GoalsPage, GoalsRead, OrderEdit, OrderRule, ValueControl,
 };
@@ -28,7 +29,7 @@ use acui_source::{ClientFailure, PauseFact};
 
 use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, RulesView};
 use super::add::AddPanel;
-use super::card::{self, CardView, Down, Schedule};
+use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
     picker_view, GoalPressed, GoalRequest, GoalsView, OrderDraft, PickAnswer, PickRequest, Picker,
     PickerView, Picks, WriteTarget, Writes,
@@ -795,6 +796,71 @@ impl Model {
                 })
                 .collect(),
         }
+    }
+
+    /// The left rail (#524 509d): the cards `cards` makes, the accounts of a device group of
+    /// several under their device's row, at the place of its first member
+    /// ([`groups::places`]). While no Runtime answers no configuration is known, and the
+    /// cards stand alone.
+    pub fn rail(&self, now: Instant) -> Vec<RailItem> {
+        let cards = self.cards(now);
+        let named = match (Down::of(&self.link), self.config.value.as_ref()) {
+            (None, Some(read)) if cards.len() == self.instances.len() => &read.device_groups,
+            _ => {
+                return cards
+                    .into_iter()
+                    .map(|view| RailItem::Card { view, member: false })
+                    .collect();
+            }
+        };
+        let items: Vec<(usize, Option<String>)> = self
+            .instances
+            .iter()
+            .enumerate()
+            .map(|(index, instance)| (index, named.get(&instance.instance_id).cloned()))
+            .collect();
+        let mut cards: Vec<Option<CardView>> = cards.into_iter().map(Some).collect();
+        let mut rail = Vec::new();
+        for place in groups::places(&items) {
+            match place {
+                Place::Alone(index) => {
+                    if let Some(view) = cards[index].take() {
+                        rail.push(RailItem::Card { view, member: false });
+                    }
+                }
+                Place::Device { name, members } => {
+                    let pairs: Vec<(&InstanceLive, &CardView)> = members
+                        .iter()
+                        .filter_map(|&index| {
+                            Some((self.instances.get(index)?, cards.get(index)?.as_ref()?))
+                        })
+                        .collect();
+                    let device = card::device_view(&name, &pairs, &self.resume_elsewhere);
+                    rail.push(RailItem::Device(device));
+                    for index in members {
+                        if let Some(view) = cards[index].take() {
+                            rail.push(RailItem::Card { view, member: true });
+                        }
+                    }
+                }
+            }
+        }
+        rail
+    }
+
+    /// The accounts of the newest `Status` whose entry names the device group `name`, in its
+    /// order: whom a device row's own button sends for.
+    pub fn device_members(&self, name: &str) -> Vec<String> {
+        let Some(read) = self.config.value.as_ref() else {
+            return Vec::new();
+        };
+        self.instances
+            .iter()
+            .filter(|instance| {
+                read.device_groups.get(&instance.instance_id).map(String::as_str) == Some(name)
+            })
+            .map(|instance| instance.alias.clone())
+            .collect()
     }
 
     /// The own button of the card of `alias` now: none while no `Status` answers, or while the

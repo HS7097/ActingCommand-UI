@@ -1852,6 +1852,27 @@ lifted once all looks right; who lifts it, and how, is as for any other tool's g
 by the reason string alone: a global pause another tool sets with the same reason `first-start` is shown
 the same way. Start at boot is an option of the setup wizard; see "Setup wizard acsetup".
 
+**Several applications on one device** (#524 509d): the instances on one device name one device
+group in the Runtime's configuration (an instance entry's `device_group`, Runtime v0.12.56 on; the
+snapshot's row `instance.<instance id>.device_group`, not settable online). When two or more name one,
+the left column shows them as a tree: first a row of the device, with the group's name, how many
+applications and which one uses the device now (from what the status says that one does; nothing when it
+says none), then an indented card of each application, whose button is **Pause This Application's
+Scheduling** or **Resume This Application's Scheduling**. A name one instance gives alone is as no name,
+and its card shows as usual; which instances share a device is the configuration's, never the console's.
+The device row says how far its pauses stand: "All Scheduled", "Paused: …; still scheduled: …",
+"Pausing, Waiting for the Run in Flight to End" (a member's pause still drains, and the run in flight ends
+first, from Runtime v0.12.146 a startup package run before a scheduled one too), or "The Whole Device's
+Scheduling Is Paused". Its own button:
+- **Pause the Whole Device's Scheduling**, while any member is still scheduled. The Runtime pauses one
+  instance or all, never a device (Runtime `contracts/device-group.md` 1334-1337), so the console presses
+  each scheduled member's own Pause This Application's Scheduling, one request each, each answered on its
+  own card. One that is refused or not sent stays scheduled and the others stay paused, nothing rolled
+  back; the row says "… did not pause; its card says why", and the button stays to be pressed again.
+- **Resume the Whole Device's Scheduling**, while every member is paused and some by the console itself.
+  It lifts the console's own pauses only: a member under another's pause (another tool's, a placement's)
+  stays paused, and the row says "… is under another's pause (…), which Resume the Whole Device leaves".
+
 Each instance's card has a button of its own. While the instance has no pause of its own it is **Pause
 This Instance's Scheduling**: one `PauseScheduling` of that instance alone, with the console's own reason
 `console_pause_account` and the same drain timeout as Pause All (the lowest the Runtime takes, 1 s), sent

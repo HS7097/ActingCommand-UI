@@ -58,7 +58,10 @@ use super::actions::{
     QuietTarget, Reread, ResumeEntry, RowEdit, RuleItem, RulesHold, RulesView, Said, StartRule,
     StepperView, Write, PRESET_ADAPTIVE, PRESET_LIGHT, PRESET_STANDARD,
 };
-use super::card::{reason_logged, Band, CardView, Down, Line, ReasonClass, Runner};
+use super::card::{
+    reason_logged, Band, CardView, DeviceEntry, DevicePause, DeviceView, Down, Line, RailItem,
+    ReasonClass, Runner,
+};
 use super::goals::{GoalSaid, GoalsView, PickSaid, PickerView, WritesNow};
 use super::model::{Fault, Page, RightTab};
 use super::picture::{
@@ -191,9 +194,65 @@ pub fn cards(ui: &Ui) {
         return;
     };
     let labels = ui.labels();
-    let views = ui.model.borrow().cards(Instant::now());
-    let cards = views.iter().map(|view| account_card(ui, labels, view)).collect();
+    let rail = ui.model.borrow().rail(Instant::now());
+    let cards = rail
+        .iter()
+        .map(|item| match item {
+            RailItem::Card { view, member } => {
+                AccountCard { member: *member, ..account_card(ui, labels, view) }
+            }
+            RailItem::Device(device) => device_card(ui, labels, device),
+        })
+        .collect();
     sync(window.get_account_cards(), cards, |rows| window.set_account_cards(rows));
+}
+
+/// A device row (#524 509d), in the card's form: its name, how many applications and which uses
+/// the device now; how far their pauses stand; which members' pauses did not take and which are
+/// under another's, which its own button leaves; and that button.
+fn device_card(ui: &Ui, labels: &Labels, device: &DeviceView) -> AccountCard {
+    let mut game_line = fill(labels.device_count, &[&device.count.to_string()]);
+    if let Some(member) = &device.in_use {
+        game_line = format!("{game_line} · {}", fill(labels.device_in_use, &[member]));
+    }
+    let main = match &device.pause {
+        DevicePause::Scheduled => labels.device_scheduled.to_owned(),
+        DevicePause::Stopping => labels.device_stopping.to_owned(),
+        DevicePause::Part { paused, scheduled } => {
+            let (paused, scheduled) =
+                (paused.join(labels.name_list), scheduled.join(labels.name_list));
+            fill(labels.device_part, &[&paused, &scheduled])
+        }
+        DevicePause::All => labels.device_all_paused.to_owned(),
+    };
+    let mut notes = Vec::new();
+    if !device.not_paused.is_empty() {
+        notes.push(fill(labels.device_not_paused, &[&device.not_paused.join(labels.name_list)]));
+    }
+    for (member, line) in &device.others {
+        notes.push(fill(labels.device_other_pause, &[member, &line_text(ui, labels, line)]));
+    }
+    let (pause_shown, resume_shown, entry_offered) = match device.entry {
+        DeviceEntry::Off => (false, false, false),
+        DeviceEntry::Pause { offered } => (true, false, offered),
+        DeviceEntry::Resume { offered } => (false, true, offered),
+    };
+    AccountCard {
+        alias: device.name.as_str().into(),
+        game_line: game_line.into(),
+        tone: match device.band {
+            Band::Ok => StatusTone::Ok,
+            Band::Attention => StatusTone::Attention,
+            Band::Offline => StatusTone::Offline,
+        },
+        main: main.into(),
+        note: notes.join(" · ").into(),
+        pause_shown,
+        resume_shown,
+        entry_offered,
+        head: true,
+        ..AccountCard::default()
+    }
 }
 
 /// The right column's live view: whose picture it is, beside the title; the frame, with when
@@ -5103,6 +5162,8 @@ fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
         entry_offered,
         said: said.into(),
         said_failed,
+        head: false,
+        member: false,
     }
 }
 

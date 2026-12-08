@@ -134,6 +134,7 @@ pub mod backends;
 pub mod device;
 pub mod goal_records;
 pub mod goals;
+pub mod groups;
 pub mod pack;
 pub mod preview;
 pub mod rules;
@@ -2098,6 +2099,9 @@ pub struct ConfigRead {
     /// shows it. `None` when it does not read: no such section, no row of the key, or a value that
     /// is not text.
     pub idle_action: Option<String>,
+    /// #524 509d: the device group each instance's entry names, by instance id ([`groups`]);
+    /// empty when no entry names one.
+    pub device_groups: BTreeMap<String, String>,
 }
 
 /// What a snapshot says of the settings the console shows, by the Runtime's own tiers of
@@ -2614,6 +2618,7 @@ fn config_read(epoch: String, snapshot: &RuntimeFactSnapshot, version: Option<u6
         settings: settings_read(&snapshot.records),
         backends: backends::read(&snapshot.records),
         idle_action: idle_action_read(&snapshot.records),
+        device_groups: groups::read(&snapshot.records),
     }
 }
 
@@ -3738,5 +3743,24 @@ mod tests {
         assert_eq!(idle_action_read(&[parameters(idle::SECTION, vec![gap()])]), None);
         let number = parameters(idle::SECTION, vec![parameter(idle::ACTION, FactScalar::Integer(1))]);
         assert_eq!(idle_action_read(&[number]), None);
+    }
+
+    /// #524 509d: the device group each instance's entry names is its row's value; another key of
+    /// an instance, or a value that is not text, names none.
+    #[test]
+    fn each_instance_names_its_device_group_by_its_row() {
+        let word = |text: &str| FactScalar::String(text.to_owned());
+        let records = vec![parameters(
+            "instance",
+            vec![
+                parameter("instance.i1.device_group", word("phone")),
+                parameter("instance.i2.device_group", word("phone")),
+                parameter("instance.i3.idle.action", word("none")),
+                parameter("instance.i4.device_group", FactScalar::Integer(1)),
+            ],
+        )];
+        let named = groups::read(&records);
+        let phone = |instance: &str| (instance.to_owned(), "phone".to_owned());
+        assert_eq!(named, BTreeMap::from([phone("i1"), phone("i2")]));
     }
 }
