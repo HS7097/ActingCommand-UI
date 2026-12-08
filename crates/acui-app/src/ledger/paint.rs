@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use acui_model::{
-    stop_marked, BasisVia, DisplayRow, FrameGroup, FrameTarget, InstanceCard, Mark,
+    stop_marked, BasisVia, DisplayRow, Fold, FrameGroup, FrameTarget, InstanceCard, Mark,
     MarkConversion, Overlay, QueryError, RecoveryGroup, ViewModel, ALL_TABS,
 };
 use acui_rows::outcome::CONSOLE_RUNTIME_OWNER_CHANGED;
@@ -361,71 +361,13 @@ pub fn refresh(
                 note: recovery_text(labels, group).into(),
                 ..RowItem::default()
             },
-            DisplayRow::Event { event, folded } => {
-                let raw_type = code(&event.event_type);
-                // A run a person stopped (UI-3e3): no failure, so not in a failure's red, its
-                // level the Runtime's still.
-                let stopped = stop_marked(event);
-                // A record of a pause's life (#480 PG-2d) says which moment after its name, and a
-                // record of an unavailable instance's probes or of its facts nearing their bound
-                // (Runtime 0.12.76), or of an entry block (0.12.77), which notice; its name and
-                // level stay the Runtime's.
-                let short = pause_moment(event)
-                    .map(|moment| pause_life_short(labels, &moment))
-                    .or_else(|| runtime_notice(event).map(|notice| notice_short(labels, &notice)));
-                let event_name = match short {
-                    Some(short) => format!("{} · {}", event_text(labels, &raw_type), short),
-                    None => event_text(labels, &raw_type),
-                };
-                RowItem {
-                    recovery: false,
-                    folded: *folded,
-                    sequence_text: event.sequence.to_string().into(),
-                    clock: format_clock(event.timestamp_unix_ms).into(),
-                    level: labels.levels[severity_index(event.severity)].into(),
-                    level_tone: if stopped { STOPPED_TONE } else { severity_tone(event.severity) },
-                    module: module_text(labels, event.origin.module()).into(),
-                    event_name: event_name.into(),
-                    event_raw: raw_type.into(),
-                    // The port the map gives the linked instance; the id itself
-                    // when the map gives none — never a port the ledger did not state.
-                    port: match event.links.instance_id() {
-                        None => labels.host.to_string(),
-                        Some(id) => match state.port_bindings().and_then(|map| map.port_of.get(id)) {
-                            Some(port) => port.to_string(),
-                            None => short_id(&code(id)),
-                        },
-                    }
-                    .into(),
-                    note: if *folded {
-                        labels.recovered_badge
-                    } else if stopped {
-                        labels.stopped_badge
-                    } else {
-                        ""
-                    }
-                    .into(),
-                    link_id: links_named(&event.links)
-                        .first()
-                        .map(|(_, value)| short_id(value))
-                        .unwrap_or_default()
-                        .into(),
-                }
-            }
+            DisplayRow::Event { event, fold } => event_item(labels, state, event, *fold),
+            DisplayRow::Burst { members, open } => burst_item(labels, state, members, *open),
         })
         .collect();
     window.set_rows(models(rows));
     window.set_selected_index(
-        display
-            .iter()
-            .position(|row| match row {
-                DisplayRow::Event { event, .. } => {
-                    Some(event.sequence) == model.selected_sequence
-                }
-                DisplayRow::Recovery(_) => false,
-            })
-            .map(|index| index as i32)
-            .unwrap_or(-1),
+        model.selected_line(&display).map(|index| index as i32).unwrap_or(-1),
     );
 
     match model.detail() {
@@ -1299,6 +1241,85 @@ impl Eviction {
         }
     }
 
+}
+
+/// An event's row in the middle list, shown under `fold`.
+fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold: Fold) -> RowItem {
+    let raw_type = code(&event.event_type);
+    // A run a person stopped (UI-3e3): no failure, so not in a failure's red, its level the
+    // Runtime's still.
+    let stopped = stop_marked(event);
+    // A record of a pause's life (#480 PG-2d) says which moment after its name, and a record of an
+    // unavailable instance's probes or of its facts nearing their bound (Runtime 0.12.76), or of
+    // an entry block (0.12.77), which notice; its name and level stay the Runtime's.
+    let short = pause_moment(event)
+        .map(|moment| pause_life_short(labels, &moment))
+        .or_else(|| runtime_notice(event).map(|notice| notice_short(labels, &notice)));
+    let event_name = match short {
+        Some(short) => format!("{} · {}", event_text(labels, &raw_type), short),
+        None => event_text(labels, &raw_type),
+    };
+    RowItem {
+        recovery: false,
+        folded: fold == Fold::Recovered,
+        member: fold == Fold::Burst,
+        sequence_text: event.sequence.to_string().into(),
+        clock: format_clock(event.timestamp_unix_ms).into(),
+        level: labels.levels[severity_index(event.severity)].into(),
+        level_tone: if stopped { STOPPED_TONE } else { severity_tone(event.severity) },
+        module: module_text(labels, event.origin.module()).into(),
+        event_name: event_name.into(),
+        event_raw: raw_type.into(),
+        // The port the map gives the linked instance; the id itself when the map gives none —
+        // never a port the ledger did not state.
+        port: match event.links.instance_id() {
+            None => labels.host.to_string(),
+            Some(id) => match state.port_bindings().and_then(|map| map.port_of.get(id)) {
+                Some(port) => port.to_string(),
+                None => short_id(&code(id)),
+            },
+        }
+        .into(),
+        note: if fold == Fold::Recovered {
+            labels.recovered_badge
+        } else if stopped {
+            labels.stopped_badge
+        } else {
+            ""
+        }
+        .into(),
+        link_id: links_named(&event.links)
+            .first()
+            .map(|(_, value)| short_id(value))
+            .unwrap_or_default()
+            .into(),
+        ..RowItem::default()
+    }
+}
+
+/// A burst's line (#524): its newest row as that row shows, the positions it spans and how many
+/// rows it holds in a capsule, which says a click opens it or, while open, closes it. Its rows
+/// are alike ([`acui_model::BURST_MIN`]), so the newest one's name, level and port are theirs.
+fn burst_item(
+    labels: &Labels,
+    state: &LedgerState,
+    members: &[&ProjectedEvent],
+    open: bool,
+) -> RowItem {
+    let (Some(newest), Some(oldest)) = (members.first(), members.last()) else {
+        return RowItem::default();
+    };
+    let words = if open { labels.burst_open } else { labels.burst_closed };
+    let capsule = fill(
+        words,
+        &[&oldest.sequence.to_string(), &newest.sequence.to_string(), &members.len().to_string()],
+    );
+    RowItem {
+        burst: true,
+        capsule: capsule.into(),
+        link_id: Default::default(),
+        ..event_item(labels, state, newest, Fold::Not)
+    }
 }
 
 fn recovery_text(labels: &Labels, group: &RecoveryGroup) -> String {

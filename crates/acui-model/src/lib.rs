@@ -49,6 +49,13 @@ const ROUTINE_PERFORMANCE: [&str; 2] = ["perf.pressure_ended", "perf.monitor_rec
 /// on the Runtime's ledger writer.
 pub const FILL_ROWS: usize = MAX_RUNTIME_EVENT_QUERY_EVENTS as usize;
 pub const FILL_WINDOWS: usize = 16;
+/// The fewest alike rows in a row that fold into one burst (#524, Workflow #509
+/// section 3.6): two stay as they are.
+pub const BURST_MIN: usize = 3;
+/// How far apart in time two neighbouring rows of a burst may be, at most.
+pub const BURST_GAP_MS: u64 = 120_000;
+use std::collections::BTreeSet;
+use std::ops::Range;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -207,10 +214,117 @@ impl RecoveryGroup {
     }
 }
 
-/// One line of the middle list: either a run's recovery header, or an event.
+/// One line of the middle list: a run's recovery header, an event, or a burst
+/// of alike events shown as one line.
 pub enum DisplayRow<'a> {
     Recovery(&'a RecoveryGroup),
-    Event { event: &'a ProjectedEvent, folded: bool },
+    Event { event: &'a ProjectedEvent, fold: Fold },
+    /// Consecutive alike events ([`burst_runs`]), newest first; while `open`,
+    /// each of them follows as its own row.
+    Burst { members: Vec<&'a ProjectedEvent>, open: bool },
+}
+
+impl DisplayRow<'_> {
+    /// Whether this line is where `sequence` shows: its event's row, or a
+    /// closed burst holding it. An open burst shows it in its own row below.
+    pub fn shows(&self, sequence: u64) -> bool {
+        match self {
+            DisplayRow::Event { event, .. } => event.sequence == sequence,
+            DisplayRow::Burst { members, open: false } => {
+                members.iter().any(|member| member.sequence == sequence)
+            }
+            DisplayRow::Burst { open: true, .. } | DisplayRow::Recovery(_) => false,
+        }
+    }
+}
+
+/// What an event's row is shown under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// Nothing: a row of its own.
+    Not,
+    /// A run's recovery header: a failure the ledger resolved.
+    Recovered,
+    /// An open burst's line.
+    Burst,
+}
+
+/// What makes two rows alike enough to fold: the instance they link (or none),
+/// their type and level, the code on top of their outcome (a notice's or a
+/// pause's moment), and whether they record a stop. The ledger's spelling of
+/// each; no wording of the console's.
+#[derive(PartialEq)]
+struct Likeness<'a> {
+    instance: Option<&'a InstanceId>,
+    event_type: EventType,
+    severity: EventSeverity,
+    top_code: Option<&'a str>,
+    stopped: bool,
+}
+
+fn likeness(event: &ProjectedEvent) -> Likeness<'_> {
+    let top_code = match &event.payload {
+        ProjectionPayload::Public(payload) => match payload.as_ref() {
+            PublicEventPayload::Task(payload)
+            | PublicEventPayload::Runtime(payload)
+            | PublicEventPayload::Policy(payload) => {
+                payload.outcome().map(|outcome| outcome.code().as_str())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    Likeness {
+        instance: event.links.instance_id(),
+        event_type: event.event_type,
+        severity: event.severity,
+        top_code,
+        stopped: stop_marked(event),
+    }
+}
+
+/// The runs of `rows` that fold, as index ranges: each run of at least
+/// [`BURST_MIN`] consecutive rows that are alike, each at most
+/// [`BURST_GAP_MS`] from the row before it. A row given as `None` never folds
+/// and ends a run.
+fn burst_runs<K: PartialEq>(rows: &[Option<(K, u64)>]) -> Vec<Range<usize>> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for end in 1..=rows.len() {
+        let joins = end < rows.len()
+            && match (&rows[end - 1], &rows[end]) {
+                (Some((before, before_ms)), Some((this, this_ms))) => {
+                    before == this && before_ms.abs_diff(*this_ms) <= BURST_GAP_MS
+                }
+                _ => false,
+            };
+        if joins {
+            continue;
+        }
+        if end - start >= BURST_MIN && rows[start].is_some() {
+            runs.push(start..end);
+        }
+        start = end;
+    }
+    runs
+}
+
+/// Whether a burst of `members` is shown open: a person opened it at one of
+/// them, so a burst that grew since stays open.
+fn burst_open(opened: &BTreeSet<u64>, members: &[u64]) -> bool {
+    members.iter().any(|member| opened.contains(member))
+}
+
+/// A person clicked a burst of `members`, newest first: an open one closes, a
+/// closed one opens at its newest.
+fn toggle_burst(opened: &mut BTreeSet<u64>, members: &[u64]) {
+    if burst_open(opened, members) {
+        for member in members {
+            opened.remove(member);
+        }
+    } else if let Some(newest) = members.first() {
+        opened.insert(*newest);
+    }
 }
 
 /// The positions the loaded windows cover, lowest to highest, and whether
@@ -341,6 +455,8 @@ pub struct ViewModel {
     pub tab: LedgerView,
     pub filters: Filters,
     pub selected_sequence: Option<u64>,
+    /// Where a person opened a burst ([`burst_open`]); none when the view starts over.
+    opened: BTreeSet<u64>,
     pub query_error: Option<QueryError>,
     /// What the last follow tick failed at, shown beside `query_error`. Only a
     /// follow tick sets or clears it, so following never wipes a failure of
@@ -379,6 +495,7 @@ impl ViewModel {
             tab: LedgerView::Events,
             filters: Filters::default(),
             selected_sequence: None,
+            opened: BTreeSet::new(),
             query_error: None,
             follow_error: None,
             span_error: None,
@@ -456,6 +573,7 @@ impl ViewModel {
         self.rows.clear();
         self.recovery.clear();
         self.selected_sequence = None;
+        self.opened.clear();
         self.upper = upper;
         self.lowest_read = None;
         self.width = WINDOW;
@@ -645,8 +763,76 @@ impl ViewModel {
 
     /// Rows newest first. Each run the pages carry a recovery statement for
     /// gets a header at its newest row, and every failure the ledger resolved
-    /// is folded under it.
+    /// is folded under it. Of the rows left on their own, each run of alike
+    /// rows close in time ([`burst_runs`]) is one burst's line, its rows below
+    /// it while a person has it open.
     pub fn display_rows(&self) -> Vec<DisplayRow<'_>> {
+        let lines = self.recovery_rows();
+        let keys: Vec<Option<(Likeness<'_>, u64)>> = lines
+            .iter()
+            .map(|line| match line {
+                DisplayRow::Event { event, fold: Fold::Not } => {
+                    Some((likeness(*event), event.timestamp_unix_ms))
+                }
+                _ => None,
+            })
+            .collect();
+        let runs = burst_runs(&keys);
+        let mut display = Vec::with_capacity(lines.len());
+        let mut runs = runs.into_iter().peekable();
+        let mut lines = lines.into_iter().enumerate();
+        while let Some((index, line)) = lines.next() {
+            let Some(run) = runs.next_if(|run| run.start == index) else {
+                display.push(line);
+                continue;
+            };
+            let mut members = Vec::with_capacity(run.len());
+            if let DisplayRow::Event { event, .. } = line {
+                members.push(event);
+            }
+            for _ in 1..run.len() {
+                if let Some((_, DisplayRow::Event { event, .. })) = lines.next() {
+                    members.push(event);
+                }
+            }
+            let sequences: Vec<u64> = members.iter().map(|event| event.sequence).collect();
+            let open = burst_open(&self.opened, &sequences);
+            display.push(DisplayRow::Burst { members: members.clone(), open });
+            if open {
+                display.extend(
+                    members.into_iter().map(|event| DisplayRow::Event { event, fold: Fold::Burst }),
+                );
+            }
+        }
+        display
+    }
+
+    /// A person clicked line `index` of [`Self::display_rows`]: an event's row
+    /// is selected, a burst's line opens or closes, a recovery header does nothing.
+    pub fn click_row(&mut self, index: usize) {
+        let (selected, burst) = match self.display_rows().get(index) {
+            Some(DisplayRow::Event { event, .. }) => (Some(event.sequence), None),
+            Some(DisplayRow::Burst { members, .. }) => {
+                (None, Some(members.iter().map(|event| event.sequence).collect::<Vec<_>>()))
+            }
+            Some(DisplayRow::Recovery(_)) | None => (None, None),
+        };
+        if selected.is_some() {
+            self.selected_sequence = selected;
+        }
+        if let Some(members) = burst {
+            toggle_burst(&mut self.opened, &members);
+        }
+    }
+
+    /// The line of `display` the selected event shows at ([`DisplayRow::shows`]).
+    pub fn selected_line(&self, display: &[DisplayRow<'_>]) -> Option<usize> {
+        let sequence = self.selected_sequence?;
+        display.iter().position(|line| line.shows(sequence))
+    }
+
+    /// The rows with each recovery group folded under its header.
+    fn recovery_rows(&self) -> Vec<DisplayRow<'_>> {
         let folded: Vec<Vec<u64>> = self.recovery.iter().map(RecoveryGroup::folded).collect();
         let mut header_shown = vec![false; self.recovery.len()];
         let mut emitted: Vec<u64> = Vec::new();
@@ -667,12 +853,12 @@ impl ViewModel {
                 for sequence in folded[index].iter().rev() {
                     if let Some(member) = self.rows.iter().find(|row| row.sequence == *sequence) {
                         emitted.push(*sequence);
-                        display.push(DisplayRow::Event { event: member, folded: true });
+                        display.push(DisplayRow::Event { event: member, fold: Fold::Recovered });
                     }
                 }
             }
             if !emitted.contains(&event.sequence) {
-                display.push(DisplayRow::Event { event, folded: false });
+                display.push(DisplayRow::Event { event, fold: Fold::Not });
             }
         }
         display
@@ -939,5 +1125,58 @@ mod tests {
     fn a_failed_policy_result_is_not_marked() {
         let recorded = EventType::PolicyExecutionRecorded;
         assert!(!stopped(recorded, Some(CONTAINED_TASK_CANCELLED), Some(false)));
+    }
+
+    /// Rows newest first, each a likeness and a time in milliseconds.
+    fn rows(items: &[(&'static str, u64)]) -> Vec<Option<(&'static str, u64)>> {
+        items.iter().map(|item| Some(*item)).collect()
+    }
+
+    #[test]
+    fn three_alike_rows_close_in_time_fold_and_two_do_not() {
+        let three = rows(&[("fact", 30_000), ("fact", 20_000), ("fact", 10_000)]);
+        assert_eq!(burst_runs(&three), vec![0..3]);
+        let two = rows(&[("fact", 20_000), ("fact", 10_000), ("perf", 5_000)]);
+        assert!(burst_runs(&two).is_empty());
+    }
+
+    #[test]
+    fn a_gap_over_the_bound_or_another_row_ends_a_burst() {
+        let gap = BURST_GAP_MS;
+        let mut items = rows(&[
+            ("fact", 10 * gap),
+            ("fact", 9 * gap),
+            ("fact", 8 * gap),
+            ("fact", 6 * gap + gap / 2),
+            ("fact", 6 * gap),
+            ("fact", 6 * gap - 1),
+            ("perf", 6 * gap - 2),
+            ("fact", 6 * gap - 3),
+        ]);
+        // 10g to 8g: neighbours exactly the bound apart fold; 8g to 6.5g is over it.
+        assert_eq!(burst_runs(&items), vec![0..3, 3..6]);
+        // A row that never folds, such as one under a recovery header, ends a run.
+        items[1] = None;
+        assert_eq!(burst_runs(&items), vec![3..6]);
+    }
+
+    #[test]
+    fn a_run_at_the_end_of_the_rows_folds() {
+        let items = rows(&[("perf", 50), ("fact", 40), ("fact", 30), ("fact", 20), ("fact", 10)]);
+        assert_eq!(burst_runs(&items), vec![1..5]);
+        assert!(burst_runs::<&str>(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_burst_opens_and_closes_and_stays_open_as_it_grows() {
+        let mut opened = BTreeSet::new();
+        assert!(!burst_open(&opened, &[12, 11, 10]));
+        toggle_burst(&mut opened, &[12, 11, 10]);
+        assert!(burst_open(&opened, &[12, 11, 10]));
+        // A newer row joined it, and an older one was read.
+        assert!(burst_open(&opened, &[13, 12, 11, 10, 9]));
+        toggle_burst(&mut opened, &[13, 12, 11, 10, 9]);
+        assert!(opened.is_empty());
+        assert!(!burst_open(&opened, &[13, 12, 11, 10, 9]));
     }
 }

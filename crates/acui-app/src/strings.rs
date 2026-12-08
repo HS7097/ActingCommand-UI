@@ -198,6 +198,10 @@ pub struct Labels {
     pub recovered_badge: &'static str,
     /// Beside a row that records a run a person stopped (UI-3e3, `acui_model::stop_marked`).
     pub stopped_badge: &'static str,
+    /// A burst's capsule (#524), closed and open: its oldest and newest positions, then how
+    /// many rows it holds.
+    pub burst_closed: &'static str,
+    pub burst_open: &'static str,
     pub integrity_ok: &'static str,
     /// An offline SQLite root: since LN-OFF-1 the opening checks the head,
     /// the tail and the eviction proofs only, and earlier records are
@@ -2526,6 +2530,8 @@ pub const ZH: Labels = Labels {
     join: "；",
     recovered_badge: "已恢复",
     stopped_badge: "已停下",
+    burst_closed: "#{}–#{} · ×{} 条折叠 · 点击展开",
+    burst_open: "#{}–#{} · ×{} 条 · 点击收起",
     integrity_ok: "完整",
     integrity_ok_sqlite: "打开时的检查通过（较早的记录读到时再校验）",
     integrity_bad: "不完整：读全={} · 损坏尾部={}",
@@ -4130,6 +4136,8 @@ pub const EN: Labels = Labels {
     join: "; ",
     recovered_badge: "Recovered",
     stopped_badge: "Stopped",
+    burst_closed: "#{}–#{} · ×{} Folded · Click to Expand",
+    burst_open: "#{}–#{} · ×{} · Click to Collapse",
     integrity_ok: "Intact",
     integrity_ok_sqlite: "Passed the opening check (earlier records are verified as they are read)",
     integrity_bad: "Not intact: read_complete={} · corrupt tail={}",
