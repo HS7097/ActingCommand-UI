@@ -885,6 +885,9 @@ const FAILURE_CODE: &str = "failure_code";
 const ENTRY_AWAITING_PERSON: &str = "instance_entry_blocked_awaiting_person";
 const ENTRY_RECOVERY_FAILED: &str = "instance_entry_blocked_recovery_failed";
 const ENTRY_TASK_SET_ASIDE: &str = "instance_entry_task_set_aside_reported";
+/// A task failing at its entry while nothing else runs on the instance (Runtime 0.12.144, E5 of
+/// Workflow #490 ENTRY-A; runtime-host `codes.rs` 502 at 9a35798f).
+const ENTRY_TASK_FAILING: &str = "instance_entry_task_failing_awaiting_person";
 /// The value that says how such a recovery ended (contract `outcome/keys.rs` 942 at 3285143f: a
 /// vocabulary token, `exhausted`, `update_dialog` or `worker_panicked`, runtime-host `codes.rs`
 /// 3828-3840, which the public projection keeps).
@@ -999,6 +1002,16 @@ pub enum RuntimeNotice {
     /// `window_end_unix_ms`, `count`, `limit_count`). `cause`: the failure that reached the
     /// threshold.
     EntryTaskSetAside { cause: Option<String> },
+    /// `instance_entry_task_failing_awaiting_person` (warning, Runtime 0.12.144, E5 of Workflow
+    /// #490 ENTRY-A): one task kept failing at its entry on the instance, with no run let in there
+    /// since the first failure, for at least `scheduling.unavailable_probe.attention_after_ms`;
+    /// a person is told once per such series, at a failure's settlement. The instance is not
+    /// blocked by it, other tasks are tried as before, and the Runtime goes on trying the task at
+    /// its intervals (runtime-host `host/entry_blocks.rs` 2230-2258 at 9a35798f; the catalogue
+    /// entry, `contracts/outcome-codes/runtime-host.json` 1192-1219). Which task, how many times
+    /// and for how long, the projection drops (`task_id`, `count`, `elapsed_ms`, `limit_ms`,
+    /// `decision_id`, `observed_at_unix_ms`). `cause`: the latest failure.
+    EntryTaskFailing { cause: Option<String> },
     /// `instance_task_failure_set_aside_reported` (warning, Runtime 0.12.100, #503 PACE): a task
     /// kept failing on the instance through its longest waits while other runs succeeded, and is
     /// set aside until its activity window ends; a person is told once per task, instance and
@@ -1063,6 +1076,7 @@ impl RuntimeNotice {
             Self::EntryAwaitingPerson { .. } => ENTRY_AWAITING_PERSON,
             Self::EntryRecoveryFailed { .. } => ENTRY_RECOVERY_FAILED,
             Self::EntryTaskSetAside { .. } => ENTRY_TASK_SET_ASIDE,
+            Self::EntryTaskFailing { .. } => ENTRY_TASK_FAILING,
             Self::TaskFailureSetAside { .. } => TASK_FAILURE_SET_ASIDE,
             Self::FactsReclaimed => FACTS_RECLAIMED,
             Self::CommitShort => COMMIT_SHORT,
@@ -1087,7 +1101,7 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the eighteen codes on top. Any other record
+/// family whose public projection's outcome has one of the nineteen codes on top. Any other record
 /// is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1120,6 +1134,7 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
             RuntimeNotice::EntryRecoveryFailed { end: end.map(str::to_owned), cause }
         }
         ENTRY_TASK_SET_ASIDE => RuntimeNotice::EntryTaskSetAside { cause },
+        ENTRY_TASK_FAILING => RuntimeNotice::EntryTaskFailing { cause },
         TASK_FAILURE_SET_ASIDE => RuntimeNotice::TaskFailureSetAside { cause },
         FACTS_RECLAIMED => RuntimeNotice::FactsReclaimed,
         COMMIT_SHORT => RuntimeNotice::CommitShort,
@@ -3307,6 +3322,23 @@ mod tests {
         let notice = RuntimeNotice::EntryTaskSetAside { cause: entry_cause() };
         assert_eq!(notice.code(), "instance_entry_task_set_aside_reported");
         assert_eq!(notice_of(&set_aside), Some(notice));
+        // A task failing at its entry while nothing else runs (Runtime 0.12.144, E5), as
+        // `host/entry_blocks.rs` 2230-2258 at 9a35798f writes it: what it counted and for how long
+        // the projection drops, and its notice says neither.
+        let failing_alone = entry_record(
+            "instance_entry_task_failing_awaiting_person",
+            serde_json::json!({
+                "count": 5,
+                "elapsed_ms": 3_700_000_u64,
+                "limit_ms": 3_600_000_u64,
+            }),
+        );
+        for dropped in ["count", "elapsed_ms", "limit_ms", "task_id", "decision_id"] {
+            assert!(failing_alone.value(dropped).is_none(), "{dropped}");
+        }
+        let notice = RuntimeNotice::EntryTaskFailing { cause: entry_cause() };
+        assert_eq!(notice.code(), "instance_entry_task_failing_awaiting_person");
+        assert_eq!(notice_of(&failing_alone), Some(notice));
         // A task that kept failing through its longest waits (Runtime 0.12.100, #503 PACE), with
         // the values the projection drops.
         let failing = entry_record(

@@ -887,6 +887,10 @@ pub struct Labels {
     pub notice_entry_recovery_failed_detail: &'static str,
     pub notice_entry_task_set_aside: &'static str,
     pub notice_entry_task_set_aside_detail: &'static str,
+    /// Runtime 0.12.144 on: one task keeps failing at its entry while nothing else runs on the
+    /// instance; the instance is not blocked by it.
+    pub notice_entry_task_failing: &'static str,
+    pub notice_entry_task_failing_detail: &'static str,
     /// Runtime 0.12.100 on: a task kept failing through its longest waits and is set aside for its
     /// activity window. 0.12.103 on: facts expired for over a week reclaimed for room. 0.12.102 on:
     /// automatic emulator starts held for memory, the memory not read, and the starts going on.
@@ -2941,6 +2945,8 @@ pub const ZH: Labels = Labels {
     notice_entry_recovery_failed_detail: "这个实例的任务进不了入口，Runtime 为它做的一次恢复没成功；带原因码时，它是进不了入口的原因",
     notice_entry_task_set_aside: "一个任务老进不了入口，这个时段先放下",
     notice_entry_task_set_aside_detail: "这个实例上有一个任务，别的任务能跑进去，它却一再进不了入口，已到它的失败门槛；这个时段结束前不再安排它，其他任务照常；修好它的任务包再放上去，就会马上重新安排；带原因码时，它是进不了入口的原因",
+    notice_entry_task_failing: "一个任务一直进不了入口，等人看看",
+    notice_entry_task_failing_detail: "这个实例上有一个任务在入口连着失败，从第一次失败起这台上没有任何运行被放进来，已到设置的提醒时限；这台没有被堵，别的任务照常安排，Runtime 还会按间隔重试这个任务；请看看这个任务的包和它的入口，修好任务包再放上去，计数就重来；或者把游戏切回认得的画面，在这个实例上跑一个任务；是哪个任务、连着失败了几次、多久，这里看不到，Runtime 自己的日志里有；带原因码时，它是最近一次进不了入口的原因",
     notice_task_failure_set_aside: "一个任务老是失败，这个时段先放下",
     notice_task_failure_set_aside_detail: "这个实例上有一个任务，别的任务都跑得成，它却一次次失败，等到最长的间隔也没好，已到它的失败门槛；这个时段结束前不再安排它，其他任务照常；修好它的任务包再放上去、或者重启 Runtime，就会重新安排；带原因码时，它是最后那次失败的原因",
     notice_facts_reclaimed: "清掉了过期很久的事实",
@@ -3280,7 +3286,7 @@ pub const ZH: Labels = Labels {
     card_why_dependency_wait: "等前面的任务再完成一次",
     card_why_within_tolerance: "收获和花费差不多，先不安排",
     card_why_budget: "按标准包规则，本时段暂不安排",
-    card_why_entry_blocked: "有任务进不了入口，等它恢复",
+    card_why_entry_blocked: "这台进不了任务入口，等它恢复",
     card_why_entry_retry_wait: "这个任务没进去入口，过一会儿再试",
     card_why_entry_set_aside: "这个任务老进不了入口，本时段先放下",
     card_why_waking: "正在叫醒这个实例来跑它",
@@ -4545,6 +4551,8 @@ pub const EN: Labels = Labels {
     notice_entry_recovery_failed_detail: "Tasks on this instance could not get in, and one of the Runtime's recoveries for it did not recover; a cause code, when given, is why they could not get in",
     notice_entry_task_set_aside: "A Task Keeps Failing to Get In, Set Aside for Now",
     notice_entry_task_set_aside_detail: "A task on this instance keeps failing to get in while other tasks get in, and reached its failure threshold; it is not scheduled again before its activity window ends, and the other tasks go on; placing its mended package schedules it again at once; a cause code, when given, is why it could not get in",
+    notice_entry_task_failing: "A Task Keeps Failing to Get In, Needs a Look",
+    notice_entry_task_failing_detail: "A task on this instance keeps failing at its entry, and no run has got in on the instance since its first failure, for the configured reminder time; the instance is not blocked by it, the other tasks are scheduled as before, and the Runtime goes on trying this task at its intervals; look at the task's package and its entry, as placing a mended package starts its count again, or bring the game to a known screen and run a task on the instance; which task, how many times and for how long are not shown here but are in the Runtime's own log; a cause code, when given, is why the latest one could not get in",
     notice_task_failure_set_aside: "A Task Keeps Failing, Set Aside for Now",
     notice_task_failure_set_aside_detail: "A task on this instance kept failing through its longest waits while other tasks succeeded, and reached its failure threshold; it is not scheduled again before its activity window ends, and the other tasks go on; placing its mended package, or restarting the Runtime, schedules it again; a cause code, when given, is its last failure",
     notice_facts_reclaimed: "Long-Expired Facts Cleared",
@@ -4884,7 +4892,7 @@ pub const EN: Labels = Labels {
     card_why_dependency_wait: "Waiting for the task before it to finish once more",
     card_why_within_tolerance: "What it gains and what it costs are about even; not scheduled for now",
     card_why_budget: "By the standard pack's rules, not scheduled in this period for now",
-    card_why_entry_blocked: "A task could not get in; waiting for the recovery",
+    card_why_entry_blocked: "This instance cannot get tasks in; waiting for its recovery",
     card_why_entry_retry_wait: "This task could not get in; it tries again in a while",
     card_why_entry_set_aside: "This task keeps failing to get in; set aside for this period",
     card_why_waking: "Waking the instance to run it",
