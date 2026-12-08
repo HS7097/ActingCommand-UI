@@ -1023,7 +1023,7 @@ impl OnlineSource {
         let snapshot = read.head.map_err(|unstated| {
             unstated.into_error("在线读面不可用 / online source unavailable: ")
         })?;
-        let sampling = asks_sampling(&root);
+        let sampling = asks_sampling();
         Ok(Self {
             root,
             main,
@@ -1556,19 +1556,36 @@ pub const POLICY_TASK_PREFIX_REVISION: u64 = 20;
 /// v0.12.137 `crates/actingcommand-contract/src/runtime.rs:3778-3785`).
 pub const SAMPLING_REVISION: u64 = 22;
 
-/// Whether the pages asked of the Runtime installed at `state_root` may ask for the sampling
-/// evidence: its build manifest declares `SAMPLING_REVISION` or later. Why not, when the manifest
-/// cannot be read (`runtime_client_revision`).
-pub fn asks_sampling(state_root: &Path) -> Result<bool, String> {
-    runtime_client_revision(state_root).map(|revision| revision >= SAMPLING_REVISION)
+/// Whether the pages asked of the Runtime may ask for the sampling evidence: its build manifest
+/// declares `SAMPLING_REVISION` or later. Why not, when the manifest cannot be read
+/// (`runtime_client_revision`).
+pub fn asks_sampling() -> Result<bool, String> {
+    runtime_client_revision().map(|revision| revision >= SAMPLING_REVISION)
 }
 
-/// The highest `runtime-client` revision the Runtime installed at `state_root` declares: the
-/// second number of `interfaces.speaks.runtime-client` in `runtime/BUILD-MANIFEST.json`, where
-/// the installation wizard puts the Runtime's build. Why not, with the file, when it cannot be
-/// read, does not parse or declares none.
-pub fn runtime_client_revision(state_root: &Path) -> Result<u64, String> {
-    let path = state_root.join("runtime").join("BUILD-MANIFEST.json");
+/// The folder of the Runtime's programs this run starts and asks, the one its `actingd.exe` sits
+/// in as the console resolved it at the start (`name_runtime_programs`), where the installer lays
+/// the Runtime's build manifest beside the programs: a single-location root's `runtime\`, or, with
+/// acui.toml's paths, the folder its `actingd_exe` names. The state root is not it: a configuration
+/// may put the state root on another folder or drive than the programs.
+static RUNTIME_PROGRAMS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Names the folder of the Runtime's programs for the whole run (`RUNTIME_PROGRAMS`); false when
+/// one was named already, which then stays.
+pub fn name_runtime_programs(folder: PathBuf) -> bool {
+    RUNTIME_PROGRAMS.set(folder).is_ok()
+}
+
+/// The highest `runtime-client` revision the Runtime declares: the second number of
+/// `interfaces.speaks.runtime-client` in the `BUILD-MANIFEST.json` beside its programs
+/// (`RUNTIME_PROGRAMS`). Why not, with the file, when this run named no such folder, or the file
+/// cannot be read, does not parse or declares none.
+pub fn runtime_client_revision() -> Result<u64, String> {
+    let folder = RUNTIME_PROGRAMS.get().ok_or_else(|| {
+        "this run names no folder of the Runtime's programs (no actingd_exe), so no build manifest is read"
+            .to_owned()
+    })?;
+    let path = folder.join("BUILD-MANIFEST.json");
     let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     let manifest: serde_json::Value =
