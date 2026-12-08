@@ -1123,6 +1123,16 @@ instance or the Runtime that holds every task of it alike (its pause, its device
 short of resources, an entry block), the task's name before it, "Mail: This task is closed", by the
 package the task runs as named here, else the task's id. No reason code, count or scheduler number shows: a code
 the console has no words for says "Not scheduled right now", and the technical log hears of it once.
+An instance card's main line says the state of the whole instance (#524). While it runs:
+"Scheduler · <task>" or "Manual · <task>" (a client's direct run, such as `actingctl` or the Lab), and
+"Running" at its right, or "Finishing Up" for a run that ends under a global pause. While a pause is in
+full effect: "Scheduling Paused" ("Scheduling Paused for All Instances" for the global one), and whose
+pause it is and what lifts it first in the small print. With nothing running and the first candidate row
+saying only that its task has nothing to do now (cooling down, not its time yet, done enough, its trigger
+not met, its window shut, not worth a run, not there or turned off for this instance and the like): "Nothing
+to Run Now", and "Next hh:mm" at its right, that row's wake. A task lined up for its turn, a reason a
+person must act on, one of the whole instance, a missing read and a code the console has no words for keep
+their sentence on the card; every task's own reason is on the Daily Tasks tab.
 With that file the rows go by its groups and its order, the rest under "Other"; without one, by name.
 Which package a task runs comes from the `task_ids` of the same `actingctl packs` run the names come from:
 a task no row of it lists, and every task when that run failed or had warnings, is listed by its task id
