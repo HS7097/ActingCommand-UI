@@ -337,6 +337,15 @@ export struct GoalRowData {
     nested: bool,
     records-add: bool,
     record-actions: bool,
+    // #524 509j: a resource's bar, each part's share of it: green what is held, orange what the
+    // characters being raised still need past that, blue what the stock still lacks; and the badge
+    // of a pool that is its line, its tone 1 green, 2 amber, 0 grey.
+    bar-shown: bool,
+    bar-green: float,
+    bar-orange: float,
+    bar-blue: float,
+    badge: string,
+    badge-tone: int,
 }
 
 // Around the Goals tab's lines, in words: whether it says what can be changed here (only on a page
@@ -2608,7 +2617,7 @@ component SaidPhrase {
     // Its own width, so that the words wrap and the box is as tall as they are when it opens.
     if root.detail != "": Tooltip {
         VerticalLayout {
-            padding: 2px;
+            padding: 6px;
             Text {
                 width: 360px * Scale.factor;
                 text: root.detail;
@@ -3648,6 +3657,52 @@ component GoalLineView {
             text: root.line.value;
             font-size: Scale.body-font;
             color: root.line.value-met ? Look.accent : root.line.greyed ? Look.text-caption : Look.text-secondary;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
+        // #524 509j: the bar under its words, in the parts they say, left to right; 360 wide
+        // where the column has room, narrower where it has not. A layout of its own, packed at
+        // its start: the column's VerticalLayout would stretch it across its width, max-width
+        // or not.
+        if root.line.bar-shown: HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            Rectangle {
+                height: 6px * Scale.factor;
+                preferred-width: 360px * Scale.factor;
+                min-width: 0px;
+                border-radius: self.height / 2;
+                clip: true;
+                background: Look.control-background;
+                accessible-role: none;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width * root.line.bar-green;
+                    height: parent.height;
+                    background: Look.status-ok;
+                }
+                Rectangle {
+                    x: parent.width * root.line.bar-green;
+                    y: 0px;
+                    width: parent.width * root.line.bar-orange;
+                    height: parent.height;
+                    background: Look.status-attention;
+                }
+                Rectangle {
+                    x: parent.width * (root.line.bar-green + root.line.bar-orange);
+                    y: 0px;
+                    width: parent.width * root.line.bar-blue;
+                    height: parent.height;
+                    background: Look.status-held;
+                }
+            }
+        }
+        if root.line.badge != "": Text {
+            text: root.line.badge;
+            font-size: Scale.grey-font;
+            color: root.line.badge-tone == 1 ? Look.status-ok : root.line.badge-tone == 2 ? Look.status-attention : Look.text-caption;
             wrap: word-wrap;
             min-height: self.preferred-height;
             vertical-stretch: 0;

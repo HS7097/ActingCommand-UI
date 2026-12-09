@@ -182,8 +182,8 @@ use actingcommand_runtime_client::RuntimeClientError;
 use serde_json::{Map, Value};
 
 use super::goal_records::{
-    self, placed, records_key, record_key, PartAnswer, RecordLine, RecordsBlock, RecordsLine,
-    RecordsLoaded, RecordsShown, Slot,
+    self, placed, records_key, record_key, LinesLoaded, NeedsLoaded, PartAnswer, RecordLine,
+    RecordsBlock, RecordsLine, RecordsLoaded, RecordsShown, Slot,
 };
 use super::{configure_config, pack};
 use crate::{runtime_connection, ClientFailure, Spelling};
@@ -236,6 +236,10 @@ pub struct GoalsRead {
     /// Workflow #455 RR4b: the part `records` of `GoalPageView`, read right after the view on the
     /// same connection; none when the view was not read either.
     pub records: Option<PartAnswer<RecordsLoaded>>,
+    /// #524 509j: the parts `needs` and `lines` of the same `GoalPageView`, read after `records`
+    /// on the same connection; none when the view was not read either.
+    pub needs: Option<PartAnswer<NeedsLoaded>>,
+    pub lines: Option<PartAnswer<LinesLoaded>>,
 }
 
 /// What the view said.
@@ -252,6 +256,13 @@ pub enum GoalsAnswer {
 pub struct GoalsLoaded(Box<GoalView>);
 
 impl GoalsLoaded {
+    /// The pool the resource entry `name` names, as the view gives it (#524 509j): what its line's
+    /// `needs` row and its line in `lines` are found by. None of an entry of no resource.
+    pub fn pool_of(&self, name: &str) -> Option<&str> {
+        let entry = self.0.entries.iter().find(|entry| entry.name == name)?;
+        entry.resource.as_ref().map(|resource| resource.pool.as_str())
+    }
+
     /// The page's lines in `tongue`, the groups of variables no entry places titled by
     /// `pack_title`, the display name of a package by its id, with the records entries of
     /// `records` among them ([`page_with`]).
@@ -1142,22 +1153,32 @@ pub enum Form {
     Newer(String),
 }
 
-/// The page of `alias` as the console keeps it, with what its read of the records came to.
+/// The page of `alias` as the console keeps it, with what its reads of the records, the needs and
+/// the lines came to.
 pub(super) fn goals_read(
     epoch: String,
     alias: &str,
     view: GoalView,
     records: PartAnswer<RecordsLoaded>,
+    needs: PartAnswer<NeedsLoaded>,
+    lines: PartAnswer<LinesLoaded>,
 ) -> GoalsRead {
     let answer = GoalsAnswer::Read(GoalsLoaded(Box::new(view)));
-    GoalsRead { epoch, alias: alias.to_owned(), answer, records: Some(records) }
+    GoalsRead {
+        epoch,
+        alias: alias.to_owned(),
+        answer,
+        records: Some(records),
+        needs: Some(needs),
+        lines: Some(lines),
+    }
 }
 
 /// A Runtime's answer that it has no such read, by the code that says so
 /// (`super::pack::view_unsupported`).
 pub(super) fn goals_unsupported(epoch: String, alias: &str, code: &'static str) -> GoalsRead {
     let answer = GoalsAnswer::Unsupported { code };
-    GoalsRead { epoch, alias: alias.to_owned(), answer, records: None }
+    GoalsRead { epoch, alias: alias.to_owned(), answer, records: None, needs: None, lines: None }
 }
 
 /// The text of `texts`, each per locale in the order written, in `tongue`: Chinese tries `zh-Hans`,

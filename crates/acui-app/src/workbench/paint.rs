@@ -26,8 +26,9 @@ use acui_source::workbench::backends::{
 };
 use acui_source::workbench::device::{DeviceDone, DeviceOp, Startup};
 use acui_source::workbench::goal_records::{
-    at_or_before, current_text, key_matches, KeyHeld, LaneLine, LaneUnknown, ListUnknown,
-    RecordLine, RecordsLine, Requirement, Room, APPLICATION_RECORDS,
+    at_or_before, current_text, key_matches, GoalBar, KeyHeld, LaneLine, LaneUnknown, LineBadge,
+    ListUnknown, NeedKind, NeedNumbers, NeedPending, NoNeedsBar, PoolNeed, RecordLine, RecordsLine,
+    Requirement, Room, APPLICATION_RECORDS,
 };
 use acui_source::workbench::goals::{
     amount as goal_amount, largest, newer_than_this_console, number as goal_number,
@@ -62,7 +63,7 @@ use super::card::{
     reason_logged, Band, CardView, DeviceEntry, DevicePause, DeviceView, Down, Line, RailItem,
     ReasonClass, Runner,
 };
-use super::goals::{GoalSaid, GoalsView, PickSaid, PickerView, WritesNow};
+use super::goals::{GoalBars, GoalSaid, GoalsView, PickSaid, PickerView, WritesNow};
 use super::model::{Fault, Page, RightTab};
 use super::picture::{
     DimWhy, Doing, EmptyWhy, Offline, Origin, OverlayView, PictureView, RefreshHold, RefreshWhyNot,
@@ -3156,8 +3157,8 @@ fn goals_data(
         GoalsView::Unsupported(code) => {
             instead(fill(labels.goals_unsupported, &[*code]), false, true)
         }
-        GoalsView::Read(page, writes, records_failed) => {
-            return goals_page(ui, labels, page, writes, records_failed.as_ref(), old)
+        GoalsView::Read(page, writes, records_failed, bars) => {
+            return goals_page(ui, labels, page, writes, records_failed.as_ref(), bars, old)
         }
     };
     (data, Vec::new())
@@ -3197,6 +3198,7 @@ fn goals_page(
     page: &GoalsPage,
     writes: &WritesNow,
     records_failed: Option<&ClientFailure>,
+    bars: &GoalBars,
     old: &dyn Fn(usize) -> Option<GoalRowData>,
 ) -> (GoalListData, Vec<GoalRowData>) {
     let document = match &page.stored {
@@ -3262,9 +3264,31 @@ fn goals_page(
     if listed && page.no_catalog {
         said.push(labels.goals_no_catalog.to_owned());
     }
+    let resources = page.lines.iter().any(|line| matches!(line, GoalLine::Resource(_)));
+    // #524 509j: why a resource's bar stands on its standing goal alone.
+    if let (true, true, Some(failure)) = (listed, resources, &bars.failed) {
+        notice.push(fill(labels.goals_bars_failed, &[&failure_codes_text(failure)]));
+    } else if listed && resources {
+        match bars.needs.as_ref() {
+            Some(needs) if needs.not_evaluated => {
+                said.push(labels.goals_needs_not_evaluated.to_owned());
+            }
+            // The evaluation the needs are of: when it ran, and above the lines when the goals
+            // or the tables changed after it.
+            Some(needs) => {
+                if let Some(set) = needs.set {
+                    if !set.current {
+                        notice.push(labels.goals_needs_stale.to_owned());
+                    }
+                    let at = format_date_minute(set.evaluated_at_ms);
+                    said.push(fill(labels.goals_needs_evaluated, &[&at]));
+                }
+            }
+            None => {}
+        }
+    }
     let form_note =
         if listed && matches!(form, Some(Form::Old)) { labels.goals_form_old } else { "" };
-    let resources = page.lines.iter().any(|line| matches!(line, GoalLine::Resource(_)));
     let (validity, expired) = match document {
         _ if !listed => (String::new(), false),
         None if resources => (labels.goals_none_set.to_owned(), false),
@@ -3300,7 +3324,7 @@ fn goals_page(
             .iter()
             .enumerate()
             .map(|(at, line)| {
-                let row = goal_row(labels, line);
+                let row = goal_row(labels, line, bars);
                 goal_controls(ui, labels, row, line, page, writes, old(at).as_ref())
             })
             .collect()
@@ -4000,7 +4024,7 @@ fn record_name<'a>(page: &'a GoalsPage, entry: &str, key: &str) -> Option<&'a st
 /// "other settings") and the three closing groups' titles are headings; a `note` is grey words, its
 /// help after them. An entry's own name, a declared pool's id and a package's id are never shown:
 /// an entry with no text in any language says it has no title.
-fn goal_row(labels: &Labels, line: &GoalLine) -> GoalRowData {
+fn goal_row(labels: &Labels, line: &GoalLine, bars: &GoalBars) -> GoalRowData {
     let titled = |title: &Option<String>| match title {
         Some(title) => title.clone(),
         None => labels.goals_untitled.to_owned(),
@@ -4021,7 +4045,7 @@ fn goal_row(labels: &Labels, line: &GoalLine) -> GoalRowData {
             note: help.clone().unwrap_or_default().into(),
             ..GoalRowData::default()
         },
-        GoalLine::Resource(resource) => resource_row(labels, resource),
+        GoalLine::Resource(resource) => resource_row(labels, resource, bars),
         GoalLine::Tier(tier) => {
             let mut notes: Vec<String> = Vec::new();
             if let Some(stored) = &tier.stored {
@@ -4451,22 +4475,61 @@ fn pick_said_text(labels: &Labels, said: &PickSaid) -> String {
 /// A `resource` entry: its title; its goal; in amber what does not read of it or that it lapsed;
 /// in grey its pool's reading, its own lifetime, whether its pool takes a goal here, and who set
 /// it. Greyed while its pool is not targetable.
-fn resource_row(labels: &Labels, line: &ResourceLine) -> GoalRowData {
+///
+/// #524 509j, the coordinator's rulings: a pool the last evaluation's `needs` has a row of with a
+/// goal is drawn wholly from that row, a bar in three parts ([`GoalBar::of_needs`]) and its words
+/// with that row's gap, in place of the goal's words and the reading beside them, which are of
+/// another moment; with no holding known, its words without a bar. A row without a goal says what
+/// the characters need beside the goal's words. Any other pool's bar is its `GoalView` goal's, two
+/// parts. A pool that is its line has a badge of how the line stands ([`LineBadge`]).
+fn resource_row(labels: &Labels, line: &ResourceLine, bars: &GoalBars) -> GoalRowData {
     let mut warnings: Vec<String> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
-    if let Some(reading) = line.reading {
-        notes.push(reading_text(labels, reading));
-    }
-    let (value, met) = match &line.goal {
+    let pool = bars.pools.get(&line.name);
+    let need = pool.and_then(|pool| bars.needs.as_ref()?.pools.get(pool));
+    let (mut value, mut met) = match &line.goal {
         Some(goal) => stored_goal_text(labels, goal, &mut warnings, &mut notes),
         None => (labels.goals_target_none.to_owned(), false),
     };
+    // The pool's reading first in grey: none beside a `needs` row's words, of another moment; only
+    // when it was read beside a goal's bar, whose words say the amount.
+    let (bar, reading) = match (need, need.and_then(|need| need.goal)) {
+        (Some(_), Some(numbers)) => {
+            let bar = GoalBar::of_needs(&numbers);
+            value = needs_words(labels, &numbers, bar);
+            met = bar.is_ok_and(|bar| bar.gap == 0);
+            (bar.ok(), None)
+        }
+        (Some(need), None) => {
+            notes.push(need_alone_words(labels, need));
+            (None, line.reading.map(|reading| reading_text(labels, reading)))
+        }
+        (None, _) => match line.goal.as_ref().and_then(|goal| view_bar(labels, goal, &mut value)) {
+            Some((bar, at_ms)) => {
+                (Some(bar), Some(fill(labels.goals_read_when, &[&format_minute(at_ms)])))
+            }
+            None => (None, line.reading.map(|reading| reading_text(labels, reading))),
+        },
+    };
+    if let Some(reading) = reading {
+        notes.insert(0, reading);
+    }
     if let Some(note) = pool_note(labels, &line.pool) {
         notes.push(note);
     }
     if let Some(set) = line.set {
         notes.push(set_by_text(labels, set));
     }
+    let badge = pool.and_then(|pool| bars.lines.as_ref()?.lines.get(pool)).map(|judged| {
+        let gap = match line.goal.as_ref().map(|goal| goal.progress) {
+            Some(Progress::Computed { gap, .. }) => Some(gap),
+            _ => None,
+        };
+        LineBadge::of(gap, judged)
+    });
+    let (green, orange, blue) = bar.map_or((0.0, 0.0, 0.0), |bar| bar.shares());
+    let (badge_text, badge_tone) =
+        badge.map_or((String::new(), 0), |badge| badge_words(labels, badge));
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: line.title.clone().unwrap_or_else(|| labels.goals_untitled.to_owned()).into(),
@@ -4475,7 +4538,92 @@ fn resource_row(labels: &Labels, line: &ResourceLine) -> GoalRowData {
         value_met: met,
         warning: warnings.join("\n").into(),
         note: notes.join("\n").into(),
+        bar_shown: bar.is_some(),
+        bar_green: green,
+        bar_orange: orange,
+        bar_blue: blue,
+        badge: badge_text.into(),
+        badge_tone,
         ..GoalRowData::default()
+    }
+}
+
+/// The words of a pool's `needs` row (#524 509j): held, what the characters need, the stock, and
+/// the row's gap or that it is met; without the holding, that it was not read and why; numbers
+/// that make no bar, the four of them as they are.
+fn needs_words(
+    labels: &Labels,
+    numbers: &NeedNumbers,
+    bar: Result<GoalBar, NoNeedsBar>,
+) -> String {
+    let (needed, stock) = (numbers.needed.to_string(), numbers.stock.to_string());
+    match bar {
+        Ok(bar) if bar.gap == 0 => {
+            fill(labels.goals_needs_met, &[&bar.held.to_string(), &needed, &stock])
+        }
+        Ok(bar) => fill(
+            labels.goals_needs_short,
+            &[&bar.held.to_string(), &needed, &stock, &bar.gap.to_string()],
+        ),
+        Err(NoNeedsBar::NotHeld(Some(why))) => {
+            let why = match why {
+                NeedPending::Reading(why) => pending_text(labels, why),
+                NeedPending::Unresolved => labels.goals_need_unresolved,
+            };
+            fill(labels.goals_needs_not_held, &[&needed, &stock, why])
+        }
+        Err(NoNeedsBar::NotHeld(None)) => {
+            fill(labels.goals_needs_not_held_unstated, &[&needed, &stock])
+        }
+        Err(NoNeedsBar::Unsubtracted { held, gap }) => fill(
+            labels.goals_needs_unsubtracted,
+            &[&needed, &stock, &held.to_string(), &gap.to_string()],
+        ),
+    }
+}
+
+/// What the characters need of a pool no goal carries (#524 509j), in grey: how much, and how that
+/// was reached where it is not the pool's own item.
+fn need_alone_words(labels: &Labels, need: &PoolNeed) -> String {
+    let template = match need.kind {
+        NeedKind::Lands => labels.goals_need_plain,
+        NeedKind::Covered => labels.goals_need_covered,
+        NeedKind::Unsplit => labels.goals_need_unsplit,
+        NeedKind::Making => labels.goals_need_making,
+    };
+    fill(template, &[&need.need.to_string()])
+}
+
+/// A `GoalView` goal's bar, two parts, while the goal counts and has a reading, its words in place
+/// of `value`: the amount read, the goal's, and its gap or that it is met; with when it was read.
+fn view_bar(labels: &Labels, goal: &StoredGoal, value: &mut String) -> Option<(GoalBar, u64)> {
+    let amount = goal.amount.filter(|amount| *amount > 0)?;
+    let Progress::Computed { current, at_ms, gap } = goal.progress else {
+        return None;
+    };
+    if goal.lapsed {
+        return None;
+    }
+    let (now, target) = (current.to_string(), amount.to_string());
+    *value = if gap == 0 {
+        fill(labels.goals_bar_met, &[&now, &target])
+    } else {
+        fill(labels.goals_bar_short, &[&now, &target, &gap.to_string()])
+    };
+    Some((GoalBar::of_view(current, gap), at_ms))
+}
+
+/// A line's badge in words, and its tone: 1 green on the line, 2 amber below it with tasks
+/// pressed, 0 grey otherwise.
+fn badge_words(labels: &Labels, badge: LineBadge) -> (String, i32) {
+    match badge {
+        LineBadge::OnLine => (labels.goals_badge_on_line.to_owned(), 1),
+        LineBadge::BelowPressed(count) => {
+            (fill(labels.goals_badge_below_pressed, &[&count.to_string()]), 2)
+        }
+        LineBadge::BelowNothingPressed => (labels.goals_badge_below_none.to_owned(), 0),
+        LineBadge::NotJudged => (labels.goals_badge_not_judged.to_owned(), 0),
+        LineBadge::ReadingUnknown => (labels.goals_badge_unknown.to_owned(), 0),
     }
 }
 

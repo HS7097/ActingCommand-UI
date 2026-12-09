@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use acui_source::workbench::device::DeviceOp;
 use acui_source::workbench::goal_records::{
-    key_matches, records_key, Came, PartAnswer, RecordsLoaded, Room,
+    key_matches, records_key, Came, LinesLoaded, NeedsLoaded, PartAnswer, RecordsLoaded, Room,
 };
 use acui_source::workbench::groups::{self, Place};
 use acui_source::workbench::goals::{
@@ -31,8 +31,8 @@ use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, Rules
 use super::add::AddPanel;
 use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
-    picker_view, GoalPressed, GoalRequest, GoalsView, OrderDraft, PickAnswer, PickRequest, Picker,
-    PickerView, Picks, WriteTarget, Writes,
+    picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, PickAnswer, PickRequest,
+    Picker, PickerView, Picks, WriteTarget, Writes,
 };
 use super::picture::{
     Doing, LinkNow, Offline, PictureView, Pictures, PreviewGate, RefreshHold, RefreshView,
@@ -197,6 +197,25 @@ struct GoalsSlice {
     asked_at: Option<Instant>,
     records: Option<RecordsLoaded>,
     records_error: Option<ClientFailure>,
+    /// #524 509j: the parts `needs` and `lines` its reads read last, each kept through a read in
+    /// which it moved again, and why the newest read of either is not there (`GoalBars`).
+    needs: Option<NeedsLoaded>,
+    lines: Option<LinesLoaded>,
+    bars_failed: Option<ClientFailure>,
+}
+
+/// What a read's part `needs` or `lines` leaves in `kept` (#524 509j): read, the new one; moved
+/// again as it was read, what was there; otherwise nothing, and a failure said.
+fn part_landed<T>(kept: &mut Option<T>, part: PartAnswer<T>, failed: &mut Option<ClientFailure>) {
+    match part.came {
+        Came::Read(loaded) => *kept = Some(loaded),
+        Came::Moved => {}
+        Came::NotInMemory | Came::Refused { .. } | Came::Unsupported(_) => *kept = None,
+        Came::Failed(failure) => {
+            *kept = None;
+            *failed = Some(failure);
+        }
+    }
 }
 
 /// What a read of the goals said of their records (Workflow #455 RR4b), into `slice`, in owner
@@ -354,6 +373,9 @@ pub struct Model {
     goal_picks: Picks,
     /// The lines the log got about codes the cards have no words for: once each.
     told_codes: BTreeSet<String>,
+    /// #524 509j: by account, the pools its goal needs name that no resource entry of its Goals
+    /// page shows, as the log last heard them.
+    needs_unshown: BTreeMap<String, Vec<String>>,
     actions: Actions,
     /// Picked on the top bar, or by `--page` at the start.
     page: Page,
@@ -511,6 +533,7 @@ impl Model {
             goal_writes: Writes::default(),
             goal_picks: Picks::default(),
             told_codes: BTreeSet::new(),
+            needs_unshown: BTreeMap::new(),
             actions: Actions::default(),
             page: Page::Main,
             autostart: Autostart::NotAsked,
@@ -1299,6 +1322,16 @@ impl Model {
                     slice.records = None;
                     slice.records_error = None;
                 }
+                let mut bars_failed = None;
+                match read.needs.take() {
+                    Some(needs) => part_landed(&mut slice.needs, needs, &mut bars_failed),
+                    None => slice.needs = None,
+                }
+                match read.lines.take() {
+                    Some(lines) => part_landed(&mut slice.lines, lines, &mut bars_failed),
+                    None => slice.lines = None,
+                }
+                slice.bars_failed = bars_failed;
                 slice.value = Some(read);
                 slice.read_at = Some(now);
                 if recovered {
@@ -1366,7 +1399,25 @@ impl Model {
                 let records = self.goals.records.as_ref();
                 let page = loaded.page(language.outcome_tongue(), &pack_title, records);
                 let writes = self.goal_writes.now(&instance.alias, epoch, page.writable());
-                GoalsView::Read(page, writes, self.goals.records_error.clone())
+                // #524 509j: each resource entry's pool, by which its bar and badge find their
+                // rows.
+                let pools = page
+                    .lines
+                    .iter()
+                    .filter_map(|line| match line {
+                        GoalLine::Resource(resource) => loaded
+                            .pool_of(&resource.name)
+                            .map(|pool| (resource.name.clone(), pool.to_owned())),
+                        _ => None,
+                    })
+                    .collect();
+                let bars = GoalBars {
+                    needs: self.goals.needs.clone(),
+                    lines: self.goals.lines.clone(),
+                    pools,
+                    failed: self.goals.bars_failed.clone(),
+                };
+                GoalsView::Read(page, writes, self.goals.records_error.clone(), bars)
             }
             None => GoalsView::Reading,
         }
@@ -2146,6 +2197,15 @@ impl Model {
     /// Whether the log has yet to hear `line`; it has from now on.
     pub fn first_told(&mut self, line: &str) -> bool {
         self.told_codes.insert(line.to_owned())
+    }
+
+    /// #524 509j: the pools the goal needs of `alias` name that its Goals page does not show, as
+    /// newly read: whether they differ from what the log last heard of it, and whether that held
+    /// any. The log has heard them from now on.
+    pub fn needs_unshown_news(&mut self, alias: &str, pools: &[String]) -> (bool, bool) {
+        let before = self.needs_unshown.insert(alias.to_owned(), pools.to_vec());
+        let held = before.as_ref().is_some_and(|before| !before.is_empty());
+        (before.as_deref() != Some(pools), held)
     }
 
     /// The package the newest `packs` answer puts `task` to, while it gave one

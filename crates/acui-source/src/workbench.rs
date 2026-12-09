@@ -377,7 +377,10 @@ impl ReadLane {
         match client.goal_view(alias) {
             Ok(view) => {
                 let records = self.ask_records(&client, &epoch, alias);
-                Ok(goals::goals_read(epoch, alias, view, records))
+                // #524 509j: the two layers of each pool's need, and how each line stands.
+                let needs = self.ask_part(&client, &epoch, alias, goal_records::read_needs);
+                let lines = self.ask_part(&client, &epoch, alias, goal_records::read_lines);
+                Ok(goals::goals_read(epoch, alias, view, records, needs, lines))
             }
             Err(error) => match pack::view_unsupported(&error) {
                 Some(code) => {
@@ -415,6 +418,38 @@ impl ReadLane {
                 if let goal_records::Came::Unsupported(code) = &came {
                     self.records_unsupported = Some((epoch.to_owned(), *code));
                 }
+                goal_records::PartAnswer { dropped: None, came }
+            }
+        }
+    }
+
+    /// Another part of `alias`'s `GoalPageView` on `client` (#524 509j: `needs`, `lines`), as the
+    /// part `records` is asked ([`Self::ask_records`]): not in an epoch whose Runtime said it has
+    /// no such read; a failure of it is its answer.
+    fn ask_part<T>(
+        &mut self,
+        client: &RuntimeClient,
+        epoch: &str,
+        alias: &str,
+        read: fn(
+            &RuntimeClient,
+            &str,
+        ) -> Result<goal_records::PartAnswer<T>, goal_records::PartFailure>,
+    ) -> goal_records::PartAnswer<T> {
+        if let Some((said, code)) = &self.records_unsupported {
+            if said == epoch {
+                let came = goal_records::Came::Unsupported(*code);
+                return goal_records::PartAnswer { dropped: None, came };
+            }
+        }
+        match read(client, alias) {
+            Ok(answer) => answer,
+            Err(goal_records::PartFailure::Stuck) => {
+                let came = goal_records::Came::Failed(goal_records::stuck());
+                goal_records::PartAnswer { dropped: None, came }
+            }
+            Err(goal_records::PartFailure::Client(error)) => {
+                let came = goal_records::came_of(self.settled(error));
                 goal_records::PartAnswer { dropped: None, came }
             }
         }
