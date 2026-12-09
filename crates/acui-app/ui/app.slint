@@ -173,6 +173,9 @@ export struct TaskRowData {
     irreversible: bool,
     risky: bool,
     said: string,
+    // #524: what the short phrase in `said` shows on hover, its whole sentence and its code;
+    // empty for words with none.
+    said-detail: string,
     tone: TaskTone,
     also: string,
     records: string,
@@ -2578,6 +2581,45 @@ component PackSwitch {
     }
 }
 
+// A task's short phrase beside its name (#524, Workflow #509 section 3.4): as wide as its words; on
+// hover a small box by the pointer says its whole sentence and its code, where it has them. It is
+// Slint's own Tooltip, which shows after a short delay, takes no input and goes when the pointer
+// leaves: a PopupWindow of its own would take the window's input while open, so the pointer's next
+// move would leave the phrase and close it at once.
+component SaidPhrase {
+    in property <string> text;
+    in property <string> detail;
+    in property <brush> color;
+    horizontal-stretch: 0;
+    min-width: label.preferred-width;
+    min-height: label.preferred-height;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.detail != "" ? root.text + "; " + root.detail : root.text;
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: Scale.body-font;
+        color: root.color;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        accessible-role: none;
+    }
+    // Its own width, so that the words wrap and the box is as tall as they are when it opens.
+    if root.detail != "": Tooltip {
+        VerticalLayout {
+            padding: 2px;
+            Text {
+                width: 360px * Scale.factor;
+                text: root.detail;
+                font-size: Scale.grey-font;
+                color: Look.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 // One line of the daily task list (UI-3f1): a group's title; or a package's switch where it has
 // one (UI-3f2), its name, cut short before its badges are, the badges after it in amber; under it
 // in grey where the switch's state comes from, or that it has none here, which wraps; what its last
@@ -2634,6 +2676,12 @@ component TaskLineView {
                 horizontal-stretch: 0;
             }
             Rectangle { horizontal-stretch: 1; }
+            // Why it runs or not now, in short at the right (#524).
+            if root.line.said != "": SaidPhrase {
+                text: root.line.said;
+                detail: root.line.said-detail;
+                color: root.line.tone == TaskTone.accent ? Look.accent : root.line.tone == TaskTone.warning ? Severity.warning : Look.text-secondary;
+            }
         }
         if root.line.switch-note != "": Text {
             text: root.line.switch-note;
@@ -2647,14 +2695,6 @@ component TaskLineView {
             text: root.line.switch-said;
             failed: root.line.switch-failed;
             warning: root.line.switch-warning;
-        }
-        if root.line.heading == "": Text {
-            text: root.line.said;
-            font-size: Scale.body-font;
-            color: root.line.tone == TaskTone.accent ? Look.accent : root.line.tone == TaskTone.warning ? Severity.warning : Look.text-secondary;
-            wrap: word-wrap;
-            min-height: self.preferred-height;
-            vertical-stretch: 0;
         }
         if root.line.also != "": Text {
             text: root.line.also;

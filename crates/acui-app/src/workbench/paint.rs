@@ -4837,7 +4837,7 @@ fn held_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
 /// has none here, what the last press of it came to, why it runs or not now, the other reasons of
 /// its tasks, and its summary, or that it has none.
 fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
-    let (said, tone) = task_said_text(ui, labels, &row.said);
+    let (said, tone, said_detail) = task_said_text(ui, labels, &row.said);
     let (switch_shown, switch_on, switch_enabled, switch_note, switch_said) = match &row.switch {
         SwitchSlot::Hidden => (false, false, false, String::new(), None),
         SwitchSlot::NotHere { listed } => {
@@ -4880,6 +4880,7 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         irreversible: row.irreversible,
         risky: row.risky,
         said: said.into(),
+        said_detail: said_detail.into(),
         tone,
         also: also.into(),
         records: records.into(),
@@ -5061,40 +5062,48 @@ fn fold_line(ui: &Ui, labels: &Labels, line: &TaskLine) -> TaskRowData {
         TaskName::Id(task) => task.clone(),
         TaskName::FactRefresh => labels.tasks_fact_refresh.to_owned(),
     };
-    let (said, tone) = task_said_text(ui, labels, &line.said);
-    TaskRowData { name: name.into(), said: said.into(), tone, ..TaskRowData::default() }
+    let (said, tone, said_detail) = task_said_text(ui, labels, &line.said);
+    TaskRowData {
+        name: name.into(),
+        said: said.into(),
+        said_detail: said_detail.into(),
+        tone,
+        ..TaskRowData::default()
+    }
 }
 
-/// A row's sentence and its colour: the accent while its package runs or is scheduled to, amber
+/// A row's words and their colour: the accent while its package runs or is scheduled to, amber
 /// while a person is the one to act. A pause is said above the rows, so a reason of one only
-/// says that nothing starts.
-fn task_said_text(ui: &Ui, labels: &Labels, said: &TaskSaid) -> (String, TaskTone) {
+/// says that nothing starts. A reason shows in a short phrase (#524, Workflow #509 section 3.4),
+/// with its row's wake; its whole sentence and its code are the third part, which shows on
+/// hover. A class the table has no phrase of shows its sentence.
+fn task_said_text(ui: &Ui, labels: &Labels, said: &TaskSaid) -> (String, TaskTone, String) {
+    let plain = |text: &str, tone| (text.to_owned(), tone, String::new());
     match said {
-        TaskSaid::Running => (labels.tasks_running.to_owned(), TaskTone::Accent),
-        TaskSaid::RunningDirect => (labels.tasks_running_direct.to_owned(), TaskTone::Accent),
-        TaskSaid::Scheduled { paused: false } => {
-            (labels.tasks_scheduled.to_owned(), TaskTone::Accent)
-        }
+        TaskSaid::Running => plain(labels.tasks_running, TaskTone::Accent),
+        TaskSaid::RunningDirect => plain(labels.tasks_running_direct, TaskTone::Accent),
+        TaskSaid::Scheduled { paused: false } => plain(labels.tasks_scheduled, TaskTone::Accent),
         TaskSaid::Scheduled { paused: true } => {
-            (labels.tasks_scheduled_paused.to_owned(), TaskTone::Plain)
+            plain(labels.tasks_scheduled_paused, TaskTone::Plain)
         }
-        TaskSaid::Completed => (labels.tasks_completed.to_owned(), TaskTone::Plain),
-        TaskSaid::Rejected => (labels.tasks_rejected.to_owned(), TaskTone::Plain),
-        TaskSaid::NotDecided => (labels.tasks_not_decided.to_owned(), TaskTone::Plain),
+        TaskSaid::Completed => plain(labels.tasks_completed, TaskTone::Plain),
+        TaskSaid::Rejected => plain(labels.tasks_rejected, TaskTone::Plain),
+        TaskSaid::NotDecided => plain(labels.tasks_not_decided, TaskTone::Plain),
         TaskSaid::Reason { class, why, wake } => {
             let words = match class {
                 ReasonClass::ControlGate => labels.tasks_paused.to_owned(),
                 _ => reason_words(ui, labels, *class, why),
             };
+            let short = labels.reason_short(class.token()).map_or_else(|| words.clone(), str::to_owned);
             let text = match wake {
-                Some(wake) => fill(labels.card_with_wake, &[&words, &format_minute(*wake)]),
-                None => words,
+                Some(wake) => fill(labels.card_with_wake, &[&short, &format_minute(*wake)]),
+                None => short,
             };
             let tone = match class.band() {
                 Band::Attention => TaskTone::Warning,
                 Band::Ok | Band::Offline => TaskTone::Plain,
             };
-            (text, tone)
+            (text, tone, fill(labels.tasks_said_detail, &[&words, why]))
         }
     }
 }
