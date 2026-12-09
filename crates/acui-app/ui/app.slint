@@ -2590,7 +2590,7 @@ component SaidPhrase {
     horizontal-stretch: 0;
     min-width: label.preferred-width;
     min-height: label.preferred-height;
-    accessible-role: text;
+    accessible-role: AccessibleRole.text;
     accessible-label: root.detail != "" ? root.text + "; " + root.detail : root.text;
     label := Text {
         width: parent.width;
