@@ -1121,7 +1121,7 @@ switch at the front of their row (see the next paragraph): one row per package, 
 package id when the game's `pack-catalog.json` gives none; `ui.json` before Runtime 0.12.68, see "Data
 source"), "Irreversible" when the Runtime derives it so and "Risky" when its entry there names a risk word
 (the word itself is not shown), why it runs or does not run now in a sentence, and its summary there in
-grey ("No description given" without one). The
+grey (nothing at all without one, #524). The
 sentence is "Running" (for a direct run, "not scheduled") while the status says the instance runs that
 package; where the dispatch stands while the task selected for the instance is one of the package's;
 else the words of the package's first candidate row in the Runtime's own order, chosen by its reason
