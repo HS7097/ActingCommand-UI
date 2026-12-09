@@ -4467,7 +4467,6 @@ fn resource_row(labels: &Labels, line: &ResourceLine) -> GoalRowData {
     if let Some(set) = line.set {
         notes.push(set_by_text(labels, set));
     }
-    let bar = line.goal.as_ref().and_then(goal_bar);
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: line.title.clone().unwrap_or_else(|| labels.goals_untitled.to_owned()).into(),
@@ -4476,23 +4475,7 @@ fn resource_row(labels: &Labels, line: &ResourceLine) -> GoalRowData {
         value_met: met,
         warning: warnings.join("\n").into(),
         note: notes.join("\n").into(),
-        bar_shown: bar.is_some(),
-        bar_fill: bar.unwrap_or_default(),
         ..GoalRowData::default()
-    }
-}
-
-/// How full a goal's bar is (#524, Workflow #509 section 3.4): the amount read over the goal's,
-/// up to whole, while the goal counts and has a reading to measure; none otherwise, and no bar.
-/// What the characters still need, the bar's third colour in the issue, the page's read does not
-/// say per pool.
-fn goal_bar(goal: &StoredGoal) -> Option<f32> {
-    let amount = goal.amount.filter(|amount| *amount > 0)?;
-    match goal.progress {
-        Progress::Computed { current, .. } if !goal.lapsed => {
-            Some((current.max(0) as f64 / amount as f64).min(1.0) as f32)
-        }
-        _ => None,
     }
 }
 
@@ -4519,7 +4502,6 @@ fn other_row(labels: &Labels, other: &OtherTarget) -> GoalRowData {
         PoolState::Open | PoolState::NoStep => {}
         state => notes.extend(pool_note(labels, state)),
     }
-    let bar = goal_bar(&target.goal);
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: target.pool.as_str().into(),
@@ -4528,8 +4510,6 @@ fn other_row(labels: &Labels, other: &OtherTarget) -> GoalRowData {
         value_met: met,
         warning: warnings.join("\n").into(),
         note: notes.join("\n").into(),
-        bar_shown: bar.is_some(),
-        bar_fill: bar.unwrap_or_default(),
         ..GoalRowData::default()
     }
 }

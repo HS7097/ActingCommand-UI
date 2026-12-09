@@ -337,10 +337,6 @@ export struct GoalRowData {
     nested: bool,
     records-add: bool,
     record-actions: bool,
-    // #524: a resource goal's bar, while it counts and has a reading: how far the amount read is
-    // towards the goal's, from 0 to 1.
-    bar-shown: bool,
-    bar-fill: float,
 }
 
 // Around the Goals tab's lines, in words: whether it says what can be changed here (only on a page
@@ -3669,24 +3665,6 @@ component GoalLineView {
             wrap: word-wrap;
             min-height: self.preferred-height;
             vertical-stretch: 0;
-        }
-        // How far the amount read is towards the goal (#524): green what there is, grey what is
-        // still missing. The words above say the numbers.
-        if root.line.bar-shown: Rectangle {
-            height: 6px * Scale.factor;
-            max-width: 360px * Scale.factor;
-            vertical-stretch: 0;
-            border-radius: self.height / 2;
-            background: Look.control-background;
-            accessible-role: none;
-            Rectangle {
-                x: 0px;
-                y: 0px;
-                width: parent.width * root.line.bar-fill;
-                height: parent.height;
-                border-radius: parent.height / 2;
-                background: Look.status-ok;
-            }
         }
         if root.line.kind == GoalRowKind.entry && root.line.control != GoalControl.none && root.line.control != GoalControl.ordered: HorizontalLayout {
             spacing: 6px;
