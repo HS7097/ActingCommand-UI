@@ -51,9 +51,9 @@ use std::path::Path;
 use acui_rows::outcome::Tongue;
 use actingcommand_contract::{
     GoalDeclarationRead, GoalHeldState, GoalKeyHeld, GoalLadderRef, GoalLadderSource,
-    GoalLanePosition, GoalLaneUnknown, GoalPageCondition, GoalPageCursor, GoalPagePart,
-    GoalPageRecordsState, GoalPageRequirement, GoalPageRow, GoalPageSub, GoalPageTables,
-    GoalPageText, GoalPageView, GoalTablesRead, MAX_GOAL_PAGE_VIEW_LIMIT,
+    GoalLanePosition, GoalLaneUnknown, GoalPageCondition, GoalPageCursor, GoalPageKept,
+    GoalPagePart, GoalPageRecordsState, GoalPageRequirement, GoalPageRow, GoalPageSub,
+    GoalPageTables, GoalPageText, GoalPageView, GoalTablesRead, MAX_GOAL_PAGE_VIEW_LIMIT,
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde_json::{Map, Value};
@@ -388,6 +388,185 @@ pub(super) fn read_records(
         Paged::Moved => Came::Moved,
     };
     Ok(PartAnswer { dropped, came })
+}
+
+/// #524 509j (Workflow #455 RR4b-2, `runtime-client` 16): the part `needs` as the Goals tab draws
+/// its bars: whether the Runtime has evaluated since it started, and each pool row of the last
+/// evaluation's set, by its pool's id. The rows are the evaluation's, not this moment's, so they
+/// are never set beside a `GoalView` number in one bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedsLoaded {
+    /// No evaluation has run since the Runtime started (`kept_state` `not_evaluated`).
+    pub not_evaluated: bool,
+    pub pools: BTreeMap<String, PoolNeed>,
+}
+
+/// One pool of the set: what the characters being raised need of it, and the numbers of the goal
+/// the evaluation stacked that need on, none where no goal carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolNeed {
+    pub need: u64,
+    pub goal: Option<NeedNumbers>,
+}
+
+/// The numbers of a pool's `goal_records_need` as the page gives them: what the characters need
+/// (`needed`), the stock the stored goal asks (`stock`), and, while the evaluation knew the
+/// holding, the holding, the part of it that goes to the characters and the gap of both layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedNumbers {
+    pub needed: u64,
+    pub stock: u64,
+    pub held: Option<u64>,
+    pub to_characters: Option<u64>,
+    pub gap: Option<u64>,
+}
+
+/// The part `needs` of `alias`, read whole ([`paged`]).
+pub(super) fn read_needs(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<PartAnswer<NeedsLoaded>, PartFailure> {
+    let (paged, dropped) = paged(client, alias, &GoalPagePart::Needs)?;
+    let came = match paged {
+        Paged::Rows { first, rows, .. } => Came::Read(needs_of(first.kept_state, &rows)),
+        Paged::NotInMemory => Came::NotInMemory,
+        Paged::Moved => Came::Moved,
+    };
+    Ok(PartAnswer { dropped, came })
+}
+
+/// The pool rows of a `needs` read, by pool id, and whether it was evaluated at all.
+fn needs_of(kept: Option<GoalPageKept>, rows: &[GoalPageRow]) -> NeedsLoaded {
+    let pools = rows
+        .iter()
+        .filter_map(|row| match row {
+            GoalPageRow::Pool { pool_id, need, goal, .. } => {
+                let goal = goal.as_ref().map(|goal| NeedNumbers {
+                    needed: goal.needed,
+                    stock: goal.stock,
+                    held: goal.held,
+                    to_characters: goal.to_characters,
+                    gap: goal.gap,
+                });
+                Some((pool_id.clone(), PoolNeed { need: *need, goal }))
+            }
+            _ => None,
+        })
+        .collect();
+    NeedsLoaded { not_evaluated: kept == Some(GoalPageKept::NotEvaluated), pools }
+}
+
+/// #524 509j (Workflow #455 RR4b-L): the part `lines`, by pool: each stored target that is its
+/// pool's line, with what the last evaluation that judged it at this amount pressed below it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinesLoaded {
+    pub lines: BTreeMap<String, LineJudged>,
+}
+
+/// A line: its amount, and the tasks pressed below it with how many in all: an empty list when the
+/// evaluation pressed none, none when no evaluation judged it at this amount.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineJudged {
+    pub at_least: u64,
+    pub pressed: Option<(Vec<String>, u32)>,
+}
+
+/// The part `lines` of `alias`, read whole ([`paged`]).
+pub(super) fn read_lines(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<PartAnswer<LinesLoaded>, PartFailure> {
+    let (paged, dropped) = paged(client, alias, &GoalPagePart::Lines)?;
+    let came = match paged {
+        Paged::Rows { rows, .. } => Came::Read(lines_of(&rows)),
+        Paged::NotInMemory => Came::NotInMemory,
+        Paged::Moved => Came::Moved,
+    };
+    Ok(PartAnswer { dropped, came })
+}
+
+fn lines_of(rows: &[GoalPageRow]) -> LinesLoaded {
+    let lines = rows
+        .iter()
+        .filter_map(|row| match row {
+            GoalPageRow::Line { pool, at_least, pressed, pressed_total, .. } => {
+                let pressed = match (pressed, pressed_total) {
+                    (Some(tasks), Some(total)) => Some((tasks.clone(), *total)),
+                    (Some(tasks), None) => Some((tasks.clone(), tasks.len() as u32)),
+                    (None, _) => None,
+                };
+                Some((pool.clone(), LineJudged { at_least: *at_least, pressed }))
+            }
+            _ => None,
+        })
+        .collect();
+    LinesLoaded { lines }
+}
+
+/// A goal's bar in three parts, by amount: what is held (green), what the characters still need
+/// past what of the holding goes to them (orange), and what the stock still lacks past that
+/// (blue). Of a `needs` row: held, `needed − to_characters` and `gap − ` that, the only two
+/// subtractions; none while the evaluation did not know the holding, or when the numbers do not
+/// subtract (nothing is guessed). Of a `GoalView` goal without such a row: the amount read and its
+/// gap, no orange.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GoalBar {
+    pub held: u64,
+    pub characters: u64,
+    pub stock: u64,
+    /// What both layers still lack, which the words under the bar say.
+    pub gap: u64,
+}
+
+impl GoalBar {
+    /// Of a pool's `needs` numbers.
+    pub fn of_needs(numbers: &NeedNumbers) -> Option<Self> {
+        let (held, to_characters, gap) = (numbers.held?, numbers.to_characters?, numbers.gap?);
+        let characters = numbers.needed.checked_sub(to_characters)?;
+        let stock = gap.checked_sub(characters)?;
+        Some(Self { held, characters, stock, gap })
+    }
+
+    /// Of a `GoalView` goal's amount read and gap.
+    pub fn of_view(current: i64, gap: u64) -> Self {
+        Self { held: current.max(0) as u64, characters: 0, stock: gap, gap }
+    }
+
+    /// Each part's share of the whole bar, green, orange and blue; all zero for an empty one.
+    pub fn shares(&self) -> (f32, f32, f32) {
+        let whole = self.held.saturating_add(self.characters).saturating_add(self.stock);
+        if whole == 0 {
+            return (0.0, 0.0, 0.0);
+        }
+        let share = |part: u64| (part as f64 / whole as f64) as f32;
+        (share(self.held), share(self.characters), share(self.stock))
+    }
+}
+
+/// How a pool's line stands (#524 509j), as the Runtime says it: at or above the line (its
+/// `GoalView` gap is 0); below it, with how many tasks that would spend the pool the last
+/// evaluation pressed, or none pressed; no evaluation judged the line at its amount; or the
+/// reading is not known, so neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineBadge {
+    OnLine,
+    BelowPressed(u32),
+    BelowNothingPressed,
+    NotJudged,
+    ReadingUnknown,
+}
+
+impl LineBadge {
+    /// Of the line's `GoalView` gap (none while the reading is not known) and the line's row.
+    pub fn of(gap: Option<u64>, line: &LineJudged) -> Self {
+        match (gap, &line.pressed) {
+            (None, _) => Self::ReadingUnknown,
+            (Some(0), _) => Self::OnLine,
+            (Some(_), None) => Self::NotJudged,
+            (Some(_), Some((tasks, total))) if !tasks.is_empty() => Self::BelowPressed(*total),
+            (Some(_), Some(_)) => Self::BelowNothingPressed,
+        }
+    }
 }
 
 /// The connection of the picker's reads: a person's, with the full receipt, at a write's io
@@ -2171,5 +2350,66 @@ mod tests {
         assert_eq!(current_text(&now, Some(&other[..]), Tongue::En), "1·1");
         let read = [said(0, vec![0, 1], "Phase 0"), said(1, vec![1, 1], "Phase 1")];
         assert_eq!(current_text(&now, Some(&read[..]), Tongue::En), "Phase 1");
+    }
+
+    fn numbers(
+        needed: u64,
+        stock: u64,
+        held: u64,
+        to_characters: u64,
+        gap: u64,
+    ) -> super::NeedNumbers {
+        super::NeedNumbers {
+            needed,
+            stock,
+            held: Some(held),
+            to_characters: Some(to_characters),
+            gap: Some(gap),
+        }
+    }
+
+    /// #524 509j, the coordinator's example: the characters need 30, the stock 200, 50 held. The
+    /// characters take their 30 first, so the stock has 20 and lacks 180 of both layers: green
+    /// 50, orange 0, blue 180; the goal view alone would say 150.
+    #[test]
+    fn a_needs_row_gives_three_parts_by_two_subtractions() {
+        let bar = super::GoalBar::of_needs(&numbers(30, 200, 50, 30, 180)).expect("a bar");
+        assert_eq!((bar.held, bar.characters, bar.stock, bar.gap), (50, 0, 180, 180));
+        // Held 10 of a need of 30: 20 more for the characters, 200 for the stock.
+        let short = super::GoalBar::of_needs(&numbers(30, 200, 10, 10, 220)).expect("a bar");
+        assert_eq!((short.held, short.characters, short.stock), (10, 20, 200));
+        let (green, orange, blue) = short.shares();
+        assert!((green - 10.0 / 230.0).abs() < 1e-6);
+        assert!((orange - 20.0 / 230.0).abs() < 1e-6);
+        assert!((blue - 200.0 / 230.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_needs_row_without_the_holding_or_that_does_not_subtract_gives_no_bar() {
+        let mut pending = numbers(30, 200, 0, 0, 0);
+        pending.held = None;
+        assert_eq!(super::GoalBar::of_needs(&pending), None);
+        // A gap smaller than what the characters still need: nothing is guessed.
+        assert_eq!(super::GoalBar::of_needs(&numbers(30, 200, 10, 10, 5)), None);
+    }
+
+    #[test]
+    fn a_goal_view_bar_has_no_orange_and_an_empty_one_no_shares() {
+        let bar = super::GoalBar::of_view(1200, 3800);
+        assert_eq!((bar.held, bar.characters, bar.stock, bar.gap), (1200, 0, 3800, 3800));
+        assert_eq!(super::GoalBar::of_view(-5, 0).shares(), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_line_badge_says_only_what_the_runtime_says() {
+        use super::{LineBadge, LineJudged};
+        let line = |pressed: Option<(Vec<String>, u32)>| LineJudged { at_least: 100, pressed };
+        let two = line(Some((vec!["a".to_owned(), "b".to_owned()], 2)));
+        assert_eq!(LineBadge::of(Some(0), &two), LineBadge::OnLine);
+        assert_eq!(LineBadge::of(Some(40), &two), LineBadge::BelowPressed(2));
+        let none = line(Some((Vec::new(), 0)));
+        assert_eq!(LineBadge::of(Some(40), &none), LineBadge::BelowNothingPressed);
+        assert_eq!(LineBadge::of(Some(40), &line(None)), LineBadge::NotJudged);
+        assert_eq!(LineBadge::of(None, &two), LineBadge::ReadingUnknown);
     }
 }

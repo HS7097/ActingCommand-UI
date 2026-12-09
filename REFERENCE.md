@@ -1232,7 +1232,21 @@ amount"), "The pack gives this resource no step, so no goal can be set on it her
 only with a step or an importance of its own (`scale_required` or `importance_required`, what the Runtime
 refuses as `pool_unvalued`), and who set it; it is greyed, with why, while its pool takes no goal now.
 While its goal waits for a reading, "No reading yet" is said once, in the goal's words, not again under
-it. A **tier** shows its default option's title, with "This version of the Runtime does not use tiers
+it. Under its words a resource has a bar (#524). Where the Runtime's last evaluation of what the characters
+being raised need has a row of its pool stacked on a goal, the whole line is that row's: "Held 50 ·
+characters need 30 · stock 200 | 180 short" (or "… | met"), and the bar in three parts: green what is
+held, orange what the characters still need past the part of the holding that goes to them, blue what
+the stock still lacks past that; the pool's reading is not shown beside it, being of another moment.
+While that evaluation did not know the holding, "Characters need 30 · stock 200 | holding not read yet",
+with no bar; a row with no goal adds in grey "The characters still need 30 (no goal to stack it on)",
+with no bar. Any other resource whose goal counts and has a reading is drawn from its goal alone: "Held
+1200 · goal 5000 | 3800 short", green and blue, and in grey only when it was read. Before the Runtime
+has evaluated since it started, the page says "Not evaluated yet: …"; when the read of these parts fails,
+it says so in amber with the codes, and the bars show the goals alone. A resource whose pool is its line
+has a badge under the bar: "On the line" (green), "Below the line, holding back N tasks that would spend
+it" (amber), "Below the line, no task would spend it now", "Below the line, not evaluated at this amount
+yet" or "No reading: whether it is on the line is not known", as the Runtime says it, never worked out
+here. A **tier** shows its default option's title, with "This version of the Runtime does not use tiers
 yet", and a value stored under its name, "Value stored: … (not used in this version)", with who set it. A
 **variable** (`choice`, `integer`, `switch` or `ordered`) shows its title and the value the next run reads
 in the declaration's own words: an option's title, a number with its unit's text, On or Off, the chosen

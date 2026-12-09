@@ -72,8 +72,9 @@ use std::path::PathBuf;
 use acui_rows::outcome::Tongue;
 use acui_source::workbench::goal_records::{
     default_target, pick_tables, pointed_record, read_options, read_positions, to_of, Came,
-    KeyLaneOption, Ladder, LaneTarget, OptionsLoaded, PartAnswer, PickTables, PositionOption,
-    PositionsLoaded, RecordsLine, Requirement, Room, TableOptions, RECORDS_KEY, RECORD_KEY,
+    KeyLaneOption, Ladder, LaneTarget, LinesLoaded, NeedsLoaded, OptionsLoaded, PartAnswer,
+    PickTables, PositionOption, PositionsLoaded, RecordsLine, Requirement, Room, TableOptions,
+    RECORDS_KEY, RECORD_KEY,
 };
 use acui_source::workbench::goals::{
     edit, pointed_key, GoalAct, GoalChange, GoalWrite, GoalsPage, Loses, OrderEdit, Press,
@@ -115,7 +116,18 @@ pub enum GoalsView {
     Late,
     /// This Runtime has no such read: the code that says so.
     Unsupported(&'static str),
-    Read(GoalsPage, WritesNow, Option<ClientFailure>),
+    Read(GoalsPage, WritesNow, Option<ClientFailure>, GoalBars),
+}
+
+/// #524 509j: what the Goals tab draws its resource bars and its lines' badges from, beside the
+/// page: the part `needs` (none while not read), the part `lines`, the pool each resource entry
+/// names, by the entry's name, and why the newest read of either part is not there.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GoalBars {
+    pub needs: Option<NeedsLoaded>,
+    pub lines: Option<LinesLoaded>,
+    pub pools: BTreeMap<String, String>,
+    pub failed: Option<ClientFailure>,
 }
 
 /// What the writes leave of the page shown.
