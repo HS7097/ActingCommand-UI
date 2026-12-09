@@ -1617,6 +1617,10 @@ pub struct Labels {
     pub goals_pending_unstated: &'static str,
     pub goals_target_none: &'static str,
     pub goals_target_short: &'static str,
+    /// #524: the words under a resource goal's bar: the amount read, the goal's, then how much is
+    /// still missing, or that it is met.
+    pub goals_bar_short: &'static str,
+    pub goals_bar_met: &'static str,
     pub goals_target_met: &'static str,
     pub goals_target_awaiting: &'static str,
     pub goals_target_set: &'static str,
@@ -3580,6 +3584,8 @@ pub const ZH: Labels = Labels {
     goals_pending_unstated: "没有可用的读数",
     goals_target_none: "没有设目标",
     goals_target_short: "目标：至少 {}，还差 {}",
+    goals_bar_short: "现有 {} · 目标 {}｜还差 {}",
+    goals_bar_met: "现有 {} · 目标 {}｜已达到",
     goals_target_met: "目标：至少 {}，已达到",
     goals_target_awaiting: "目标：至少 {}；{}，还不知道差多少",
     goals_target_set: "目标：至少 {}",
@@ -5296,6 +5302,8 @@ pub const EN: Labels = Labels {
     goals_pending_unstated: "No usable reading",
     goals_target_none: "No goal set",
     goals_target_short: "Goal: at least {}, {} short",
+    goals_bar_short: "Now {} · goal {} | {} short",
+    goals_bar_met: "Now {} · goal {} | met",
     goals_target_met: "Goal: at least {}, met",
     goals_target_awaiting: "Goal: at least {}. {}, so how far it is is not known yet",
     goals_target_set: "Goal: at least {}",

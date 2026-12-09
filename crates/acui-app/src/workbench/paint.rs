@@ -4467,7 +4467,11 @@ fn resource_row(labels: &Labels, line: &ResourceLine) -> GoalRowData {
     if let Some(set) = line.set {
         notes.push(set_by_text(labels, set));
     }
-    let bar = line.goal.as_ref().and_then(goal_bar);
+    // With a bar, its words are the line's value, under it.
+    let (value, bar) = match line.goal.as_ref().and_then(|goal| goal_bar(labels, goal)) {
+        Some((fill_to, words)) => (words, Some(fill_to)),
+        None => (value, None),
+    };
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: line.title.clone().unwrap_or_else(|| labels.goals_untitled.to_owned()).into(),
@@ -4482,15 +4486,23 @@ fn resource_row(labels: &Labels, line: &ResourceLine) -> GoalRowData {
     }
 }
 
-/// How full a goal's bar is (#524, Workflow #509 section 3.4): the amount read over the goal's,
-/// up to whole, while the goal counts and has a reading to measure; none otherwise, and no bar.
-/// What the characters still need, the bar's third colour in the issue, the page's read does not
-/// say per pool.
-fn goal_bar(goal: &StoredGoal) -> Option<f32> {
+/// A goal's bar (#524, Workflow #509 section 3.4), while the goal counts and has a reading to
+/// measure; none otherwise, and no bar: how full it is, the amount read over the goal's up to
+/// whole, and the words under it, the amount read, the goal's, and how much is still missing or
+/// that it is met. What the characters still need, the bar's third colour in the issue, is only
+/// the Runtime's to say, and its read does not say it per pool: the console never works it out.
+fn goal_bar(labels: &Labels, goal: &StoredGoal) -> Option<(f32, String)> {
     let amount = goal.amount.filter(|amount| *amount > 0)?;
     match goal.progress {
-        Progress::Computed { current, .. } if !goal.lapsed => {
-            Some((current.max(0) as f64 / amount as f64).min(1.0) as f32)
+        Progress::Computed { current, gap, .. } if !goal.lapsed => {
+            let fill_to = (current.max(0) as f64 / amount as f64).min(1.0) as f32;
+            let (now, goal_amount) = (current.to_string(), amount.to_string());
+            let words = if gap == 0 {
+                fill(labels.goals_bar_met, &[&now, &goal_amount])
+            } else {
+                fill(labels.goals_bar_short, &[&now, &goal_amount, &gap.to_string()])
+            };
+            Some((fill_to, words))
         }
         _ => None,
     }
@@ -4519,7 +4531,10 @@ fn other_row(labels: &Labels, other: &OtherTarget) -> GoalRowData {
         PoolState::Open | PoolState::NoStep => {}
         state => notes.extend(pool_note(labels, state)),
     }
-    let bar = goal_bar(&target.goal);
+    let (value, bar) = match goal_bar(labels, &target.goal) {
+        Some((fill_to, words)) => (words, Some(fill_to)),
+        None => (value, None),
+    };
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: target.pool.as_str().into(),
