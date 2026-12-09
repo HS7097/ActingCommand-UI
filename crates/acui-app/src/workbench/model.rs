@@ -373,6 +373,9 @@ pub struct Model {
     goal_picks: Picks,
     /// The lines the log got about codes the cards have no words for: once each.
     told_codes: BTreeSet<String>,
+    /// #524 509j: by account, the pools its goal needs name that no resource entry of its Goals
+    /// page shows, as the log last heard them.
+    needs_unshown: BTreeMap<String, Vec<String>>,
     actions: Actions,
     /// Picked on the top bar, or by `--page` at the start.
     page: Page,
@@ -530,6 +533,7 @@ impl Model {
             goal_writes: Writes::default(),
             goal_picks: Picks::default(),
             told_codes: BTreeSet::new(),
+            needs_unshown: BTreeMap::new(),
             actions: Actions::default(),
             page: Page::Main,
             autostart: Autostart::NotAsked,
@@ -2193,6 +2197,15 @@ impl Model {
     /// Whether the log has yet to hear `line`; it has from now on.
     pub fn first_told(&mut self, line: &str) -> bool {
         self.told_codes.insert(line.to_owned())
+    }
+
+    /// #524 509j: the pools the goal needs of `alias` name that its Goals page does not show, as
+    /// newly read: whether they differ from what the log last heard of it, and whether that held
+    /// any. The log has heard them from now on.
+    pub fn needs_unshown_news(&mut self, alias: &str, pools: &[String]) -> (bool, bool) {
+        let before = self.needs_unshown.insert(alias.to_owned(), pools.to_vec());
+        let held = before.as_ref().is_some_and(|before| !before.is_empty());
+        (before.as_deref() != Some(pools), held)
     }
 
     /// The package the newest `packs` answer puts `task` to, while it gave one

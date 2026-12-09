@@ -107,11 +107,11 @@ use std::time::{Duration, Instant};
 
 use acui_rows::outcome::Tongue;
 use acui_source::workbench::goal_records::{
-    Came, KeyHeld, LaneUnknown, ListUnknown, PartAnswer, RecordLine,
+    Came, KeyHeld, LaneUnknown, ListUnknown, NeedsLoaded, PartAnswer, RecordLine,
 };
 use acui_source::workbench::goals::{
-    Form, GoalLine, GoalsAnswer, GoalsRead, OtherTarget, Stored, Unapplied, VariableLine,
-    VariableState, WriteProblem,
+    Form, GoalLine, GoalsAnswer, GoalsLoaded, GoalsPage, GoalsRead, OtherTarget, Stored,
+    Unapplied, VariableLine, VariableState, WriteProblem,
 };
 use acui_source::workbench::pack::PacksRead;
 use acui_source::workbench::{ConfigRead, ExplainRead, LiveRead, StartRead, TasksRead};
@@ -804,16 +804,19 @@ fn packs_landed(ui: &Ui, alias: &str, read: Result<PacksRead, ClientFailure>) {
 /// slow thread reads the goals no more until the tab is shown anew or the owner epoch changes
 /// (`tasks_sync`). What this console cannot read of an answer, targets stored in a newer form, an
 /// other target that does not read, or a `variable_problem` word it has no words for, is said once
-/// too, beside what the tab says of it.
+/// too, beside what the tab says of it. #524 509j: the pools its goal needs name that no resource
+/// entry of the page shows, by their ids and how many, each time they change ([`needs_unshown`]).
 fn goals_landed(ui: &Ui, alias: &str, read: Result<GoalsRead, ClientFailure>) {
+    let mut unshown: Option<Vec<String>> = None;
     let problems = match &read {
-        Ok(GoalsRead { answer: GoalsAnswer::Read(loaded), records, .. }) => {
+        Ok(GoalsRead { answer: GoalsAnswer::Read(loaded), records, needs, .. }) => {
             // The words of the lines do not matter here: what does not read is the same in any.
             let records = match records {
                 Some(PartAnswer { came: Came::Read(records), .. }) => Some(records),
                 Some(_) | None => None,
             };
             let page = loaded.page(Tongue::En, &|_| None, records);
+            unshown = needs_unshown(loaded, &page, needs.as_ref());
             let mut problems = Vec::new();
             let mut newer = false;
             if let Stored::Document(document) = &page.stored {
@@ -911,11 +914,55 @@ fn goals_landed(ui: &Ui, alias: &str, read: Result<GoalsRead, ClientFailure>) {
                 report::log(thread, line);
             }
         }
+        // #524 509j: the pool ids and how many, never what is needed of them.
+        if let Some(pools) = unshown {
+            let (news, held) = ui.model.borrow_mut().needs_unshown_news(alias, &pools);
+            if news && !pools.is_empty() {
+                let line = format!(
+                    "the goal needs of {alias} name {} pools no resource entry of its Goals page \
+                     shows: {}",
+                    pools.len(),
+                    pools.join(", ")
+                );
+                report::log(thread, &line);
+            } else if news && held {
+                let line = format!(
+                    "the goal needs of {alias} name no pool its Goals page does not show any more"
+                );
+                report::log(thread, &line);
+            }
+        }
     }
     if landed.fault_cleared {
         ui.paint_notices();
     }
     paint::tasks(ui);
+}
+
+/// #524 509j: the pools the goal needs read names that no resource entry of `page` shows, by id in
+/// order; none while the needs were not read this time or not evaluated, which says nothing of how
+/// many there are.
+fn needs_unshown(
+    loaded: &GoalsLoaded,
+    page: &GoalsPage,
+    needs: Option<&PartAnswer<NeedsLoaded>>,
+) -> Option<Vec<String>> {
+    let Some(PartAnswer { came: Came::Read(needs), .. }) = needs else {
+        return None;
+    };
+    if needs.not_evaluated {
+        return None;
+    }
+    let shown: Vec<&str> = page
+        .lines
+        .iter()
+        .filter_map(|line| match line {
+            GoalLine::Resource(resource) => loaded.pool_of(&resource.name),
+            _ => None,
+        })
+        .collect();
+    let unshown = needs.pools.keys().filter(|pool| !shown.contains(&pool.as_str()));
+    Some(unshown.cloned().collect())
 }
 
 /// What the log hears once of a record's line of the goals of `alias` (Workflow #455 RR4b): each
