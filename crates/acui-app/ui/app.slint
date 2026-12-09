@@ -3661,35 +3661,42 @@ component GoalLineView {
             min-height: self.preferred-height;
             vertical-stretch: 0;
         }
-        // #524 509j: the bar under its words, in the parts they say, left to right.
-        if root.line.bar-shown: Rectangle {
-            height: 6px * Scale.factor;
-            max-width: 360px * Scale.factor;
+        // #524 509j: the bar under its words, in the parts they say, left to right; 360 wide
+        // where the column has room, narrower where it has not. A layout of its own, packed at
+        // its start: the column's VerticalLayout would stretch it across its width, max-width
+        // or not.
+        if root.line.bar-shown: HorizontalLayout {
+            alignment: start;
             vertical-stretch: 0;
-            border-radius: self.height / 2;
-            clip: true;
-            background: Look.control-background;
-            accessible-role: none;
             Rectangle {
-                x: 0px;
-                y: 0px;
-                width: parent.width * root.line.bar-green;
-                height: parent.height;
-                background: Look.status-ok;
-            }
-            Rectangle {
-                x: parent.width * root.line.bar-green;
-                y: 0px;
-                width: parent.width * root.line.bar-orange;
-                height: parent.height;
-                background: Look.status-attention;
-            }
-            Rectangle {
-                x: parent.width * (root.line.bar-green + root.line.bar-orange);
-                y: 0px;
-                width: parent.width * root.line.bar-blue;
-                height: parent.height;
-                background: Look.status-held;
+                height: 6px * Scale.factor;
+                preferred-width: 360px * Scale.factor;
+                min-width: 0px;
+                border-radius: self.height / 2;
+                clip: true;
+                background: Look.control-background;
+                accessible-role: none;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width * root.line.bar-green;
+                    height: parent.height;
+                    background: Look.status-ok;
+                }
+                Rectangle {
+                    x: parent.width * root.line.bar-green;
+                    y: 0px;
+                    width: parent.width * root.line.bar-orange;
+                    height: parent.height;
+                    background: Look.status-attention;
+                }
+                Rectangle {
+                    x: parent.width * (root.line.bar-green + root.line.bar-orange);
+                    y: 0px;
+                    width: parent.width * root.line.bar-blue;
+                    height: parent.height;
+                    background: Look.status-held;
+                }
             }
         }
         if root.line.badge != "": Text {
