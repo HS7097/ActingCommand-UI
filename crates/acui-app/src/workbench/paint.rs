@@ -4883,7 +4883,8 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         tone,
         also: also.into(),
         records: records.into(),
-        summary: summary.unwrap_or_else(|| labels.tasks_no_summary.to_owned()).into(),
+        // None says nothing (#524, Workflow #509 section 3.4): the row hides its summary line.
+        summary: summary.unwrap_or_default().into(),
         package: row.package_id.as_str().into(),
         switch_shown,
         switch_on,
