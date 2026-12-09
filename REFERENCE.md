@@ -1846,6 +1846,17 @@ finished only says so. Of probes in flight, only the newest one's answer is show
   `kill`, no blocking `wait`, no job object attached; the handle is dropped once the readiness decision
   ends, and the daemon outlives the console.
 
+The workbench's top bar is one row (#524, Workflow #509 section 3.1): the Runtime's lamp and Start, the
+two buttons below, a button over the performance preset, then the ledger window and the settings. The
+performance button says the preset in effect ("Custom" when none is, "Not Read" when it does not read)
+and how many tasks run at once, then Show or Hide; a press opens the presets, what is in effect and the stepper under it,
+and a second press closes them; it starts closed, and a preset that does not read says so closed too.
+Pause All and Put All on Duty act only when **held**: the buttons read **Hold to Pause All** and **Hold
+to Put All on Duty**, a bar along a button's foot fills while it is held, and it acts after 0.8 s; let
+go sooner and nothing is sent. Return or Space held on a focused one does the same; a screen reader's
+default action acts at once. What each then does is as below, the confirmation of another's pause
+included.
+
 The workbench's top bar has **Pause All** and **Put All on Duty**. Pause All asks the Runtime for a
 global pause of scheduling: no new task is scheduled, and a task already running finishes on its own; since
 Runtime v0.12.72 (#480 PG-1) the Runtime also starts no emulator by itself meanwhile (neither the configured

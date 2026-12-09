@@ -1931,6 +1931,23 @@ pub fn preset(ui: &Ui) {
             None
         }
     };
+    // The top bar's one button over all of it (#524, Workflow #509 section 3.1): the preset in
+    // effect, or that none is, and how many tasks run at once as the stepper says it.
+    let preset_now = match &view {
+        PresetView::Read { options, .. } => options
+            .iter()
+            .find(|option| option.current)
+            .map(|option| preset_label(labels, &option.name).to_owned())
+            .unwrap_or_else(|| labels.perf_custom.to_owned()),
+        PresetView::NotRead | PresetView::Unreadable => labels.perf_unread.to_owned(),
+    };
+    let summary = match &stepper {
+        Some(lines) if !lines.text.is_empty() => {
+            format!("{preset_now} · {}", fill(labels.perf_concurrency, &[&lines.text]))
+        }
+        _ => preset_now,
+    };
+    window.set_perf_summary(fill(labels.perf_pill, &[&summary]).into());
     window.set_concurrency_shown(stepper.is_some());
     if let Some(lines) = stepper {
         // The field is the person's while they type: it is set only when it says otherwise.
