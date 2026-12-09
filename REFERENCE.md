@@ -1849,7 +1849,7 @@ finished only says so. Of probes in flight, only the newest one's answer is show
 The workbench's top bar is one row (#524, Workflow #509 section 3.1): the Runtime's lamp and Start, the
 two buttons below, a button over the performance preset, then the ledger window and the settings. The
 performance button says the preset in effect ("Custom" when none is, "Not Read" when it does not read)
-and how many tasks run at once; a press opens the presets, what is in effect and the stepper under it,
+and how many tasks run at once, then Show or Hide; a press opens the presets, what is in effect and the stepper under it,
 and a second press closes them; it starts closed, and a preset that does not read says so closed too.
 Pause All and Put All on Duty act only when **held**: the buttons read **Hold to Pause All** and **Hold
 to Put All on Duty**, a bar along a button's foot fills while it is held, and it acts after 0.8 s; let

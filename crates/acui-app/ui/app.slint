@@ -686,6 +686,9 @@ export global Strings {
     // The two as the top bar's hold buttons (#524).
     in property <string> pause-all-hold;
     in property <string> resume-all-hold;
+    // What a press of the top bar's performance button does next.
+    in property <string> perf-show;
+    in property <string> perf-hide;
     // An account card's own button, of that account's pause.
     in property <string> pause-account;
     in property <string> resume-account;
@@ -4865,7 +4868,8 @@ export component WorkbenchWindow inherits Window {
                         }
                         // The preset and the stepper behind one button, open only on a press.
                         if root.preset-shown: SkinButton {
-                            text: root.perf-summary + (root.perf-open ? " ▴" : " ▾");
+                            // In words: the skin's fonts have no small triangle.
+                            text: root.perf-summary + " · " + (root.perf-open ? Strings.perf-hide : Strings.perf-show);
                             clicked => {
                                 root.perf-open = !root.perf-open;
                             }

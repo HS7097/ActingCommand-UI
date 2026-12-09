@@ -748,6 +748,8 @@ pub struct Labels {
     pub perf_custom: &'static str,
     pub perf_unread: &'static str,
     pub perf_concurrency: &'static str,
+    pub perf_show: &'static str,
+    pub perf_hide: &'static str,
     pub pause_note: &'static str,
     /// The same, once the Runtime can tell how many tasks still finish: a count, or
     /// none left. Other kinds of work may still go on, so not "all stopped".
@@ -2922,6 +2924,8 @@ pub const ZH: Labels = Labels {
     perf_custom: "自定",
     perf_unread: "读不出",
     perf_concurrency: "同时跑 {}",
+    perf_show: "展开",
+    perf_hide: "收起",
     pause_note: "已停止安排新任务；正在进行的任务会自己收尾",
     pause_note_finishing: "已停止安排新任务；正在进行的任务会自己收尾（收尾中 {} 个）",
     pause_note_all_finished: "已停止安排新任务；自动任务已全部收尾",
@@ -4564,6 +4568,8 @@ pub const EN: Labels = Labels {
     perf_custom: "Custom",
     perf_unread: "Not Read",
     perf_concurrency: "{} at Once",
+    perf_show: "Show",
+    perf_hide: "Hide",
     pause_note: "No new tasks are being scheduled; tasks under way finish on their own",
     pause_note_finishing: "No new tasks are being scheduled; tasks under way finish on their own ({} finishing)",
     pause_note_all_finished: "No new tasks are being scheduled; all automatic tasks have finished",
