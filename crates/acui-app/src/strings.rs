@@ -931,6 +931,9 @@ pub struct Labels {
     /// keeps failing; a reminder of a moment, not a state.
     pub notice_switch_failing: &'static str,
     pub notice_switch_failing_detail: &'static str,
+    /// Runtime 0.12.149 on: one run broke its own account, and only it failed.
+    pub notice_breach_contained: &'static str,
+    pub notice_breach_contained_detail: &'static str,
     /// Runtime 0.12.100 on: a task kept failing through its longest waits and is set aside for its
     /// activity window. 0.12.103 on: facts expired for over a week reclaimed for room. 0.12.102 on:
     /// automatic emulator starts held for memory, the memory not read, and the starts going on.
@@ -3027,6 +3030,8 @@ pub const ZH: Labels = Labels {
     notice_entry_task_failing_detail: "这个实例上有一个任务在入口连着失败，从第一次失败起这台上没有任何运行被放进来，已到设置的提醒时限；这台没有被堵，别的任务照常安排，Runtime 还会按间隔重试这个任务；请看看这个任务的包和它的入口，修好任务包再放上去，计数就重来；或者把游戏切回认得的画面，在这个实例上跑一个任务；是哪个任务、连着失败了几次、多久，这里看不到，Runtime 自己的日志里有；带原因码时，它是最近一次进不了入口的原因",
     notice_switch_failing: "应用连着切不到前面，等人看看",
     notice_switch_failing_detail: "这台运行前把应用切到前面连着失败，已到设置的提醒时限；这是那一刻的一次提醒，之后切换或运行成功、恢复调度、Runtime 重启时这一串就结束，结束时不会另有记录；每次失败的运行照常算失败，不会自动去恢复；请看看这台的画面，应用起不来就用 Runtime 自己的工具（actingctl、Lab）重启应用或模拟器；卡在哪一步、原因码见下面，详情看这台的运行记录",
+    notice_breach_contained: "这一趟的记录对不上，只让它失败了",
+    notice_breach_contained_detail: "这台的一趟运行发来的记录对不上（先后、配对、编号、条数或大小，或者和 Runtime 自己记着的这一趟不一致），只让这一趟失败了；别的照常，没有要撤回的；包或程序有一处要查，多半是 Runtime 或它的运行内核出了错，值得报给开发；原因码是那次检查的码，详情看这台的运行记录",
     notice_task_failure_set_aside: "一个任务老是失败，这个时段先放下",
     notice_task_failure_set_aside_detail: "这个实例上有一个任务，别的任务都跑得成，它却一次次失败，等到最长的间隔也没好，已到它的失败门槛；这个时段结束前不再安排它，其他任务照常；修好它的任务包再放上去、或者重启 Runtime，就会重新安排；带原因码时，它是最后那次失败的原因",
     notice_facts_reclaimed: "清掉了过期很久的事实",
@@ -4670,6 +4675,8 @@ pub const EN: Labels = Labels {
     notice_entry_task_failing_detail: "A task on this instance keeps failing at its entry, and no run has got in on the instance since its first failure, for the configured reminder time; the instance is not blocked by it, the other tasks are scheduled as before, and the Runtime goes on trying this task at its intervals; look at the task's package and its entry, as placing a mended package starts its count again, or bring the game to a known screen and run a task on the instance; which task, how many times and for how long are not shown here but are in the Runtime's own log; a cause code, when given, is why the latest one could not get in",
     notice_switch_failing: "The App Keeps Failing to Come to the Front, Needs a Look",
     notice_switch_failing_detail: "Bringing this instance's application to the front before a run keeps failing, for the configured reminder time; this is a reminder of that moment: the series ends when a switch or a run succeeds, scheduling is resumed or the Runtime restarts, and no record says so; each failed run still counts as failed, and no recovery starts by itself; look at the instance's screen, and when the application does not start, restart it or the emulator with the Runtime's own tools (actingctl, the Lab); the step that failed and the cause code are below, and the instance's run records have the details",
+    notice_breach_contained: "This Run's Records Did Not Add Up; Only It Failed",
+    notice_breach_contained_detail: "A run on this instance sent records that did not add up (their order, pairing, identity, count or size, or against what the Runtime keeps of the run), and only that run failed; everything else goes on and nothing is to be undone; the package or the program has something to check, most likely a fault of the Runtime or its kernel worth reporting; the cause code is the failed check's, and the instance's run records have the details",
     notice_task_failure_set_aside: "A Task Keeps Failing, Set Aside for Now",
     notice_task_failure_set_aside_detail: "A task on this instance kept failing through its longest waits while other tasks succeeded, and reached its failure threshold; it is not scheduled again before its activity window ends, and the other tasks go on; placing its mended package, or restarting the Runtime, schedules it again; a cause code, when given, is its last failure",
     notice_facts_reclaimed: "Long-Expired Facts Cleared",
