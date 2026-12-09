@@ -1155,6 +1155,8 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_start(labels.start.into());
     global.set_pause_all(labels.pause_all.into());
     global.set_resume_all(labels.resume_all.into());
+    global.set_pause_all_hold(labels.pause_all_hold.into());
+    global.set_resume_all_hold(labels.resume_all_hold.into());
     global.set_pause_account(labels.pause_account.into());
     global.set_resume_account(labels.resume_account.into());
     global.set_pause_device(labels.pause_device.into());

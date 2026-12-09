@@ -739,6 +739,15 @@ pub struct Labels {
     /// lines take the code's short words, the still-paused line a count.
     pub pause_all: &'static str,
     pub resume_all: &'static str,
+    /// #524 (Workflow #509 section 3.1): the two as the top bar's buttons, which act only when held;
+    /// and the one button over the performance preset and the stepper, which shows them: its words,
+    /// the preset in effect (none, or none read), and how many tasks run at once.
+    pub pause_all_hold: &'static str,
+    pub resume_all_hold: &'static str,
+    pub perf_pill: &'static str,
+    pub perf_custom: &'static str,
+    pub perf_unread: &'static str,
+    pub perf_concurrency: &'static str,
     pub pause_note: &'static str,
     /// The same, once the Runtime can tell how many tasks still finish: a count, or
     /// none left. Other kinds of work may still go on, so not "all stopped".
@@ -2907,6 +2916,12 @@ pub const ZH: Labels = Labels {
     names_unreadable: "任务名称读不到，先显示编号",
     pause_all: "全部暂停",
     resume_all: "全部开始执勤",
+    pause_all_hold: "长按全部暂停",
+    resume_all_hold: "长按全部开始执勤",
+    perf_pill: "性能：{}",
+    perf_custom: "自定",
+    perf_unread: "读不出",
+    perf_concurrency: "同时跑 {}",
     pause_note: "已停止安排新任务；正在进行的任务会自己收尾",
     pause_note_finishing: "已停止安排新任务；正在进行的任务会自己收尾（收尾中 {} 个）",
     pause_note_all_finished: "已停止安排新任务；自动任务已全部收尾",
@@ -4543,6 +4558,12 @@ pub const EN: Labels = Labels {
     names_unreadable: "Task names cannot be read; showing their IDs for now",
     pause_all: "Pause All",
     resume_all: "Put All on Duty",
+    pause_all_hold: "Hold to Pause All",
+    resume_all_hold: "Hold to Put All on Duty",
+    perf_pill: "Performance: {}",
+    perf_custom: "Custom",
+    perf_unread: "Not Read",
+    perf_concurrency: "{} at Once",
     pause_note: "No new tasks are being scheduled; tasks under way finish on their own",
     pause_note_finishing: "No new tasks are being scheduled; tasks under way finish on their own ({} finishing)",
     pause_note_all_finished: "No new tasks are being scheduled; all automatic tasks have finished",

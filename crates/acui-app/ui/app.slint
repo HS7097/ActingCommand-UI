@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { Button, LineEdit, ListView, ScrollView, Slider, TextEdit } from "std-widgets.slint";
-import { AeroConst, Card, CardTitle, CardTone, FocusRing, Look, Scale, Severity, SkinButton, SkinCheckBox, SkinComboBox, SkinDropDown, SkinSegment, SkinStepper, SkinTab, StatusDot, StatusTone, WindowChrome } from "kit/lib.slint";
+import { AeroConst, Card, CardTitle, CardTone, FocusRing, HoldButton, Look, Scale, Severity, SkinButton, SkinCheckBox, SkinComboBox, SkinDropDown, SkinSegment, SkinStepper, SkinTab, StatusDot, StatusTone, WindowChrome } from "kit/lib.slint";
 
 // The kit's globals the Rust side reaches, each window's own copy.
 export { Scale, Look, AeroConst }
@@ -683,6 +683,9 @@ export global Strings {
     in property <string> start;
     in property <string> pause-all;
     in property <string> resume-all;
+    // The two as the top bar's hold buttons (#524).
+    in property <string> pause-all-hold;
+    in property <string> resume-all-hold;
     // An account card's own button, of that account's pause.
     in property <string> pause-account;
     in property <string> resume-account;
@@ -4495,6 +4498,10 @@ export component WorkbenchWindow inherits Window {
     // while the field holds something else; whether "apply" would change anything; and
     // whether there is an online value to go back from. It can be pressed when a preset
     // can (`preset-writable`).
+    // The top bar's one button over the preset and the stepper (#524): its words, and whether
+    // it shows them now. Closed at start; nothing the reads say opens or closes it.
+    in property <string> perf-summary;
+    in-out property <bool> perf-open: false;
     in property <bool> concurrency-shown;
     in-out property <string> concurrency-text;
     in property <string> concurrency-placeholder;
@@ -4840,18 +4847,27 @@ export component WorkbenchWindow inherits Window {
                                 root.start-runtime();
                             }
                         }
-                        SkinButton {
-                            text: Strings.pause-all;
+                        // Held, not clicked (#524, Workflow #509 section 3.1): they reach every
+                        // instance at once.
+                        HoldButton {
+                            text: Strings.pause-all-hold;
                             enabled: root.pause-offered;
-                            clicked => {
+                            held => {
                                 root.pause-all();
                             }
                         }
-                        SkinButton {
-                            text: Strings.resume-all;
+                        HoldButton {
+                            text: Strings.resume-all-hold;
                             enabled: root.resume-offered;
-                            clicked => {
+                            held => {
                                 root.resume-all();
+                            }
+                        }
+                        // The preset and the stepper behind one button, open only on a press.
+                        if root.preset-shown: SkinButton {
+                            text: root.perf-summary + (root.perf-open ? " ▴" : " ▾");
+                            clicked => {
+                                root.perf-open = !root.perf-open;
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
@@ -4871,8 +4887,9 @@ export component WorkbenchWindow inherits Window {
                         }
                     }
                     // Each row only as wide as its buttons need, so all of it shows in
-                    // the narrowest window at the largest text.
-                    if root.preset-shown: HorizontalLayout {
+                    // the narrowest window at the largest text. Open only from the button
+                    // above.
+                    if root.preset-shown && root.perf-open: HorizontalLayout {
                         spacing: 10px;
                         Caption { text: Strings.performance-preset; }
                         HorizontalLayout {
@@ -4898,14 +4915,15 @@ export component WorkbenchWindow inherits Window {
                         Rectangle { horizontal-stretch: 1; }
                     }
                     // What is in effect, across the card: a custom one names every
-                    // setting, too long to share a row with buttons.
-                    if root.preset-note != "": Notice {
+                    // setting, too long to share a row with buttons. A preset that does
+                    // not read says so closed too.
+                    if root.preset-note != "" && (root.perf-open || root.preset-failed): Notice {
                         text: root.preset-note;
                         failed: root.preset-failed;
                     }
                     // A row of its own, so its "back to the file's setting" reads as its
                     // one setting's.
-                    if root.concurrency-shown: HorizontalLayout {
+                    if root.concurrency-shown && root.perf-open: HorizontalLayout {
                         spacing: 6px;
                         Caption { text: Strings.concurrent-runs; }
                         SkinStepper {
