@@ -938,6 +938,7 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::EntryTaskSetAside { .. } => labels.notice_entry_task_set_aside,
         RuntimeNotice::EntryTaskFailing { .. } => labels.notice_entry_task_failing,
         RuntimeNotice::SwitchFailing { .. } => labels.notice_switch_failing,
+        RuntimeNotice::BreachContained { .. } => labels.notice_breach_contained,
         RuntimeNotice::TaskFailureSetAside { .. } => labels.notice_task_failure_set_aside,
         RuntimeNotice::FactsReclaimed => labels.notice_facts_reclaimed,
         RuntimeNotice::CommitShort => labels.notice_commit_short,
@@ -993,6 +994,9 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         }
         RuntimeNotice::SwitchFailing { cause, .. } => {
             (labels.notice_switch_failing_detail, cause.as_deref())
+        }
+        RuntimeNotice::BreachContained { cause } => {
+            (labels.notice_breach_contained_detail, cause.as_deref())
         }
         RuntimeNotice::TaskFailureSetAside { cause } => {
             (labels.notice_task_failure_set_aside_detail, cause.as_deref())

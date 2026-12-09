@@ -2236,6 +2236,13 @@ through or was stopped.
   app on the device, the startup package, or renewing the device's lease after the startup) and the cause
   code; how many times and for how long the public projection drops, and the instance's run records have
   the rest.
+- **A run whose records did not add up (ledger window)**: from Runtime v0.12.149,
+  `contained_task_breach_contained`, a `runtime.failed` warning, "This Run's Records Did Not Add Up; Only
+  It Failed": a check of what one run sent the Runtime (the order, pairing, identity, count or size of its
+  records), or of what the Runtime keeps of that run, failed, and only that run ended; everything else
+  goes on and nothing is to be undone. The package or the program has something to check, most likely a
+  fault of the Runtime or its kernel worth reporting. The cause code is the failed check's; the public
+  projection drops the run's alias, and the instance's run records have the details.
 
 ## Instance configuration
 

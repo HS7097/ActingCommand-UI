@@ -899,6 +899,9 @@ const ENTRY_RECOVERY_END: &str = "entry_recovery_end";
 /// `startup_package` or `lease_renewal`, which the public projection keeps).
 const SWITCH_FAILING: &str = "instance_switch_failing_awaiting_person";
 const SWITCH_STEP: &str = "application_switch_step";
+/// A breach of one run's own account (Runtime 0.12.149; `contracts/outcome-codes/runtime-host.json`
+/// at 4e6780fd): only that run failed.
+const BREACH_CONTAINED: &str = "contained_task_breach_contained";
 /// The codes of the records the Runtime writes, from 0.12.100 on (#503 PACE), of a task that kept
 /// failing on an instance through its longest waits and is set aside for its activity window; from
 /// 0.12.103 on (#503 FACT-R) of a scope of the instance fact store at its bound that reclaimed facts
@@ -1028,6 +1031,13 @@ pub enum RuntimeNotice {
     /// how long, the projection drops (`count`, `elapsed_ms`, `limit_ms`). `step`: the latest
     /// failure's step (`application_switch_step`); `cause`: its own code.
     SwitchFailing { step: Option<String>, cause: Option<String> },
+    /// `contained_task_breach_contained` (warning, Runtime 0.12.149): a check of what one run's
+    /// kernel sent the host (the order, pairing, identity, count or size of its records), or of the
+    /// host's own state of that run, failed; only that run ended, nothing is latched, and every
+    /// later request of the run is answered with that failure; told once per run
+    /// (`contracts/outcome-codes/runtime-host.json` at 4e6780fd). The projection drops `alias`.
+    /// `cause`: the failed check's own code.
+    BreachContained { cause: Option<String> },
     /// `instance_task_failure_set_aside_reported` (warning, Runtime 0.12.100, #503 PACE): a task
     /// kept failing on the instance through its longest waits while other runs succeeded, and is
     /// set aside until its activity window ends; a person is told once per task, instance and
@@ -1094,6 +1104,7 @@ impl RuntimeNotice {
             Self::EntryTaskSetAside { .. } => ENTRY_TASK_SET_ASIDE,
             Self::EntryTaskFailing { .. } => ENTRY_TASK_FAILING,
             Self::SwitchFailing { .. } => SWITCH_FAILING,
+            Self::BreachContained { .. } => BREACH_CONTAINED,
             Self::TaskFailureSetAside { .. } => TASK_FAILURE_SET_ASIDE,
             Self::FactsReclaimed => FACTS_RECLAIMED,
             Self::CommitShort => COMMIT_SHORT,
@@ -1118,7 +1129,7 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the twenty codes on top. Any other record
+/// family whose public projection's outcome has one of the twenty-one codes on top. Any other record
 /// is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1156,6 +1167,7 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
             let step = outcome.value(SWITCH_STEP).and_then(|value| value.as_str());
             RuntimeNotice::SwitchFailing { step: step.map(str::to_owned), cause }
         }
+        BREACH_CONTAINED => RuntimeNotice::BreachContained { cause },
         TASK_FAILURE_SET_ASIDE => RuntimeNotice::TaskFailureSetAside { cause },
         FACTS_RECLAIMED => RuntimeNotice::FactsReclaimed,
         COMMIT_SHORT => RuntimeNotice::CommitShort,
@@ -3384,6 +3396,16 @@ mod tests {
         };
         assert_eq!(notice.code(), "instance_switch_failing_awaiting_person");
         assert_eq!(notice_of(&switching), Some(notice));
+        // A run that broke its own account (Runtime 0.12.149): its check's code is kept, the
+        // alias it names is not.
+        let breach = entry_record(
+            "contained_task_breach_contained",
+            serde_json::json!({"alias": "alpha"}),
+        );
+        assert!(breach.value("alias").is_none());
+        let notice = RuntimeNotice::BreachContained { cause: entry_cause() };
+        assert_eq!(notice.code(), "contained_task_breach_contained");
+        assert_eq!(notice_of(&breach), Some(notice));
         // A task that kept failing through its longest waits (Runtime 0.12.100, #503 PACE), with
         // the values the projection drops.
         let failing = entry_record(
