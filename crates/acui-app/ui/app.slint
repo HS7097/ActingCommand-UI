@@ -173,6 +173,9 @@ export struct TaskRowData {
     irreversible: bool,
     risky: bool,
     said: string,
+    // #524: what the short phrase in `said` shows on hover, its whole sentence and its code;
+    // empty for words with none.
+    said-detail: string,
     tone: TaskTone,
     also: string,
     records: string,
@@ -334,6 +337,10 @@ export struct GoalRowData {
     nested: bool,
     records-add: bool,
     record-actions: bool,
+    // #524: a resource goal's bar, while it counts and has a reading: how far the amount read is
+    // towards the goal's, from 0 to 1.
+    bar-shown: bool,
+    bar-fill: float,
 }
 
 // Around the Goals tab's lines, in words: whether it says what can be changed here (only on a page
@@ -2578,6 +2585,59 @@ component PackSwitch {
     }
 }
 
+// A task's short phrase beside its name (#524, Workflow #509 section 3.4): as wide as its words; on
+// hover a small box under it says its whole sentence and its code, where it has them.
+component SaidPhrase {
+    in property <string> text;
+    in property <string> detail;
+    in property <brush> color;
+    horizontal-stretch: 0;
+    min-width: label.preferred-width;
+    min-height: label.preferred-height;
+    accessible-role: text;
+    accessible-label: root.detail != "" ? root.text + "; " + root.detail : root.text;
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: Scale.body-font;
+        color: root.color;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        accessible-role: none;
+    }
+    TouchArea {
+        changed has-hover => {
+            if (self.has-hover && root.detail != "") {
+                tip.show();
+            } else {
+                tip.close();
+            }
+        }
+    }
+    tip := PopupWindow {
+        x: root.width - 360px * Scale.factor;
+        y: root.height + 2px;
+        width: 360px * Scale.factor;
+        close-policy: no-auto-close;
+        Rectangle {
+            background: Look.card-background;
+            border-width: 1px;
+            border-color: Look.card-border;
+            border-radius: Look.radius;
+            VerticalLayout {
+                padding: 8px;
+                Text {
+                    text: root.detail;
+                    font-size: Scale.grey-font;
+                    color: Look.text;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
 // One line of the daily task list (UI-3f1): a group's title; or a package's switch where it has
 // one (UI-3f2), its name, cut short before its badges are, the badges after it in amber; under it
 // in grey where the switch's state comes from, or that it has none here, which wraps; what its last
@@ -2634,6 +2694,12 @@ component TaskLineView {
                 horizontal-stretch: 0;
             }
             Rectangle { horizontal-stretch: 1; }
+            // Why it runs or not now, in short at the right (#524).
+            if root.line.said != "": SaidPhrase {
+                text: root.line.said;
+                detail: root.line.said-detail;
+                color: root.line.tone == TaskTone.accent ? Look.accent : root.line.tone == TaskTone.warning ? Severity.warning : Look.text-secondary;
+            }
         }
         if root.line.switch-note != "": Text {
             text: root.line.switch-note;
@@ -2647,14 +2713,6 @@ component TaskLineView {
             text: root.line.switch-said;
             failed: root.line.switch-failed;
             warning: root.line.switch-warning;
-        }
-        if root.line.heading == "": Text {
-            text: root.line.said;
-            font-size: Scale.body-font;
-            color: root.line.tone == TaskTone.accent ? Look.accent : root.line.tone == TaskTone.warning ? Severity.warning : Look.text-secondary;
-            wrap: word-wrap;
-            min-height: self.preferred-height;
-            vertical-stretch: 0;
         }
         if root.line.also != "": Text {
             text: root.line.also;
@@ -3611,6 +3669,24 @@ component GoalLineView {
             wrap: word-wrap;
             min-height: self.preferred-height;
             vertical-stretch: 0;
+        }
+        // How far the amount read is towards the goal (#524): green what there is, grey what is
+        // still missing. The words above say the numbers.
+        if root.line.bar-shown: Rectangle {
+            height: 6px * Scale.factor;
+            max-width: 360px * Scale.factor;
+            vertical-stretch: 0;
+            border-radius: self.height / 2;
+            background: Look.control-background;
+            accessible-role: none;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width * root.line.bar-fill;
+                height: parent.height;
+                border-radius: parent.height / 2;
+                background: Look.status-ok;
+            }
         }
         if root.line.kind == GoalRowKind.entry && root.line.control != GoalControl.none && root.line.control != GoalControl.ordered: HorizontalLayout {
             spacing: 6px;
