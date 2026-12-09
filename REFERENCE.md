@@ -1120,17 +1120,18 @@ Live View being the first. Daily Tasks is that instance's task packages, those t
 switch at the front of their row (see the next paragraph): one row per package, with its name (its
 package id when the game's `pack-catalog.json` gives none; `ui.json` before Runtime 0.12.68, see "Data
 source"), "Irreversible" when the Runtime derives it so and "Risky" when its entry there names a risk word
-(the word itself is not shown), why it runs or does not run now in a sentence, and its summary there in
+(the word itself is not shown), why it runs or does not run now in a short phrase at the right of the row (#524; on hover a small box says its whole sentence and its code), and its summary there in
 grey (nothing at all without one, #524). The
 sentence is "Running" (for a direct run, "not scheduled") while the status says the instance runs that
 package; where the dispatch stands while the task selected for the instance is one of the package's;
 else the words of the package's first candidate row in the Runtime's own order, chosen by its reason
 code (a `benefit_unknown` by its `benefit_gap`, a `pool_line_held` by its `pool_line_hold`), with
-"(earliest hh:mm)" when that row has a wake, and under it the other sentences of its tasks once each. The
-instance cards say a reason in the same words, and when the reason is the task's own, not one of the
+"(earliest hh:mm)" when that row has a wake, and under it the other sentences of its tasks once each; on
+the list a reason shows as its short phrase (a class with none, as its sentence), the sentence and its code
+on hover. The instance cards say a reason in its whole sentence, and when the reason is the task's own, not one of the
 instance or the Runtime that holds every task of it alike (its pause, its device, quiet hours, the host
 short of resources, an entry block), the task's name before it, "Mail: This task is closed", by the
-package the task runs as named here, else the task's id. No reason code, count or scheduler number shows: a code
+package the task runs as named here, else the task's id. No reason code, count or scheduler number shows on a row or a card (only a list row's hover box names the code): a code
 the console has no words for says "Not scheduled right now", and the technical log hears of it once.
 An instance card's main line says the state of the whole instance (#524). While it runs:
 "Scheduler · <task>" or "Manual · <task>" (a client's direct run, such as `actingctl` or the Lab), and
