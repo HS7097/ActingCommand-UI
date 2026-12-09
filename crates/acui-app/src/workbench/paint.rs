@@ -27,7 +27,8 @@ use acui_source::workbench::backends::{
 use acui_source::workbench::device::{DeviceDone, DeviceOp, Startup};
 use acui_source::workbench::goal_records::{
     at_or_before, current_text, key_matches, GoalBar, KeyHeld, LaneLine, LaneUnknown, LineBadge,
-    ListUnknown, NeedNumbers, RecordLine, RecordsLine, Requirement, Room, APPLICATION_RECORDS,
+    ListUnknown, NeedKind, NeedNumbers, NeedPending, NoNeedsBar, PoolNeed, RecordLine, RecordsLine,
+    Requirement, Room, APPLICATION_RECORDS,
 };
 use acui_source::workbench::goals::{
     amount as goal_amount, largest, newer_than_this_console, number as goal_number,
@@ -3267,8 +3268,24 @@ fn goals_page(
     // #524 509j: why a resource's bar stands on its standing goal alone.
     if let (true, true, Some(failure)) = (listed, resources, &bars.failed) {
         notice.push(fill(labels.goals_bars_failed, &[&failure_codes_text(failure)]));
-    } else if listed && resources && bars.needs.as_ref().is_some_and(|needs| needs.not_evaluated) {
-        said.push(labels.goals_needs_not_evaluated.to_owned());
+    } else if listed && resources {
+        match bars.needs.as_ref() {
+            Some(needs) if needs.not_evaluated => {
+                said.push(labels.goals_needs_not_evaluated.to_owned());
+            }
+            // The evaluation the needs are of: when it ran, and above the lines when the goals
+            // or the tables changed after it.
+            Some(needs) => {
+                if let Some(set) = needs.set {
+                    if !set.current {
+                        notice.push(labels.goals_needs_stale.to_owned());
+                    }
+                    let at = format_date_minute(set.evaluated_at_ms);
+                    said.push(fill(labels.goals_needs_evaluated, &[&at]));
+                }
+            }
+            None => {}
+        }
     }
     let form_note =
         if listed && matches!(form, Some(Form::Old)) { labels.goals_form_old } else { "" };
@@ -4479,12 +4496,12 @@ fn resource_row(labels: &Labels, line: &ResourceLine, bars: &GoalBars) -> GoalRo
     let (bar, reading) = match (need, need.and_then(|need| need.goal)) {
         (Some(_), Some(numbers)) => {
             let bar = GoalBar::of_needs(&numbers);
-            value = needs_words(labels, &numbers, bar.as_ref());
-            met = bar.is_some_and(|bar| bar.gap == 0);
-            (bar, None)
+            value = needs_words(labels, &numbers, bar);
+            met = bar.is_ok_and(|bar| bar.gap == 0);
+            (bar.ok(), None)
         }
         (Some(need), None) => {
-            notes.push(fill(labels.goals_need_no_goal, &[&need.need.to_string()]));
+            notes.push(need_alone_words(labels, need));
             (None, line.reading.map(|reading| reading_text(labels, reading)))
         }
         (None, _) => match line.goal.as_ref().and_then(|goal| view_bar(labels, goal, &mut value)) {
@@ -4532,19 +4549,49 @@ fn resource_row(labels: &Labels, line: &ResourceLine, bars: &GoalBars) -> GoalRo
 }
 
 /// The words of a pool's `needs` row (#524 509j): held, what the characters need, the stock, and
-/// the row's gap or that it is met; without the holding, that it is not known, no gap.
-fn needs_words(labels: &Labels, numbers: &NeedNumbers, bar: Option<&GoalBar>) -> String {
+/// the row's gap or that it is met; without the holding, that it was not read and why; numbers
+/// that make no bar, the four of them as they are.
+fn needs_words(
+    labels: &Labels,
+    numbers: &NeedNumbers,
+    bar: Result<GoalBar, NoNeedsBar>,
+) -> String {
     let (needed, stock) = (numbers.needed.to_string(), numbers.stock.to_string());
     match bar {
-        Some(bar) if bar.gap == 0 => {
+        Ok(bar) if bar.gap == 0 => {
             fill(labels.goals_needs_met, &[&bar.held.to_string(), &needed, &stock])
         }
-        Some(bar) => fill(
+        Ok(bar) => fill(
             labels.goals_needs_short,
             &[&bar.held.to_string(), &needed, &stock, &bar.gap.to_string()],
         ),
-        None => fill(labels.goals_needs_unknown, &[&needed, &stock]),
+        Err(NoNeedsBar::NotHeld(Some(why))) => {
+            let why = match why {
+                NeedPending::Reading(why) => pending_text(labels, why),
+                NeedPending::Unresolved => labels.goals_need_unresolved,
+            };
+            fill(labels.goals_needs_not_held, &[&needed, &stock, why])
+        }
+        Err(NoNeedsBar::NotHeld(None)) => {
+            fill(labels.goals_needs_not_held_unstated, &[&needed, &stock])
+        }
+        Err(NoNeedsBar::Unsubtracted { held, gap }) => fill(
+            labels.goals_needs_unsubtracted,
+            &[&needed, &stock, &held.to_string(), &gap.to_string()],
+        ),
     }
+}
+
+/// What the characters need of a pool no goal carries (#524 509j), in grey: how much, and how that
+/// was reached where it is not the pool's own item.
+fn need_alone_words(labels: &Labels, need: &PoolNeed) -> String {
+    let template = match need.kind {
+        NeedKind::Lands => labels.goals_need_plain,
+        NeedKind::Covered => labels.goals_need_covered,
+        NeedKind::Unsplit => labels.goals_need_unsplit,
+        NeedKind::Making => labels.goals_need_making,
+    };
+    fill(template, &[&need.need.to_string()])
 }
 
 /// A `GoalView` goal's bar, two parts, while the goal counts and has a reading, its words in place

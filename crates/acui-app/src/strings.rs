@@ -1873,15 +1873,26 @@ pub struct Labels {
     pub goals_records_unreadable: &'static str,
     pub goals_records_failed: &'static str,
     /// #524 509j: a resource's bar and its words. Of a pool's `needs` row: held, what the
-    /// characters need, the stock, and the row's gap; met; without the holding, no gap. Of a goal
+    /// characters need, the stock, and the row's gap; met; without the holding, why (or not), the
+    /// `unresolved` reason in its words; numbers that make no bar, the four as they are. Of a goal
     /// alone: held, the goal, and its gap; met. Beside a `needs` row with no goal, what the
-    /// characters need.
+    /// characters need, by how it was reached.
     pub goals_needs_short: &'static str,
     pub goals_needs_met: &'static str,
-    pub goals_needs_unknown: &'static str,
+    pub goals_needs_not_held: &'static str,
+    pub goals_needs_not_held_unstated: &'static str,
+    pub goals_need_unresolved: &'static str,
+    pub goals_needs_unsubtracted: &'static str,
     pub goals_bar_short: &'static str,
     pub goals_bar_met: &'static str,
-    pub goals_need_no_goal: &'static str,
+    pub goals_need_plain: &'static str,
+    pub goals_need_covered: &'static str,
+    pub goals_need_unsplit: &'static str,
+    pub goals_need_making: &'static str,
+    /// Above the lines: the goals or the tables changed after the evaluation the needs are of;
+    /// in grey, when it ran.
+    pub goals_needs_stale: &'static str,
+    pub goals_needs_evaluated: &'static str,
     /// In grey under a goal's bar, whose words say the amount read: when it was read.
     pub goals_read_when: &'static str,
     /// Grey, when the Runtime has not evaluated since it started; in amber, with the codes, when
@@ -3718,10 +3729,18 @@ pub const ZH: Labels = Labels {
     goals_records_failed: "要练的角色暂时读不到（{}），稍后会自动再读",
     goals_needs_short: "现有 {} · 角色需 {} · 常备 {}｜还差 {}",
     goals_needs_met: "现有 {} · 角色需 {} · 常备 {}｜已达到",
-    goals_needs_unknown: "角色需 {} · 常备 {}｜现有多少还没读到",
+    goals_needs_not_held: "角色要 {}、常备 {}，现有没读到（{}）",
+    goals_needs_not_held_unstated: "角色要 {}、常备 {}，现有没读到",
+    goals_need_unresolved: "这个目标的步长或重要度没解出来",
+    goals_needs_unsubtracted: "角色需 {} · 常备 {} · 现有 {} · 还差 {}",
     goals_bar_short: "现有 {} · 目标 {}｜还差 {}",
     goals_bar_met: "现有 {} · 目标 {}｜已达到",
-    goals_need_no_goal: "角色还要 {}（没有目标可以叠上去）",
+    goals_need_plain: "角色要用 {}",
+    goals_need_covered: "角色要用 {}（做出来的成品，手里已有的抵掉了一部分）",
+    goals_need_unsplit: "角色要用 {}（做出来的成品，手里有多少没读到，先没拆成材料）",
+    goals_need_making: "角色要用 {}（要合成，这台上没有能合成它的任务）",
+    goals_needs_stale: "目标刚改过，下面是改之前那次评估的数",
+    goals_needs_evaluated: "角色要用多少按 {} 那次评估",
     goals_read_when: "{} 读到",
     goals_needs_not_evaluated: "还没评估过：Runtime 这次启动以后还没算过角色要用多少，下面的条只按目标画",
     goals_bars_failed: "角色要用多少、常备线压着什么，暂时读不到（{}）：下面的条只按目标画，稍后会自动再读",
@@ -5377,10 +5396,18 @@ pub const EN: Labels = Labels {
     goals_records_failed: "The characters to raise cannot be read right now ({}); they are read again by themselves shortly",
     goals_needs_short: "Held {} · characters need {} · stock {} | {} short",
     goals_needs_met: "Held {} · characters need {} · stock {} | met",
-    goals_needs_unknown: "Characters need {} · stock {} | holding not read yet",
+    goals_needs_not_held: "Characters need {}, stock {}; what is held was not read ({})",
+    goals_needs_not_held_unstated: "Characters need {}, stock {}; what is held was not read",
+    goals_need_unresolved: "This goal's step or importance did not resolve",
+    goals_needs_unsubtracted: "Characters need {} · stock {} · held {} · short {}",
     goals_bar_short: "Held {} · goal {} | {} short",
     goals_bar_met: "Held {} · goal {} | met",
-    goals_need_no_goal: "The characters still need {} (no goal to stack it on)",
+    goals_need_plain: "The characters need {}",
+    goals_need_covered: "The characters need {} (a made item; what is in hand covers part of it)",
+    goals_need_unsplit: "The characters need {} (a made item; how many are in hand was not read, so it is not split into materials yet)",
+    goals_need_making: "The characters need {} (to be made; no task on this instance makes it)",
+    goals_needs_stale: "The goals changed just now: the numbers below are of the evaluation before that",
+    goals_needs_evaluated: "What the characters need is as evaluated at {}",
     goals_read_when: "Read {}",
     goals_needs_not_evaluated: "Not evaluated yet: the Runtime has not worked out what the characters need since it started, so the bars below show the goals alone",
     goals_bars_failed: "What the characters need and what the lines hold back cannot be read right now ({}): the bars below show the goals alone; they are read again by themselves shortly",

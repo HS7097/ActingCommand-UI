@@ -51,16 +51,17 @@ use std::path::Path;
 use acui_rows::outcome::Tongue;
 use actingcommand_contract::{
     GoalDeclarationRead, GoalHeldState, GoalKeyHeld, GoalLadderRef, GoalLadderSource,
-    GoalLanePosition, GoalLaneUnknown, GoalPageCondition, GoalPageCursor, GoalPageKept,
-    GoalPagePart, GoalPageRecordsState, GoalPageRequirement, GoalPageRow, GoalPageSub,
-    GoalPageTables, GoalPageText, GoalPageView, GoalTablesRead, MAX_GOAL_PAGE_VIEW_LIMIT,
+    GoalLanePosition, GoalLaneUnknown, GoalNeedKind, GoalNeedPending, GoalPageCondition,
+    GoalPageCursor, GoalPageKept, GoalPagePart, GoalPageRecordsState, GoalPageRequirement,
+    GoalPageRow, GoalPageSub, GoalPageTables, GoalPageText, GoalPageView, GoalTablesRead,
+    MAX_GOAL_PAGE_VIEW_LIMIT,
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde_json::{Map, Value};
 
 use super::goals::{
-    in_language, set_by, GoalAct, GoalChange, GoalLine, GoalWrite, GoalsPage, Loses, Press, SetBy,
-    WriteProblem, EDIT_IO,
+    in_language, set_by, GoalAct, GoalChange, GoalLine, GoalWrite, GoalsPage, Loses, Pending,
+    Press, SetBy, WriteProblem, EDIT_IO,
 };
 use super::{configure_config, pack};
 use crate::{runtime_connection, ClientFailure, RUNTIME_RESULT_UNEXPECTED};
@@ -398,20 +399,43 @@ pub(super) fn read_records(
 pub struct NeedsLoaded {
     /// No evaluation has run since the Runtime started (`kept_state` `not_evaluated`).
     pub not_evaluated: bool,
+    /// The set the rows come from (its `set` row), none without one.
+    pub set: Option<NeedsSet>,
     pub pools: BTreeMap<String, PoolNeed>,
 }
 
-/// One pool of the set: what the characters being raised need of it, and the numbers of the goal
-/// the evaluation stacked that need on, none where no goal carries it.
+/// The set the pool rows come from: when its evaluation ran, and whether it is still the set of
+/// the records and tables now (false between an edit or a new tables file and the next evaluation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedsSet {
+    pub evaluated_at_ms: u64,
+    pub current: bool,
+}
+
+/// One pool of the set: how its need was reached, what the characters being raised need of it,
+/// and the numbers of the goal the evaluation stacked that need on, none where no goal carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolNeed {
+    pub kind: NeedKind,
     pub need: u64,
     pub goal: Option<NeedNumbers>,
 }
 
+/// How a pool's need was reached (the contract's `GoalNeedKind`): the pool of an item without a
+/// recipe; of a made item whose holding covers part of its need; of one whose holding is not known,
+/// not split into its materials; or of one to be made from the items in hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedKind {
+    Lands,
+    Covered,
+    Unsplit,
+    Making,
+}
+
 /// The numbers of a pool's `goal_records_need` as the page gives them: what the characters need
 /// (`needed`), the stock the stored goal asks (`stock`), and, while the evaluation knew the
-/// holding, the holding, the part of it that goes to the characters and the gap of both layers.
+/// holding, the holding, the part of it that goes to the characters and the gap of both layers;
+/// else why not (`pending`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NeedNumbers {
     pub needed: u64,
@@ -419,6 +443,15 @@ pub struct NeedNumbers {
     pub held: Option<u64>,
     pub to_characters: Option<u64>,
     pub gap: Option<u64>,
+    pub pending: Option<NeedPending>,
+}
+
+/// Why the evaluation did not know a goal's holding (the contract's `GoalNeedPending`): the
+/// reading's own reason, or the goal's step or importance did not resolve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedPending {
+    Reading(Pending),
+    Unresolved,
 }
 
 /// The part `needs` of `alias`, read whole ([`paged`]).
@@ -435,25 +468,50 @@ pub(super) fn read_needs(
     Ok(PartAnswer { dropped, came })
 }
 
-/// The pool rows of a `needs` read, by pool id, and whether it was evaluated at all.
+/// The set and the pool rows of a `needs` read, by pool id, and whether it was evaluated at all.
 fn needs_of(kept: Option<GoalPageKept>, rows: &[GoalPageRow]) -> NeedsLoaded {
-    let pools = rows
-        .iter()
-        .filter_map(|row| match row {
-            GoalPageRow::Pool { pool_id, need, goal, .. } => {
+    let mut set = None;
+    let mut pools = BTreeMap::new();
+    for row in rows {
+        match row {
+            GoalPageRow::Set { evaluated_at_unix_ms, current, .. } => {
+                set = Some(NeedsSet { evaluated_at_ms: *evaluated_at_unix_ms, current: *current });
+            }
+            GoalPageRow::Pool { pool_id, kind, need, goal, .. } => {
                 let goal = goal.as_ref().map(|goal| NeedNumbers {
                     needed: goal.needed,
                     stock: goal.stock,
                     held: goal.held,
                     to_characters: goal.to_characters,
                     gap: goal.gap,
+                    pending: goal.pending.map(need_pending),
                 });
-                Some((pool_id.clone(), PoolNeed { need: *need, goal }))
+                let kind = need_kind(*kind);
+                pools.insert(pool_id.clone(), PoolNeed { kind, need: *need, goal });
             }
-            _ => None,
-        })
-        .collect();
-    NeedsLoaded { not_evaluated: kept == Some(GoalPageKept::NotEvaluated), pools }
+            _ => {}
+        }
+    }
+    NeedsLoaded { not_evaluated: kept == Some(GoalPageKept::NotEvaluated), set, pools }
+}
+
+fn need_kind(kind: GoalNeedKind) -> NeedKind {
+    match kind {
+        GoalNeedKind::Lands => NeedKind::Lands,
+        GoalNeedKind::Covered => NeedKind::Covered,
+        GoalNeedKind::Unsplit => NeedKind::Unsplit,
+        GoalNeedKind::Making => NeedKind::Making,
+    }
+}
+
+fn need_pending(pending: GoalNeedPending) -> NeedPending {
+    match pending {
+        GoalNeedPending::Missing => NeedPending::Reading(Pending::Missing),
+        GoalNeedPending::Expired => NeedPending::Reading(Pending::Expired),
+        GoalNeedPending::LowConfidence => NeedPending::Reading(Pending::LowConfidence),
+        GoalNeedPending::InvalidValue => NeedPending::Reading(Pending::InvalidValue),
+        GoalNeedPending::Unresolved => NeedPending::Unresolved,
+    }
 }
 
 /// #524 509j (Workflow #455 RR4b-L): the part `lines`, by pool: each stored target that is its
@@ -506,9 +564,8 @@ fn lines_of(rows: &[GoalPageRow]) -> LinesLoaded {
 /// A goal's bar in three parts, by amount: what is held (green), what the characters still need
 /// past what of the holding goes to them (orange), and what the stock still lacks past that
 /// (blue). Of a `needs` row: held, `needed − to_characters` and `gap − ` that, the only two
-/// subtractions; none while the evaluation did not know the holding, or when the numbers do not
-/// subtract (nothing is guessed). Of a `GoalView` goal without such a row: the amount read and its
-/// gap, no orange.
+/// subtractions ([`NoNeedsBar`] when there is none). Of a `GoalView` goal without such a row: the
+/// amount read and its gap, no orange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GoalBar {
     pub held: u64,
@@ -518,13 +575,26 @@ pub struct GoalBar {
     pub gap: u64,
 }
 
+/// Why a pool's `needs` row draws no bar: the evaluation did not know the holding, and why when it
+/// said; or an orange or blue part would come out below 0, so the row's numbers are said as they
+/// are, nothing cut to 0 or guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoNeedsBar {
+    NotHeld(Option<NeedPending>),
+    Unsubtracted { held: u64, gap: u64 },
+}
+
 impl GoalBar {
     /// Of a pool's `needs` numbers.
-    pub fn of_needs(numbers: &NeedNumbers) -> Option<Self> {
-        let (held, to_characters, gap) = (numbers.held?, numbers.to_characters?, numbers.gap?);
-        let characters = numbers.needed.checked_sub(to_characters)?;
-        let stock = gap.checked_sub(characters)?;
-        Some(Self { held, characters, stock, gap })
+    pub fn of_needs(numbers: &NeedNumbers) -> Result<Self, NoNeedsBar> {
+        let known = (numbers.pending, numbers.held, numbers.to_characters, numbers.gap);
+        let (None, Some(held), Some(to_characters), Some(gap)) = known else {
+            return Err(NoNeedsBar::NotHeld(numbers.pending));
+        };
+        let unsubtracted = NoNeedsBar::Unsubtracted { held, gap };
+        let characters = numbers.needed.checked_sub(to_characters).ok_or(unsubtracted)?;
+        let stock = gap.checked_sub(characters).ok_or(unsubtracted)?;
+        Ok(Self { held, characters, stock, gap })
     }
 
     /// Of a `GoalView` goal's amount read and gap.
@@ -2365,6 +2435,7 @@ mod tests {
             held: Some(held),
             to_characters: Some(to_characters),
             gap: Some(gap),
+            pending: None,
         }
     }
 
@@ -2386,11 +2457,75 @@ mod tests {
 
     #[test]
     fn a_needs_row_without_the_holding_or_that_does_not_subtract_gives_no_bar() {
-        let mut pending = numbers(30, 200, 0, 0, 0);
-        pending.held = None;
-        assert_eq!(super::GoalBar::of_needs(&pending), None);
-        // A gap smaller than what the characters still need: nothing is guessed.
-        assert_eq!(super::GoalBar::of_needs(&numbers(30, 200, 10, 10, 5)), None);
+        use super::{NeedPending, NoNeedsBar};
+        use crate::workbench::goals::Pending;
+        // Pending: the row has none of the three numbers, and says why.
+        let why = Some(NeedPending::Reading(Pending::Expired));
+        let pending = super::NeedNumbers {
+            held: None,
+            to_characters: None,
+            gap: None,
+            pending: why,
+            ..numbers(30, 200, 0, 0, 0)
+        };
+        assert_eq!(super::GoalBar::of_needs(&pending), Err(NoNeedsBar::NotHeld(why)));
+        // A gap smaller than what the characters still need: blue below 0, said as it is.
+        let blue_below = numbers(30, 200, 10, 10, 5);
+        let said = NoNeedsBar::Unsubtracted { held: 10, gap: 5 };
+        assert_eq!(super::GoalBar::of_needs(&blue_below), Err(said));
+        // More of the holding to the characters than they need: orange below 0.
+        let orange_below = numbers(30, 200, 50, 40, 180);
+        let said = NoNeedsBar::Unsubtracted { held: 50, gap: 180 };
+        assert_eq!(super::GoalBar::of_needs(&orange_below), Err(said));
+    }
+
+    /// The `set` row and each pool row's kind and pending reason, as the page gives them.
+    #[test]
+    fn a_needs_read_keeps_its_set_and_each_pool_by_its_id() {
+        use super::{needs_of, NeedKind, NeedPending, NeedsSet};
+        use actingcommand_contract::{GoalNeedGoal, GoalNeedKind, GoalNeedPending};
+        let set = GoalPageRow::Set {
+            evaluated_at_unix_ms: 1_700_000_000_000,
+            identity: "set".to_owned(),
+            tables_sha256: None,
+            records_set_at_unix_ms: 1_699_999_000_000,
+            fresh_until_unix_ms: None,
+            current: false,
+        };
+        let pool = |pool_id: &str, kind: GoalNeedKind, goal: Option<GoalNeedGoal>| {
+            GoalPageRow::Pool {
+                pool_id: pool_id.to_owned(),
+                item: None,
+                kind,
+                need: 30,
+                made: None,
+                goal,
+                lifted: Vec::new(),
+                lifted_total: 0,
+            }
+        };
+        let waiting = GoalNeedGoal {
+            needed: 30,
+            made: None,
+            stock: 200,
+            held: None,
+            to_characters: None,
+            gap: None,
+            pending: Some(GoalNeedPending::Unresolved),
+        };
+        let rows = [
+            set,
+            pool("gold", GoalNeedKind::Unsplit, None),
+            pool("gems", GoalNeedKind::Lands, Some(waiting)),
+        ];
+        let read = needs_of(None, &rows);
+        let evaluated = Some(NeedsSet { evaluated_at_ms: 1_700_000_000_000, current: false });
+        assert_eq!(read.set, evaluated);
+        assert!(!read.not_evaluated);
+        let gold = read.pools["gold"];
+        assert_eq!((gold.kind, gold.need, gold.goal), (NeedKind::Unsplit, 30, None));
+        let gems = read.pools["gems"].goal.expect("a goal");
+        assert_eq!(gems.pending, Some(NeedPending::Unresolved));
     }
 
     #[test]
