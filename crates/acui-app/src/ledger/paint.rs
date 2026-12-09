@@ -937,6 +937,7 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::EntryRecoveryFailed { .. } => labels.notice_entry_recovery_failed,
         RuntimeNotice::EntryTaskSetAside { .. } => labels.notice_entry_task_set_aside,
         RuntimeNotice::EntryTaskFailing { .. } => labels.notice_entry_task_failing,
+        RuntimeNotice::SwitchFailing { .. } => labels.notice_switch_failing,
         RuntimeNotice::TaskFailureSetAside { .. } => labels.notice_task_failure_set_aside,
         RuntimeNotice::FactsReclaimed => labels.notice_facts_reclaimed,
         RuntimeNotice::CommitShort => labels.notice_commit_short,
@@ -990,6 +991,9 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         RuntimeNotice::EntryTaskFailing { cause } => {
             (labels.notice_entry_task_failing_detail, cause.as_deref())
         }
+        RuntimeNotice::SwitchFailing { cause, .. } => {
+            (labels.notice_switch_failing_detail, cause.as_deref())
+        }
         RuntimeNotice::TaskFailureSetAside { cause } => {
             (labels.notice_task_failure_set_aside_detail, cause.as_deref())
         }
@@ -1027,6 +1031,10 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         }
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
+    // A switch that keeps failing (Runtime 0.12.147) names the step its latest failure was at.
+    if let RuntimeNotice::SwitchFailing { step: Some(step), .. } = notice {
+        lines.push(field(labels, "switch_step", labels.switch_step(step).to_owned(), step.clone()));
+    }
     if let Some(code) = cause {
         let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());
         lines.push(field(labels, "cause_code", words, code.to_owned()));
