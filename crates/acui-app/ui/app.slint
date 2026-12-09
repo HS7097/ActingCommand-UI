@@ -2582,7 +2582,10 @@ component PackSwitch {
 }
 
 // A task's short phrase beside its name (#524, Workflow #509 section 3.4): as wide as its words; on
-// hover a small box under it says its whole sentence and its code, where it has them.
+// hover a small box by the pointer says its whole sentence and its code, where it has them. It is
+// Slint's own Tooltip, which shows after a short delay, takes no input and goes when the pointer
+// leaves: a PopupWindow of its own would take the window's input while open, so the pointer's next
+// move would leave the phrase and close it at once.
 component SaidPhrase {
     in property <string> text;
     in property <string> detail;
@@ -2602,33 +2605,16 @@ component SaidPhrase {
         horizontal-alignment: right;
         accessible-role: none;
     }
-    TouchArea {
-        changed has-hover => {
-            if (self.has-hover && root.detail != "") {
-                tip.show();
-            } else {
-                tip.close();
-            }
-        }
-    }
-    tip := PopupWindow {
-        x: root.width - 360px * Scale.factor;
-        y: root.height + 2px;
-        width: 360px * Scale.factor;
-        close-policy: no-auto-close;
-        Rectangle {
-            background: Look.card-background;
-            border-width: 1px;
-            border-color: Look.card-border;
-            border-radius: Look.radius;
-            VerticalLayout {
-                padding: 8px;
-                Text {
-                    text: root.detail;
-                    font-size: Scale.grey-font;
-                    color: Look.text;
-                    wrap: word-wrap;
-                }
+    // Its own width, so that the words wrap and the box is as tall as they are when it opens.
+    if root.detail != "": Tooltip {
+        VerticalLayout {
+            padding: 2px;
+            Text {
+                width: 360px * Scale.factor;
+                text: root.detail;
+                font-size: Scale.grey-font;
+                color: Look.text;
+                wrap: word-wrap;
             }
         }
     }
