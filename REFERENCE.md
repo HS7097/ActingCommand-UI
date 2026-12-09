@@ -2213,6 +2213,18 @@ through or was stopped.
   Each names the failure at the entry as its cause code when the record does. The public projection
   keeps `operation`, `failure_code` and `entry_recovery_end` and drops the rest, so a row cannot say
   which task, for how long, or when the next try is.
+- **An application that keeps failing to come to the front (ledger window)**: from Runtime v0.12.147,
+  `instance_switch_failing_awaiting_person`, a `runtime.failed` warning under the instance, "The App Keeps
+  Failing to Come to the Front, Needs a Look": the switch that brings the instance's application to the
+  front before a run has failed at least twice in a row, for the configured reminder time. It is a
+  reminder of that moment, not a state: the series ends when a switch or a run succeeds, scheduling is
+  resumed or the Runtime restarts, and no record says so, so nothing on the console stays lit for it. Each
+  failed run still counts as failed, and no recovery starts by itself; look at the instance's screen, and
+  restart the application or the emulator with the Runtime's own tools when it does not start. The detail
+  names the step that failed (`application_switch_step`: reading which app is in front, stopping another
+  app on the device, the startup package, or renewing the device's lease after the startup) and the cause
+  code; how many times and for how long the public projection drops, and the instance's run records have
+  the rest.
 
 ## Instance configuration
 

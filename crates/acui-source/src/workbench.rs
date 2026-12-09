@@ -893,6 +893,12 @@ const ENTRY_TASK_FAILING: &str = "instance_entry_task_failing_awaiting_person";
 /// vocabulary token, `exhausted`, `update_dialog` or `worker_panicked`, runtime-host `codes.rs`
 /// 3828-3840, which the public projection keeps).
 const ENTRY_RECOVERY_END: &str = "entry_recovery_end";
+/// The switch before a run of an instance failing in a row (Runtime 0.12.147, SWITCH-ALERT;
+/// `contracts/outcome-codes/runtime-host.json` at 99b2a8d3), and the value that names the latest
+/// failure's step (contract `outcome/keys.rs` 900: a vocabulary token, `foreground_read`, `stop`,
+/// `startup_package` or `lease_renewal`, which the public projection keeps).
+const SWITCH_FAILING: &str = "instance_switch_failing_awaiting_person";
+const SWITCH_STEP: &str = "application_switch_step";
 /// The codes of the records the Runtime writes, from 0.12.100 on (#503 PACE), of a task that kept
 /// failing on an instance through its longest waits and is set aside for its activity window; from
 /// 0.12.103 on (#503 FACT-R) of a scope of the instance fact store at its bound that reclaimed facts
@@ -1013,6 +1019,15 @@ pub enum RuntimeNotice {
     /// and for how long, the projection drops (`task_id`, `count`, `elapsed_ms`, `limit_ms`,
     /// `decision_id`, `observed_at_unix_ms`). `cause`: the latest failure.
     EntryTaskFailing { cause: Option<String> },
+    /// `instance_switch_failing_awaiting_person` (warning, Runtime 0.12.147, SWITCH-ALERT): the
+    /// switch that brings the instance's application to the front before a run failed at least
+    /// twice in a row, for at least `scheduling.unavailable_probe.attention_after_ms`, and a person
+    /// is told once per such series; nothing else follows, and no record says when the series ends
+    /// (a switch or a run that succeeds, a resume, a restart), so it is a reminder of a moment, not
+    /// a state (`contracts/outcome-codes/runtime-host.json` at 99b2a8d3). How many times and for
+    /// how long, the projection drops (`count`, `elapsed_ms`, `limit_ms`). `step`: the latest
+    /// failure's step (`application_switch_step`); `cause`: its own code.
+    SwitchFailing { step: Option<String>, cause: Option<String> },
     /// `instance_task_failure_set_aside_reported` (warning, Runtime 0.12.100, #503 PACE): a task
     /// kept failing on the instance through its longest waits while other runs succeeded, and is
     /// set aside until its activity window ends; a person is told once per task, instance and
@@ -1078,6 +1093,7 @@ impl RuntimeNotice {
             Self::EntryRecoveryFailed { .. } => ENTRY_RECOVERY_FAILED,
             Self::EntryTaskSetAside { .. } => ENTRY_TASK_SET_ASIDE,
             Self::EntryTaskFailing { .. } => ENTRY_TASK_FAILING,
+            Self::SwitchFailing { .. } => SWITCH_FAILING,
             Self::TaskFailureSetAside { .. } => TASK_FAILURE_SET_ASIDE,
             Self::FactsReclaimed => FACTS_RECLAIMED,
             Self::CommitShort => COMMIT_SHORT,
@@ -1102,7 +1118,7 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the nineteen codes on top. Any other record
+/// family whose public projection's outcome has one of the twenty codes on top. Any other record
 /// is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1136,6 +1152,10 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
         }
         ENTRY_TASK_SET_ASIDE => RuntimeNotice::EntryTaskSetAside { cause },
         ENTRY_TASK_FAILING => RuntimeNotice::EntryTaskFailing { cause },
+        SWITCH_FAILING => {
+            let step = outcome.value(SWITCH_STEP).and_then(|value| value.as_str());
+            RuntimeNotice::SwitchFailing { step: step.map(str::to_owned), cause }
+        }
         TASK_FAILURE_SET_ASIDE => RuntimeNotice::TaskFailureSetAside { cause },
         FACTS_RECLAIMED => RuntimeNotice::FactsReclaimed,
         COMMIT_SHORT => RuntimeNotice::CommitShort,
@@ -3344,6 +3364,26 @@ mod tests {
         let notice = RuntimeNotice::EntryTaskFailing { cause: entry_cause() };
         assert_eq!(notice.code(), "instance_entry_task_failing_awaiting_person");
         assert_eq!(notice_of(&failing_alone), Some(notice));
+        // A switch before a run that keeps failing (Runtime 0.12.147, SWITCH-ALERT): its step and
+        // its cause are kept, how many times and for how long are not.
+        let switching = entry_record(
+            "instance_switch_failing_awaiting_person",
+            serde_json::json!({
+                "count": 2,
+                "elapsed_ms": 3_700_000_u64,
+                "limit_ms": 3_600_000_u64,
+                "application_switch_step": "startup_package",
+            }),
+        );
+        for dropped in ["count", "elapsed_ms", "limit_ms"] {
+            assert!(switching.value(dropped).is_none(), "{dropped}");
+        }
+        let notice = RuntimeNotice::SwitchFailing {
+            step: Some("startup_package".to_owned()),
+            cause: entry_cause(),
+        };
+        assert_eq!(notice.code(), "instance_switch_failing_awaiting_person");
+        assert_eq!(notice_of(&switching), Some(notice));
         // A task that kept failing through its longest waits (Runtime 0.12.100, #503 PACE), with
         // the values the projection drops.
         let failing = entry_record(

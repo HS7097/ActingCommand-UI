@@ -597,7 +597,8 @@ export struct OverlayItem {
 // a list too narrow to give every column its want hands each the same fraction
 // of it, so a column elides instead of being pushed off the pane's edge.
 global Column {
-    out property <length> seq: 44px * Scale.factor;
+    // Wide enough for a ledger position of eight digits, the size a long-running state root has.
+    out property <length> seq: 80px * Scale.factor;
     // The clock is the one column that never gives way: half a timestamp is a
     // wrong timestamp, so the others take the whole squeeze.
     out property <length> time: 90px * Scale.factor;
@@ -1538,7 +1539,7 @@ export component LedgerWindow inherits Window {
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }
-                                    if !row.recovery: Text { text: row.sequence-text; font-size: Scale.list-font; width: row.folded || row.member ? max(head.w-seq - 22px, 8px) : head.w-seq; overflow: elide; color: Look.text-caption; vertical-alignment: center; }
+                                    if !row.recovery: Text { text: row.sequence-text; font-size: Scale.list-font; width: row.folded || row.member ? max(head.w-seq - (22px - Column.margin), 8px) : head.w-seq; overflow: elide; color: Look.text-caption; vertical-alignment: center; }
                                     if !row.recovery: Text { text: row.clock; font-size: Scale.list-font; width: head.w-time; overflow: elide; color: Look.text; vertical-alignment: center; }
                                     if !row.recovery: Text {
                                         text: row.level;

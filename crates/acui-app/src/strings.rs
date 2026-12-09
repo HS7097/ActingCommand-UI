@@ -173,11 +173,15 @@ pub struct Labels {
     pub sensitivities: [&'static str; 4],
     /// `EventSource`, in the contract's declaration order.
     pub sources: [(&'static str, &'static str); 8],
-    /// Field key to label, for the instance card and the detail pane; the last four are the
-    /// detail's lines of a record of a pause's life (`pause_life_*`).
-    pub fields: [(&'static str, &'static str); 56],
+    /// Field key to label, for the instance card and the detail pane; the four before the last are
+    /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last names the
+    /// step a switch failed at (`switch_steps`).
+    pub fields: [(&'static str, &'static str); 57],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
+    /// `application_switch_step`, by wire value (Runtime `contracts/outcome-codes/catalog.json`
+    /// 10767-10790 at 99b2a8d3): the step of the switch before a run that failed.
+    pub switch_steps: [(&'static str, &'static str); 4],
     pub artifact_kinds: [(&'static str, &'static str); 6],
     pub media_types: [(&'static str, &'static str); 4],
     pub checksum: &'static str,
@@ -912,6 +916,10 @@ pub struct Labels {
     /// instance; the instance is not blocked by it.
     pub notice_entry_task_failing: &'static str,
     pub notice_entry_task_failing_detail: &'static str,
+    /// Runtime 0.12.147 on: the switch that brings an instance's application to the front before a run
+    /// keeps failing; a reminder of a moment, not a state.
+    pub notice_switch_failing: &'static str,
+    pub notice_switch_failing_detail: &'static str,
     /// Runtime 0.12.100 on: a task kept failing through its longest waits and is set aside for its
     /// activity window. 0.12.103 on: facts expired for over a week reclaimed for room. 0.12.102 on:
     /// automatic emulator starts held for memory, the memory not read, and the starts going on.
@@ -2523,10 +2531,17 @@ pub const ZH: Labels = Labels {
         ("pause_stage", "阶段"),
         ("in_the_way", "挡着的事"),
         ("cause_code", "原因码"),
+        ("switch_step", "卡在哪一步"),
     ],
     provenances: [
         ("physical_device", "实机"),
         ("fixture_simulation", "夹具"),
+    ],
+    switch_steps: [
+        ("foreground_read", "读不到前台是哪个应用"),
+        ("stop", "停不掉同一台上的另一个应用"),
+        ("startup_package", "启动包没把游戏拉到主页"),
+        ("lease_renewal", "启动后续用设备没续上"),
     ],
     artifact_kinds: [
         ("capture.frame", "截图帧"),
@@ -2992,6 +3007,8 @@ pub const ZH: Labels = Labels {
     notice_entry_task_set_aside_detail: "这个实例上有一个任务，别的任务能跑进去，它却一再进不了入口，已到它的失败门槛；这个时段结束前不再安排它，其他任务照常；修好它的任务包再放上去，就会马上重新安排；带原因码时，它是进不了入口的原因",
     notice_entry_task_failing: "一个任务一直进不了入口，等人看看",
     notice_entry_task_failing_detail: "这个实例上有一个任务在入口连着失败，从第一次失败起这台上没有任何运行被放进来，已到设置的提醒时限；这台没有被堵，别的任务照常安排，Runtime 还会按间隔重试这个任务；请看看这个任务的包和它的入口，修好任务包再放上去，计数就重来；或者把游戏切回认得的画面，在这个实例上跑一个任务；是哪个任务、连着失败了几次、多久，这里看不到，Runtime 自己的日志里有；带原因码时，它是最近一次进不了入口的原因",
+    notice_switch_failing: "应用连着切不到前面，等人看看",
+    notice_switch_failing_detail: "这台运行前把应用切到前面连着失败，已到设置的提醒时限；这是那一刻的一次提醒，之后切换或运行成功、恢复调度、Runtime 重启时这一串就结束，结束时不会另有记录；每次失败的运行照常算失败，不会自动去恢复；请看看这台的画面，应用起不来就用 Runtime 自己的工具（actingctl、Lab）重启应用或模拟器；卡在哪一步、原因码见下面，详情看这台的运行记录",
     notice_task_failure_set_aside: "一个任务老是失败，这个时段先放下",
     notice_task_failure_set_aside_detail: "这个实例上有一个任务，别的任务都跑得成，它却一次次失败，等到最长的间隔也没好，已到它的失败门槛；这个时段结束前不再安排它，其他任务照常；修好它的任务包再放上去、或者重启 Runtime，就会重新安排；带原因码时，它是最后那次失败的原因",
     notice_facts_reclaimed: "清掉了过期很久的事实",
@@ -4150,10 +4167,17 @@ pub const EN: Labels = Labels {
         ("pause_stage", "Stage"),
         ("in_the_way", "In the Way"),
         ("cause_code", "Cause Code"),
+        ("switch_step", "Step That Failed"),
     ],
     provenances: [
         ("physical_device", "Physical Device"),
         ("fixture_simulation", "Fixture"),
+    ],
+    switch_steps: [
+        ("foreground_read", "Could not read which app is in front"),
+        ("stop", "Could not stop another app on the device"),
+        ("startup_package", "The startup package did not reach the game's home"),
+        ("lease_renewal", "The device's lease was not renewed after the startup"),
     ],
     artifact_kinds: [
         ("capture.frame", "Capture Frame"),
@@ -4619,6 +4643,8 @@ pub const EN: Labels = Labels {
     notice_entry_task_set_aside_detail: "A task on this instance keeps failing to get in while other tasks get in, and reached its failure threshold; it is not scheduled again before its activity window ends, and the other tasks go on; placing its mended package schedules it again at once; a cause code, when given, is why it could not get in",
     notice_entry_task_failing: "A Task Keeps Failing to Get In, Needs a Look",
     notice_entry_task_failing_detail: "A task on this instance keeps failing at its entry, and no run has got in on the instance since its first failure, for the configured reminder time; the instance is not blocked by it, the other tasks are scheduled as before, and the Runtime goes on trying this task at its intervals; look at the task's package and its entry, as placing a mended package starts its count again, or bring the game to a known screen and run a task on the instance; which task, how many times and for how long are not shown here but are in the Runtime's own log; a cause code, when given, is why the latest one could not get in",
+    notice_switch_failing: "The App Keeps Failing to Come to the Front, Needs a Look",
+    notice_switch_failing_detail: "Bringing this instance's application to the front before a run keeps failing, for the configured reminder time; this is a reminder of that moment: the series ends when a switch or a run succeeds, scheduling is resumed or the Runtime restarts, and no record says so; each failed run still counts as failed, and no recovery starts by itself; look at the instance's screen, and when the application does not start, restart it or the emulator with the Runtime's own tools (actingctl, the Lab); the step that failed and the cause code are below, and the instance's run records have the details",
     notice_task_failure_set_aside: "A Task Keeps Failing, Set Aside for Now",
     notice_task_failure_set_aside_detail: "A task on this instance kept failing through its longest waits while other tasks succeeded, and reached its failure threshold; it is not scheduled again before its activity window ends, and the other tasks go on; placing its mended package, or restarting the Runtime, schedules it again; a cause code, when given, is its last failure",
     notice_facts_reclaimed: "Long-Expired Facts Cleared",
@@ -5627,6 +5653,11 @@ impl Labels {
     /// The label for a field key; the key itself when the table has no entry.
     pub fn field<'a>(&self, key: &'a str) -> &'a str {
         pick(&self.fields, key).unwrap_or(key)
+    }
+
+    /// The words of a switch's failed step, or the wire token itself.
+    pub fn switch_step<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.switch_steps, wire).unwrap_or(wire)
     }
 
     /// The name for a wire code, or the wire code itself.
