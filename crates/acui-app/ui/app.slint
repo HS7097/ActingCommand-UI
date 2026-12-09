@@ -3662,8 +3662,16 @@ component GoalLineView {
             min-height: self.preferred-height;
             vertical-stretch: 0;
         }
+        if root.line.value != "": Text {
+            text: root.line.value;
+            font-size: Scale.body-font;
+            color: root.line.value-met ? Look.accent : root.line.greyed ? Look.text-caption : Look.text-secondary;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
         // How far the amount read is towards the goal (#524): green what there is, grey what is
-        // still missing. The value under it says the numbers.
+        // still missing. The words above say the numbers.
         if root.line.bar-shown: Rectangle {
             height: 6px * Scale.factor;
             max-width: 360px * Scale.factor;
@@ -3679,14 +3687,6 @@ component GoalLineView {
                 border-radius: parent.height / 2;
                 background: Look.status-ok;
             }
-        }
-        if root.line.value != "": Text {
-            text: root.line.value;
-            font-size: Scale.body-font;
-            color: root.line.value-met ? Look.accent : root.line.greyed ? Look.text-caption : Look.text-secondary;
-            wrap: word-wrap;
-            min-height: self.preferred-height;
-            vertical-stretch: 0;
         }
         if root.line.kind == GoalRowKind.entry && root.line.control != GoalControl.none && root.line.control != GoalControl.ordered: HorizontalLayout {
             spacing: 6px;

@@ -1227,10 +1227,8 @@ then `en`; English tries `en`; either then takes the first written.
 Five kinds of entry. A **heading** is a group title in bold; a **note** is grey words, with its help. A
 **resource** shows its goal, "No goal set", "Goal: at least 5000, 3800 short", "Goal: at least 5000, met"
 (in the accent: the gap is 0) or "Goal: at least 5000. No reading yet, so how far it is is not known yet",
-while the goal counts and has a reading, instead a bar (#524), green as far as the amount read goes
-towards the goal and grey what is still missing, with "Now 1200 · goal 5000 | 3800 short" or "Now 5200 ·
-goal 5000 | met" under it (what the characters being raised still need is only the Runtime's to say, and
-it does not say it per pool yet),
+with a bar under it while the goal counts and has a reading (#524): green as far as the amount read goes
+towards the goal, grey what is still missing,
 and in grey its current amount ("Now 1200 (read hh:mm)", or why there is no usable reading: "No reading
 yet", "The reading has expired", "The reading is not reliable enough", "The reading is not a valid
 amount"), "The pack gives this resource no step, so no goal can be set on it here" for a pool a goal names
