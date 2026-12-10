@@ -1048,7 +1048,9 @@ acui --help
 ```
 
 The main window is the **workbench**. Its top bar has a lamp with the Runtime in plain words, Start, a
-"Troubleshooting and Ledger" button and, at its far end, Settings; under it is the plain-words result of
+"Troubleshooting and Ledger" button and, at its far end, Settings; before them (#524 509l) the text
+size's three choices and a button that goes light or dark, which write what the settings page's boxes
+write, and which those boxes follow; under it is the plain-words result of
 the last press. Then one of two pages. The main page has two columns: the left one is for the instances,
 with an "Add Instance" button that opens a panel which only shows, in the page's place (see "Instance
 configuration"); the right one has the
@@ -1057,7 +1059,7 @@ technical log. Settings switches
 to the settings page, where the same button reads "Back to Workbench": first those same lines, with
 where the technical log is, then the
 Runtime's settings, then "Runtime" (Request Shutdown, "Start the Runtime again automatically") and
-"Appearance" (the text size, the language and the theme). The Runtime's settings come from the running Runtime (read again on going to the page), in two
+"Appearance" (the text size, the language, the theme, and light or dark). The Runtime's settings come from the running Runtime (read again on going to the page), in two
 groups, "Everyday" and "Advanced": which keys show and in which group is the Runtime's own tiering, and the
 four settings of the performance preset are only on the top bar. Each says its value, where it comes
 from, how it is changed (shown only for now, changed under that instance's Auto Rules on the main page,
@@ -1625,9 +1627,10 @@ written, every window says that instead, the main page too.
 
 ## Interface language, text size and theme
 
-Three dropdowns under "Appearance" on the workbench's settings page and at the right of every ledger window's top bar; a choice made in
+Four dropdowns under "Appearance" on the workbench's settings page and at the right of every ledger window's top bar; a choice made in
 any window applies at once to every open window and is written into the settings file as soon as it is
-made, and a ledger window opened later comes up with the current language, text size and theme:
+made, and a ledger window opened later comes up with the current language, text size, theme, and light or
+dark:
 
 - **Text size**: standard / large / extra-large = 1.0 / 1.25 / 1.5. **Takes effect on the spot**. Every
   font size and line height in the interface is one base size meant for a person at normal DPI (list row
@@ -1648,6 +1651,15 @@ made, and a ledger window opened later comes up with the current language, text 
   the system's light or dark setting; inside a Win7 Aero window the page stays light whatever the system
   says. The startup failure window is always Modern Flat, as it comes before the theme does. On a system other than Windows the second option is named
   Win7 Aero (Solid).
+- **Light or Dark** (#524 509l): As the System / Dark / Light (`system` / `dark` / `light` in the settings
+  file, `system` when it says none). **Takes effect on the spot** in every window, as the theme does, and
+  only in Modern Flat: in Win7 Aero the box is off, and the page stays light. As the System is what the
+  windows did before there was a choice. The workbench's top bar has a button for it as well, which goes
+  to the other of what shows now ("Go Light" while dark shows, "Go Dark" otherwise) and never back to
+  the system's, which only this box picks; in Win7 Aero it is off and reads "Aero Is Light".
+  What shows now is what is picked, and with As the System what Windows keeps as the person's choice for
+  apps (`AppsUseLightTheme`), read as the button is pressed and again with each read of the Runtime's
+  status, so that its words follow the system; off Windows it is taken for light.
 
   On Windows, Win7 Aero draws the window's own frame: a caption band and an 8px edge of see-through glass,
   Win7's caption buttons, and a window that fades in over 250 ms and out over 180 ms. Moving, snapping,
@@ -1707,6 +1719,8 @@ lang = "zh"
 text_size = "standard"
 # flat | aero; set from the theme dropdown, the workbench and the ledger windows are drawn by it
 theme = "flat"
+# system | dark | light; light or dark in Modern Flat, from its box or the workbench's top bar
+color_scheme = "system"
 # optional, absolute paths; the global settings file's only, not used in root mode
 state_root = '<install root>\state'
 actingd_config = '<install root>\actingd.config.json'

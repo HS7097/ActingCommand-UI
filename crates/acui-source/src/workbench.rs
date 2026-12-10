@@ -249,6 +249,20 @@ pub struct ReadLane {
     records_unsupported: Option<(String, &'static str)>,
     /// #524 509k: the server each instance is bound to, as read so far ([`ServerCache`]).
     servers: ServerCache,
+    /// #524 509l: the part `items` last read, by what it was read for ([`ItemsCache`]).
+    items: Option<ItemsCache>,
+}
+
+/// The part `items` as read for the evaluation of one account's needs in one owner epoch:
+/// what it holds changes only with the set it is read for, so it is read again only for
+/// another (another account, owner epoch, or evaluation: an edit of the records or a new tables
+/// file is evaluated again).
+#[derive(Debug)]
+struct ItemsCache {
+    alias: String,
+    epoch: String,
+    evaluated_at_ms: u64,
+    read: goal_records::ItemsLoaded,
 }
 
 /// The server the configuration binds each instance to, by its alias, as its
@@ -276,6 +290,7 @@ impl ReadLane {
             client: None,
             records_unsupported: None,
             servers: ServerCache::default(),
+            items: None,
         }
     }
 
@@ -401,8 +416,9 @@ impl ReadLane {
                 // #524 509j: the two layers of each pool's need, and how each line stands.
                 let needs = self.ask_part(&client, &epoch, alias, goal_records::read_needs);
                 let lines = self.ask_part(&client, &epoch, alias, goal_records::read_lines);
-                // #524 509k: and what names the pools no entry of the page shows.
-                let items = self.ask_part(&client, &epoch, alias, goal_records::read_items);
+                // #524 509k: and what names the pools no entry of the page shows; #524 509l:
+                // read again only for another evaluation.
+                let items = self.ask_items(&client, &epoch, alias, &needs);
                 Ok(goals::goals_read(epoch, alias, view, records, needs, lines, items))
             }
             Err(error) => match pack::view_unsupported(&error) {
@@ -444,6 +460,39 @@ impl ReadLane {
                 goal_records::PartAnswer { dropped: None, came }
             }
         }
+    }
+
+    /// #524 509l: the part `items` of `alias` for `needs`: what was read for the same evaluation
+    /// of the same account in the same owner epoch, else read now ([`Self::ask_part`]) and kept
+    /// for it when it reads. With no evaluation in `needs`, it is read and kept for none.
+    fn ask_items(
+        &mut self,
+        client: &RuntimeClient,
+        epoch: &str,
+        alias: &str,
+        needs: &goal_records::PartAnswer<goal_records::NeedsLoaded>,
+    ) -> goal_records::PartAnswer<goal_records::ItemsLoaded> {
+        let evaluated = match &needs.came {
+            goal_records::Came::Read(needs) => needs.set.map(|set| set.evaluated_at_ms),
+            _ => None,
+        };
+        if let (Some(at), Some(kept)) = (evaluated, &self.items) {
+            if kept.alias == alias && kept.epoch == epoch && kept.evaluated_at_ms == at {
+                let came = goal_records::Came::Read(kept.read.clone());
+                return goal_records::PartAnswer { dropped: None, came };
+            }
+        }
+        let answer = self.ask_part(client, epoch, alias, goal_records::read_items);
+        self.items = match (&answer.came, evaluated) {
+            (goal_records::Came::Read(read), Some(evaluated_at_ms)) => Some(ItemsCache {
+                alias: alias.to_owned(),
+                epoch: epoch.to_owned(),
+                evaluated_at_ms,
+                read: read.clone(),
+            }),
+            _ => None,
+        };
+        answer
     }
 
     /// Another part of `alias`'s `GoalPageView` on `client` (#524 509j: `needs`, `lines`), as the

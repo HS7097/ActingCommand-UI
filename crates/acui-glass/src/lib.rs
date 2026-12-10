@@ -46,6 +46,12 @@ pub fn capability() -> Capability {
     backend::capability()
 }
 
+/// #524 509l: whether the person's system shows apps dark, read now; none where it cannot
+/// be read, and off Windows.
+pub fn system_dark() -> Option<bool> {
+    backend::system_dark()
+}
+
 /// The frame's measurements, in logical px. The native layer turns them into
 /// physical px at each use, by the window's DPI at that moment.
 #[derive(Debug, Clone, Copy)]
