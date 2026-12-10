@@ -448,7 +448,7 @@ fn task_name(task: &str) -> TaskName {
 fn reason_said(row: &TaskRow) -> TaskSaid {
     let (gap, hold) = (row.gap.as_deref(), row.hold.as_deref());
     TaskSaid::Reason {
-        class: ReasonClass::of(&row.why, gap, hold),
+        class: ReasonClass::of(&row.why, gap, hold).counted(row.maintenance_count),
         why: super::card::reason_logged(&row.why, gap, hold),
         wake: row.wake,
     }

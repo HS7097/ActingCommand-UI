@@ -234,6 +234,32 @@ const ROW_KEY: &str = "key";
 const BENEFIT_GAP: &str = "benefit_gap";
 const POOL_LINE_HOLD: &str = "pool_line_hold";
 
+/// MAINT-HOLD (Runtime 0.12.153; `contracts/scheduling-blackout.md`, "The maintenance deferral"):
+/// the reason every candidate of an instance waits with while runs on it met a maintenance page
+/// lately, its values `count` (how many runs in a row met one) and `next_eligible_unix_ms` (when
+/// the wait ends, which a candidate the round held before asking its eligibility has as its
+/// reason's only: its decision names no wake; runtime-host `maintenance.rs` 16-25 at faffa4e4).
+const MAINTENANCE_PENDING: &str = "maintenance_pending";
+const MAINTENANCE_COUNT: &str = "count";
+const NEXT_ELIGIBLE: &str = "next_eligible_unix_ms";
+
+/// What a reason of the maintenance deferral says beside its code, each when it says it: how many
+/// runs in a row met a maintenance page, and when the wait ends, in unix ms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MaintenanceWait {
+    pub count: Option<u64>,
+    pub until: Option<u64>,
+}
+
+/// `why`'s maintenance deferral, when it is one (#524 509n); none for any other reason.
+pub fn maintenance_wait(why: &Outcome) -> Option<MaintenanceWait> {
+    if why.code().as_str() != MAINTENANCE_PENDING {
+        return None;
+    }
+    let number = |key| why.value(key).and_then(|value| value.as_u64());
+    Some(MaintenanceWait { count: number(MAINTENANCE_COUNT), until: number(NEXT_ELIGIBLE) })
+}
+
 /// One reading thread's connection: actor `ui`, source `ui`, channel `ui`, at its
 /// own io timeout. The client holds its lock for a whole exchange and latches the
 /// connection on a timeout, so a read that must not wait for a slow one needs a
@@ -1993,9 +2019,13 @@ pub struct InstanceExplain {
     /// (`due_task_missing`), which names the instance (contract `runtime/schedule_explanation.rs`
     /// 97-109 at 3285143f).
     pub task_id: Option<String>,
-    /// That row's own wake in unix ms; with no due row (`due_task_missing`) the
-    /// instance's earliest wake, which is the only one there is then.
+    /// That row's own wake in unix ms; a maintenance deferral's end when the row names none
+    /// ([`maintenance_wait`]); with no due row (`due_task_missing`) the instance's earliest
+    /// wake, which is the only one there is then.
     pub next_wake: Option<u64>,
+    /// How many runs in a row met a maintenance page, when the reason is that deferral and
+    /// says it (#524 509n).
+    pub maintenance_count: Option<u64>,
     /// A task is selected and its dispatch has not ended.
     pub preparing: bool,
 }
@@ -2056,7 +2086,10 @@ pub struct TaskRow {
     pub why: String,
     pub gap: Option<String>,
     pub hold: Option<String>,
+    /// Its own wake; a maintenance deferral's end when it names none ([`maintenance_wait`]).
     pub wake: Option<u64>,
+    /// How many runs in a row met a maintenance page, when `why` is that deferral and says it.
+    pub maintenance_count: Option<u64>,
     pub reasons: Vec<String>,
 }
 
@@ -2993,12 +3026,18 @@ fn explain_read(epoch: String, explanation: &RuntimeScheduleExplanation) -> Expl
 
 fn instance_explain(entry: &ScheduleExplanationInstance) -> InstanceExplain {
     let why = &entry.not_running.why;
+    let maintenance = maintenance_wait(why).unwrap_or_default();
     InstanceExplain {
         why: why.code().as_str().to_owned(),
         gap: reason_value(why, BENEFIT_GAP),
         hold: reason_value(why, POOL_LINE_HOLD),
         task_id: entry.not_running.task_id.clone(),
-        next_wake: entry.not_running.next_wake_unix_ms.or(entry.next_wake_unix_ms),
+        next_wake: entry
+            .not_running
+            .next_wake_unix_ms
+            .or(maintenance.until)
+            .or(entry.next_wake_unix_ms),
+        maintenance_count: maintenance.count,
         preparing: entry.selected.as_ref().is_some_and(|selected| {
             match selected.dispatch_state {
                 ScheduleDispatchState::Pending
@@ -3034,14 +3073,18 @@ fn tasks_entry(entry: &ScheduleExplanationInstance) -> TasksEntry {
     let rows: Vec<TaskRow> = entry
         .candidates
         .iter()
-        .map(|row| TaskRow {
-            task_id: row.task_id.clone(),
-            due: row.eligibility == ScheduleCandidateEligibility::True,
-            why: row.why.code().as_str().to_owned(),
-            gap: reason_value(&row.why, BENEFIT_GAP),
-            hold: reason_value(&row.why, POOL_LINE_HOLD),
-            wake: row.next_wake_unix_ms,
-            reasons: row.reasons.iter().map(|code| code.as_str().to_owned()).collect(),
+        .map(|row| {
+            let maintenance = maintenance_wait(&row.why).unwrap_or_default();
+            TaskRow {
+                task_id: row.task_id.clone(),
+                due: row.eligibility == ScheduleCandidateEligibility::True,
+                why: row.why.code().as_str().to_owned(),
+                gap: reason_value(&row.why, BENEFIT_GAP),
+                hold: reason_value(&row.why, POOL_LINE_HOLD),
+                wake: row.next_wake_unix_ms.or(maintenance.until),
+                maintenance_count: maintenance.count,
+                reasons: row.reasons.iter().map(|code| code.as_str().to_owned()).collect(),
+            }
         })
         .collect();
     let cut_short =
@@ -3826,6 +3869,52 @@ mod tests {
         }
     }
 
+    /// A reason of the maintenance deferral as the Runtime 0.12.153 writes it, with the values it
+    /// names (runtime-host `maintenance.rs` at faffa4e4), and others the console does not read.
+    fn maintenance_reason(values: serde_json::Value) -> Outcome {
+        serde_json::from_value(serde_json::json!({
+            "code": "maintenance_pending",
+            "category": "info",
+            "values": values,
+        }))
+        .expect("a reason's form")
+    }
+
+    #[test]
+    fn a_maintenance_deferral_says_its_count_and_its_end() {
+        let why = maintenance_reason(serde_json::json!({
+            "instance_id": "inst-a",
+            "fact_key": "health.application.maintenance",
+            "count": 2,
+            "observed_at_unix_ms": 1_796_880_000_000_u64,
+            "next_eligible_unix_ms": 1_796_881_800_000_u64,
+        }));
+        assert_eq!(
+            super::maintenance_wait(&why),
+            Some(super::MaintenanceWait { count: Some(2), until: Some(1_796_881_800_000) })
+        );
+    }
+
+    #[test]
+    fn a_maintenance_deferral_without_its_values_is_one_still() {
+        let why = maintenance_reason(serde_json::json!({}));
+        assert_eq!(super::maintenance_wait(&why), Some(super::MaintenanceWait::default()));
+        // A value of another form is not read as a number.
+        let why = maintenance_reason(serde_json::json!({"count": "2", "next_eligible_unix_ms": -1}));
+        assert_eq!(super::maintenance_wait(&why), Some(super::MaintenanceWait::default()));
+    }
+
+    #[test]
+    fn another_reason_is_no_maintenance_deferral_whatever_it_names() {
+        let why: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "instance_task_failure_waiting",
+            "category": "info",
+            "values": {"count": 3, "next_eligible_unix_ms": 1_796_881_800_000_u64},
+        }))
+        .expect("a reason's form");
+        assert_eq!(super::maintenance_wait(&why), None);
+    }
+
     /// A candidate row whose reasons are `reasons`, its `why` the last of them, as the Runtime
     /// gives it.
     fn row(task: &str, reasons: &[&str]) -> super::TaskRow {
@@ -3836,6 +3925,7 @@ mod tests {
             gap: None,
             hold: None,
             wake: None,
+            maintenance_count: None,
             reasons: reasons.iter().map(|code| (*code).to_owned()).collect(),
         }
     }

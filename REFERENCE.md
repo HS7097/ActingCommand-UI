@@ -1151,9 +1151,14 @@ code (a `benefit_unknown` by its `benefit_gap`, a `pool_line_held` by its `pool_
 the list a reason shows as its short phrase (a class with none, as its sentence), the sentence and its code
 on hover. The instance cards say a reason in its whole sentence, and when the reason is the task's own, not one of the
 instance or the Runtime that holds every task of it alike (its pause, its device, quiet hours, the host
-short of resources, an entry block), the task's name before it, "Mail: This task is closed", by the
+short of resources, an entry block, the game's maintenance), the task's name before it, "Mail: This task is closed", by the
 package the task runs as named here, else the task's id. No reason code, count or scheduler number shows on a row or a card (only a list row's hover box names the code): a code
 the console has no words for says "Not scheduled right now", and the technical log hears of it once.
+One count does show (#524 509n): from Runtime v0.12.153 on, while runs on an instance met the game's
+maintenance page lately, every task of it waits with `maintenance_pending`, which says "The game is
+under maintenance (met N runs in a row); it tries again in a while" with its end as "(earliest hh:mm)",
+both the reason's own values (`count`, `next_eligible_unix_ms`), and only the first half where it
+says neither; its short phrase is "Game Maintenance".
 An instance card's main line says the state of the whole instance (#524). While it runs:
 "Scheduler · <task>" or "Manual · <task>" (a client's direct run, such as `actingctl` or the Lab), and
 "Running" at its right, or "Finishing Up" for a run that ends under a global pause. While a pause is in

@@ -5844,6 +5844,11 @@ fn reason_words(ui: &Ui, labels: &Labels, class: ReasonClass, why: &str) -> Stri
         ReasonClass::RemedyValueInvalid => labels.card_why_remedy_value_invalid,
         ReasonClass::PersonRequired => labels.card_why_person_required,
         ReasonClass::DeviceGroupWait => labels.card_why_device_group_wait,
+        // The count, when the reason says it; its end is the row's wake, which follows.
+        ReasonClass::Maintenance { count: Some(count) } => {
+            return fill(labels.card_why_maintenance_count, &[&count.to_string()]);
+        }
+        ReasonClass::Maintenance { count: None } => labels.card_why_maintenance,
         ReasonClass::ReasonMissing => {
             let line = format!("the Runtime gave a decision no reason: {why}");
             if ui.model.borrow_mut().first_told(&line) {

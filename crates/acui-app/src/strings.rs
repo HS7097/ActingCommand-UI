@@ -189,7 +189,7 @@ pub struct Labels {
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
     /// list shows it beside a task's name, by its class's key (`ReasonClass::token`); its whole
     /// sentence and its code show on hover.
-    pub reason_shorts: [(&'static str, &'static str); 68],
+    pub reason_shorts: [(&'static str, &'static str); 69],
     /// `application_switch_step`, by wire value (Runtime `contracts/outcome-codes/catalog.json`
     /// 10767-10790 at 99b2a8d3): the step of the switch before a run that failed.
     pub switch_steps: [(&'static str, &'static str); 4],
@@ -1480,6 +1480,10 @@ pub struct Labels {
     /// instance on the same device has the device, so this one waits.
     pub card_why_person_required: &'static str,
     pub card_why_device_group_wait: &'static str,
+    /// The maintenance deferral (#524 509n): without, and with, how many runs in a row met the
+    /// game's maintenance page; its end follows as the row's wake.
+    pub card_why_maintenance: &'static str,
+    pub card_why_maintenance_count: &'static str,
     pub card_why_reason_missing: &'static str,
     pub card_why_unlisted: &'static str,
     /// The right column's second tab, the account's daily task list (UI-3f1), and what it says
@@ -2699,6 +2703,7 @@ pub const ZH: Labels = Labels {
         ("remedy_value_invalid", "补救参数失效"),
         ("person_required", "等人处理"),
         ("device_group_wait", "等同机应用"),
+        ("maintenance", "游戏维护中"),
         ("reason_missing", "原因没写明"),
         ("unlisted", "现在不安排"),
     ],
@@ -3561,6 +3566,8 @@ pub const ZH: Labels = Labels {
     card_why_remedy_value_invalid: "存的补救参数选了任务包里已经没有的选项，先不派；用 Lab 改对或清掉这个值就好",
     card_why_person_required: "停在一个要人处理的页面上，这台的任务都先不派；在设备上处理好以后，用 Lab 对这个实例 resume --dealt-with 放开",
     card_why_device_group_wait: "同一部设备上的另一个实例占着设备，这台先等",
+    card_why_maintenance: "游戏在维护，等一阵再试",
+    card_why_maintenance_count: "游戏在维护（连着第 {} 次碰到），等一阵再试",
     card_why_reason_missing: "原因没写明（程序的问题，已记入日志）",
     card_why_unlisted: "现在不安排",
     tasks_tab: "日常任务",
@@ -4461,6 +4468,7 @@ pub const EN: Labels = Labels {
         ("remedy_value_invalid", "Remedy Value Stale"),
         ("person_required", "Person Required"),
         ("device_group_wait", "Device Shared, Waiting"),
+        ("maintenance", "Game Maintenance"),
         ("reason_missing", "No Reason Given"),
         ("unlisted", "Not Now"),
     ],
@@ -5329,6 +5337,9 @@ pub const EN: Labels = Labels {
     card_why_remedy_value_invalid: "A stored remedy value names an option the package no longer has; not dispatched until the value is set right or cleared with the Lab",
     card_why_person_required: "Stopped on a page only a person can handle, so none of this instance's tasks is dispatched; deal with it on the device, then release it with the Lab's resume --dealt-with for this instance",
     card_why_device_group_wait: "Another instance on the same device has the device; this one waits",
+    card_why_maintenance: "The game is under maintenance; it tries again in a while",
+    card_why_maintenance_count: "The game is under maintenance (met {} runs in a row); it tries again \
+                                 in a while",
     card_why_reason_missing: "No reason was given (a program problem; written to the log)",
     card_why_unlisted: "Not scheduled right now",
     tasks_tab: "Daily Tasks",

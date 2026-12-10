@@ -227,6 +227,11 @@ pub enum ReasonClass {
     /// group has the device (it won it this round, holds it, is held by a person or fenced, or, from
     /// 0.12.116 on, waits for a person), so this member waits for it; a plain wait.
     DeviceGroupWait,
+    /// Runtime 0.12.153 on (MAINT-HOLD, `maintenance_pending`, #524 509n): runs on the instance
+    /// met the game's maintenance page lately, and every task of it waits a time that grows with
+    /// how many did in a row; `count` that many, when the reason says it
+    /// (`acui_source::workbench::maintenance_wait`, set by [`ReasonClass::counted`]). A plain wait.
+    Maintenance { count: Option<u64> },
     /// The Runtime gave a decision no reason: its fault, which the log hears of.
     ReasonMissing,
     /// No sentence of its own: a general one says it is not scheduled now, and the log
@@ -330,9 +335,19 @@ impl ReasonClass {
             "policy_remedy_parameter_invalid" => Self::RemedyValueInvalid,
             "person_required_pending" => Self::PersonRequired,
             "device_group_waiting" => Self::DeviceGroupWait,
+            "maintenance_pending" => Self::Maintenance { count: None },
             "decision_reason_missing" => Self::ReasonMissing,
             other if other.starts_with("perf_") => Self::Paced,
             _ => Self::Unlisted,
+        }
+    }
+
+    /// The class with a maintenance deferral's count, the row's `maintenance_count`; any other
+    /// class as it is.
+    pub(super) fn counted(self, count: Option<u64>) -> Self {
+        match self {
+            Self::Maintenance { .. } => Self::Maintenance { count },
+            other => other,
         }
     }
 
@@ -355,6 +370,7 @@ impl ReasonClass {
                 | Self::EntryBlocked
                 | Self::PersonRequired
                 | Self::DeviceGroupWait
+                | Self::Maintenance { .. }
                 | Self::ReasonMissing
         )
     }
@@ -468,6 +484,7 @@ impl ReasonClass {
             Self::RemedyValueInvalid => "remedy_value_invalid",
             Self::PersonRequired => "person_required",
             Self::DeviceGroupWait => "device_group_wait",
+            Self::Maintenance { .. } => "maintenance",
             Self::ReasonMissing => "reason_missing",
             Self::Unlisted => "unlisted",
         }
@@ -506,6 +523,7 @@ pub(super) fn reason_logged(why: &str, gap: Option<&str>, hold: Option<&str>) ->
 /// The class of an account's not-running row.
 fn row_class(row: &InstanceExplain) -> ReasonClass {
     ReasonClass::of(&row.why, row.gap.as_deref(), row.hold.as_deref())
+        .counted(row.maintenance_count)
 }
 
 /// One line of a card, before its words. `package` is an activity's package id; a
