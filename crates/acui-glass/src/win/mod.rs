@@ -8,12 +8,15 @@ mod dwm;
 mod gaussian;
 mod hittest;
 mod hwnd;
+mod scheme;
 mod subclass;
 mod underlay;
 
 pub use subclass::{
     attach, detach, detach_to_sink, fade_out, hide_glass, same_window, set_chrome, set_geometry, show_glass,
 };
+
+pub use scheme::system_dark;
 
 use crate::Capability;
 

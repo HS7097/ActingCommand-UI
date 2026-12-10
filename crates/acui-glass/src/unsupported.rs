@@ -16,6 +16,11 @@ pub fn capability() -> Capability {
     Capability::SolidOnly
 }
 
+/// No system choice of light or dark is read here: the std widgets' own stands.
+pub fn system_dark() -> Option<bool> {
+    None
+}
+
 pub fn attach(
     _window: &impl HasWindowHandle,
     _geometry: Geometry,

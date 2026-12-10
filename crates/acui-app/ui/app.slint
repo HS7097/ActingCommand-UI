@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { Button, LineEdit, ListView, Palette, ScrollView, Slider, TextEdit } from "std-widgets.slint";
+import { Button, LineEdit, ListView, ScrollView, Slider, TextEdit } from "std-widgets.slint";
 import { AeroConst, Card, CardTitle, CardTone, FocusRing, HoldButton, Look, Scale, Severity, SkinButton, SkinCheckBox, SkinComboBox, SkinDropDown, SkinSegment, SkinStepper, SkinTab, StatusDot, StatusTone, WindowChrome } from "kit/lib.slint";
 
 // The kit's globals the Rust side reaches, each window's own copy.
@@ -4910,8 +4910,10 @@ export component WorkbenchWindow inherits Window {
     callback language-changed(int);
     callback theme-changed(int);
     callback color-scheme-changed(int);
-    // #524 509l: the top bar's button, with whether dark is what shows now.
-    callback color-scheme-toggled(bool);
+    // #524 509l: the top bar's button; whether dark shows now: dark picked, or the system's
+    // picked and the system dark.
+    callback color-scheme-toggled();
+    property <bool> shows-dark: Look.scheme == 1 || (Look.scheme == 0 && Look.system-dark);
 
     // The page, and the frame the theme draws round it.
     WindowChrome {
@@ -5013,11 +5015,11 @@ export component WorkbenchWindow inherits Window {
                         // The Aero skin is light whatever this says, and the button says so.
                         SkinButton {
                             text: Look.aero ? Strings.scheme-aero-fixed
-                                : Palette.color-scheme == ColorScheme.dark ? Strings.scheme-to-light
+                                : root.shows-dark ? Strings.scheme-to-light
                                 : Strings.scheme-to-dark;
                             enabled: !Look.aero;
                             clicked => {
-                                root.color-scheme-toggled(Palette.color-scheme == ColorScheme.dark);
+                                root.color-scheme-toggled();
                             }
                         }
                         SkinButton {

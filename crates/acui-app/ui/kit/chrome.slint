@@ -119,15 +119,11 @@ export component WindowChrome inherits Rectangle {
     in property <string> close-label;
     property <bool> aero: Look.aero;
     property <int> scheme: Look.scheme;
-    // #524 509l: the system's own light or dark, as the std widgets hold it
-    // before anything sets theirs; what "as the system has it" puts back once
-    // something did.
-    property <ColorScheme> system-scheme;
     // A window starts in the flat skin and the std widgets' own setting,
-    // which follows the system and goes on following it while nothing sets it;
-    // Look.skin and Look.scheme are set only once it exists.
+    // which follows the system; Look.skin and Look.scheme are set only once it
+    // exists. #524 509l: dark or light when one is picked; else, as before, the
+    // system's, which the std widgets go on following.
     init => {
-        root.system-scheme = Palette.color-scheme;
         if (root.aero || root.scheme != 0) {
             root.apply-scheme();
         }
@@ -142,7 +138,7 @@ export component WindowChrome inherits Rectangle {
         Palette.color-scheme = root.aero ? ColorScheme.light
             : root.scheme == 1 ? ColorScheme.dark
             : root.scheme == 2 ? ColorScheme.light
-            : root.system-scheme;
+            : ColorScheme.unknown;
     }
     stage := Rectangle {
         opacity: Look.appear ? 1 : 0;

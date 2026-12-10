@@ -36,6 +36,12 @@ use crate::workbench::model::{AccountsNote, Model};
 use crate::workbench::{self, Reading};
 use crate::{LedgerWindow, Look, Scale, Strings, WorkbenchWindow};
 
+/// #524 509l: whether the system shows apps dark, as Windows keeps it now; not where that
+/// cannot be read, which shows light there.
+pub fn system_dark() -> bool {
+    acui_glass::system_dark().unwrap_or(false)
+}
+
 /// The shared look on one window, of either kind: the words of the language
 /// shown, the text size's factor, the theme's skin, and the three boxes on what
 /// is picked. A new window gets it before it shows.
@@ -51,6 +57,7 @@ macro_rules! apply_appearance {
         let scheme = ui.color_scheme.get();
         window.set_scheme_index(scheme.index());
         window.global::<Look>().set_scheme(scheme.index());
+        window.global::<Look>().set_system_dark(crate::ui::system_dark());
         skin::apply_before_show(window.global::<Look>(), ui, $key);
     }};
 }
@@ -395,6 +402,7 @@ impl Ui {
     pub fn set_color_scheme(&self, scheme: ColorScheme) {
         let saved = self.settings.save_color_scheme(scheme);
         self.color_scheme.set(scheme);
+        self.refresh_system_dark();
         if let Some(window) = self.workbench() {
             window.set_scheme_index(scheme.index());
             window.global::<Look>().set_scheme(scheme.index());
@@ -409,6 +417,30 @@ impl Ui {
             });
         }
         self.settings_saved(saved);
+    }
+
+    /// #524 509l: the workbench top bar's button: the other of what shows now, dark picked,
+    /// light picked, or the system's as Windows keeps it now; never the system's itself, which
+    /// only the box picks.
+    pub fn toggle_color_scheme(&self) {
+        let dark_now = match self.color_scheme.get() {
+            ColorScheme::Dark => true,
+            ColorScheme::Light => false,
+            ColorScheme::System => system_dark(),
+        };
+        self.set_color_scheme(ColorScheme::toggled(dark_now));
+    }
+
+    /// #524 509l: every window's word of whether the system shows apps dark, read now: what
+    /// the top bar's button says it goes to while the system's is picked.
+    pub fn refresh_system_dark(&self) {
+        let dark = system_dark();
+        if let Some(window) = self.workbench() {
+            window.global::<Look>().set_system_dark(dark);
+        }
+        for handle in self.ledgers() {
+            handle.window.global::<Look>().set_system_dark(dark);
+        }
     }
 
     /// A box's save: its failure goes to the log and stays on screen; a save
@@ -1081,9 +1113,9 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.set_color_scheme(ColorScheme::from_index(index));
         }
     });
-    window.on_color_scheme_toggled(|dark_now| {
+    window.on_color_scheme_toggled(|| {
         if let Some(ui) = current() {
-            ui.set_color_scheme(ColorScheme::toggled(dark_now));
+            ui.toggle_color_scheme();
         }
     });
     window.window().on_close_requested(|| {

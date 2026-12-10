@@ -575,6 +575,8 @@ fn landed(landing: Landing, generation: u64) {
 }
 
 fn live_landed(ui: &Ui, read: LiveRead) {
+    // #524 509l: on the status read's clock, so the light or dark button follows the system.
+    ui.refresh_system_dark();
     let probe = probe_of(&read);
     let (landed, link_changed, note_changed) = {
         let mut model = ui.model.borrow_mut();

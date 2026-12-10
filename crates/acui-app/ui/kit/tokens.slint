@@ -47,6 +47,10 @@ export global Look {
     // #524 509l: light or dark in the flat skin: 0 as the system has it, 1 dark,
     // 2 light; set as the skin is. The Aero skin is light whatever this says.
     in property <int> scheme;
+    // Whether the system shows apps dark, as Windows keeps it, read again as the
+    // workbench reads the Runtime's status: what "as the system has it" shows.
+    // False where it cannot be read.
+    in property <bool> system-dark;
     // Whether this window draws its own Aero frame instead of the system's:
     // only on Windows, and it falls back to false if that frame cannot be put
     // in place.

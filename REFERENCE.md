@@ -1657,11 +1657,9 @@ dark:
   windows did before there was a choice. The workbench's top bar has a button for it as well, which goes
   to the other of what shows now ("Go Light" while dark shows, "Go Dark" otherwise) and never back to
   the system's, which only this box picks; in Win7 Aero it is off and reads "Aero Is Light".
-  What shows now is read from the std widgets: each window keeps the system's light or dark as they
-  have it when the window is made, and leaves them following the system while nothing has set them.
-  If the platform could not yet say which when the window was made, and something has set them since
-  (Win7 Aero and back, or Dark or Light and back to As the System), the button may take a dark system
-  for light there and go dark; this box always says which.
+  What shows now is what is picked, and with As the System what Windows keeps as the person's choice for
+  apps (`AppsUseLightTheme`), read as the button is pressed and again with each read of the Runtime's
+  status, so that its words follow the system; off Windows it is taken for light.
 
   On Windows, Win7 Aero draws the window's own frame: a caption band and an 8px edge of see-through glass,
   Win7's caption buttons, and a window that fades in over 250 ms and out over 180 ms. Moving, snapping,
