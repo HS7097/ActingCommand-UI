@@ -1903,6 +1903,10 @@ pub struct Labels {
     /// in grey, when it ran.
     pub goals_needs_stale: &'static str,
     pub goals_needs_evaluated: &'static str,
+    /// #524 509k: the group at the Goals page's end, of the materials the characters need that
+    /// no entry shows; how many of them have no name here.
+    pub goals_others_title: &'static str,
+    pub goals_others_unnamed: &'static str,
     /// In grey under a goal's bar, whose words say the amount read: when it was read.
     pub goals_read_when: &'static str,
     /// Grey, when the Runtime has not evaluated since it started; in amber, with the codes, when
@@ -3823,6 +3827,8 @@ pub const ZH: Labels = Labels {
     goals_need_making: "角色要用 {}（要合成，这台上没有能合成它的任务）",
     goals_needs_stale: "目标刚改过，下面是改之前那次评估的数",
     goals_needs_evaluated: "角色要用多少按 {} 那次评估",
+    goals_others_title: "角色要用到的其它材料",
+    goals_others_unnamed: "另有 {} 个材料暂时没有名字",
     goals_read_when: "{} 读到",
     goals_needs_not_evaluated: "还没评估过：Runtime 这次启动以后还没算过角色要用多少，下面的条只按目标画",
     goals_bars_failed: "角色要用多少、常备线压着什么，暂时读不到（{}）：下面的条只按目标画，稍后会自动再读",
@@ -5562,6 +5568,8 @@ pub const EN: Labels = Labels {
     goals_need_making: "The characters need {} (to be made; no task on this instance makes it)",
     goals_needs_stale: "The goals changed just now: the numbers below are of the evaluation before that",
     goals_needs_evaluated: "What the characters need is as evaluated at {}",
+    goals_others_title: "Other Materials the Characters Need",
+    goals_others_unnamed: "{} more materials have no name yet",
     goals_read_when: "Read {}",
     goals_needs_not_evaluated: "Not evaluated yet: the Runtime has not worked out what the characters need since it started, so the bars below show the goals alone",
     goals_bars_failed: "What the characters need and what the lines hold back cannot be read right now ({}): the bars below show the goals alone; they are read again by themselves shortly",

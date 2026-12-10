@@ -401,7 +401,9 @@ impl ReadLane {
                 // #524 509j: the two layers of each pool's need, and how each line stands.
                 let needs = self.ask_part(&client, &epoch, alias, goal_records::read_needs);
                 let lines = self.ask_part(&client, &epoch, alias, goal_records::read_lines);
-                Ok(goals::goals_read(epoch, alias, view, records, needs, lines))
+                // #524 509k: and what names the pools no entry of the page shows.
+                let items = self.ask_part(&client, &epoch, alias, goal_records::read_items);
+                Ok(goals::goals_read(epoch, alias, view, records, needs, lines, items))
             }
             Err(error) => match pack::view_unsupported(&error) {
                 Some(code) => {

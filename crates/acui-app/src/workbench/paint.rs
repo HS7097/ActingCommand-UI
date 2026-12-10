@@ -63,7 +63,7 @@ use super::card::{
     reason_logged, Band, CardView, DeviceEntry, DevicePause, DeviceView, Down, Line, RailItem,
     ReasonClass, Runner,
 };
-use super::goals::{GoalBars, GoalSaid, GoalsView, PickSaid, PickerView, WritesNow};
+use super::goals::{GoalBars, GoalSaid, GoalsView, OtherNeed, PickSaid, PickerView, WritesNow};
 use super::model::{Fault, Page, RightTab};
 use super::picture::{
     DimWhy, Doing, EmptyWhy, Offline, Origin, OverlayView, PictureView, RefreshHold, RefreshWhyNot,
@@ -3319,7 +3319,7 @@ fn goals_page(
         document: validity.into(),
         document_warning: expired,
     };
-    let rows = if listed {
+    let mut rows: Vec<GoalRowData> = if listed {
         page.lines
             .iter()
             .enumerate()
@@ -3331,6 +3331,10 @@ fn goals_page(
     } else {
         Vec::new()
     };
+    // #524 509k: after the page's own lines, which keep their places.
+    if listed {
+        rows.extend(other_rows(labels, bars));
+    }
     (data, rows)
 }
 
@@ -4579,6 +4583,66 @@ fn needs_words(
             labels.goals_needs_unsubtracted,
             &[&needed, &stock, &held.to_string(), &gap.to_string()],
         ),
+    }
+}
+
+/// #524 509k: the group at the page's end, of the pools the characters need that no entry of the
+/// page shows (`GoalBars::others`), read only: its title; when the evaluation its numbers are of
+/// ran; a row for each pool the items name, in the part's order ([`other_need_row`]); and how many
+/// of them the items name not, which are never shown by their ids. Nothing while it has no pool.
+fn other_rows(labels: &Labels, bars: &GoalBars) -> Vec<GoalRowData> {
+    let Some(others) = &bars.others else {
+        return Vec::new();
+    };
+    if others.rows.is_empty() && others.unnamed.is_empty() {
+        return Vec::new();
+    }
+    let note = |text: String| GoalRowData {
+        kind: GoalRowKind::Note,
+        title: text.into(),
+        ..GoalRowData::default()
+    };
+    let mut rows = vec![GoalRowData {
+        kind: GoalRowKind::Heading,
+        title: labels.goals_others_title.into(),
+        ..GoalRowData::default()
+    }];
+    if let Some(set) = bars.needs.as_ref().and_then(|needs| needs.set) {
+        let at = format_date_minute(set.evaluated_at_ms);
+        rows.push(note(fill(labels.goals_needs_evaluated, &[&at])));
+    }
+    rows.extend(others.rows.iter().map(|other| other_need_row(labels, other)));
+    if !others.unnamed.is_empty() {
+        let count = others.unnamed.len().to_string();
+        rows.push(note(fill(labels.goals_others_unnamed, &[&count])));
+    }
+    rows
+}
+
+/// A row of that group: its item's name, and its `needs` row drawn as a resource entry's is from
+/// one ([`resource_row`]): with a goal, the bar and its words; without, what the characters need,
+/// by how that was reached. Nothing to set or press.
+fn other_need_row(labels: &Labels, other: &OtherNeed) -> GoalRowData {
+    let need = &other.need;
+    let (value, met, bar) = match need.goal {
+        Some(numbers) => {
+            let bar = GoalBar::of_needs(&numbers);
+            let met = bar.is_ok_and(|bar| bar.gap == 0);
+            (needs_words(labels, &numbers, bar), met, bar.ok())
+        }
+        None => (need_alone_words(labels, need), false, None),
+    };
+    let (green, orange, blue) = bar.map_or((0.0, 0.0, 0.0), |bar| bar.shares());
+    GoalRowData {
+        kind: GoalRowKind::Entry,
+        title: other.name.clone().into(),
+        value: value.into(),
+        value_met: met,
+        bar_shown: bar.is_some(),
+        bar_green: green,
+        bar_orange: orange,
+        bar_blue: blue,
+        ..GoalRowData::default()
     }
 }
 

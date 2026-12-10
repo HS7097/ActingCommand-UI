@@ -182,8 +182,8 @@ use actingcommand_runtime_client::RuntimeClientError;
 use serde_json::{Map, Value};
 
 use super::goal_records::{
-    self, placed, records_key, record_key, LinesLoaded, NeedsLoaded, PartAnswer, RecordLine,
-    RecordsBlock, RecordsLine, RecordsLoaded, RecordsShown, Slot,
+    self, placed, records_key, record_key, ItemsLoaded, LinesLoaded, NeedsLoaded, PartAnswer,
+    RecordLine, RecordsBlock, RecordsLine, RecordsLoaded, RecordsShown, Slot,
 };
 use super::{configure_config, pack};
 use crate::{runtime_connection, ClientFailure, Spelling};
@@ -240,6 +240,8 @@ pub struct GoalsRead {
     /// on the same connection; none when the view was not read either.
     pub needs: Option<PartAnswer<NeedsLoaded>>,
     pub lines: Option<PartAnswer<LinesLoaded>>,
+    /// #524 509k: the part `items`, what names a pool of `needs` no entry of the page shows.
+    pub items: Option<PartAnswer<ItemsLoaded>>,
 }
 
 /// What the view said.
@@ -1153,8 +1155,8 @@ pub enum Form {
     Newer(String),
 }
 
-/// The page of `alias` as the console keeps it, with what its reads of the records, the needs and
-/// the lines came to.
+/// The page of `alias` as the console keeps it, with what its reads of the records, the needs,
+/// the lines and the items came to.
 pub(super) fn goals_read(
     epoch: String,
     alias: &str,
@@ -1162,6 +1164,7 @@ pub(super) fn goals_read(
     records: PartAnswer<RecordsLoaded>,
     needs: PartAnswer<NeedsLoaded>,
     lines: PartAnswer<LinesLoaded>,
+    items: PartAnswer<ItemsLoaded>,
 ) -> GoalsRead {
     let answer = GoalsAnswer::Read(GoalsLoaded(Box::new(view)));
     GoalsRead {
@@ -1171,6 +1174,7 @@ pub(super) fn goals_read(
         records: Some(records),
         needs: Some(needs),
         lines: Some(lines),
+        items: Some(items),
     }
 }
 
@@ -1178,7 +1182,15 @@ pub(super) fn goals_read(
 /// (`super::pack::view_unsupported`).
 pub(super) fn goals_unsupported(epoch: String, alias: &str, code: &'static str) -> GoalsRead {
     let answer = GoalsAnswer::Unsupported { code };
-    GoalsRead { epoch, alias: alias.to_owned(), answer, records: None, needs: None, lines: None }
+    GoalsRead {
+        epoch,
+        alias: alias.to_owned(),
+        answer,
+        records: None,
+        needs: None,
+        lines: None,
+        items: None,
+    }
 }
 
 /// The text of `texts`, each per locale in the order written, in `tongue`: Chinese tries `zh-Hans`,

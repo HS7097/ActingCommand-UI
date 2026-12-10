@@ -11,9 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::time::Instant;
 
+use acui_rows::outcome::Tongue;
 use acui_source::workbench::device::DeviceOp;
 use acui_source::workbench::goal_records::{
-    key_matches, records_key, Came, LinesLoaded, NeedsLoaded, PartAnswer, RecordsLoaded, Room,
+    key_matches, records_key, Came, ItemsLoaded, LinesLoaded, NeedsLoaded, PartAnswer,
+    RecordsLoaded, Room,
 };
 use acui_source::workbench::groups::{self, Place};
 use acui_source::workbench::goals::{
@@ -31,8 +33,8 @@ use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, Rules
 use super::add::AddPanel;
 use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
-    picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, PickAnswer, PickRequest,
-    Picker, PickerView, Picks, WriteTarget, Writes,
+    picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, OtherNeed, OtherNeeds,
+    PickAnswer, PickRequest, Picker, PickerView, Picks, WriteTarget, Writes,
 };
 use super::picture::{
     Doing, LinkNow, Offline, PictureView, Pictures, PreviewGate, RefreshHold, RefreshView,
@@ -201,7 +203,39 @@ struct GoalsSlice {
     /// which it moved again, and why the newest read of either is not there (`GoalBars`).
     needs: Option<NeedsLoaded>,
     lines: Option<LinesLoaded>,
+    /// #524 509k: and the part `items` likewise, what names the pools no entry shows.
+    items: Option<ItemsLoaded>,
     bars_failed: Option<ClientFailure>,
+}
+
+/// #524 509k: the pools of `needs` no resource entry of the page shows (`shown`, by entry name),
+/// in the order the part gives them, each named in `tongue` by `items`, and how many have no name
+/// there, which are left out: never named by their ids. None while either part is not there, or
+/// the Runtime has not evaluated since it started, which says nothing of what there is.
+fn other_needs(
+    needs: Option<&NeedsLoaded>,
+    items: Option<&ItemsLoaded>,
+    shown: &BTreeMap<String, String>,
+    tongue: Tongue,
+) -> Option<OtherNeeds> {
+    let (needs, items) = (needs?, items?);
+    if needs.not_evaluated {
+        return None;
+    }
+    let mut others = OtherNeeds::default();
+    for pool_id in &needs.order {
+        let Some(need) = needs.pools.get(pool_id) else {
+            continue;
+        };
+        if shown.values().any(|pool| pool == pool_id) {
+            continue;
+        }
+        match items.name_of(need.item.as_deref(), pool_id, tongue) {
+            Some(name) => others.rows.push(OtherNeed { name, need: need.clone() }),
+            None => others.unnamed.push(pool_id.clone()),
+        }
+    }
+    Some(others)
 }
 
 /// What a read's part `needs` or `lines` leaves in `kept` (#524 509j): read, the new one; moved
@@ -373,7 +407,7 @@ pub struct Model {
     told_codes: BTreeSet<String>,
     /// #524 509j: by account, the pools its goal needs name that no resource entry of its Goals
     /// page shows, as the log last heard them.
-    needs_unshown: BTreeMap<String, Vec<String>>,
+    needs_unshown: BTreeMap<(String, &'static str), Vec<String>>,
     actions: Actions,
     /// Picked on the top bar, or by `--page` at the start.
     page: Page,
@@ -1324,6 +1358,10 @@ impl Model {
                     Some(lines) => part_landed(&mut slice.lines, lines, &mut bars_failed),
                     None => slice.lines = None,
                 }
+                match read.items.take() {
+                    Some(items) => part_landed(&mut slice.items, items, &mut bars_failed),
+                    None => slice.items = None,
+                }
                 slice.bars_failed = bars_failed;
                 slice.value = Some(read);
                 slice.read_at = Some(now);
@@ -1404,11 +1442,18 @@ impl Model {
                         _ => None,
                     })
                     .collect();
+                let others = other_needs(
+                    self.goals.needs.as_ref(),
+                    self.goals.items.as_ref(),
+                    &pools,
+                    language.outcome_tongue(),
+                );
                 let bars = GoalBars {
                     needs: self.goals.needs.clone(),
                     lines: self.goals.lines.clone(),
                     pools,
                     failed: self.goals.bars_failed.clone(),
+                    others,
                 };
                 GoalsView::Read(page, writes, self.goals.records_error.clone(), bars)
             }
@@ -2195,8 +2240,13 @@ impl Model {
     /// #524 509j: the pools the goal needs of `alias` name that its Goals page does not show, as
     /// newly read: whether they differ from what the log last heard of it, and whether that held
     /// any. The log has heard them from now on.
-    pub fn needs_unshown_news(&mut self, alias: &str, pools: &[String]) -> (bool, bool) {
-        let before = self.needs_unshown.insert(alias.to_owned(), pools.to_vec());
+    pub fn needs_unshown_news(
+        &mut self,
+        alias: &str,
+        what: &'static str,
+        pools: &[String],
+    ) -> (bool, bool) {
+        let before = self.needs_unshown.insert((alias.to_owned(), what), pools.to_vec());
         let held = before.as_ref().is_some_and(|before| !before.is_empty());
         (before.as_deref() != Some(pools), held)
     }
