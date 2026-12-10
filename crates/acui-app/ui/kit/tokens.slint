@@ -44,6 +44,9 @@ export global Look {
     // The skin this window is drawn in: set before the window shows, and again
     // whenever a theme is picked in any window.
     in property <Skin> skin;
+    // #524 509l: light or dark in the flat skin: 0 as the system has it, 1 dark,
+    // 2 light; set as the skin is. The Aero skin is light whatever this says.
+    in property <int> scheme;
     // Whether this window draws its own Aero frame instead of the system's:
     // only on Windows, and it falls back to false if that frame cannot be put
     // in place.

@@ -922,6 +922,11 @@ pub fn install_callbacks(handle: &Rc<LedgerHandle>) {
             ui.set_language(language_from_index(index));
         }
     });
+    handle.window.on_color_scheme_changed(|index| {
+        if let Some(ui) = crate::ui::current() {
+            ui.set_color_scheme(crate::settings::ColorScheme::from_index(index));
+        }
+    });
     handle.window.on_theme_changed(|index| {
         if let Some(ui) = ui::current() {
             ui.set_theme(Theme::from_index(index));

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { Button, LineEdit, ListView, ScrollView, Slider, TextEdit } from "std-widgets.slint";
+import { Button, LineEdit, ListView, Palette, ScrollView, Slider, TextEdit } from "std-widgets.slint";
 import { AeroConst, Card, CardTitle, CardTone, FocusRing, HoldButton, Look, Scale, Severity, SkinButton, SkinCheckBox, SkinComboBox, SkinDropDown, SkinSegment, SkinStepper, SkinTab, StatusDot, StatusTone, WindowChrome } from "kit/lib.slint";
 
 // The kit's globals the Rust side reaches, each window's own copy.
@@ -650,6 +650,13 @@ export global Strings {
     in property <[string]> text-size-options;
     in property <[string]> language-options;
     in property <[string]> theme-options;
+    // #524 509l: light or dark, its box's options, and the top bar's button: what a press
+    // goes to, or why it is off.
+    in property <string> scheme;
+    in property <[string]> scheme-options;
+    in property <string> scheme-to-light;
+    in property <string> scheme-to-dark;
+    in property <string> scheme-aero-fixed;
     in property <[string]> severity-min-options;
     in property <[string]> severity-max-options;
     in property <string> id-placeholder;
@@ -1020,6 +1027,7 @@ export component LedgerWindow inherits Window {
     in-out property <int> text-size-index <=> text-size-box.current-index;
     in-out property <int> language-index <=> language-box.current-index;
     in-out property <int> theme-index <=> theme-box.current-index;
+    in-out property <int> scheme-index <=> scheme-box.current-index;
 
     callback tab-changed(int);
     callback minimum-severity-changed(int);
@@ -1042,6 +1050,7 @@ export component LedgerWindow inherits Window {
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
+    callback color-scheme-changed(int);
     callback unlock-owner();
     // By the pause line's place among `pauses` as painted.
     callback resume-asked(int);
@@ -1115,6 +1124,17 @@ export component LedgerWindow inherits Window {
                             model: Strings.theme-options;
                             selected => {
                                 root.theme-changed(self.current-index);
+                            }
+                        }
+                        // #524 509l: light or dark, the flat skin's alone.
+                        Caption { text: Strings.scheme; }
+                        scheme-box := SkinComboBox {
+                            accessible-label: Strings.scheme;
+                            width: 110px * Scale.factor;
+                            model: Strings.scheme-options;
+                            enabled: !Look.aero;
+                            selected => {
+                                root.color-scheme-changed(self.current-index);
                             }
                         }
                     }
@@ -4764,6 +4784,7 @@ export component WorkbenchWindow inherits Window {
     in-out property <int> text-size-index <=> text-size-box.current-index;
     in-out property <int> language-index <=> language-box.current-index;
     in-out property <int> theme-index <=> theme-box.current-index;
+    in-out property <int> scheme-index <=> scheme-box.current-index;
 
     callback page-picked(WorkbenchPage);
     // By the card's alias: the card picked, and its own "pause this account" and "resume this
@@ -4888,6 +4909,9 @@ export component WorkbenchWindow inherits Window {
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
+    callback color-scheme-changed(int);
+    // #524 509l: the top bar's button, with whether dark is what shows now.
+    callback color-scheme-toggled(bool);
 
     // The page, and the frame the theme draws round it.
     WindowChrome {
@@ -4970,6 +4994,32 @@ export component WorkbenchWindow inherits Window {
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
+                        // #524 509l (Workflow #509 section 3.1): the text size and light or dark at hand,
+                        // writing what the settings page's boxes write, which follow them.
+                        HorizontalLayout {
+                            spacing: 2px;
+                            horizontal-stretch: 0;
+                            for size[index] in Strings.text-size-options: SkinSegment {
+                                label: size;
+                                selected: root.text-size-index == index;
+                                // Picking the one in effect would only write it again.
+                                enabled: root.text-size-index != index;
+                                clicked => {
+                                    root.text-size-changed(index);
+                                }
+                            }
+                        }
+                        // Goes to the other of what shows now; back to the system's on the settings page.
+                        // The Aero skin is light whatever this says, and the button says so.
+                        SkinButton {
+                            text: Look.aero ? Strings.scheme-aero-fixed
+                                : Palette.color-scheme == ColorScheme.dark ? Strings.scheme-to-light
+                                : Strings.scheme-to-dark;
+                            enabled: !Look.aero;
+                            clicked => {
+                                root.color-scheme-toggled(Palette.color-scheme == ColorScheme.dark);
+                            }
+                        }
                         SkinButton {
                             text: Strings.open-ledger;
                             enabled: root.installed;
@@ -6294,6 +6344,17 @@ export component WorkbenchWindow inherits Window {
                                             model: Strings.theme-options;
                                             selected => {
                                                 root.theme-changed(self.current-index);
+                                            }
+                                        }
+                                        // #524 509l: light or dark, the flat skin's alone.
+                                        Caption { text: Strings.scheme; }
+                                        scheme-box := SkinComboBox {
+                                            accessible-label: Strings.scheme;
+                                            width: 110px * Scale.factor;
+                                            model: Strings.scheme-options;
+                                            enabled: !Look.aero;
+                                            selected => {
+                                                root.color-scheme-changed(self.current-index);
                                             }
                                         }
                                     }

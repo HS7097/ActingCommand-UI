@@ -15,8 +15,8 @@
 //! key, since in a root every path comes from the root: each such line is a warning,
 //! and kept.
 //!
-//! The keys: `lang`, `text_size` and
-//! `theme`, and the optional `state_root`, `actingd_config` and `actingd_exe`
+//! The keys: `lang`, `text_size`, `theme` and `color_scheme` (#524 509l), and the
+//! optional `state_root`, `actingd_config` and `actingd_exe`
 //! (absolute paths, written as TOML literal strings in single quotes; the per-user
 //! file's only), and
 //! `preview_frame_gap_seconds`, the least time between two frames the workbench's
@@ -139,11 +139,70 @@ impl Theme {
     }
 }
 
+/// #524 509l: light or dark in the flat skin, as `color_scheme` spells it: as the system has
+/// it (the default, what the windows did before there was a choice), dark or light. Picked in
+/// any window or by the workbench's top bar, applied to every window at once and saved, like the
+/// theme; the Aero skin is light whatever it says. A value that is none of them is an issue: the
+/// windows follow the system, and the line is kept as written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorScheme {
+    System,
+    Dark,
+    Light,
+}
+
+impl ColorScheme {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    pub fn from_wire(text: &str) -> Option<Self> {
+        match text {
+            "system" => Some(Self::System),
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            _ => None,
+        }
+    }
+
+    /// The box's order, and `Look.scheme`'s.
+    pub const fn from_index(index: i32) -> Self {
+        match index {
+            1 => Self::Dark,
+            2 => Self::Light,
+            _ => Self::System,
+        }
+    }
+
+    pub const fn index(self) -> i32 {
+        match self {
+            Self::System => 0,
+            Self::Dark => 1,
+            Self::Light => 2,
+        }
+    }
+
+    /// The top bar's press, from what shows now: the other of the two, never the system's,
+    /// which only the box picks.
+    pub const fn toggled(dark_now: bool) -> Self {
+        if dark_now {
+            Self::Light
+        } else {
+            Self::Dark
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub language: Language,
     pub text_size: TextSize,
     pub theme: Theme,
+    pub color_scheme: ColorScheme,
     /// The state root to open when `--state-root` is not given.
     pub state_root: Option<PathBuf>,
     /// The actingd configuration file the launcher passes as `--config`.
@@ -162,6 +221,7 @@ impl Default for Settings {
             language: Language::Zh,
             text_size: TextSize::Standard,
             theme: Theme::Flat,
+            color_scheme: ColorScheme::System,
             state_root: None,
             actingd_config: None,
             actingd_exe: None,
@@ -412,6 +472,10 @@ fn read(path: Option<PathBuf>, root_file: bool, chosen: Chosen) -> Loaded {
                 Some(theme) => settings.theme = theme,
                 None => issues.push(unknown("theme")),
             },
+            "color_scheme" => match ColorScheme::from_wire(value) {
+                Some(scheme) => settings.color_scheme = scheme,
+                None => issues.push(unknown("color_scheme")),
+            },
             "state_root" | "actingd_config" | "actingd_exe" if root_file => {
                 issues.push(SettingsIssue::PathKeyIgnored {
                     path: path.clone(),
@@ -552,6 +616,11 @@ impl SettingsFile {
     /// Writes the theme, and nothing else, for the same reason.
     pub fn save_theme(&self, theme: Theme) -> Result<(), SettingsIssue> {
         self.save_key("theme", &format!("\"{}\"", theme.wire()))
+    }
+
+    /// #524 509l: writes light or dark, and nothing else, for the same reason.
+    pub fn save_color_scheme(&self, scheme: ColorScheme) -> Result<(), SettingsIssue> {
+        self.save_key("color_scheme", &format!("\"{}\"", scheme.wire()))
     }
 
     /// Sets one key to `value` (TOML as written, quotes included). The file is

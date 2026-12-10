@@ -29,7 +29,7 @@ use crate::ledger::paint::shared;
 use crate::ledger::resume::ResumeElsewhere;
 use crate::ledger::{self, LedgerHandle, OpenArgs};
 use crate::report;
-use crate::settings::{Settings, SettingsFile, SettingsIssue, TextSize, Theme};
+use crate::settings::{ColorScheme, Settings, SettingsFile, SettingsIssue, TextSize, Theme};
 use crate::skin::{self, Closing, Skins, WindowKey};
 use crate::strings::{fill, Labels, Language};
 use crate::workbench::model::{AccountsNote, Model};
@@ -48,6 +48,9 @@ macro_rules! apply_appearance {
         window.set_text_size_index(size.index());
         window.set_language_index(language_index(ui.language.get()));
         window.set_theme_index(ui.theme.get().index());
+        let scheme = ui.color_scheme.get();
+        window.set_scheme_index(scheme.index());
+        window.global::<Look>().set_scheme(scheme.index());
         skin::apply_before_show(window.global::<Look>(), ui, $key);
     }};
 }
@@ -56,6 +59,8 @@ pub struct Ui {
     pub language: Cell<Language>,
     pub text_size: Cell<TextSize>,
     pub theme: Cell<Theme>,
+    /// #524 509l: light or dark in the flat skin.
+    pub color_scheme: Cell<ColorScheme>,
     /// Each window's look, by the theme.
     pub skins: Skins,
     /// The settings file the boxes save to.
@@ -113,6 +118,7 @@ impl Ui {
             language: Cell::new(language),
             text_size: Cell::new(stored.text_size),
             theme: Cell::new(stored.theme),
+            color_scheme: Cell::new(stored.color_scheme),
             skins: Skins::detect(),
             settings,
             resume_elsewhere: stored.resume_elsewhere.clone(),
@@ -378,6 +384,28 @@ impl Ui {
         if saved.is_ok() {
             self.notices.borrow_mut().settings.retain(|issue| {
                 !matches!(issue, SettingsIssue::UnknownValue { key: "theme", .. })
+            });
+        }
+        self.settings_saved(saved);
+    }
+
+    /// #524 509l: light or dark picked in either kind of window, or by the workbench's top bar:
+    /// applied now in every window, through each window's own look, and saved, as the theme is;
+    /// a save that fails still leaves it applied, and says so at the top.
+    pub fn set_color_scheme(&self, scheme: ColorScheme) {
+        let saved = self.settings.save_color_scheme(scheme);
+        self.color_scheme.set(scheme);
+        if let Some(window) = self.workbench() {
+            window.set_scheme_index(scheme.index());
+            window.global::<Look>().set_scheme(scheme.index());
+        }
+        for handle in self.ledgers() {
+            handle.window.set_scheme_index(scheme.index());
+            handle.window.global::<Look>().set_scheme(scheme.index());
+        }
+        if saved.is_ok() {
+            self.notices.borrow_mut().settings.retain(|issue| {
+                !matches!(issue, SettingsIssue::UnknownValue { key: "color_scheme", .. })
             });
         }
         self.settings_saved(saved);
@@ -1048,6 +1076,16 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.set_theme(Theme::from_index(index));
         }
     });
+    window.on_color_scheme_changed(|index| {
+        if let Some(ui) = current() {
+            ui.set_color_scheme(ColorScheme::from_index(index));
+        }
+    });
+    window.on_color_scheme_toggled(|dark_now| {
+        if let Some(ui) = current() {
+            ui.set_color_scheme(ColorScheme::toggled(dark_now));
+        }
+    });
     window.window().on_close_requested(|| {
         let Some(ui) = current() else {
             return CloseRequestResponse::HideWindow;
@@ -1113,6 +1151,11 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_text_size_options(shared(&labels.text_sizes));
     global.set_language_options(shared(&labels.languages));
     global.set_theme_options(shared(&labels.theme_options));
+    global.set_scheme(labels.scheme.into());
+    global.set_scheme_options(shared(&labels.scheme_options));
+    global.set_scheme_to_light(labels.scheme_to_light.into());
+    global.set_scheme_to_dark(labels.scheme_to_dark.into());
+    global.set_scheme_aero_fixed(labels.scheme_aero_fixed.into());
     global.set_severity_min_options(shared(&labels.severity_min));
     global.set_severity_max_options(shared(&labels.severity_max));
     global.set_id_placeholder(labels.id_placeholder.into());
