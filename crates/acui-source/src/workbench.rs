@@ -135,6 +135,7 @@ pub mod device;
 pub mod goal_records;
 pub mod goals;
 pub mod groups;
+pub mod matrix;
 pub mod pack;
 pub mod preview;
 pub mod rules;

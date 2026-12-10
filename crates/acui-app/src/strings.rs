@@ -420,6 +420,8 @@ pub struct Labels {
     pub read_panicked: &'static str,
     pub start: &'static str,
     pub request_shutdown: &'static str,
+    /// Its button, which acts only when held (#524 509m).
+    pub request_shutdown_hold: &'static str,
     /// pid, owner epoch.
     pub runtime_running: &'static str,
     /// client error code, client operation.
@@ -1132,20 +1134,40 @@ pub struct Labels {
     pub save: &'static str,
     pub evidence_not_whole: &'static str,
     pub evidence_said: &'static str,
-    /// The settings page's group of one device's backends (HS-U): its title, with the account;
-    /// its two rows' names; each backend's name as the contract's table has them, MuMu's own
-    /// one name for both; an online value's when and through which way, and the file's value
-    /// under it; when a change takes effect, with the switch claim's wait and the client's whole
-    /// wait for the switch in whole seconds (`settings::backend_effect_words`); the pair; the
+    /// One device's backends on the settings page (HS-U), in its row of the table of the
+    /// instances since #524 509m: its two boxes' names; each backend's name as the contract's
+    /// table has them, MuMu's own one name for both; an online value's when and through which
+    /// way, and the file's value under it; when a change takes effect, with the switch claim's
+    /// wait and the client's whole wait for the switch in whole seconds
+    /// (`settings::backend_effect_words`); the pair; the
     /// question a capture under MuMu's own touch asks, the first choice of its box and its two
     /// buttons; "use the file's value", and that it takes the other along; the device's
     /// self-check, each entry with what it came to, when in `backend_paren`; where the group
     /// stands, a switch out with the client's whole wait in whole seconds
     /// (`settings::switching_words`), and that the device is operated from the main page, or
     /// its picture refreshed, so no switch until that is over (UI-3e1-a).
-    pub backend_group: &'static str,
     pub backend_touch: &'static str,
     pub backend_capture: &'static str,
+    /// The settings page's table of the instances (#524 509m): its title and the line under it;
+    /// the headings of its first and last columns, the others being the settings' own names; what
+    /// each heading says to the pointer resting on it; whether a device's emulator runs as the
+    /// newest `Status` last read it, with when; and a backend's grey line in a row.
+    pub table_title: &'static str,
+    pub table_note: &'static str,
+    pub table_instance: &'static str,
+    pub table_link: &'static str,
+    /// The backends' column: its heading, and each backend's short name before its box.
+    pub table_backends: &'static str,
+    pub table_touch_short: &'static str,
+    pub table_capture_short: &'static str,
+    pub table_quiet_note: &'static str,
+    pub table_start_note: &'static str,
+    pub table_idle_note: &'static str,
+    pub table_link_note: &'static str,
+    pub table_running: &'static str,
+    pub table_not_running: &'static str,
+    pub table_no_reading: &'static str,
+    pub table_backend_note: &'static str,
     pub backend_touch_adb: &'static str,
     pub backend_touch_maatouch: &'static str,
     pub backend_touch_minitouch: &'static str,
@@ -2851,6 +2873,7 @@ pub const ZH: Labels = Labels {
     read_panicked: "读取 Runtime 状态时程序内部出错，下一轮会重试；详情见技术日志",
     start: "启动",
     request_shutdown: "请求关闭",
+    request_shutdown_hold: "长按请求关闭",
     runtime_running: "Runtime 运行中 · PID {} · owner epoch {}",
     runtime_not_running: "Runtime 未运行 · {}（{}）",
     already_running: "已在运行，未拉起",
@@ -3296,9 +3319,24 @@ pub const ZH: Labels = Labels {
     save: "保存",
     evidence_not_whole: "只能填整数；什么都没发",
     evidence_said: "{}：{}",
-    backend_group: "设备后端 · {}",
     backend_touch: "触控后端",
     backend_capture: "截图后端",
+    table_title: "实例配置",
+    table_note: "一行一个实例（Runtime 认得的一个账号）；一部设备上的几个应用归在设备下面，「连接」写在设备那一行。\
+                 鼠标停在表头或格子上看说明。触控和截图后端在这里改；免打扰、自动启动、空闲时在主页这个实例的「自动规则」里改。",
+    table_instance: "实例",
+    table_link: "连接",
+    table_backends: "触控 / 截图后端",
+    table_touch_short: "触控",
+    table_capture_short: "截图",
+    table_quiet_note: "这个实例自己的免打扰时段；所有实例共用的那份在下面「日常」里",
+    table_start_note: "Runtime 要不要自己启动并看护这个实例的模拟器。只有扫描接入的 MuMu 实例，Runtime 才能替它启动",
+    table_idle_note: "这个实例一阵子没有任务要跑时，Runtime 怎么处理它",
+    table_link_note: "Runtime 最近一次读到的这台设备的模拟器开没开，带读到的时刻；不一定是此刻的样子",
+    table_running: "开着 · {} 读到",
+    table_not_running: "关着 · {} 读到",
+    table_no_reading: "没有读数",
+    table_backend_note: "{}：{}",
     backend_touch_adb: "ADB 输入",
     backend_touch_maatouch: "MaaTouch",
     backend_touch_minitouch: "minitouch",
@@ -4597,6 +4635,7 @@ pub const EN: Labels = Labels {
     read_panicked: "Reading the Runtime's State Failed Inside the Console; It Tries Again Next Round. Details Are in the Technical Log",
     start: "Start",
     request_shutdown: "Request Shutdown",
+    request_shutdown_hold: "Hold to Request Shutdown",
     runtime_running: "Runtime Running · PID {} · Owner Epoch {}",
     runtime_not_running: "Runtime Not Running · {} ({})",
     already_running: "Already Running, Nothing Started",
@@ -5042,9 +5081,30 @@ pub const EN: Labels = Labels {
     save: "Save",
     evidence_not_whole: "Takes a whole number; nothing was sent",
     evidence_said: "{}: {}",
-    backend_group: "Device Backends · {}",
     backend_touch: "Touch backend",
     backend_capture: "Capture backend",
+    table_title: "Instances",
+    table_note: "One row for each instance (an account the Runtime knows); the applications of \
+                 one device are under it, and Connection is on the device's line. Rest the \
+                 pointer on a heading or a cell for what it says. The touch and capture \
+                 backends are changed here; quiet times, the emulator's start and what to do \
+                 when idle under the instance's Auto Rules on the main page.",
+    table_instance: "Instance",
+    table_link: "Connection",
+    table_backends: "Touch / Capture Backend",
+    table_touch_short: "Touch",
+    table_capture_short: "Capture",
+    table_quiet_note: "The instance's own quiet times; those every instance shares are under \
+                       Everyday below",
+    table_start_note: "Whether the Runtime starts and watches the instance's emulator itself. \
+                       Only for a MuMu instance bound by discovery can the Runtime start it",
+    table_idle_note: "What the Runtime does with the instance when it has no task to run for a while",
+    table_link_note: "Whether the device's emulator ran when the Runtime last read it, with when; not \
+                      necessarily how it is now",
+    table_running: "Running · read {}",
+    table_not_running: "Not running · read {}",
+    table_no_reading: "No reading",
+    table_backend_note: "{}: {}",
     backend_touch_adb: "ADB input",
     backend_touch_maatouch: "MaaTouch",
     backend_touch_minitouch: "minitouch",

@@ -31,12 +31,17 @@
 //! as the last run of `watchdog status` has it (`tools`): only shown, since registering the
 //! task is an installation's step and no setting of the Runtime.
 //!
-//! And after the advanced rows, a group for each device the newest `Status` lists whose
-//! backends the snapshot names (HS-U): its touch and capture backends, each in a box of the
-//! backends that kind of device has, with where its value comes from, and the device's newest
-//! self-check by the entries its touch backend opens. A fixture names no backend, nor does a
-//! Runtime before 0.12.39: no group then, and that is no error. How a group is changed is
-//! `actions::backend_edit`'s.
+//! And first, a table of the instances (#524 509m, Workflow #509 3.5): a row for each instance
+//! the newest `Status` lists, in its order, a device that serves several applications as a line
+//! of its own with them under it, as the left rail has them (`acui_source::workbench::matrix`).
+//! A row has the instance's quiet times, whether the Runtime starts and watches its emulator, and
+//! what it does when idle, each where the rows of its group were; and its touch and capture
+//! backends where the snapshot names them (HS-U), each in a box of the backends that kind of
+//! device has, with where its value comes from, and the device's newest self-check by the
+//! entries its touch backend opens. A fixture names no backend, nor does a Runtime before
+//! 0.12.39: those two cells are empty then, and that is no error. How the backends are changed
+//! is `actions::backend_edit`'s, as before; the other cells are changed where they were. Whether
+//! the emulator runs is the device's: said on the device's line, or the instance's own row.
 
 use std::time::Duration;
 
@@ -44,10 +49,12 @@ use acui_source::workbench::backends::{
     switch_wait, CaptureBackend, CheckStatus, EntryCheck, InEffect, InstanceBackends, Through,
     TouchBackend, CLAIM_WAIT,
 };
+use acui_source::workbench::groups::Place;
+use acui_source::workbench::matrix::{self, InstanceSettings, Reading};
 use acui_source::workbench::{
-    ConfigRead, InstanceLive, ReportedName, ReportedSetting, SettingName, SettingSource,
-    SettingTier, ShownValue, StartRead, UnreadRow, IDLE_AUTO, IDLE_CLOSE_APP, IDLE_NONE,
-    IDLE_STOP_EMULATOR, PRIORITY_LOW, PRIORITY_NORMAL,
+    ConfigRead, InstanceLive, ReportedName, ReportedSetting, SettingName, SettingRow,
+    SettingSource, SettingTier, ShownValue, StartRead, UnreadRow, IDLE_AUTO, IDLE_CLOSE_APP,
+    IDLE_NONE, IDLE_STOP_EMULATOR, PRIORITY_LOW, PRIORITY_NORMAL,
 };
 
 use super::actions::{self, Actions, BackendEdit, EvidenceView, HostQuiet};
@@ -82,8 +89,8 @@ pub enum SettingsView {
         advanced: Vec<SettingLine>,
         evidence: Option<EvidenceView>,
         advanced_after: Vec<SettingLine>,
-        /// Each device's backends, in the order of the newest `Status`.
-        backends: Vec<BackendGroup>,
+        /// The table of the instances, in the order of the newest `Status`.
+        table: Vec<Place<TableRow>>,
         /// The instance ids of devices whose backends the snapshot names and the newest
         /// `Status` does not list: not shown, and said in the log.
         unlisted: Vec<String>,
@@ -100,6 +107,19 @@ pub struct BackendGroup {
     pub account: String,
     pub backends: InstanceBackends,
     pub edit: BackendEdit,
+}
+
+/// One instance's row of the table: its account's alias; its three settings the table has a
+/// column for, each as its row of the page would be; its backends, where the snapshot names
+/// them; and whether its emulator runs, as the newest `Status` last read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableRow {
+    pub account: String,
+    pub quiet: Option<SettingLine>,
+    pub start_emulator: Option<SettingLine>,
+    pub idle: Option<SettingLine>,
+    pub backends: Option<BackendGroup>,
+    pub reading: Reading,
 }
 
 /// Which of a device's self-check entries a group says.
@@ -200,7 +220,29 @@ pub fn view(
     let host_quiet = actions::host_quiet_view(settings, instances, actions);
     let (mut daily, mut advanced, mut advanced_after) = (Vec::new(), Vec::new(), Vec::new());
     let mut evidence = None;
-    for row in settings.rows(&ids) {
+    let grouped: Vec<(String, Option<String>)> = instances
+        .iter()
+        .map(|instance| {
+            let id = instance.instance_id.clone();
+            let group = read.device_groups.get(&id).cloned();
+            (id, group)
+        })
+        .collect();
+    let (placed, rest) = matrix::table(settings.rows(&ids), &grouped);
+    let table = placed
+        .into_iter()
+        .map(|place| match place {
+            Place::Alone(item) => Place::Alone(table_row(item, read, instances, actions, busy)),
+            Place::Device { name, members } => Place::Device {
+                name,
+                members: members
+                    .into_iter()
+                    .map(|item| table_row(item, read, instances, actions, busy))
+                    .collect(),
+            },
+        })
+        .collect();
+    for row in rest {
         // Its editor heads the everyday group in its place, so it is no row as well.
         if row.name == SettingName::QuietTimesHost {
             continue;
@@ -218,44 +260,14 @@ pub fn view(
             evidence = Some(actions::evidence_view(days, row.source, actions));
             continue;
         }
-        // An account the newest `Status` lists has a rules panel, fixtures' included; only one
-        // bound by discovery has its emulator started by the Runtime, which no other may have on.
-        let on_main_page = row.instance.as_deref().is_some_and(|id| {
-            instances.iter().any(|instance| {
-                instance.instance_id == id
-                    && match &row.name {
-                        SettingName::QuietTimes | SettingName::IdleAction => true,
-                        SettingName::StartEmulator => instance.emulator_controls.start,
-                        _ => false,
-                    }
-            })
-        });
-        let account = row.instance.map(|id| account_of(instances, id));
-        let change = change_of(&row.name, row.settable, on_main_page);
-        let line = SettingLine {
-            name: row.name,
-            account,
-            value: row.value,
-            source: row.source,
-            change,
-        };
-        match row.tier {
+        let tier = row.tier;
+        let line = line_of(row, instances);
+        match tier {
             SettingTier::Daily => daily.push(line),
             SettingTier::Advanced if evidence.is_some() => advanced_after.push(line),
             SettingTier::Advanced => advanced.push(line),
         }
     }
-    let backends = instances
-        .iter()
-        .filter_map(|instance| {
-            let backends = read.backends.get(&instance.instance_id)?;
-            Some(BackendGroup {
-                account: instance.alias.clone(),
-                backends: backends.clone(),
-                edit: actions::backend_edit(backends, actions, busy(instance.alias.as_str())),
-            })
-        })
-        .collect();
     let unlisted = read.backends.keys().filter(|id| !ids.contains(&id.as_str())).cloned().collect();
     let unread = settings.unread().to_vec();
     SettingsView::Read {
@@ -264,9 +276,58 @@ pub fn view(
         advanced,
         evidence,
         advanced_after,
-        backends,
+        table,
         unlisted,
         unread,
+    }
+}
+
+/// A row of the page as a line: with its account, and how it is changed. An account the newest
+/// `Status` lists has a rules panel, fixtures' included; only one bound by discovery has its
+/// emulator started by the Runtime, which no other may have on.
+fn line_of(row: SettingRow, instances: &[InstanceLive]) -> SettingLine {
+    let on_main_page = row.instance.as_deref().is_some_and(|id| {
+        instances.iter().any(|instance| {
+            instance.instance_id == id
+                && match &row.name {
+                    SettingName::QuietTimes | SettingName::IdleAction => true,
+                    SettingName::StartEmulator => instance.emulator_controls.start,
+                    _ => false,
+                }
+        })
+    });
+    let account = row.instance.map(|id| account_of(instances, id));
+    let change = change_of(&row.name, row.settable, on_main_page);
+    SettingLine { name: row.name, account, value: row.value, source: row.source, change }
+}
+
+/// `item`'s row of the table: its three cells as lines, its backends' group by what else of its
+/// device is out from here (`busy`), and the newest `Status`'s reading of its emulator.
+fn table_row(
+    item: InstanceSettings,
+    read: &ConfigRead,
+    instances: &[InstanceLive],
+    actions: &Actions,
+    busy: &dyn Fn(&str) -> Option<DeviceBusy>,
+) -> TableRow {
+    let instance = instances.iter().find(|instance| instance.instance_id == item.instance_id);
+    let account = instance.map_or_else(|| item.instance_id.clone(), |found| found.alias.clone());
+    let backends = read.backends.get(&item.instance_id).map(|backends| BackendGroup {
+        account: account.clone(),
+        backends: backends.clone(),
+        edit: actions::backend_edit(backends, actions, busy(account.as_str())),
+    });
+    let reading = instance.map_or(Reading::None, |found| {
+        Reading::of(found.emulator_on, found.emulator_off)
+    });
+    let line = |row: Option<SettingRow>| row.map(|row| line_of(row, instances));
+    TableRow {
+        quiet: line(item.quiet),
+        start_emulator: line(item.start_emulator),
+        idle: line(item.idle),
+        account,
+        backends,
+        reading,
     }
 }
 

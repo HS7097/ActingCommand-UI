@@ -1246,6 +1246,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_concurrent_runs(labels.setting_concurrent_runs.into());
     global.set_apply(labels.apply.into());
     global.set_request_shutdown(labels.request_shutdown.into());
+    global.set_request_shutdown_hold(labels.request_shutdown_hold.into());
     global.set_open_ledger(labels.open_ledger.into());
     global.set_add_instance(labels.add_instance.into());
     global.set_add_instance_note(labels.add_instance_note.into());
@@ -1355,6 +1356,24 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_backend_ask(labels.backend_ask.into());
     global.set_apply_both(labels.backend_apply_both.into());
     global.set_cancel(labels.cancel.into());
+    global.set_table_title(labels.table_title.into());
+    global.set_table_note(labels.table_note.into());
+    global.set_table_instance(labels.table_instance.into());
+    global.set_table_quiet(labels.setting_quiet.into());
+    global.set_table_start(labels.setting_start_emulator.into());
+    global.set_table_idle(labels.setting_idle_action.into());
+    global.set_table_backends(labels.table_backends.into());
+    global.set_table_touch_short(labels.table_touch_short.into());
+    global.set_table_capture_short(labels.table_capture_short.into());
+    global.set_table_link(labels.table_link.into());
+    global.set_table_quiet_note(labels.table_quiet_note.into());
+    global.set_table_start_note(labels.table_start_note.into());
+    global.set_table_idle_note(labels.table_idle_note.into());
+    global.set_table_link_note(labels.table_link_note.into());
+    let back =
+        |backend: &str| fill(labels.table_backend_note, &[backend, labels.backend_use_file_value]);
+    global.set_table_back_touch(back(labels.backend_touch).into());
+    global.set_table_back_capture(back(labels.backend_capture).into());
     global.set_caption_minimize(labels.caption_minimize.into());
     global.set_caption_maximize(labels.caption_maximize.into());
     global.set_caption_restore(labels.caption_restore.into());

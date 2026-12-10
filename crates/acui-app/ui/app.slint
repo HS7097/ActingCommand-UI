@@ -379,16 +379,27 @@ export struct SettingItem {
     note: string,
 }
 
-// One device's group of its touch and capture backends on the settings page, in words: the
-// device a press names (never shown), the title with its account. Each row while it reads: the
-// box's choices, the one shown (the box's own, both ways), whether it can be changed, and in
-// grey where the value comes from; whether "use the file's value" shows. MuMu's own pair, the
-// device's self-check, amber when one failed. The question a capture under MuMu's own touch
-// asks, its box and whether "apply both" can be pressed. "Apply", where it shows and whether
-// it can be pressed, and beside it where the group stands, red when that says a failure.
-export struct BackendGroupItem {
-    instance: string,
+// One line of the settings page's table of the instances (#524 509m), in words: a device's own
+// line (`head`), with its name and how many applications it serves, and whether its emulator
+// runs; or an instance's row, under a device (`member`) or on its own, with its account, its
+// three cells (each its value, and what it says to the pointer resting on it), and on its own
+// whether its emulator runs. And its backends, where the snapshot names them: the device a
+// press names (never shown); each box while it reads, its choices, the one shown (the box's own,
+// both ways), whether it can be changed, and in grey where the values come from, the two on one
+// line; whether "use the file's value" shows. MuMu's own pair, the device's self-check, amber
+// when one failed. The question a capture under MuMu's own touch asks, its box and whether
+// "apply both" can be pressed. "Apply", where it shows and whether it can be pressed, and beside
+// it where the group stands, red when that says a failure.
+export struct InstanceRowItem {
+    head: bool,
+    member: bool,
     title: string,
+    quiet: SettingItem,
+    start: SettingItem,
+    idle: SettingItem,
+    link: string,
+    instance: string,
+    backend-note: string,
     touch-shown: bool,
     touch-options: [string],
     touch-index: int,
@@ -724,6 +735,8 @@ export global Strings {
     in property <string> concurrent-runs;
     in property <string> apply;
     in property <string> request-shutdown;
+    // Request Shutdown's button, which acts only when held (#524 509m), as Pause All does.
+    in property <string> request-shutdown-hold;
     // The workbench's own: the way into the ledger window, the instance entry
     // that waits for the Runtime, the file to edit by hand meanwhile, and the
     // caption of a failed start's log.
@@ -874,6 +887,25 @@ export global Strings {
     in property <string> backend-ask;
     in property <string> apply-both;
     in property <string> cancel;
+    // The table of the instances (#524 509m): its title and the line under it; its headings,
+    // and what each says to the pointer resting on it (the backends' say when a change takes
+    // effect, `backend-effect`); "use the file's value" of each of a row's two boxes.
+    in property <string> table-title;
+    in property <string> table-note;
+    in property <string> table-instance;
+    in property <string> table-quiet;
+    in property <string> table-start;
+    in property <string> table-idle;
+    in property <string> table-backends;
+    in property <string> table-touch-short;
+    in property <string> table-capture-short;
+    in property <string> table-link;
+    in property <string> table-quiet-note;
+    in property <string> table-start-note;
+    in property <string> table-idle-note;
+    in property <string> table-link-note;
+    in property <string> table-back-touch;
+    in property <string> table-back-capture;
     // The Aero frame's caption buttons, by the names a screen reader says.
     in property <string> caption-minimize;
     in property <string> caption-maximize;
@@ -2635,6 +2667,41 @@ component SaidPhrase {
         accessible-role: none;
     }
     // Its own width, so that the words wrap and the box is as tall as they are when it opens.
+    if root.detail != "": Tooltip {
+        VerticalLayout {
+            padding: 6px;
+            Text {
+                width: 360px * Scale.factor;
+                text: root.detail;
+                font-size: Scale.grey-font;
+                color: Look.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// One cell of the settings page's table of the instances (#524 509m): its words, which wrap, a
+// heading's in bold; and what it says to the pointer resting on it, if anything, in Slint's own
+// Tooltip, as a daily task's phrase does (`SaidPhrase`).
+component TableCell {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> heading;
+    min-height: label.preferred-height;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.detail != "" ? root.text + "; " + root.detail : root.text;
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: Scale.body-font;
+        font-weight: root.heading ? 700 : 400;
+        color: Look.text;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
     if root.detail != "": Tooltip {
         VerticalLayout {
             padding: 6px;
@@ -4764,9 +4831,23 @@ export component WorkbenchWindow inherits Window {
     in property <bool> evidence-writable;
     in property <bool> evidence-ready;
     in property <[SettingItem]> advanced-settings-after;
-    // After them, each device's group of its backends, as the newest fact snapshot has them
-    // with what the presses left; none while there is none.
-    in property <[BackendGroupItem]> backend-groups;
+    // Before them all, the table of the instances (#524 509m), as the newest fact snapshot and
+    // `Status` have them, with what the presses left; none while there is none.
+    in property <[InstanceRowItem]> instance-rows;
+    // Its columns' widths, the last (the connection's) taking what is left, at least its least;
+    // how far an application under a device is set in; the gap between two columns. The
+    // backends' column holds each backend's short name and its box, which takes the longest
+    // backend's name whole ("MuMu native (Nemu IPC)"). Together with their gaps and the
+    // connection's least they are about 910px at the standard text size.
+    property <length> table-gap: 8px;
+    property <length> table-indent: 22px * Scale.factor;
+    property <length> table-w-name: 170px * Scale.factor;
+    property <length> table-w-quiet: 100px * Scale.factor;
+    property <length> table-w-start: 120px * Scale.factor;
+    property <length> table-w-idle: 110px * Scale.factor;
+    property <length> table-w-kind: 56px * Scale.factor;
+    property <length> table-w-backend: 312px * Scale.factor;
+    property <length> table-w-link: 60px * Scale.factor;
     // What this start's report says of the settings: those it reset, amber, or that it cannot
     // be read, red; and in grey those it kept over a default that changed.
     in property <string> start-note;
@@ -5978,6 +6059,228 @@ export component WorkbenchWindow inherits Window {
                                         text: root.start-base-note;
                                         font-size: Scale.grey-font;
                                     }
+                                    // The table of the instances (#524 509m): a heading line, each column's
+                                    // heading saying what it holds to the pointer resting on it; then each device's
+                                    // line with its applications' rows under it, and each instance on its own. A row's
+                                    // backends' lines are under it, from its second column on. Each box's index is
+                                    // the item's both ways, so a pick shows at once and a paint can put it back.
+                                    if root.instance-rows.length > 0: VerticalLayout {
+                                        spacing: 4px;
+                                        vertical-stretch: 0;
+                                        CardTitle { text: Strings.table-title; }
+                                        Notice {
+                                            text: Strings.table-note;
+                                            font-size: Scale.grey-font;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: root.table-gap;
+                                            TableCell { text: Strings.table-instance; heading: true; width: root.table-w-name; }
+                                            TableCell {
+                                                text: Strings.table-quiet;
+                                                detail: Strings.table-quiet-note;
+                                                heading: true;
+                                                width: root.table-w-quiet;
+                                            }
+                                            TableCell {
+                                                text: Strings.table-start;
+                                                detail: Strings.table-start-note;
+                                                heading: true;
+                                                width: root.table-w-start;
+                                            }
+                                            TableCell {
+                                                text: Strings.table-idle;
+                                                detail: Strings.table-idle-note;
+                                                heading: true;
+                                                width: root.table-w-idle;
+                                            }
+                                            TableCell {
+                                                text: Strings.table-backends;
+                                                detail: Strings.backend-effect;
+                                                heading: true;
+                                                width: root.table-w-backend;
+                                            }
+                                            TableCell {
+                                                text: Strings.table-link;
+                                                detail: Strings.table-link-note;
+                                                heading: true;
+                                                min-width: root.table-w-link;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                        for row in root.instance-rows: VerticalLayout {
+                                            spacing: 2px;
+                                            vertical-stretch: 0;
+                                            // A device's line: its name over the columns of its
+                                            // applications' settings, whether its emulator runs in
+                                            // the connection's column.
+                                            if row.head: HorizontalLayout {
+                                                spacing: root.table-gap;
+                                                TableCell {
+                                                    text: row.title;
+                                                    heading: true;
+                                                    width: root.table-w-name + root.table-w-quiet
+                                                        + root.table-w-start + root.table-w-idle
+                                                        + root.table-w-backend + 4 * root.table-gap;
+                                                }
+                                                TableCell {
+                                                    text: row.link;
+                                                    min-width: root.table-w-link;
+                                                    horizontal-stretch: 1;
+                                                }
+                                            }
+                                            if !row.head: HorizontalLayout {
+                                                spacing: root.table-gap;
+                                                padding-left: row.member ? root.table-indent : 0px;
+                                                TableCell {
+                                                    text: row.title;
+                                                    width: row.member ? root.table-w-name - root.table-indent : root.table-w-name;
+                                                }
+                                                TableCell { text: row.quiet.value; detail: row.quiet.note; width: root.table-w-quiet; }
+                                                TableCell { text: row.start.value; detail: row.start.note; width: root.table-w-start; }
+                                                TableCell { text: row.idle.value; detail: row.idle.note; width: root.table-w-idle; }
+                                                // The two backends in one column, each on a line
+                                                // of its own after its short name, so that the
+                                                // longest name fits whole; a dash for neither.
+                                                if row.touch-shown || row.capture-shown: VerticalLayout {
+                                                    width: root.table-w-backend;
+                                                    spacing: 4px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        TableCell {
+                                                            text: Strings.table-touch-short;
+                                                            width: root.table-w-kind;
+                                                        }
+                                                        if row.touch-shown: SkinComboBox {
+                                                            model: row.touch-options;
+                                                            current-index <=> row.touch-index;
+                                                            enabled: row.touch-enabled;
+                                                            accessible-label: Strings.touch-backend + " · " + row.title;
+                                                            horizontal-stretch: 1;
+                                                            selected => {
+                                                                root.backend-touch-picked(row.instance, self.current-index);
+                                                            }
+                                                        }
+                                                        if !row.touch-shown: TableCell { text: "—"; horizontal-stretch: 1; }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        TableCell {
+                                                            text: Strings.table-capture-short;
+                                                            width: root.table-w-kind;
+                                                        }
+                                                        if row.capture-shown: SkinComboBox {
+                                                            model: row.capture-options;
+                                                            current-index <=> row.capture-index;
+                                                            enabled: row.capture-enabled;
+                                                            accessible-label: Strings.capture-backend + " · " + row.title;
+                                                            horizontal-stretch: 1;
+                                                            selected => {
+                                                                root.backend-capture-picked(row.instance, self.current-index);
+                                                            }
+                                                        }
+                                                        if !row.capture-shown: TableCell { text: "—"; horizontal-stretch: 1; }
+                                                    }
+                                                }
+                                                if !row.touch-shown && !row.capture-shown: TableCell {
+                                                    text: "—";
+                                                    width: root.table-w-backend;
+                                                }
+                                                TableCell {
+                                                    text: row.link;
+                                                    min-width: root.table-w-link;
+                                                    horizontal-stretch: 1;
+                                                }
+                                            }
+                                            if !row.head && (row.touch-shown || row.capture-shown): VerticalLayout {
+                                                spacing: 2px;
+                                                padding-left: root.table-w-name + root.table-gap;
+                                                if row.backend-note != "": Notice {
+                                                    text: row.backend-note;
+                                                    font-size: Scale.grey-font;
+                                                }
+                                                if row.paired: Notice {
+                                                    text: Strings.backend-pair-note;
+                                                    warning: true;
+                                                }
+                                                if row.selfcheck != "": Notice {
+                                                    text: row.selfcheck;
+                                                    warning: row.selfcheck-warning;
+                                                }
+                                                // Asked in place of "apply": the question wraps, its box and two buttons
+                                                // keep their size.
+                                                if row.asking: HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Notice {
+                                                        text: Strings.backend-ask;
+                                                        warning: true;
+                                                        vertical-alignment: center;
+                                                        min-width: 40px * Scale.factor;
+                                                        horizontal-stretch: 1;
+                                                    }
+                                                    SkinComboBox {
+                                                        model: row.ask-options;
+                                                        current-index <=> row.ask-index;
+                                                        enabled: row.ask-enabled;
+                                                        accessible-label: Strings.backend-ask;
+                                                        min-width: 150px * Scale.factor;
+                                                        preferred-width: 200px * Scale.factor;
+                                                        horizontal-stretch: 0;
+                                                        selected => {
+                                                            root.backend-asked(row.instance, self.current-index);
+                                                        }
+                                                    }
+                                                    SkinButton {
+                                                        text: Strings.apply-both;
+                                                        enabled: row.ask-ready;
+                                                        clicked => {
+                                                            root.backend-apply-both(row.instance);
+                                                        }
+                                                    }
+                                                    SkinButton {
+                                                        text: Strings.cancel;
+                                                        clicked => {
+                                                            root.backend-cancel(row.instance);
+                                                        }
+                                                    }
+                                                }
+                                                if row.apply-shown || row.touch-back || row.capture-back: HorizontalLayout {
+                                                    spacing: 12px;
+                                                    if row.apply-shown: SkinButton {
+                                                        text: Strings.apply;
+                                                        enabled: row.apply-ready;
+                                                        clicked => {
+                                                            root.backend-apply(row.instance);
+                                                        }
+                                                    }
+                                                    if row.touch-back: SkinButton {
+                                                        text: Strings.table-back-touch;
+                                                        enabled: row.touch-back-enabled;
+                                                        clicked => {
+                                                            root.backend-file-value(row.instance, true);
+                                                        }
+                                                    }
+                                                    if row.capture-back: SkinButton {
+                                                        text: Strings.table-back-capture;
+                                                        enabled: row.capture-back-enabled;
+                                                        clicked => {
+                                                            root.backend-file-value(row.instance, false);
+                                                        }
+                                                    }
+                                                    Notice {
+                                                        text: row.status;
+                                                        failed: row.status-failed;
+                                                        vertical-alignment: center;
+                                                        min-width: 40px * Scale.factor;
+                                                        horizontal-stretch: 1;
+                                                    }
+                                                }
+                                                if !row.apply-shown && !row.touch-back && !row.capture-back && row.status != "": Notice {
+                                                    text: row.status;
+                                                    failed: row.status-failed;
+                                                }
+                                            }
+                                        }
+                                    }
                                     if root.daily-settings.length > 0 || root.host-quiet.shown: CardTitle {
                                         text: Strings.settings-daily;
                                     }
@@ -6094,171 +6397,6 @@ export component WorkbenchWindow inherits Window {
                                     for item in root.advanced-settings-after: SettingLine {
                                         setting: item;
                                     }
-                                    // Each device's backends: a row as a SettingLine is, with a
-                                    // box where the value is, the names keeping their width.
-                                    // Each box's index is the item's both ways, so a pick shows
-                                    // at once and a paint can put it back.
-                                    for group in root.backend-groups: VerticalLayout {
-                                        spacing: 4px;
-                                        vertical-stretch: 0;
-                                        CardTitle { text: group.title; }
-                                        if group.touch-shown: VerticalLayout {
-                                            spacing: 2px;
-                                            HorizontalLayout {
-                                                spacing: 12px;
-                                                Text {
-                                                    text: Strings.touch-backend;
-                                                    font-size: Scale.body-font;
-                                                    color: Look.text;
-                                                    wrap: word-wrap;
-                                                    vertical-alignment: center;
-                                                    width: 240px * Scale.factor;
-                                                    min-height: self.preferred-height;
-                                                }
-                                                HorizontalLayout {
-                                                    spacing: 6px;
-                                                    horizontal-stretch: 1;
-                                                    SkinComboBox {
-                                                        model: group.touch-options;
-                                                        current-index <=> group.touch-index;
-                                                        enabled: group.touch-enabled;
-                                                        accessible-label: Strings.touch-backend;
-                                                        min-width: 150px * Scale.factor;
-                                                        preferred-width: 200px * Scale.factor;
-                                                        horizontal-stretch: 0;
-                                                        selected => {
-                                                            root.backend-touch-picked(group.instance, self.current-index);
-                                                        }
-                                                    }
-                                                    if group.touch-back: SkinButton {
-                                                        text: Strings.use-file-value;
-                                                        enabled: group.touch-back-enabled;
-                                                        clicked => {
-                                                            root.backend-file-value(group.instance, true);
-                                                        }
-                                                    }
-                                                    Rectangle { horizontal-stretch: 1; }
-                                                }
-                                            }
-                                            Notice {
-                                                text: group.touch-note;
-                                                font-size: Scale.grey-font;
-                                            }
-                                        }
-                                        if group.capture-shown: VerticalLayout {
-                                            spacing: 2px;
-                                            HorizontalLayout {
-                                                spacing: 12px;
-                                                Text {
-                                                    text: Strings.capture-backend;
-                                                    font-size: Scale.body-font;
-                                                    color: Look.text;
-                                                    wrap: word-wrap;
-                                                    vertical-alignment: center;
-                                                    width: 240px * Scale.factor;
-                                                    min-height: self.preferred-height;
-                                                }
-                                                HorizontalLayout {
-                                                    spacing: 6px;
-                                                    horizontal-stretch: 1;
-                                                    SkinComboBox {
-                                                        model: group.capture-options;
-                                                        current-index <=> group.capture-index;
-                                                        enabled: group.capture-enabled;
-                                                        accessible-label: Strings.capture-backend;
-                                                        min-width: 150px * Scale.factor;
-                                                        preferred-width: 200px * Scale.factor;
-                                                        horizontal-stretch: 0;
-                                                        selected => {
-                                                            root.backend-capture-picked(group.instance, self.current-index);
-                                                        }
-                                                    }
-                                                    if group.capture-back: SkinButton {
-                                                        text: Strings.use-file-value;
-                                                        enabled: group.capture-back-enabled;
-                                                        clicked => {
-                                                            root.backend-file-value(group.instance, false);
-                                                        }
-                                                    }
-                                                    Rectangle { horizontal-stretch: 1; }
-                                                }
-                                            }
-                                            Notice {
-                                                text: group.capture-note;
-                                                font-size: Scale.grey-font;
-                                            }
-                                        }
-                                        Notice {
-                                            text: Strings.backend-effect;
-                                            font-size: Scale.grey-font;
-                                        }
-                                        if group.paired: Notice {
-                                            text: Strings.backend-pair-note;
-                                            warning: true;
-                                        }
-                                        if group.selfcheck != "": Notice {
-                                            text: group.selfcheck;
-                                            warning: group.selfcheck-warning;
-                                        }
-                                        // Asked in place of "apply": the question wraps, its box
-                                        // and two buttons keep their size.
-                                        if group.asking: HorizontalLayout {
-                                            spacing: 6px;
-                                            Notice {
-                                                text: Strings.backend-ask;
-                                                warning: true;
-                                                vertical-alignment: center;
-                                                min-width: 40px * Scale.factor;
-                                                horizontal-stretch: 1;
-                                            }
-                                            SkinComboBox {
-                                                model: group.ask-options;
-                                                current-index <=> group.ask-index;
-                                                enabled: group.ask-enabled;
-                                                accessible-label: Strings.backend-ask;
-                                                min-width: 150px * Scale.factor;
-                                                preferred-width: 200px * Scale.factor;
-                                                horizontal-stretch: 0;
-                                                selected => {
-                                                    root.backend-asked(group.instance, self.current-index);
-                                                }
-                                            }
-                                            SkinButton {
-                                                text: Strings.apply-both;
-                                                enabled: group.ask-ready;
-                                                clicked => {
-                                                    root.backend-apply-both(group.instance);
-                                                }
-                                            }
-                                            SkinButton {
-                                                text: Strings.cancel;
-                                                clicked => {
-                                                    root.backend-cancel(group.instance);
-                                                }
-                                            }
-                                        }
-                                        if group.apply-shown: HorizontalLayout {
-                                            spacing: 12px;
-                                            SkinButton {
-                                                text: Strings.apply;
-                                                enabled: group.apply-ready;
-                                                clicked => {
-                                                    root.backend-apply(group.instance);
-                                                }
-                                            }
-                                            Notice {
-                                                text: group.status;
-                                                failed: group.status-failed;
-                                                vertical-alignment: center;
-                                                min-width: 40px * Scale.factor;
-                                                horizontal-stretch: 1;
-                                            }
-                                        }
-                                        if !group.apply-shown && group.status != "": Notice {
-                                            text: group.status;
-                                            failed: group.status-failed;
-                                        }
-                                    }
                                     HorizontalLayout {
                                         spacing: 14px;
                                         Caption { text: Strings.config-file; }
@@ -6285,12 +6423,13 @@ export component WorkbenchWindow inherits Window {
                                     padding-right: 12px;
                                     spacing: 6px;
                                     CardTitle { text: Strings.settings-runtime; }
+                                    // Sent only when held, as Pause All is (#524 509m).
                                     HorizontalLayout {
                                         alignment: start;
-                                        SkinButton {
-                                            text: Strings.request-shutdown;
+                                        HoldButton {
+                                            text: Strings.request-shutdown-hold;
                                             enabled: root.installed;
-                                            clicked => {
+                                            held => {
                                                 root.request-shutdown();
                                             }
                                         }
