@@ -328,11 +328,9 @@ pub struct Model {
     /// it sooner, so a long gap before that says nothing against the explanation.
     explain_asked_at: Option<Instant>,
     config: Slice<ConfigRead>,
-    /// The server a fact snapshot of this owner epoch last named for each instance, by
-    /// instance id, an empty one not taken. `task.server` is a task's fact, there and gone
-    /// again as the Lab works: a card whose newest snapshot names none shows this one, said
-    /// to be last seen. Let go of with the epoch.
-    servers_seen: BTreeMap<String, String>,
+    /// #524 509k: the failure of the newest read of the instances' servers, while it failed
+    /// (`ConfigRead::servers`), so that the log hears a failure and its end once each.
+    servers_failed: Option<ClientFailure>,
     start: StartSlice,
     names: Names,
     /// The picture proportions each game declares, from the same run of `packs` as the
@@ -491,6 +489,8 @@ pub struct ConfigLanded {
     pub preset: News<PresetProblem>,
     /// The read's fault is over.
     pub fault_cleared: bool,
+    /// #524 509k: of the instances' servers read beside it (`ConfigRead::servers`).
+    pub servers: News<ClientFailure>,
 }
 
 /// What the log gets about a slow read: only a change, so a failure that repeats is
@@ -511,7 +511,7 @@ impl Model {
             explain: Slice::empty(),
             explain_asked_at: None,
             config: Slice::empty(),
-            servers_seen: BTreeMap::new(),
+            servers_failed: None,
             start: StartSlice::default(),
             names: Names::NotAsked,
             displays: None,
@@ -779,22 +779,16 @@ impl Model {
         match Down::of(&self.link) {
             None => {
                 let schedule = self.schedule(now);
-                let servers = self.config.value.as_ref().map(|read| &read.servers);
+                // #524 509k: the server the configuration binds it to, by alias, as read.
+                let servers =
+                    self.config.value.as_ref().and_then(|read| read.servers.as_ref().ok());
                 let global = self.global_pause.as_ref();
                 self.instances
                     .iter()
                     .map(|instance| {
-                        // The newest snapshot's server, else the one last seen this epoch.
-                        let named = servers
-                            .and_then(|servers| servers.get(&instance.instance_id))
-                            .filter(|server| !server.is_empty());
-                        let (server, last_seen) = match named {
-                            Some(server) => (Some(server.as_str()), false),
-                            None => match self.servers_seen.get(&instance.instance_id) {
-                                Some(server) => (Some(server.as_str()), true),
-                                None => (None, false),
-                            },
-                        };
+                        let server = servers
+                            .and_then(|servers| servers.get(&instance.alias))
+                            .map(String::as_str);
                         let selected = picked == Some(instance.alias.as_str());
                         let elsewhere = &self.resume_elsewhere;
                         let account = actions::account_view(
@@ -804,8 +798,7 @@ impl Model {
                             global.is_some(),
                         );
                         card::card_view(
-                            instance, server, last_seen, global, schedule, selected, elsewhere,
-                            account,
+                            instance, server, global, schedule, selected, elsewhere, account,
                         )
                     })
                     .collect()
@@ -2307,7 +2300,6 @@ impl Model {
             self.packs = PacksSlice { of: self.packs.of.take(), ..PacksSlice::default() };
             // The goals likewise, and what an earlier Runtime said of them goes with it.
             self.goals = GoalsSlice { of: self.goals.of.take(), ..GoalsSlice::default() };
-            self.servers_seen.clear();
             self.start = StartSlice::default();
             self.epoch = Some(epoch.clone());
             self.actions.new_epoch();
@@ -2380,19 +2372,32 @@ impl Model {
     ) -> ConfigLanded {
         let fault_cleared = self.config_fault.take().is_some();
         let Link::Online { epoch, .. } = &self.link else {
-            return ConfigLanded { news: News::Nothing, preset: News::Nothing, fault_cleared };
+            return ConfigLanded {
+                news: News::Nothing,
+                preset: News::Nothing,
+                fault_cleared,
+                servers: News::Nothing,
+            };
         };
         let before = preset_problem(self.config.value.as_ref());
         let counts = matches!(&read, Ok(read) if read.epoch == *epoch);
         let news = self.config.take(read, |read| read.epoch.as_str(), epoch, now);
+        let mut servers = News::Nothing;
         if let (true, Some(read)) = (counts, &self.config.value) {
             self.actions.snapshot_read(read);
-            // What it names now stands for the snapshots after it that name none.
-            for (instance_id, server) in &read.servers {
-                if !server.is_empty() {
-                    self.servers_seen.insert(instance_id.clone(), server.clone());
+            // #524 509k: a failure of the servers' read, and its end, once each.
+            servers = match (&read.servers, self.servers_failed.take()) {
+                (Err(failure), Some(before)) if *failure == before => {
+                    self.servers_failed = Some(before);
+                    News::Nothing
                 }
-            }
+                (Err(failure), _) => {
+                    self.servers_failed = Some(failure.clone());
+                    News::Failed(failure.clone())
+                }
+                (Ok(_), Some(_)) => News::Recovered,
+                (Ok(_), None) => News::Nothing,
+            };
         }
         let after = preset_problem(self.config.value.as_ref());
         let preset = match after {
@@ -2402,7 +2407,7 @@ impl Model {
         };
         // A read that failed holds the rules as well as one that came changes them.
         self.rules_reviewed();
-        ConfigLanded { news, preset, fault_cleared }
+        ConfigLanded { news, preset, fault_cleared, servers }
     }
 
     /// `read` panicked; whether that is news for the log and the window.

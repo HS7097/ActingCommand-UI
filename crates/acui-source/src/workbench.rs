@@ -208,9 +208,6 @@ pub const MODE_OBSERVE: &str = pacing::OBSERVE;
 pub const MODE_PACE: &str = pacing::PACE;
 pub const MODE_FULL: &str = pacing::FULL;
 
-/// The instance fact of the server the last admitted package declared.
-const TASK_SERVER: &str = "task.server";
-
 /// The words of an instance's idle action (`idle.action`), for what they are said in
 /// (`ShownValue::Word`).
 pub const IDLE_NONE: &str = IdleAction::None.as_str();
@@ -250,12 +247,36 @@ pub struct ReadLane {
     /// code it said so by; in it the records are not asked for again
     /// (`contracts/runtime-interface.md` 890-893 at aa6765dd).
     records_unsupported: Option<(String, &'static str)>,
+    /// #524 509k: the server each instance is bound to, as read so far ([`ServerCache`]).
+    servers: ServerCache,
 }
+
+/// The server the configuration binds each instance to, by its alias, as its
+/// `InstanceFactSnapshot` names it (`InstanceFactView::server_id`, none for one bound to none),
+/// with the owner epoch and the settings' version it was read under. Read whole again when either
+/// changes (an instance added or its binding changed online changes the version), and for an
+/// instance not read yet. It changes with neither a task nor an emulator's start or stop, as the
+/// `task.server` fact the cards named it by before did.
+#[derive(Debug, Default)]
+struct ServerCache {
+    under: Option<(String, Option<u64>)>,
+    by_alias: BTreeMap<String, Option<String>>,
+}
+
+/// The key prefix the servers' reads ask for: the view names the server whatever its records,
+/// and this keeps them to one record at most.
+const SERVER_READ_PREFIX: &str = "task.server";
 
 impl ReadLane {
     /// No connection yet: the first read makes it.
     pub fn new(root: impl Into<PathBuf>, io: Duration) -> Self {
-        Self { root: root.into(), io, client: None, records_unsupported: None }
+        Self {
+            root: root.into(),
+            io,
+            client: None,
+            records_unsupported: None,
+            servers: ServerCache::default(),
+        }
     }
 
     /// One `Status`. See [`LiveRead`] for how a failure is told apart.
@@ -459,9 +480,46 @@ impl ReadLane {
         let client = self.connection()?;
         let epoch = code(&client.runtime_info().owner_epoch());
         match client.runtime_fact_snapshot_versioned() {
-            Ok((snapshot, version)) => Ok(config_read(epoch, &snapshot, version)),
+            Ok((snapshot, version)) => {
+                // #524 509k: beside it, on the same connection, the servers not read yet.
+                let servers = self.ask_servers(&client, &epoch, version);
+                Ok(config_read(epoch, &snapshot, version, servers))
+            }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }
+    }
+
+    /// The server each instance of `Status` is bound to, by alias ([`ServerCache`]): those not
+    /// read yet under `epoch` and `version` are read now, one `InstanceFactSnapshot` each. A
+    /// failure is the answer, and what was read before it stays for the next read; an instance
+    /// bound to none is not in the answer.
+    fn ask_servers(
+        &mut self,
+        client: &RuntimeClient,
+        epoch: &str,
+        version: Option<u64>,
+    ) -> Result<BTreeMap<String, String>, ClientFailure> {
+        let under = (epoch.to_owned(), version);
+        if self.servers.under.as_ref() != Some(&under) {
+            self.servers = ServerCache { under: Some(under), by_alias: BTreeMap::new() };
+        }
+        let status = match client.status() {
+            Ok(status) => status,
+            Err(error) => return Err(ClientFailure::from(self.settled(error))),
+        };
+        for instance in status.instances() {
+            let alias = instance.instance_alias().to_string();
+            if self.servers.by_alias.contains_key(&alias) {
+                continue;
+            }
+            match client.instance_fact_snapshot_by_prefix(&alias, Some(SERVER_READ_PREFIX)) {
+                Ok(read) => {
+                    self.servers.by_alias.insert(alias, read.snapshot.server_id);
+                }
+                Err(error) => return Err(ClientFailure::from(self.settled(error))),
+            }
+        }
+        Ok(servers_by_alias(&self.servers.by_alias))
     }
 
     fn ask_start(&mut self) -> Result<StartRead, NoConnection> {
@@ -2148,10 +2206,10 @@ pub struct ConfigRead {
     /// an error, and also how to tell that its `Status` names no activity.
     pub version: Option<u64>,
     pub preset: Result<PresetRead, PresetProblem>,
-    /// The server the last admitted package declared, as it wrote it, by instance id.
-    /// Only a package's admission records it, and an emulator's stop withdraws it, so
-    /// most of the time an instance has none.
-    pub servers: BTreeMap<String, String>,
+    /// #524 509k: the server the configuration binds each instance to, by its alias
+    /// ([`ServerCache`]); an instance bound to none is not in it. `Err` when reading them failed:
+    /// the cards then name no server, and the log says so.
+    pub servers: Result<BTreeMap<String, String>, ClientFailure>,
     /// The settings the console shows. `None` when the snapshot has no `config.parameters`
     /// record at all: a Runtime that reports no configuration, whose settings are then not
     /// known, rather than unset.
@@ -2676,12 +2734,17 @@ impl PresetProblem {
     }
 }
 
-fn config_read(epoch: String, snapshot: &RuntimeFactSnapshot, version: Option<u64>) -> ConfigRead {
+fn config_read(
+    epoch: String,
+    snapshot: &RuntimeFactSnapshot,
+    version: Option<u64>,
+    servers: Result<BTreeMap<String, String>, ClientFailure>,
+) -> ConfigRead {
     ConfigRead {
         epoch,
         version,
         preset: preset_read(&snapshot.records),
-        servers: servers(&snapshot.records),
+        servers,
         settings: settings_read(&snapshot.records),
         backends: backends::read(&snapshot.records),
         idle_action: idle_action_read(&snapshot.records),
@@ -2778,21 +2841,13 @@ fn setting_value(value: &FactScalar) -> SettingValue {
     }
 }
 
-/// The `task.server` records. A string by contract; any other value is kept as the
-/// wire states it, as `fold_task_facts` keeps it, not dropped.
-fn servers(records: &[RuntimeFactRecord]) -> BTreeMap<String, String> {
-    records
-        .iter()
-        .filter(|record| record.key == TASK_SERVER)
-        .filter_map(|record| {
-            let RuntimeFactScope::Instance { instance_id } = &record.scope else {
-                return None;
-            };
-            let server = match &record.value {
-                FactValue::String(text) => text.clone(),
-                other => code(other),
-            };
-            Some((code(instance_id), server))
+/// The servers read so far, by alias: those an instance is bound to; one bound to none, or to
+/// an empty one, left out.
+fn servers_by_alias(read: &BTreeMap<String, Option<String>>) -> BTreeMap<String, String> {
+    read.iter()
+        .filter_map(|(alias, server)| {
+            let server = server.as_ref().filter(|server| !server.is_empty())?;
+            Some((alias.clone(), server.clone()))
         })
         .collect()
 }
@@ -2979,6 +3034,19 @@ mod tests {
         RuntimeFactScope, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
         PAUSE_WATCH_LIMIT, PAUSE_WATCH_READS,
     };
+
+    /// #524 509k: the cards name the server an instance is bound to; one bound to none, or to an
+    /// empty one, names none.
+    #[test]
+    fn servers_name_only_those_bound_to_one() {
+        let read = BTreeMap::from([
+            ("a".to_owned(), Some("jp".to_owned())),
+            ("b".to_owned(), None),
+            ("c".to_owned(), Some(String::new())),
+        ]);
+        let named = super::servers_by_alias(&read);
+        assert_eq!(named, BTreeMap::from([("a".to_owned(), "jp".to_owned())]));
+    }
 
     /// How long the Runtime takes to show a pause, here: an account's.
     const SETTLES: Duration = ACCOUNT_PAUSE_SETTLES;

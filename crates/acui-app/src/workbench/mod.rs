@@ -1020,6 +1020,15 @@ fn config_landed(ui: &Ui, read: Result<ConfigRead, ClientFailure>) {
         }
         News::Recovered => report::log_quiet(thread, "performance presets read again"),
     }
+    // #524 509k: the cards name no server while these fail.
+    match &landed.servers {
+        News::Nothing => {}
+        News::Failed(failure) => {
+            let line = format!("instance servers unreadable: {}", failure_line(failure));
+            report::log(thread, &line);
+        }
+        News::Recovered => report::log_quiet(thread, "instance servers read again"),
+    }
     if landed.fault_cleared {
         ui.paint_notices();
     }

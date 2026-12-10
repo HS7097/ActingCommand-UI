@@ -5300,16 +5300,8 @@ fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
         }
         main => line_text(ui, labels, main),
     };
-    // A server remembered from an earlier snapshot says so after it, in the same small print.
-    let server = view.server.as_deref().map(|server| {
-        if view.server_last_seen {
-            fill(labels.card_server_last_seen, &[server])
-        } else {
-            server.to_owned()
-        }
-    });
     let game_line: Vec<&str> =
-        [view.game.as_deref(), server.as_deref()].into_iter().flatten().collect();
+        [view.game.as_deref(), view.server.as_deref()].into_iter().flatten().collect();
     let (pause_shown, resume_shown, entry_offered) = match &view.account.entry {
         AccountEntry::Off => (false, false, false),
         AccountEntry::Pause { offered } => (true, false, *offered),
