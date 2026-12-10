@@ -227,6 +227,11 @@ pub enum ReasonClass {
     /// group has the device (it won it this round, holds it, is held by a person or fenced, or, from
     /// 0.12.116 on, waits for a person), so this member waits for it; a plain wait.
     DeviceGroupWait,
+    /// Runtime 0.12.153 on (MAINT-HOLD, `maintenance_pending`, #524 509n): runs on the instance
+    /// met the game's maintenance page lately, and every task of it waits a time that grows with
+    /// how many did in a row. That count is the Runtime's own backoff, never shown; the wait's
+    /// end is the row's wake (`acui_source::workbench::maintenance_wait`). A plain wait.
+    Maintenance,
     /// The Runtime gave a decision no reason: its fault, which the log hears of.
     ReasonMissing,
     /// No sentence of its own: a general one says it is not scheduled now, and the log
@@ -330,6 +335,7 @@ impl ReasonClass {
             "policy_remedy_parameter_invalid" => Self::RemedyValueInvalid,
             "person_required_pending" => Self::PersonRequired,
             "device_group_waiting" => Self::DeviceGroupWait,
+            "maintenance_pending" => Self::Maintenance,
             "decision_reason_missing" => Self::ReasonMissing,
             other if other.starts_with("perf_") => Self::Paced,
             _ => Self::Unlisted,
@@ -355,6 +361,7 @@ impl ReasonClass {
                 | Self::EntryBlocked
                 | Self::PersonRequired
                 | Self::DeviceGroupWait
+                | Self::Maintenance
                 | Self::ReasonMissing
         )
     }
@@ -468,6 +475,7 @@ impl ReasonClass {
             Self::RemedyValueInvalid => "remedy_value_invalid",
             Self::PersonRequired => "person_required",
             Self::DeviceGroupWait => "device_group_wait",
+            Self::Maintenance => "maintenance",
             Self::ReasonMissing => "reason_missing",
             Self::Unlisted => "unlisted",
         }

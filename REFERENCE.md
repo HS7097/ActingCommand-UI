@@ -1151,7 +1151,7 @@ code (a `benefit_unknown` by its `benefit_gap`, a `pool_line_held` by its `pool_
 the list a reason shows as its short phrase (a class with none, as its sentence), the sentence and its code
 on hover. The instance cards say a reason in its whole sentence, and when the reason is the task's own, not one of the
 instance or the Runtime that holds every task of it alike (its pause, its device, quiet hours, the host
-short of resources, an entry block), the task's name before it, "Mail: This task is closed", by the
+short of resources, an entry block, the game's maintenance), the task's name before it, "Mail: This task is closed", by the
 package the task runs as named here, else the task's id. No reason code, count or scheduler number shows on a row or a card (only a list row's hover box names the code): a code
 the console has no words for says "Not scheduled right now", and the technical log hears of it once.
 An instance card's main line says the state of the whole instance (#524). While it runs:
