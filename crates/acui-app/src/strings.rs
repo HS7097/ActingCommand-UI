@@ -1156,6 +1156,10 @@ pub struct Labels {
     pub table_note: &'static str,
     pub table_instance: &'static str,
     pub table_link: &'static str,
+    /// The backends' column: its heading, and each backend's short name before its box.
+    pub table_backends: &'static str,
+    pub table_touch_short: &'static str,
+    pub table_capture_short: &'static str,
     pub table_quiet_note: &'static str,
     pub table_start_note: &'static str,
     pub table_idle_note: &'static str,
@@ -3322,6 +3326,9 @@ pub const ZH: Labels = Labels {
                  鼠标停在表头或格子上看说明。触控和截图后端在这里改；免打扰、自动启动、空闲时在主页这个实例的「自动规则」里改。",
     table_instance: "实例",
     table_link: "连接",
+    table_backends: "触控 / 截图后端",
+    table_touch_short: "触控",
+    table_capture_short: "截图",
     table_quiet_note: "这个实例自己的免打扰时段；所有实例共用的那份在下面「日常」里",
     table_start_note: "Runtime 要不要自己启动并看护这个实例的模拟器。只有扫描接入的 MuMu 实例，Runtime 才能替它启动",
     table_idle_note: "这个实例一阵子没有任务要跑时，Runtime 怎么处理它",
@@ -5084,6 +5091,9 @@ pub const EN: Labels = Labels {
                  when idle under the instance's Auto Rules on the main page.",
     table_instance: "Instance",
     table_link: "Connection",
+    table_backends: "Touch / Capture Backend",
+    table_touch_short: "Touch",
+    table_capture_short: "Capture",
     table_quiet_note: "The instance's own quiet times; those every instance shares are under \
                        Everyday below",
     table_start_note: "Whether the Runtime starts and watches the instance's emulator itself. \

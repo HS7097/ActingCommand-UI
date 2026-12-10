@@ -1362,6 +1362,9 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_table_quiet(labels.setting_quiet.into());
     global.set_table_start(labels.setting_start_emulator.into());
     global.set_table_idle(labels.setting_idle_action.into());
+    global.set_table_backends(labels.table_backends.into());
+    global.set_table_touch_short(labels.table_touch_short.into());
+    global.set_table_capture_short(labels.table_capture_short.into());
     global.set_table_link(labels.table_link.into());
     global.set_table_quiet_note(labels.table_quiet_note.into());
     global.set_table_start_note(labels.table_start_note.into());

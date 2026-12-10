@@ -1071,9 +1071,11 @@ The table of the instances (#524 509m) heads the Runtime's settings: one row for
 `Status` lists, in its order, the applications of one device under a line of the device's own, as the
 left rail has them; which instances there are is the Runtime's answer, and none is named in the console.
 Its columns are the instance, its own quiet times, whether the Runtime starts and watches its emulator,
-what it does when idle, its touch backend, its capture backend, and Connection: whether the device's
+what it does when idle, its touch and capture backends (one column, each on a line of its own after
+its short name, so that the longest name shows whole), and Connection: whether the device's
 emulator ran when the Runtime last read it, with when (on a device's line, the newest of its
-applications' readings), which is never said as how it is now. Each heading says what its column holds
+applications' readings, in the same column as the applications' own would be), which is never said
+as how it is now. Each heading says what its column holds
 while the pointer rests on it, and each of the three settings' cells where its value comes from, how it
 is changed and when a change takes effect; a dash is a setting the Runtime reported none of. The Runtime
 reports no port of an instance, so there is no port column. The three settings are changed where they
@@ -1096,7 +1098,7 @@ emulator, MuMu native (Nemu IPC) for touch; ADB screenshot and, on an emulator, 
 or on a handset scrcpy, for capture), with where the value comes from (the configuration file, or set
 online, when and through which way, both on one grey line under the row) and the instance's latest
 self-check. An iOS handset entry (Runtime
-v0.12.74 on, `device.system: "ios"`) names no backend, so its two cells are a dash; from v0.12.75 its frames
+v0.12.74 on, `device.system: "ios"`) names no backend, so its backends' cell is a dash; from v0.12.75 its frames
 come from `<root>\tools\acib.exe`, which is no setting either. Apply switches that instance at
 once if it is free (waiting at most 3 seconds, the contract's `CONNECTION_PREPARATION_CLAIM_WAIT_MS`): it
 reconnects and self-checks on the new backends, and the console waits for the answer up to about 138 seconds
@@ -1113,7 +1115,7 @@ that is not running is no reason, and only a Runtime rolled back to v0.12.39 or 
 previous one is back or did not come back either; after a refusal the row's boxes go back to what is in
 effect (#524 509m). Nothing is sent again by itself: when a switch's result is unknown the
 console waits out that whole wait and until the Runtime shows the instance no longer switching, then says what holds now, with the
-instance's self-check. A Runtime before 0.12.39 has no such settings, and then the two cells are a dash. After every start of the Runtime its start report is read once: when an update
+instance's self-check. A Runtime before 0.12.39 has no such settings, and then the backends' cell is a dash. After every start of the Runtime its start report is read once: when an update
 or a rollback reset settings changed online, the line under the top bar and the settings page say which;
 "Got It" hides that line for this start. Online settings kept over a default that changed are said in
 small print on the settings page only. A report that cannot be read is tried at most 3 times for a start,

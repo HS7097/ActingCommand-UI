@@ -896,6 +896,9 @@ export global Strings {
     in property <string> table-quiet;
     in property <string> table-start;
     in property <string> table-idle;
+    in property <string> table-backends;
+    in property <string> table-touch-short;
+    in property <string> table-capture-short;
     in property <string> table-link;
     in property <string> table-quiet-note;
     in property <string> table-start-note;
@@ -4831,15 +4834,20 @@ export component WorkbenchWindow inherits Window {
     // Before them all, the table of the instances (#524 509m), as the newest fact snapshot and
     // `Status` have them, with what the presses left; none while there is none.
     in property <[InstanceRowItem]> instance-rows;
-    // Its columns' widths, the last taking what is left, and how far an application under a
-    // device is set in; the gap between two columns.
+    // Its columns' widths, the last (the connection's) taking what is left, at least its least;
+    // how far an application under a device is set in; the gap between two columns. The
+    // backends' column holds each backend's short name and its box, which takes the longest
+    // backend's name whole ("MuMu native (Nemu IPC)"). Together with their gaps and the
+    // connection's least they are about 910px at the standard text size.
     property <length> table-gap: 8px;
     property <length> table-indent: 22px * Scale.factor;
-    property <length> table-w-name: 180px * Scale.factor;
-    property <length> table-w-quiet: 110px * Scale.factor;
+    property <length> table-w-name: 170px * Scale.factor;
+    property <length> table-w-quiet: 100px * Scale.factor;
     property <length> table-w-start: 120px * Scale.factor;
-    property <length> table-w-idle: 120px * Scale.factor;
-    property <length> table-w-backend: 170px * Scale.factor;
+    property <length> table-w-idle: 110px * Scale.factor;
+    property <length> table-w-kind: 56px * Scale.factor;
+    property <length> table-w-backend: 312px * Scale.factor;
+    property <length> table-w-link: 60px * Scale.factor;
     // What this start's report says of the settings: those it reset, amber, or that it cannot
     // be read, red; and in grey those it kept over a default that changed.
     in property <string> start-note;
@@ -6086,13 +6094,7 @@ export component WorkbenchWindow inherits Window {
                                                 width: root.table-w-idle;
                                             }
                                             TableCell {
-                                                text: Strings.touch-backend;
-                                                detail: Strings.backend-effect;
-                                                heading: true;
-                                                width: root.table-w-backend;
-                                            }
-                                            TableCell {
-                                                text: Strings.capture-backend;
+                                                text: Strings.table-backends;
                                                 detail: Strings.backend-effect;
                                                 heading: true;
                                                 width: root.table-w-backend;
@@ -6101,17 +6103,30 @@ export component WorkbenchWindow inherits Window {
                                                 text: Strings.table-link;
                                                 detail: Strings.table-link-note;
                                                 heading: true;
-                                                min-width: 80px * Scale.factor;
+                                                min-width: root.table-w-link;
                                                 horizontal-stretch: 1;
                                             }
                                         }
                                         for row in root.instance-rows: VerticalLayout {
                                             spacing: 2px;
                                             vertical-stretch: 0;
+                                            // A device's line: its name over the columns of its
+                                            // applications' settings, whether its emulator runs in
+                                            // the connection's column.
                                             if row.head: HorizontalLayout {
                                                 spacing: root.table-gap;
-                                                TableCell { text: row.title; heading: true; horizontal-stretch: 1; }
-                                                TableCell { text: row.link; min-width: 80px * Scale.factor; horizontal-stretch: 0; }
+                                                TableCell {
+                                                    text: row.title;
+                                                    heading: true;
+                                                    width: root.table-w-name + root.table-w-quiet
+                                                        + root.table-w-start + root.table-w-idle
+                                                        + root.table-w-backend + 4 * root.table-gap;
+                                                }
+                                                TableCell {
+                                                    text: row.link;
+                                                    min-width: root.table-w-link;
+                                                    horizontal-stretch: 1;
+                                                }
                                             }
                                             if !row.head: HorizontalLayout {
                                                 spacing: root.table-gap;
@@ -6123,29 +6138,58 @@ export component WorkbenchWindow inherits Window {
                                                 TableCell { text: row.quiet.value; detail: row.quiet.note; width: root.table-w-quiet; }
                                                 TableCell { text: row.start.value; detail: row.start.note; width: root.table-w-start; }
                                                 TableCell { text: row.idle.value; detail: row.idle.note; width: root.table-w-idle; }
-                                                if row.touch-shown: SkinComboBox {
-                                                    model: row.touch-options;
-                                                    current-index <=> row.touch-index;
-                                                    enabled: row.touch-enabled;
-                                                    accessible-label: Strings.touch-backend + " · " + row.title;
+                                                // The two backends in one column, each on a line
+                                                // of its own after its short name, so that the
+                                                // longest name fits whole; a dash for neither.
+                                                if row.touch-shown || row.capture-shown: VerticalLayout {
                                                     width: root.table-w-backend;
-                                                    selected => {
-                                                        root.backend-touch-picked(row.instance, self.current-index);
+                                                    spacing: 4px;
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        TableCell {
+                                                            text: Strings.table-touch-short;
+                                                            width: root.table-w-kind;
+                                                        }
+                                                        if row.touch-shown: SkinComboBox {
+                                                            model: row.touch-options;
+                                                            current-index <=> row.touch-index;
+                                                            enabled: row.touch-enabled;
+                                                            accessible-label: Strings.touch-backend + " · " + row.title;
+                                                            horizontal-stretch: 1;
+                                                            selected => {
+                                                                root.backend-touch-picked(row.instance, self.current-index);
+                                                            }
+                                                        }
+                                                        if !row.touch-shown: TableCell { text: "—"; horizontal-stretch: 1; }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 6px;
+                                                        TableCell {
+                                                            text: Strings.table-capture-short;
+                                                            width: root.table-w-kind;
+                                                        }
+                                                        if row.capture-shown: SkinComboBox {
+                                                            model: row.capture-options;
+                                                            current-index <=> row.capture-index;
+                                                            enabled: row.capture-enabled;
+                                                            accessible-label: Strings.capture-backend + " · " + row.title;
+                                                            horizontal-stretch: 1;
+                                                            selected => {
+                                                                root.backend-capture-picked(row.instance, self.current-index);
+                                                            }
+                                                        }
+                                                        if !row.capture-shown: TableCell { text: "—"; horizontal-stretch: 1; }
                                                     }
                                                 }
-                                                if !row.touch-shown: TableCell { text: "—"; width: root.table-w-backend; }
-                                                if row.capture-shown: SkinComboBox {
-                                                    model: row.capture-options;
-                                                    current-index <=> row.capture-index;
-                                                    enabled: row.capture-enabled;
-                                                    accessible-label: Strings.capture-backend + " · " + row.title;
+                                                if !row.touch-shown && !row.capture-shown: TableCell {
+                                                    text: "—";
                                                     width: root.table-w-backend;
-                                                    selected => {
-                                                        root.backend-capture-picked(row.instance, self.current-index);
-                                                    }
                                                 }
-                                                if !row.capture-shown: TableCell { text: "—"; width: root.table-w-backend; }
-                                                TableCell { text: row.link; min-width: 80px * Scale.factor; horizontal-stretch: 1; }
+                                                TableCell {
+                                                    text: row.link;
+                                                    min-width: root.table-w-link;
+                                                    horizontal-stretch: 1;
+                                                }
                                             }
                                             if !row.head && (row.touch-shown || row.capture-shown): VerticalLayout {
                                                 spacing: 2px;
