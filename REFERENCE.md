@@ -1659,7 +1659,10 @@ dark:
   the system's, which only this box picks; in Win7 Aero it is off and reads "Aero Is Light".
   What shows now is what is picked, and with As the System what Windows keeps as the person's choice for
   apps (`AppsUseLightTheme`), read as the button is pressed and again with each read of the Runtime's
-  status, so that its words follow the system; off Windows it is taken for light.
+  status, so that its words follow the system; off Windows it is taken for light. On Windows a value
+  that does not read (not there, not a DWORD) is taken for light as well: then with As the System
+  the button may read "Go Dark" while dark shows, and pressing it goes dark; the windows themselves
+  still follow the system, as the widgets are left to it.
 
   On Windows, Win7 Aero draws the window's own frame: a caption band and an 8px edge of see-through glass,
   Win7's caption buttons, and a window that fades in over 250 ms and out over 180 ms. Moving, snapping,
