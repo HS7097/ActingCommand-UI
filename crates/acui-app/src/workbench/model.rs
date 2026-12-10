@@ -11,9 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::time::Instant;
 
+use acui_rows::outcome::Tongue;
 use acui_source::workbench::device::DeviceOp;
 use acui_source::workbench::goal_records::{
-    key_matches, records_key, Came, LinesLoaded, NeedsLoaded, PartAnswer, RecordsLoaded, Room,
+    key_matches, records_key, Came, ItemsLoaded, LinesLoaded, NeedsLoaded, PartAnswer,
+    RecordsLoaded, Room,
 };
 use acui_source::workbench::groups::{self, Place};
 use acui_source::workbench::goals::{
@@ -31,8 +33,8 @@ use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, Rules
 use super::add::AddPanel;
 use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
-    picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, PickAnswer, PickRequest,
-    Picker, PickerView, Picks, WriteTarget, Writes,
+    picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, OtherNeed, OtherNeeds,
+    PickAnswer, PickRequest, Picker, PickerView, Picks, WriteTarget, Writes,
 };
 use super::picture::{
     Doing, LinkNow, Offline, PictureView, Pictures, PreviewGate, RefreshHold, RefreshView,
@@ -201,7 +203,39 @@ struct GoalsSlice {
     /// which it moved again, and why the newest read of either is not there (`GoalBars`).
     needs: Option<NeedsLoaded>,
     lines: Option<LinesLoaded>,
+    /// #524 509k: and the part `items` likewise, what names the pools no entry shows.
+    items: Option<ItemsLoaded>,
     bars_failed: Option<ClientFailure>,
+}
+
+/// #524 509k: the pools of `needs` no resource entry of the page shows (`shown`, by entry name),
+/// in the order the part gives them, each named in `tongue` by `items`, and how many have no name
+/// there, which are left out: never named by their ids. None while either part is not there, or
+/// the Runtime has not evaluated since it started, which says nothing of what there is.
+fn other_needs(
+    needs: Option<&NeedsLoaded>,
+    items: Option<&ItemsLoaded>,
+    shown: &BTreeMap<String, String>,
+    tongue: Tongue,
+) -> Option<OtherNeeds> {
+    let (needs, items) = (needs?, items?);
+    if needs.not_evaluated {
+        return None;
+    }
+    let mut others = OtherNeeds::default();
+    for pool_id in &needs.order {
+        let Some(need) = needs.pools.get(pool_id) else {
+            continue;
+        };
+        if shown.values().any(|pool| pool == pool_id) {
+            continue;
+        }
+        match items.name_of(need.item.as_deref(), pool_id, tongue) {
+            Some(name) => others.rows.push(OtherNeed { name, need: need.clone() }),
+            None => others.unnamed.push(pool_id.clone()),
+        }
+    }
+    Some(others)
 }
 
 /// What a read's part `needs` or `lines` leaves in `kept` (#524 509j): read, the new one; moved
@@ -328,11 +362,9 @@ pub struct Model {
     /// it sooner, so a long gap before that says nothing against the explanation.
     explain_asked_at: Option<Instant>,
     config: Slice<ConfigRead>,
-    /// The server a fact snapshot of this owner epoch last named for each instance, by
-    /// instance id, an empty one not taken. `task.server` is a task's fact, there and gone
-    /// again as the Lab works: a card whose newest snapshot names none shows this one, said
-    /// to be last seen. Let go of with the epoch.
-    servers_seen: BTreeMap<String, String>,
+    /// #524 509k: the failure of the newest read of the instances' servers, while it failed
+    /// (`ConfigRead::servers`), so that the log hears a failure and its end once each.
+    servers_failed: Option<ClientFailure>,
     start: StartSlice,
     names: Names,
     /// The picture proportions each game declares, from the same run of `packs` as the
@@ -375,7 +407,7 @@ pub struct Model {
     told_codes: BTreeSet<String>,
     /// #524 509j: by account, the pools its goal needs name that no resource entry of its Goals
     /// page shows, as the log last heard them.
-    needs_unshown: BTreeMap<String, Vec<String>>,
+    needs_unshown: BTreeMap<(String, &'static str), Vec<String>>,
     actions: Actions,
     /// Picked on the top bar, or by `--page` at the start.
     page: Page,
@@ -491,6 +523,8 @@ pub struct ConfigLanded {
     pub preset: News<PresetProblem>,
     /// The read's fault is over.
     pub fault_cleared: bool,
+    /// #524 509k: of the instances' servers read beside it (`ConfigRead::servers`).
+    pub servers: News<ClientFailure>,
 }
 
 /// What the log gets about a slow read: only a change, so a failure that repeats is
@@ -511,7 +545,7 @@ impl Model {
             explain: Slice::empty(),
             explain_asked_at: None,
             config: Slice::empty(),
-            servers_seen: BTreeMap::new(),
+            servers_failed: None,
             start: StartSlice::default(),
             names: Names::NotAsked,
             displays: None,
@@ -779,22 +813,16 @@ impl Model {
         match Down::of(&self.link) {
             None => {
                 let schedule = self.schedule(now);
-                let servers = self.config.value.as_ref().map(|read| &read.servers);
+                // #524 509k: the server the configuration binds it to, by alias, as read.
+                let servers =
+                    self.config.value.as_ref().and_then(|read| read.servers.as_ref().ok());
                 let global = self.global_pause.as_ref();
                 self.instances
                     .iter()
                     .map(|instance| {
-                        // The newest snapshot's server, else the one last seen this epoch.
-                        let named = servers
-                            .and_then(|servers| servers.get(&instance.instance_id))
-                            .filter(|server| !server.is_empty());
-                        let (server, last_seen) = match named {
-                            Some(server) => (Some(server.as_str()), false),
-                            None => match self.servers_seen.get(&instance.instance_id) {
-                                Some(server) => (Some(server.as_str()), true),
-                                None => (None, false),
-                            },
-                        };
+                        let server = servers
+                            .and_then(|servers| servers.get(&instance.alias))
+                            .map(String::as_str);
                         let selected = picked == Some(instance.alias.as_str());
                         let elsewhere = &self.resume_elsewhere;
                         let account = actions::account_view(
@@ -804,8 +832,7 @@ impl Model {
                             global.is_some(),
                         );
                         card::card_view(
-                            instance, server, last_seen, global, schedule, selected, elsewhere,
-                            account,
+                            instance, server, global, schedule, selected, elsewhere, account,
                         )
                     })
                     .collect()
@@ -1331,6 +1358,10 @@ impl Model {
                     Some(lines) => part_landed(&mut slice.lines, lines, &mut bars_failed),
                     None => slice.lines = None,
                 }
+                match read.items.take() {
+                    Some(items) => part_landed(&mut slice.items, items, &mut bars_failed),
+                    None => slice.items = None,
+                }
                 slice.bars_failed = bars_failed;
                 slice.value = Some(read);
                 slice.read_at = Some(now);
@@ -1411,11 +1442,18 @@ impl Model {
                         _ => None,
                     })
                     .collect();
+                let others = other_needs(
+                    self.goals.needs.as_ref(),
+                    self.goals.items.as_ref(),
+                    &pools,
+                    language.outcome_tongue(),
+                );
                 let bars = GoalBars {
                     needs: self.goals.needs.clone(),
                     lines: self.goals.lines.clone(),
                     pools,
                     failed: self.goals.bars_failed.clone(),
+                    others,
                 };
                 GoalsView::Read(page, writes, self.goals.records_error.clone(), bars)
             }
@@ -2202,8 +2240,13 @@ impl Model {
     /// #524 509j: the pools the goal needs of `alias` name that its Goals page does not show, as
     /// newly read: whether they differ from what the log last heard of it, and whether that held
     /// any. The log has heard them from now on.
-    pub fn needs_unshown_news(&mut self, alias: &str, pools: &[String]) -> (bool, bool) {
-        let before = self.needs_unshown.insert(alias.to_owned(), pools.to_vec());
+    pub fn needs_unshown_news(
+        &mut self,
+        alias: &str,
+        what: &'static str,
+        pools: &[String],
+    ) -> (bool, bool) {
+        let before = self.needs_unshown.insert((alias.to_owned(), what), pools.to_vec());
         let held = before.as_ref().is_some_and(|before| !before.is_empty());
         (before.as_deref() != Some(pools), held)
     }
@@ -2307,7 +2350,6 @@ impl Model {
             self.packs = PacksSlice { of: self.packs.of.take(), ..PacksSlice::default() };
             // The goals likewise, and what an earlier Runtime said of them goes with it.
             self.goals = GoalsSlice { of: self.goals.of.take(), ..GoalsSlice::default() };
-            self.servers_seen.clear();
             self.start = StartSlice::default();
             self.epoch = Some(epoch.clone());
             self.actions.new_epoch();
@@ -2380,19 +2422,32 @@ impl Model {
     ) -> ConfigLanded {
         let fault_cleared = self.config_fault.take().is_some();
         let Link::Online { epoch, .. } = &self.link else {
-            return ConfigLanded { news: News::Nothing, preset: News::Nothing, fault_cleared };
+            return ConfigLanded {
+                news: News::Nothing,
+                preset: News::Nothing,
+                fault_cleared,
+                servers: News::Nothing,
+            };
         };
         let before = preset_problem(self.config.value.as_ref());
         let counts = matches!(&read, Ok(read) if read.epoch == *epoch);
         let news = self.config.take(read, |read| read.epoch.as_str(), epoch, now);
+        let mut servers = News::Nothing;
         if let (true, Some(read)) = (counts, &self.config.value) {
             self.actions.snapshot_read(read);
-            // What it names now stands for the snapshots after it that name none.
-            for (instance_id, server) in &read.servers {
-                if !server.is_empty() {
-                    self.servers_seen.insert(instance_id.clone(), server.clone());
+            // #524 509k: a failure of the servers' read, and its end, once each.
+            servers = match (&read.servers, self.servers_failed.take()) {
+                (Err(failure), Some(before)) if *failure == before => {
+                    self.servers_failed = Some(before);
+                    News::Nothing
                 }
-            }
+                (Err(failure), _) => {
+                    self.servers_failed = Some(failure.clone());
+                    News::Failed(failure.clone())
+                }
+                (Ok(_), Some(_)) => News::Recovered,
+                (Ok(_), None) => News::Nothing,
+            };
         }
         let after = preset_problem(self.config.value.as_ref());
         let preset = match after {
@@ -2402,7 +2457,7 @@ impl Model {
         };
         // A read that failed holds the rules as well as one that came changes them.
         self.rules_reviewed();
-        ConfigLanded { news, preset, fault_cleared }
+        ConfigLanded { news, preset, fault_cleared, servers }
     }
 
     /// `read` panicked; whether that is news for the log and the window.

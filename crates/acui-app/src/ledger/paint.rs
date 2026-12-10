@@ -995,8 +995,19 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         RuntimeNotice::SwitchFailing { cause, .. } => {
             (labels.notice_switch_failing_detail, cause.as_deref())
         }
+        // Runtime 0.12.150 (`runtime-host.json`, contained_task_breach_contained): also told for a
+        // run whose lease was gone when its end began, and for a scheduled run refused before it
+        // runs for a scheduling context that does not match it; told apart by the cause code.
         RuntimeNotice::BreachContained { cause } => {
-            (labels.notice_breach_contained_detail, cause.as_deref())
+            let detail = match cause.as_deref() {
+                Some("lease_missing" | "lease_mismatch") => labels.notice_breach_lease_detail,
+                Some(code) if code.starts_with("policy_run_") => {
+                    labels.notice_breach_context_detail
+                }
+                Some("policy_task_request_invalid") => labels.notice_breach_context_detail,
+                _ => labels.notice_breach_contained_detail,
+            };
+            (detail, cause.as_deref())
         }
         RuntimeNotice::TaskFailureSetAside { cause } => {
             (labels.notice_task_failure_set_aside_detail, cause.as_deref())

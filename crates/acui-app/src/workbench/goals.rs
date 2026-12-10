@@ -73,8 +73,8 @@ use acui_rows::outcome::Tongue;
 use acui_source::workbench::goal_records::{
     default_target, pick_tables, pointed_record, read_options, read_positions, to_of, Came,
     KeyLaneOption, Ladder, LaneTarget, LinesLoaded, NeedsLoaded, OptionsLoaded, PartAnswer,
-    PickTables, PositionOption, PositionsLoaded, RecordsLine, Requirement, Room, TableOptions,
-    RECORDS_KEY, RECORD_KEY,
+    PickTables, PoolNeed, PositionOption, PositionsLoaded, RecordsLine, Requirement, Room,
+    TableOptions, RECORDS_KEY, RECORD_KEY,
 };
 use acui_source::workbench::goals::{
     edit, pointed_key, GoalAct, GoalChange, GoalWrite, GoalsPage, Loses, OrderEdit, Press,
@@ -128,6 +128,24 @@ pub struct GoalBars {
     pub lines: Option<LinesLoaded>,
     pub pools: BTreeMap<String, String>,
     pub failed: Option<ClientFailure>,
+    /// #524 509k: the group at the page's end, of the pools the characters need that no entry
+    /// shows; none while it does not show.
+    pub others: Option<OtherNeeds>,
+}
+
+/// #524 509k: the pools of `needs` no resource entry of the page shows, named, in the part's
+/// order; and those of them the items name not, by id, which the group counts and the log names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OtherNeeds {
+    pub rows: Vec<OtherNeed>,
+    pub unnamed: Vec<String>,
+}
+
+/// One of them: its item's name, and its row of `needs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherNeed {
+    pub name: String,
+    pub need: PoolNeed,
 }
 
 /// What the writes leave of the page shown.

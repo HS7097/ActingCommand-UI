@@ -107,7 +107,7 @@ use std::time::{Duration, Instant};
 
 use acui_rows::outcome::Tongue;
 use acui_source::workbench::goal_records::{
-    Came, KeyHeld, LaneUnknown, ListUnknown, NeedsLoaded, PartAnswer, RecordLine,
+    Came, ItemsLoaded, KeyHeld, LaneUnknown, ListUnknown, NeedsLoaded, PartAnswer, RecordLine,
 };
 use acui_source::workbench::goals::{
     Form, GoalLine, GoalsAnswer, GoalsLoaded, GoalsPage, GoalsRead, OtherTarget, Stored,
@@ -805,11 +805,13 @@ fn packs_landed(ui: &Ui, alias: &str, read: Result<PacksRead, ClientFailure>) {
 /// (`tasks_sync`). What this console cannot read of an answer, targets stored in a newer form, an
 /// other target that does not read, or a `variable_problem` word it has no words for, is said once
 /// too, beside what the tab says of it. #524 509j: the pools its goal needs name that no resource
-/// entry of the page shows, by their ids and how many, each time they change ([`needs_unshown`]).
+/// entry of the page shows, by their ids and how many, each time they change ([`needs_unshown`]);
+/// #524 509k: and those of them its items give no name, likewise ([`needs_unnamed`]).
 fn goals_landed(ui: &Ui, alias: &str, read: Result<GoalsRead, ClientFailure>) {
     let mut unshown: Option<Vec<String>> = None;
+    let mut unnamed: Option<Vec<String>> = None;
     let problems = match &read {
-        Ok(GoalsRead { answer: GoalsAnswer::Read(loaded), records, needs, .. }) => {
+        Ok(GoalsRead { answer: GoalsAnswer::Read(loaded), records, needs, items, .. }) => {
             // The words of the lines do not matter here: what does not read is the same in any.
             let records = match records {
                 Some(PartAnswer { came: Came::Read(records), .. }) => Some(records),
@@ -817,6 +819,7 @@ fn goals_landed(ui: &Ui, alias: &str, read: Result<GoalsRead, ClientFailure>) {
             };
             let page = loaded.page(Tongue::En, &|_| None, records);
             unshown = needs_unshown(loaded, &page, needs.as_ref());
+            unnamed = needs_unnamed(unshown.as_deref(), needs.as_ref(), items.as_ref());
             let mut problems = Vec::new();
             let mut newer = false;
             if let Stored::Document(document) = &page.stored {
@@ -916,7 +919,7 @@ fn goals_landed(ui: &Ui, alias: &str, read: Result<GoalsRead, ClientFailure>) {
         }
         // #524 509j: the pool ids and how many, never what is needed of them.
         if let Some(pools) = unshown {
-            let (news, held) = ui.model.borrow_mut().needs_unshown_news(alias, &pools);
+            let (news, held) = ui.model.borrow_mut().needs_unshown_news(alias, UNSHOWN, &pools);
             if news && !pools.is_empty() {
                 let line = format!(
                     "the goal needs of {alias} name {} pools no resource entry of its Goals page \
@@ -932,11 +935,53 @@ fn goals_landed(ui: &Ui, alias: &str, read: Result<GoalsRead, ClientFailure>) {
                 report::log(thread, &line);
             }
         }
+        // #524 509k: of those, the ones its items give no name, which the group only counts.
+        if let Some(pools) = unnamed {
+            let (news, held) = ui.model.borrow_mut().needs_unshown_news(alias, UNNAMED, &pools);
+            if news && !pools.is_empty() {
+                let line = format!(
+                    "the goal needs of {alias} name {} pools its Goals page has no name for: {}",
+                    pools.len(),
+                    pools.join(", ")
+                );
+                report::log(thread, &line);
+            } else if news && held {
+                let line =
+                    format!("the goal needs of {alias} name no pool without a name any more");
+                report::log(thread, &line);
+            }
+        }
     }
     if landed.fault_cleared {
         ui.paint_notices();
     }
     paint::tasks(ui);
+}
+
+/// The two sets of pools of the goal needs the log hears of, each by its own last set.
+const UNSHOWN: &str = "unshown";
+const UNNAMED: &str = "unnamed";
+
+/// #524 509k: of the pools no entry shows, those the part `items` read now gives no name, by id
+/// in order; none while the items were not read this time, which says nothing of their names.
+fn needs_unnamed(
+    unshown: Option<&[String]>,
+    needs: Option<&PartAnswer<NeedsLoaded>>,
+    items: Option<&PartAnswer<ItemsLoaded>>,
+) -> Option<Vec<String>> {
+    let unshown = unshown?;
+    let Some(PartAnswer { came: Came::Read(needs), .. }) = needs else {
+        return None;
+    };
+    let Some(PartAnswer { came: Came::Read(items), .. }) = items else {
+        return None;
+    };
+    // A name in any language names it: `in_language` falls back to any it has.
+    let unnamed = unshown.iter().filter(|pool| {
+        let item = needs.pools.get(pool.as_str()).and_then(|need| need.item.as_deref());
+        items.name_of(item, pool, Tongue::En).is_none()
+    });
+    Some(unnamed.cloned().collect())
 }
 
 /// #524 509j: the pools the goal needs read names that no resource entry of `page` shows, by id in
@@ -961,7 +1006,8 @@ fn needs_unshown(
             _ => None,
         })
         .collect();
-    let unshown = needs.pools.keys().filter(|pool| !shown.contains(&pool.as_str()));
+    // #524 509k: in the order the part gives them.
+    let unshown = needs.order.iter().filter(|pool| !shown.contains(&pool.as_str()));
     Some(unshown.cloned().collect())
 }
 
@@ -1019,6 +1065,15 @@ fn config_landed(ui: &Ui, read: Result<ConfigRead, ClientFailure>) {
             report::log(thread, &format!("performance presets unreadable: {}", problem.line()));
         }
         News::Recovered => report::log_quiet(thread, "performance presets read again"),
+    }
+    // #524 509k: the cards name no server while these fail.
+    match &landed.servers {
+        News::Nothing => {}
+        News::Failed(failure) => {
+            let line = format!("instance servers unreadable: {}", failure_line(failure));
+            report::log(thread, &line);
+        }
+        News::Recovered => report::log_quiet(thread, "instance servers read again"),
     }
     if landed.fault_cleared {
         ui.paint_notices();

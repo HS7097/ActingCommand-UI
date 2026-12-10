@@ -1255,7 +1255,13 @@ goals alone. A resource whose pool is its line
 has a badge under the bar: "On the line" (green), "Below the line, holding back N tasks that would spend
 it" (amber), "Below the line, no task would spend it now", "Below the line, not evaluated at this amount
 yet" or "No reading: whether it is on the line is not known", as the Runtime says it, never worked out
-here. A **tier** shows its default option's title, with "This version of the Runtime does not use tiers
+here. At the page's end, a group "Other Materials the Characters Need" lists, read only, the pools the
+characters need that no resource entry of the page shows, in the order the Runtime gives them, each by
+its item's name, with "What the characters need is as evaluated at …" under its title. Each is drawn as a
+resource entry is from its row: with a goal, the bar and its words; without, what the characters need, by
+how that was reached. A pool whose item has no name here is not listed (never by its id): the group ends
+with "N more materials have no name yet", and the technical log names them. The group does not show
+while the Runtime has not evaluated, or while the items cannot be read. A **tier** shows its default option's title, with "This version of the Runtime does not use tiers
 yet", and a value stored under its name, "Value stored: … (not used in this version)", with who set it. A
 **variable** (`choice`, `integer`, `switch` or `ordered`) shows its title and the value the next run reads
 in the declaration's own words: an option's title, a number with its unit's text, On or Off, the chosen
@@ -2259,13 +2265,18 @@ through or was stopped.
   app on the device, the startup package, or renewing the device's lease after the startup) and the cause
   code; how many times and for how long the public projection drops, and the instance's run records have
   the rest.
-- **A run whose records did not add up (ledger window)**: from Runtime v0.12.149,
-  `contained_task_breach_contained`, a `runtime.failed` warning, "This Run's Records Did Not Add Up; Only
-  It Failed": a check of what one run sent the Runtime (the order, pairing, identity, count or size of its
-  records), or of what the Runtime keeps of that run, failed, and only that run ended; everything else
-  goes on and nothing is to be undone. The package or the program has something to check, most likely a
-  fault of the Runtime or its kernel worth reporting. The cause code is the failed check's; the public
-  projection drops the run's alias, and the instance's run records have the details.
+- **An internal fault in one run (ledger window)**: from Runtime v0.12.149,
+  `contained_task_breach_contained`, a `runtime.failed` warning, "An Internal Fault in This Run; Only It
+  Failed": only that run ended; everything else goes on and nothing is to be undone. Its detail goes by the
+  cause code. Mostly a check of what one run sent the Runtime (the order, pairing, identity, count or size
+  of its records), or of what the Runtime keeps of that run, failed: the package or the program has
+  something to check, most likely a fault of the Runtime or its kernel worth reporting. From v0.12.150 it
+  is also told, with `lease_missing` or `lease_mismatch`, for a run that outlived its time limit and whose
+  lease was already taken back, so that it wrote no end record (the instance may be set apart for a while
+  and come back by itself; most likely a step did not return in time), and, with a `policy_run_*` code or
+  `policy_task_request_invalid`, for a scheduled run whose scheduling context did not match it, which
+  never started (the next one is dispatched as usual). The public projection drops the run's alias, and
+  the instance's run records have the details.
 
 ## Instance configuration
 

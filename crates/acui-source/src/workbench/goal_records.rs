@@ -402,6 +402,8 @@ pub struct NeedsLoaded {
     /// The set the rows come from (its `set` row), none without one.
     pub set: Option<NeedsSet>,
     pub pools: BTreeMap<String, PoolNeed>,
+    /// #524 509k: the pools' ids in the order the part gives their rows.
+    pub order: Vec<String>,
 }
 
 /// The set the pool rows come from: when its evaluation ran, and whether it is still the set of
@@ -413,9 +415,11 @@ pub struct NeedsSet {
 }
 
 /// One pool of the set: how its need was reached, what the characters being raised need of it,
-/// and the numbers of the goal the evaluation stacked that need on, none where no goal carries it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// and the numbers of the goal the evaluation stacked that need on, none where no goal carries it;
+/// #524 509k: and the first item of the accepted tables it holds, which names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolNeed {
+    pub item: Option<String>,
     pub kind: NeedKind,
     pub need: u64,
     pub goal: Option<NeedNumbers>,
@@ -472,12 +476,13 @@ pub(super) fn read_needs(
 fn needs_of(kept: Option<GoalPageKept>, rows: &[GoalPageRow]) -> NeedsLoaded {
     let mut set = None;
     let mut pools = BTreeMap::new();
+    let mut order = Vec::new();
     for row in rows {
         match row {
             GoalPageRow::Set { evaluated_at_unix_ms, current, .. } => {
                 set = Some(NeedsSet { evaluated_at_ms: *evaluated_at_unix_ms, current: *current });
             }
-            GoalPageRow::Pool { pool_id, kind, need, goal, .. } => {
+            GoalPageRow::Pool { pool_id, item, kind, need, goal, .. } => {
                 let goal = goal.as_ref().map(|goal| NeedNumbers {
                     needed: goal.needed,
                     stock: goal.stock,
@@ -487,12 +492,77 @@ fn needs_of(kept: Option<GoalPageKept>, rows: &[GoalPageRow]) -> NeedsLoaded {
                     pending: goal.pending.map(need_pending),
                 });
                 let kind = need_kind(*kind);
-                pools.insert(pool_id.clone(), PoolNeed { kind, need: *need, goal });
+                let pool = PoolNeed { item: item.clone(), kind, need: *need, goal };
+                if pools.insert(pool_id.clone(), pool).is_none() {
+                    order.push(pool_id.clone());
+                }
             }
             _ => {}
         }
     }
-    NeedsLoaded { not_evaluated: kept == Some(GoalPageKept::NotEvaluated), set, pools }
+    let not_evaluated = kept == Some(GoalPageKept::NotEvaluated);
+    NeedsLoaded { not_evaluated, set, pools, order }
+}
+
+/// #524 509k (Workflow #455 RR4b-2, `runtime-client` 16): the part `items`: each item of the
+/// accepted tables a row of `needs` names, by its id, with its name in each language the tables
+/// give and its pool: what the Goals tab names a pool of `needs` by that no entry of the page
+/// shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemsLoaded {
+    pub items: BTreeMap<String, ItemNamed>,
+}
+
+/// An item's name by language, none when the tables give it none, and its pool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemNamed {
+    pub name: Option<Vec<(String, String)>>,
+    pub pool: Option<String>,
+}
+
+impl ItemsLoaded {
+    /// The name in `tongue` of the pool `pool_id`, whose row names `item`: the name of that
+    /// item, else of an item whose pool it is; none when neither has one. A pool's id is never
+    /// a name.
+    pub fn name_of(&self, item: Option<&str>, pool_id: &str, tongue: Tongue) -> Option<String> {
+        let named = |named: &ItemNamed| {
+            let texts = named.name.as_ref()?;
+            in_language(texts, tongue).map(str::to_owned)
+        };
+        let by_item = item.and_then(|item| self.items.get(item)).and_then(named);
+        by_item.or_else(|| {
+            let mut by_pool = self.items.values();
+            by_pool.find_map(|item| (item.pool.as_deref() == Some(pool_id)).then(|| named(item))?)
+        })
+    }
+}
+
+/// The part `items` of `alias`, read whole ([`paged`]).
+pub(super) fn read_items(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<PartAnswer<ItemsLoaded>, PartFailure> {
+    let (paged, dropped) = paged(client, alias, &GoalPagePart::Items)?;
+    let came = match paged {
+        Paged::Rows { rows, .. } => Came::Read(items_of(&rows)),
+        Paged::NotInMemory => Came::NotInMemory,
+        Paged::Moved => Came::Moved,
+    };
+    Ok(PartAnswer { dropped, came })
+}
+
+fn items_of(rows: &[GoalPageRow]) -> ItemsLoaded {
+    let items = rows
+        .iter()
+        .filter_map(|row| match row {
+            GoalPageRow::Item { item, name, pool, .. } => {
+                let name = name.as_ref().map(|name| name.0.clone());
+                Some((item.clone(), ItemNamed { name, pool: pool.clone() }))
+            }
+            _ => None,
+        })
+        .collect();
+    ItemsLoaded { items }
 }
 
 fn need_kind(kind: GoalNeedKind) -> NeedKind {
@@ -2522,10 +2592,40 @@ mod tests {
         let evaluated = Some(NeedsSet { evaluated_at_ms: 1_700_000_000_000, current: false });
         assert_eq!(read.set, evaluated);
         assert!(!read.not_evaluated);
-        let gold = read.pools["gold"];
+        let gold = &read.pools["gold"];
         assert_eq!((gold.kind, gold.need, gold.goal), (NeedKind::Unsplit, 30, None));
         let gems = read.pools["gems"].goal.expect("a goal");
         assert_eq!(gems.pending, Some(NeedPending::Unresolved));
+        // #524 509k: in the order the part gives them, not by id.
+        assert_eq!(read.order, vec!["gold".to_owned(), "gems".to_owned()]);
+    }
+
+    /// #524 509k: a pool of `needs` is named by the item its row names, else by an item whose pool
+    /// it is, in the page's language; never by its id.
+    #[test]
+    fn a_pool_of_the_needs_is_named_by_its_item() {
+        use super::{ItemNamed, ItemsLoaded};
+        let named = |zh: &str, pool: Option<&str>| ItemNamed {
+            name: Some(vec![
+                ("zh-Hans".to_owned(), zh.to_owned()),
+                ("en".to_owned(), format!("{zh} (en)")),
+            ]),
+            pool: pool.map(str::to_owned),
+        };
+        let items = ItemsLoaded {
+            items: [
+                ("item.a".to_owned(), named("甲", Some("pool.a"))),
+                ("item.b".to_owned(), named("乙", Some("pool.b"))),
+                ("item.c".to_owned(), ItemNamed { name: None, pool: Some("pool.c".to_owned()) }),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        assert_eq!(items.name_of(Some("item.a"), "pool.x", Tongue::ZhHans).as_deref(), Some("甲"));
+        assert_eq!(items.name_of(None, "pool.b", Tongue::ZhHans).as_deref(), Some("乙"));
+        assert_eq!(items.name_of(None, "pool.b", Tongue::En).as_deref(), Some("乙 (en)"));
+        assert_eq!(items.name_of(Some("item.c"), "pool.c", Tongue::ZhHans), None);
+        assert_eq!(items.name_of(None, "pool.none", Tongue::ZhHans), None);
     }
 
     #[test]

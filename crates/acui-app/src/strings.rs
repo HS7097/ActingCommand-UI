@@ -938,6 +938,11 @@ pub struct Labels {
     /// Runtime 0.12.149 on: one run broke its own account, and only it failed.
     pub notice_breach_contained: &'static str,
     pub notice_breach_contained_detail: &'static str,
+    /// Of a run whose lease was gone when its end began (lease_missing, lease_mismatch), and of a
+    /// scheduled run whose scheduling context did not match it (policy_run_*,
+    /// policy_task_request_invalid), Runtime 0.12.150.
+    pub notice_breach_lease_detail: &'static str,
+    pub notice_breach_context_detail: &'static str,
     /// Runtime 0.12.100 on: a task kept failing through its longest waits and is set aside for its
     /// activity window. 0.12.103 on: facts expired for over a week reclaimed for room. 0.12.102 on:
     /// automatic emulator starts held for memory, the memory not read, and the starts going on.
@@ -1344,7 +1349,6 @@ pub struct Labels {
     pub card_ladder_hold: &'static str,
     /// A server the newest fact snapshot does not name, which one of this owner epoch did:
     /// on the card's game line, the server as it was written, then these small words.
-    pub card_server_last_seen: &'static str,
     /// What the schedule explanation adds, and why an account does not run; a
     /// reason, then the time of its row's wake.
     pub card_schedule_unreadable: &'static str,
@@ -1899,6 +1903,10 @@ pub struct Labels {
     /// in grey, when it ran.
     pub goals_needs_stale: &'static str,
     pub goals_needs_evaluated: &'static str,
+    /// #524 509k: the group at the Goals page's end, of the materials the characters need that
+    /// no entry shows; how many of them have no name here.
+    pub goals_others_title: &'static str,
+    pub goals_others_unnamed: &'static str,
     /// In grey under a goal's bar, whose words say the amount read: when it was read.
     pub goals_read_when: &'static str,
     /// Grey, when the Runtime has not evaluated since it started; in amber, with the codes, when
@@ -3140,8 +3148,10 @@ pub const ZH: Labels = Labels {
     notice_entry_task_failing_detail: "这个实例上有一个任务在入口连着失败，从第一次失败起这台上没有任何运行被放进来，已到设置的提醒时限；这台没有被堵，别的任务照常安排，Runtime 还会按间隔重试这个任务；请看看这个任务的包和它的入口，修好任务包再放上去，计数就重来；或者把游戏切回认得的画面，在这个实例上跑一个任务；是哪个任务、连着失败了几次、多久，这里看不到，Runtime 自己的日志里有；带原因码时，它是最近一次进不了入口的原因",
     notice_switch_failing: "应用连着切不到前面，等人看看",
     notice_switch_failing_detail: "这台运行前把应用切到前面连着失败，已到设置的提醒时限；这是那一刻的一次提醒，之后切换或运行成功、恢复调度、Runtime 重启时这一串就结束，结束时不会另有记录；每次失败的运行照常算失败，不会自动去恢复；请看看这台的画面，应用起不来就用 Runtime 自己的工具（actingctl、Lab）重启应用或模拟器；卡在哪一步、原因码见下面，详情看这台的运行记录",
-    notice_breach_contained: "这一趟的记录对不上，只让它失败了",
+    notice_breach_contained: "这一趟出了内部差错，只让它失败了",
     notice_breach_contained_detail: "这台的一趟运行发来的记录对不上（先后、配对、编号、条数或大小，或者和 Runtime 自己记着的这一趟不一致），只让这一趟失败了；别的照常，没有要撤回的；包或程序有一处要查，多半是 Runtime 或它的运行内核出了错，值得报给开发；原因码是那次检查的码，详情看这台的运行记录",
+    notice_breach_lease_detail: "这台的一趟运行跑过了时限，租约已经被收走，所以没写结束记录，只让这一趟失败了；别的照常，没有要撤回的；这台可能先被隔离一阵，之后自己恢复；多半是有一步过了时限还没返回，详情看这台的运行记录",
+    notice_breach_context_detail: "调度给这台这一趟的上下文和它对不上（程序绑定的包路径和派发时说的不一样），这一趟没有开始，下一次照常派；别的照常，没有要撤回的；详情看这台的运行记录",
     notice_task_failure_set_aside: "一个任务老是失败，这个时段先放下",
     notice_task_failure_set_aside_detail: "这个实例上有一个任务，别的任务都跑得成，它却一次次失败，等到最长的间隔也没好，已到它的失败门槛；这个时段结束前不再安排它，其他任务照常；修好它的任务包再放上去、或者重启 Runtime，就会重新安排；带原因码时，它是最后那次失败的原因",
     notice_facts_reclaimed: "清掉了过期很久的事实",
@@ -3429,7 +3439,6 @@ pub const ZH: Labels = Labels {
     card_cause_unknown: "设备没确认关好",
     card_recovering: "设备没确认关好，正在自动恢复",
     card_ladder_hold: "恢复等待中",
-    card_server_last_seen: "{}（上次读到）",
     card_schedule_unreadable: "运行原因暂时读不到",
     card_preparing: "正在准备运行",
     card_schedule_updating: "调度说明更新中",
@@ -3818,6 +3827,8 @@ pub const ZH: Labels = Labels {
     goals_need_making: "角色要用 {}（要合成，这台上没有能合成它的任务）",
     goals_needs_stale: "目标刚改过，下面是改之前那次评估的数",
     goals_needs_evaluated: "角色要用多少按 {} 那次评估",
+    goals_others_title: "角色要用到的其它材料",
+    goals_others_unnamed: "另有 {} 个材料暂时没有名字",
     goals_read_when: "{} 读到",
     goals_needs_not_evaluated: "还没评估过：Runtime 这次启动以后还没算过角色要用多少，下面的条只按目标画",
     goals_bars_failed: "角色要用多少、常备线压着什么，暂时读不到（{}）：下面的条只按目标画，稍后会自动再读",
@@ -4878,8 +4889,10 @@ pub const EN: Labels = Labels {
     notice_entry_task_failing_detail: "A task on this instance keeps failing at its entry, and no run has got in on the instance since its first failure, for the configured reminder time; the instance is not blocked by it, the other tasks are scheduled as before, and the Runtime goes on trying this task at its intervals; look at the task's package and its entry, as placing a mended package starts its count again, or bring the game to a known screen and run a task on the instance; which task, how many times and for how long are not shown here but are in the Runtime's own log; a cause code, when given, is why the latest one could not get in",
     notice_switch_failing: "The App Keeps Failing to Come to the Front, Needs a Look",
     notice_switch_failing_detail: "Bringing this instance's application to the front before a run keeps failing, for the configured reminder time; this is a reminder of that moment: the series ends when a switch or a run succeeds, scheduling is resumed or the Runtime restarts, and no record says so; each failed run still counts as failed, and no recovery starts by itself; look at the instance's screen, and when the application does not start, restart it or the emulator with the Runtime's own tools (actingctl, the Lab); the step that failed and the cause code are below, and the instance's run records have the details",
-    notice_breach_contained: "This Run's Records Did Not Add Up; Only It Failed",
+    notice_breach_contained: "An Internal Fault in This Run; Only It Failed",
     notice_breach_contained_detail: "A run on this instance sent records that did not add up (their order, pairing, identity, count or size, or against what the Runtime keeps of the run), and only that run failed; everything else goes on and nothing is to be undone; the package or the program has something to check, most likely a fault of the Runtime or its kernel worth reporting; the cause code is the failed check's, and the instance's run records have the details",
+    notice_breach_lease_detail: "A run on this instance outlived its time limit and its lease was already taken back, so it wrote no end record, and only that run failed; everything else goes on and nothing is to be undone; the instance may be set apart for a while and come back by itself; most likely a step did not return in time, and the instance's run records have the details",
+    notice_breach_context_detail: "The scheduling context given to this run on this instance did not match it (the procedure's binding located another package path than the dispatch named), so the run never started and the next one is dispatched as usual; everything else goes on and nothing is to be undone; the instance's run records have the details",
     notice_task_failure_set_aside: "A Task Keeps Failing, Set Aside for Now",
     notice_task_failure_set_aside_detail: "A task on this instance kept failing through its longest waits while other tasks succeeded, and reached its failure threshold; it is not scheduled again before its activity window ends, and the other tasks go on; placing its mended package, or restarting the Runtime, schedules it again; a cause code, when given, is its last failure",
     notice_facts_reclaimed: "Long-Expired Facts Cleared",
@@ -5167,7 +5180,6 @@ pub const EN: Labels = Labels {
     card_cause_unknown: "the device was not confirmed closed",
     card_recovering: "The device was not confirmed closed; recovering automatically",
     card_ladder_hold: "Waiting to recover",
-    card_server_last_seen: "{} (last seen)",
     card_schedule_unreadable: "Why it is not running cannot be read right now",
     card_preparing: "Getting ready to run",
     card_schedule_updating: "The schedule explanation is being updated",
@@ -5556,6 +5568,8 @@ pub const EN: Labels = Labels {
     goals_need_making: "The characters need {} (to be made; no task on this instance makes it)",
     goals_needs_stale: "The goals changed just now: the numbers below are of the evaluation before that",
     goals_needs_evaluated: "What the characters need is as evaluated at {}",
+    goals_others_title: "Other Materials the Characters Need",
+    goals_others_unnamed: "{} more materials have no name yet",
     goals_read_when: "Read {}",
     goals_needs_not_evaluated: "Not evaluated yet: the Runtime has not worked out what the characters need since it started, so the bars below show the goals alone",
     goals_bars_failed: "What the characters need and what the lines hold back cannot be read right now ({}): the bars below show the goals alone; they are read again by themselves shortly",
