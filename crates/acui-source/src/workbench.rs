@@ -244,7 +244,8 @@ const MAINTENANCE_COUNT: &str = "count";
 const NEXT_ELIGIBLE: &str = "next_eligible_unix_ms";
 
 /// What a reason of the maintenance deferral says beside its code, each when it says it: how many
-/// runs in a row met a maintenance page, and when the wait ends, in unix ms.
+/// runs in a row met a maintenance page (the Runtime's backoff, which the console reads and does
+/// not show), and when the wait ends, in unix ms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MaintenanceWait {
     pub count: Option<u64>,
@@ -2023,9 +2024,6 @@ pub struct InstanceExplain {
     /// ([`maintenance_wait`]); with no due row (`due_task_missing`) the instance's earliest
     /// wake, which is the only one there is then.
     pub next_wake: Option<u64>,
-    /// How many runs in a row met a maintenance page, when the reason is that deferral and
-    /// says it (#524 509n).
-    pub maintenance_count: Option<u64>,
     /// A task is selected and its dispatch has not ended.
     pub preparing: bool,
 }
@@ -2088,8 +2086,6 @@ pub struct TaskRow {
     pub hold: Option<String>,
     /// Its own wake; a maintenance deferral's end when it names none ([`maintenance_wait`]).
     pub wake: Option<u64>,
-    /// How many runs in a row met a maintenance page, when `why` is that deferral and says it.
-    pub maintenance_count: Option<u64>,
     pub reasons: Vec<String>,
 }
 
@@ -3037,7 +3033,6 @@ fn instance_explain(entry: &ScheduleExplanationInstance) -> InstanceExplain {
             .next_wake_unix_ms
             .or(maintenance.until)
             .or(entry.next_wake_unix_ms),
-        maintenance_count: maintenance.count,
         preparing: entry.selected.as_ref().is_some_and(|selected| {
             match selected.dispatch_state {
                 ScheduleDispatchState::Pending
@@ -3082,7 +3077,6 @@ fn tasks_entry(entry: &ScheduleExplanationInstance) -> TasksEntry {
                 gap: reason_value(&row.why, BENEFIT_GAP),
                 hold: reason_value(&row.why, POOL_LINE_HOLD),
                 wake: row.next_wake_unix_ms.or(maintenance.until),
-                maintenance_count: maintenance.count,
                 reasons: row.reasons.iter().map(|code| code.as_str().to_owned()).collect(),
             }
         })
@@ -3925,7 +3919,6 @@ mod tests {
             gap: None,
             hold: None,
             wake: None,
-            maintenance_count: None,
             reasons: reasons.iter().map(|code| (*code).to_owned()).collect(),
         }
     }

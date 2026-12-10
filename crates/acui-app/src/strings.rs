@@ -1480,10 +1480,9 @@ pub struct Labels {
     /// instance on the same device has the device, so this one waits.
     pub card_why_person_required: &'static str,
     pub card_why_device_group_wait: &'static str,
-    /// The maintenance deferral (#524 509n): without, and with, how many runs in a row met the
-    /// game's maintenance page; its end follows as the row's wake.
+    /// The maintenance deferral (#524 509n); its end follows as the row's wake, and how many runs
+    /// in a row met the page is not said.
     pub card_why_maintenance: &'static str,
-    pub card_why_maintenance_count: &'static str,
     pub card_why_reason_missing: &'static str,
     pub card_why_unlisted: &'static str,
     /// The right column's second tab, the account's daily task list (UI-3f1), and what it says
@@ -3567,7 +3566,6 @@ pub const ZH: Labels = Labels {
     card_why_person_required: "停在一个要人处理的页面上，这台的任务都先不派；在设备上处理好以后，用 Lab 对这个实例 resume --dealt-with 放开",
     card_why_device_group_wait: "同一部设备上的另一个实例占着设备，这台先等",
     card_why_maintenance: "游戏在维护，等一阵再试",
-    card_why_maintenance_count: "游戏在维护（连着第 {} 次碰到），等一阵再试",
     card_why_reason_missing: "原因没写明（程序的问题，已记入日志）",
     card_why_unlisted: "现在不安排",
     tasks_tab: "日常任务",
@@ -5338,8 +5336,6 @@ pub const EN: Labels = Labels {
     card_why_person_required: "Stopped on a page only a person can handle, so none of this instance's tasks is dispatched; deal with it on the device, then release it with the Lab's resume --dealt-with for this instance",
     card_why_device_group_wait: "Another instance on the same device has the device; this one waits",
     card_why_maintenance: "The game is under maintenance; it tries again in a while",
-    card_why_maintenance_count: "The game is under maintenance (met {} runs in a row); it tries again \
-                                 in a while",
     card_why_reason_missing: "No reason was given (a program problem; written to the log)",
     card_why_unlisted: "Not scheduled right now",
     tasks_tab: "Daily Tasks",
