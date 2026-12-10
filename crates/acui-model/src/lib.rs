@@ -14,6 +14,9 @@
 mod effect_points;
 mod frame_group;
 mod overlay;
+/// The flat skin's colour scheme (#524 509o): a pure choice of the settings file and the boxes,
+/// with no words.
+pub mod scheme;
 mod tabs;
 
 pub use effect_points::{drawn_input, DrawnInput, InEffect, RunMaps};

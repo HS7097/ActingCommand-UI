@@ -661,12 +661,12 @@ export global Strings {
     in property <[string]> text-size-options;
     in property <[string]> language-options;
     in property <[string]> theme-options;
-    // #524 509l: light or dark, its box's options, and the top bar's button: what a press
-    // goes to, or why it is off.
+    // #524 509l, 509o: the look, its box's options; the top bar's button of the background
+    // and cards and its choice card's options; and what the button says while it is off.
     in property <string> scheme;
     in property <[string]> scheme-options;
-    in property <string> scheme-to-light;
-    in property <string> scheme-to-dark;
+    in property <string> backdrop;
+    in property <[string]> backdrop-options;
     in property <string> scheme-aero-fixed;
     in property <[string]> severity-min-options;
     in property <[string]> severity-max-options;
@@ -2681,6 +2681,52 @@ component SaidPhrase {
     }
 }
 
+// #524 509o: the workbench top bar's button of the background and cards, and the choice card it
+// opens under itself: one line for each look, the one showing marked. A press on a line picks it
+// and closes the card, as a press anywhere else closes it.
+component SchemePicker {
+    in property <string> text;
+    in property <bool> enabled;
+    in property <[string]> options;
+    in property <int> shown;
+    callback picked(int);
+    HorizontalLayout {
+        SkinButton {
+            text: root.text;
+            enabled: root.enabled;
+            clicked => {
+                card.show();
+            }
+        }
+    }
+    card := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: max(root.width, 200px * Scale.factor);
+        height: root.options.length * (Scale.row + 6px + 6px) + 10px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Look.surface;
+            border-radius: Look.radius;
+            border-width: 1px;
+            border-color: Look.card-border;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                for name[index] in root.options: SkinSegment {
+                    label: name;
+                    selected: root.shown == index;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        root.picked(index);
+                        card.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
 // One cell of the settings page's table of the instances (#524 509m): its words, which wrap, a
 // heading's in bold; and what it says to the pointer resting on it, if anything, in Slint's own
 // Tooltip, as a daily task's phrase does (`SaidPhrase`).
@@ -3202,7 +3248,7 @@ component GoalOrderEditor {
         Rectangle {
             height: root.offers.length == 0 ? 0px : root.offer-rows * Scale.row + 2 * root.list-padding;
             vertical-stretch: 0;
-            background: Look.card-background;
+            background: Look.surface;
             border-radius: Look.radius;
             border-width: root.offers.length == 0 ? 0px : 1px;
             border-color: Look.card-border;
@@ -3384,7 +3430,7 @@ component GoalPickList inherits Rectangle {
     }
     height: root.rows.length == 0 ? 0px : root.shown-rows * Scale.row + 2 * root.list-padding;
     vertical-stretch: 0;
-    background: Look.card-background;
+    background: Look.surface;
     border-radius: Look.radius;
     border-width: root.rows.length == 0 ? 0px : 1px;
     border-color: Look.card-border;
@@ -3499,7 +3545,7 @@ component GoalPicker inherits Rectangle {
     callback saved();
     callback cancelled();
     vertical-stretch: 0;
-    background: Look.card-background;
+    background: Look.surface;
     border-radius: Look.radius;
     border-width: 1px;
     border-color: Look.card-border;
@@ -4991,10 +5037,8 @@ export component WorkbenchWindow inherits Window {
     callback language-changed(int);
     callback theme-changed(int);
     callback color-scheme-changed(int);
-    // #524 509l: the top bar's button; whether dark shows now: dark picked, or the system's
-    // picked and the system dark.
-    callback color-scheme-toggled();
-    property <bool> shows-dark: Look.scheme == 1 || (Look.scheme == 0 && Look.system-dark);
+    // #524 509o: a look picked on the top bar's choice card, by its place there.
+    callback color-scheme-picked(int);
 
     // The page, and the frame the theme draws round it.
     WindowChrome {
@@ -5092,15 +5136,16 @@ export component WorkbenchWindow inherits Window {
                                 }
                             }
                         }
-                        // Goes to the other of what shows now; back to the system's on the settings page.
-                        // The Aero skin is light whatever this says, and the button says so.
-                        SkinButton {
-                            text: Look.aero ? Strings.scheme-aero-fixed
-                                : root.shows-dark ? Strings.scheme-to-light
-                                : Strings.scheme-to-dark;
+                        // #524 509o: the background and cards, on a choice card of the three looks,
+                        // the one showing marked; the system's is only the settings page's. The
+                        // Aero skin is light whatever this says, and the button says so.
+                        SchemePicker {
+                            text: Look.aero ? Strings.scheme-aero-fixed : Strings.backdrop;
                             enabled: !Look.aero;
-                            clicked => {
-                                root.color-scheme-toggled();
+                            options: Strings.backdrop-options;
+                            shown: Look.shown;
+                            picked(index) => {
+                                root.color-scheme-picked(index);
                             }
                         }
                         SkinButton {
