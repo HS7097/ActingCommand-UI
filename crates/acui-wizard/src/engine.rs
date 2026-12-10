@@ -244,10 +244,10 @@ pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
     let mut steps = Vec::new();
     if left.running {
         let zh = format!(
-            "打开 {root}\\ui\\acui.exe 按「请求关闭」，或者运行 {actingctl} request-shutdown --state-root \"{root}\\state\""
+            "打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actingctl} request-shutdown --state-root \"{root}\\state\""
         );
         let en = format!(
-            "open {root}\\ui\\acui.exe and press \"Request Shutdown\", or run {actingctl} request-shutdown --state-root \"{root}\\state\""
+            "open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actingctl} request-shutdown --state-root \"{root}\\state\""
         );
         steps.push(match left.pause {
             Pause::Held => Said::new(
@@ -1928,7 +1928,7 @@ mod tests {
         assert_eq!(all.len(), 4);
         assert!(all[0].zh.contains("挂着首次暂停"));
         assert!(all[0].en.contains(r#""X:\Root\runtime\actingctl.exe" request-shutdown --state-root "X:\Root\state""#), "{}", all[0]);
-        assert!(all[0].zh.contains(r"X:\Root\ui\acui.exe 按「请求关闭」"));
+        assert!(all[0].zh.contains(r"X:\Root\ui\acui.exe 长按「请求关闭」"));
         assert!(all[1].en.contains(r#""X:\Root\runtime\actingctl.exe" watchdog uninstall --root "X:\Root""#), "{}", all[1]);
         assert!(all[2].zh.contains(r"X:\Desk\a.lnk、X:\Menu\b.lnk"));
         assert!(all[2].en.contains(r"X:\Desk\a.lnk, X:\Menu\b.lnk"));

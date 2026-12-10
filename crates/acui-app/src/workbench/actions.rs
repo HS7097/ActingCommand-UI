@@ -139,6 +139,7 @@ use acui_source::workbench::backends::{
     DeviceKind, FailedStep, InEffect, InstanceBackends, SwitchSeen, SwitchVersion, TouchBackend,
     UnconfirmedSwitch,
 };
+use acui_source::workbench::groups::Place;
 use acui_source::workbench::rules::{
     IdleChoice, IdleNow, NewWeekly, QuietNotSent, QuietOf, QuietRead, RuleSetting,
 };
@@ -942,6 +943,15 @@ impl Actions {
                      holds: judged by the settings' version, as any other change",
                 );
                 Said::Rereading(Reread::Unconfirmed { based_on })
+            }
+            // The Runtime refused it (#524 509m): the boxes go back to what is in effect, and
+            // the line says why. Nothing is sent again.
+            (
+                said @ (Said::Refused { .. } | Said::ConfigRefused(_) | Said::BackendRefused(_)),
+                Some((target, _, _)),
+            ) => {
+                self.backend_drafts.remove(target.instance_id());
+                said
             }
             (said, _) => said,
         }
@@ -3162,10 +3172,17 @@ pub fn evidence_save(ui: &Ui) {
 /// The settings page's group of one device's backends as it stands, by its instance id.
 fn backend_group(ui: &Ui, instance: &str) -> Option<BackendGroup> {
     let view = ui.model.borrow().settings_view();
-    let SettingsView::Read { backends, .. } = view else {
+    let SettingsView::Read { table, .. } = view else {
         return None;
     };
-    backends.into_iter().find(|group| group.backends.instance_id() == instance)
+    table
+        .into_iter()
+        .flat_map(|place| match place {
+            Place::Alone(row) => vec![row],
+            Place::Device { members, .. } => members,
+        })
+        .filter_map(|row| row.backends)
+        .find(|group| group.backends.instance_id() == instance)
 }
 
 /// A device's touch box set to the choice at `index`: its draft, whatever it was. A question a

@@ -25,6 +25,8 @@ use acui_source::workbench::backends::{
     SwitchVersion,
 };
 use acui_source::workbench::device::{DeviceDone, DeviceOp, Startup};
+use acui_source::workbench::groups::Place;
+use acui_source::workbench::matrix::{self, Reading as EmulatorReading};
 use acui_source::workbench::goal_records::{
     at_or_before, current_text, key_matches, GoalBar, KeyHeld, LaneLine, LaneUnknown, LineBadge,
     ListUnknown, NeedKind, NeedNumbers, NeedPending, NoNeedsBar, PoolNeed, RecordLine, RecordsLine,
@@ -73,7 +75,7 @@ use super::preview;
 use super::rescue::{Button, ButtonWhy, RescueHold, RescueRows, RescueView, Rescued, Watch};
 use super::settings::{
     self, AutostartView, BackendGroup, CheckEntry, ReportedAccount, ReportedLine, SelfCheckView,
-    SettingLine, SettingsView, StartView,
+    SettingLine, SettingsView, StartView, TableRow,
 };
 use super::stop::{CloseRefusal, CloseWhy, StopLine, StopSaid, TaskClose};
 use super::switch::SwitchSaid;
@@ -87,8 +89,8 @@ use crate::report;
 use crate::strings::{fill, outcome_informs, outcome_short, Labels};
 use crate::ui::Ui;
 use crate::{
-    AccountCard, BackendGroupItem, GoalControl, GoalLaneChoice, GoalListData, GoalOffer, GoalPick,
-    GoalPickRow, GoalPickerData, GoalRowData, GoalRowKind, IdlePick, OverlayItem,
+    AccountCard, GoalControl, GoalLaneChoice, GoalListData, GoalOffer, GoalPick,
+    GoalPickRow, GoalPickerData, GoalRowData, GoalRowKind, IdlePick, InstanceRowItem, OverlayItem,
     PresetChoice, QuietData, QuietEditor, QuietLine, RescueBar, RescueOp, RulesData, SettingItem,
     StatusTone, TargetItem, TaskListData, TaskRowData, TaskTone, WorkbenchPage, WorkbenchTab,
     WorkbenchWindow,
@@ -2134,16 +2136,16 @@ pub fn settings(ui: &Ui) {
         | SettingsView::Failed
         | SettingsView::Unreported => (Vec::new(), Vec::new(), Vec::new(), None),
     };
-    let groups: &[BackendGroup] = match &view {
-        SettingsView::Read { backends, unlisted, .. } => {
+    let table: &[Place<TableRow>] = match &view {
+        SettingsView::Read { table, unlisted, .. } => {
             for instance in unlisted {
                 let line = format!(
                     "instance {instance}: the snapshot names its backends and the Status lists \
-                     no such instance; no group for it"
+                     no such instance; no row for it"
                 );
                 tell_once(ui, &line, false);
             }
-            backends.as_slice()
+            table.as_slice()
         }
         SettingsView::NotRunning
         | SettingsView::NotThisRoot
@@ -2177,45 +2179,106 @@ pub fn settings(ui: &Ui) {
     sync(window.get_advanced_settings_after(), after, |rows| {
         window.set_advanced_settings_after(rows);
     });
-    backend_groups(ui, &window, labels, groups);
+    instance_rows(ui, &window, labels, table);
 }
 
-/// Each device's group of its backends, a row of the list the window shows at a time. A box's
-/// choices keep the list they had while their words do not change, and a row whose words do
+/// The table of the instances (#524 509m), a line of the list the window shows at a time: a
+/// device's own line, then its applications' rows; an instance on its own, its row. A box's
+/// choices keep the list they had while their words do not change, and a line whose words do
 /// not change is left as it is: a paint every few seconds neither closes an open box nor takes
 /// its focus. What the log is to know of them goes there once: a word without a name here, a
 /// kind of device or a self-check that does not read, an online value with no record of it.
-fn backend_groups(ui: &Ui, window: &WorkbenchWindow, labels: &Labels, groups: &[BackendGroup]) {
-    if !groups.is_empty() {
+fn instance_rows(ui: &Ui, window: &WorkbenchWindow, labels: &Labels, table: &[Place<TableRow>]) {
+    let backends = table.iter().any(|place| match place {
+        Place::Alone(row) => row.backends.is_some(),
+        Place::Device { members, .. } => members.iter().any(|row| row.backends.is_some()),
+    });
+    if backends {
         let words = unnamed_backend_words();
         if !words.is_empty() {
             let line = format!("no words for backends {}: not offered", words.join(", "));
             tell_once(ui, &line, false);
         }
     }
-    let shown = window.get_backend_groups();
-    let old = |at: usize| -> Option<BackendGroupItem> {
-        shown.as_any().downcast_ref::<VecModel<BackendGroupItem>>()?.row_data(at)
+    let shown = window.get_instance_rows();
+    let old = |at: usize| -> Option<InstanceRowItem> {
+        shown.as_any().downcast_ref::<VecModel<InstanceRowItem>>()?.row_data(at)
     };
-    let items = groups
-        .iter()
-        .enumerate()
-        .map(|(at, group)| backend_item(ui, labels, group, old(at).as_ref()))
-        .collect();
-    sync(window.get_backend_groups(), items, |rows| window.set_backend_groups(rows));
+    let mut items = Vec::new();
+    for place in table {
+        match place {
+            Place::Alone(row) => {
+                let item = table_item(ui, labels, row, false, old(items.len()).as_ref());
+                items.push(item);
+            }
+            Place::Device { name, members } => {
+                let count = fill(labels.device_count, &[&members.len().to_string()]);
+                let reading = matrix::newest_reading(members.iter().map(|row| row.reading));
+                items.push(InstanceRowItem {
+                    head: true,
+                    title: format!("{name} · {count}").into(),
+                    link: reading_words(labels, reading).into(),
+                    ..InstanceRowItem::default()
+                });
+                for row in members {
+                    let item = table_item(ui, labels, row, true, old(items.len()).as_ref());
+                    items.push(item);
+                }
+            }
+        }
+    }
+    sync(window.get_instance_rows(), items, |rows| window.set_instance_rows(rows));
 }
 
-/// One device's group: its title; each row that reads, its box's choices and the one shown, and
-/// in grey where the value comes from, with the value while the box shows another, the file's
-/// value under an online one, that a change needs the file, and that "use the file's value"
-/// takes the other along; the pair; the self-check, but while its switch is out or unconfirmed;
-/// the question; where the group stands.
+/// What the newest `Status` last read of whether a device's emulator runs, with when.
+fn reading_words(labels: &Labels, reading: EmulatorReading) -> String {
+    match reading {
+        EmulatorReading::Running(at) => fill(labels.table_running, &[&format_second(at)]),
+        EmulatorReading::NotRunning(at) => fill(labels.table_not_running, &[&format_second(at)]),
+        EmulatorReading::None => labels.table_no_reading.to_owned(),
+    }
+}
+
+/// One instance's row: its account; its three cells, each its value with where it comes from,
+/// how it is changed and when a change takes effect for the pointer to rest on, or a dash where
+/// the Runtime reported none; its backends' boxes and lines where the snapshot names them; and,
+/// on its own, whether its emulator runs, which an application under a device leaves to it.
+fn table_item(
+    ui: &Ui,
+    labels: &Labels,
+    row: &TableRow,
+    member: bool,
+    old: Option<&InstanceRowItem>,
+) -> InstanceRowItem {
+    let cell = |line: Option<&SettingLine>| match line {
+        Some(line) => setting_item(ui, labels, line),
+        None => SettingItem { name: "".into(), value: "—".into(), note: "".into() },
+    };
+    let mut item = match &row.backends {
+        Some(group) => backend_item(ui, labels, group, old),
+        None => InstanceRowItem::default(),
+    };
+    item.head = false;
+    item.member = member;
+    item.title = row.account.clone().into();
+    item.quiet = cell(row.quiet.as_ref());
+    item.start = cell(row.start_emulator.as_ref());
+    item.idle = cell(row.idle.as_ref());
+    item.link = if member { String::new() } else { reading_words(labels, row.reading) }.into();
+    item
+}
+
+/// One device's backends in its row: each box that reads, its choices and the one shown, and in
+/// grey where the value comes from, with the value while the box shows another, the file's value
+/// under an online one, that a change needs the file, and that "use the file's value" takes the
+/// other along, the two on one line; the pair; the self-check, but while its switch is out or
+/// unconfirmed; the question; where the group stands.
 fn backend_item(
     ui: &Ui,
     labels: &Labels,
     group: &BackendGroup,
-    old: Option<&BackendGroupItem>,
-) -> BackendGroupItem {
+    old: Option<&InstanceRowItem>,
+) -> InstanceRowItem {
     let backends = &group.backends;
     let edit = &group.edit;
     let instance = backends.instance_id();
@@ -2278,9 +2341,19 @@ fn backend_item(
         None => Vec::new(),
     };
     let open = edit.state == GroupState::Open;
-    BackendGroupItem {
+    let notes: Vec<String> = [
+        touch.as_ref().map(|(_, _, note)| (labels.backend_touch, note)),
+        capture.as_ref().map(|(_, _, note)| (labels.backend_capture, note)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|(_, note)| !note.is_empty())
+    .map(|(name, note)| fill(labels.table_backend_note, &[name, note.as_str()]))
+    .collect();
+    InstanceRowItem {
         instance: instance.into(),
-        title: fill(labels.backend_group, &[&group.account]).into(),
+        title: group.account.clone().into(),
+        backend_note: notes.join(" · ").into(),
         touch_shown: touch.is_some(),
         touch_options: options(old.map(|item| &item.touch_options), options_of(&touch)),
         touch_index: touch.as_ref().map_or(0, |(_, edit, _)| index(edit.shown)),
@@ -2322,6 +2395,8 @@ fn backend_item(
         apply_ready: edit.apply.is_some(),
         status: status.into(),
         status_failed,
+        // The table's own, `table_item`'s.
+        ..InstanceRowItem::default()
     }
 }
 

@@ -698,8 +698,8 @@ device's own backend open caused no longer refuses a switch, so "Use File Value"
 it once the file's backends pass their self-check; v0.12.39's ledger revision 6,
 #402 HS-2b, lets the console read the lifecycle record
 `device.backend_switched` the Runtime writes when it switches an instance's touch and capture backends while it
-runs, which a console built on revision 5 cannot read; the settings page's "Device Backends" group of each
-device switches its two backends while the Runtime runs, #402 HS-1 to HS-4, and waits for a switch's answer as
+runs, which a console built on revision 5 cannot read; the settings page switches each device's two
+backends (in its row of the table of the instances since #524 509m) while the Runtime runs, #402 HS-1 to HS-4, and waits for a switch's answer as
 long as the contract's `BACKEND_SWITCH_WAIT_MS` and the client's IO margin say;
 with v0.12.38's frame reads off the ledger writer, #422 RA-1, and Workflow #432 AGT-1b's optional status member
 `agent_wake`, which the console reads and does not show, on top of #429 R-0b, R-4, R-11, R-7a and 114-A; it keeps
@@ -1065,7 +1065,22 @@ four settings of the performance preset are only on the top bar. Each says its v
 from, how it is changed (shown only for now, changed under that instance's Auto Rules on the main page,
 changed in the configuration file with a Runtime restart, or set by the installer) and when a change
 takes effect; one the file does not name and that has no default says "not set" rather than being left
-out. Everyday starts with the quiet times of all instances (`scheduling.blackout.host`): one line per
+out.
+
+The table of the instances (#524 509m) heads the Runtime's settings: one row for each instance the newest
+`Status` lists, in its order, the applications of one device under a line of the device's own, as the
+left rail has them; which instances there are is the Runtime's answer, and none is named in the console.
+Its columns are the instance, its own quiet times, whether the Runtime starts and watches its emulator,
+what it does when idle, its touch backend, its capture backend, and Connection: whether the device's
+emulator ran when the Runtime last read it, with when (on a device's line, the newest of its
+applications' readings), which is never said as how it is now. Each heading says what its column holds
+while the pointer rests on it, and each of the three settings' cells where its value comes from, how it
+is changed and when a change takes effect; a dash is a setting the Runtime reported none of. The Runtime
+reports no port of an instance, so there is no port column. The three settings are changed where they
+were, under the instance's Auto Rules on the main page, and the two backends in the row, as below. Those
+three of an instance the `Status` does not list stay rows of their groups.
+
+Everyday starts with the quiet times of all instances (`scheduling.blackout.host`): one line per
 time, each with Delete, then Add a Time…, Delete All (asked once) and Back to File Setting, the same
 form as an instance's own under its Auto Rules on the main page; each change sends the whole list online
 once; a start equal to its end is not sent, and Whole Day makes 0:00 to 0:00 the next day. Of the other
@@ -1074,18 +1089,19 @@ Save, or empty the field and save to go
 back to the configuration file's value (or the default). Only the Runtime judges the range, and a refusal
 says what it said; the result has a line of its own under the top bar, naming the setting. A save is
 sent once: when its result is unknown, what holds is read again before anything is said, and nothing is
-ever sent again by itself. After the rows, each instance the Runtime drives (an emulator or a handset
-entry, not a fixture) has a "Device Backends" group with its touch backend and its capture backend, each
+ever sent again by itself. In its row of the table, each instance the Runtime drives (an emulator or a
+handset entry, not a fixture) has its touch backend and its capture backend, each
 in a drop-down of the backends that kind of device has (ADB input, MaaTouch, minitouch and, on an
 emulator, MuMu native (Nemu IPC) for touch; ADB screenshot and, on an emulator, DroidCast and MuMu native,
 or on a handset scrcpy, for capture), with where the value comes from (the configuration file, or set
-online, when and through which way) and the instance's latest self-check. An iOS handset entry (Runtime
-v0.12.74 on, `device.system: "ios"`) names no backend, so it has no such group; from v0.12.75 its frames
+online, when and through which way, both on one grey line under the row) and the instance's latest
+self-check. An iOS handset entry (Runtime
+v0.12.74 on, `device.system: "ios"`) names no backend, so its two cells are a dash; from v0.12.75 its frames
 come from `<root>\tools\acib.exe`, which is no setting either. Apply switches that instance at
 once if it is free (waiting at most 3 seconds, the contract's `CONNECTION_PREPARATION_CLAIM_WAIT_MS`): it
 reconnects and self-checks on the new backends, and the console waits for the answer up to about 138 seconds
 (the contract's `BACKEND_SWITCH_WAIT_MS`, 133 s at the pinned v0.12.81, plus the client's 5 s IO margin; the page takes
-both numbers from the pinned crates), and the group says "Switching…" meanwhile. MuMu native touch goes only with
+both numbers from the pinned crates), and the row says "Switching…" meanwhile. MuMu native touch goes only with
 MuMu native capture: picking it brings that capture along, and picking another capture under it first asks
 which touch goes with it, then sends both at once. A value set online offers "Use File Value", which is a
 switch too (both rows together when clearing one alone could break that pair), unless the file's value is
@@ -1094,9 +1110,10 @@ The result has a line of its own under the top bar, naming the instance, and a r
 the instance is busy (with what), played, fenced, not running, or the new backend did not open (and why: for
 MuMu native touch, say, the game package configured for the instance is not installed; since v0.12.40 a game
 that is not running is no reason, and only a Runtime rolled back to v0.12.39 or earlier still gives it) and the
-previous one is back or did not come back either. Nothing is sent again by itself: when a switch's result is unknown the
+previous one is back or did not come back either; after a refusal the row's boxes go back to what is in
+effect (#524 509m). Nothing is sent again by itself: when a switch's result is unknown the
 console waits out that whole wait and until the Runtime shows the instance no longer switching, then says what holds now, with the
-instance's self-check. A Runtime before 0.12.39 has no such settings, and then no group shows. After every start of the Runtime its start report is read once: when an update
+instance's self-check. A Runtime before 0.12.39 has no such settings, and then the two cells are a dash. After every start of the Runtime its start report is read once: when an update
 or a rollback reset settings changed online, the line under the top bar and the settings page say which;
 "Got It" hides that line for this start. Online settings kept over a default that changed are said in
 small print on the settings page only. A report that cannot be read is tried at most 3 times for a start,
@@ -1783,7 +1800,8 @@ On the workbench the top bar has a lamp and the Runtime state from the newest st
 then the Start button, on only while the Runtime is not running and no start is out; it is off while the
 lamp says the Runtime is stopping or not answering, or that connecting to it went wrong, since one may still
 be there. It is also on when the status reads themselves fail, since a start probes first. Request Shutdown
-is under "Runtime" on the settings page. The line under the top bar is the result of the last press, in plain words only (no key,
+is under "Runtime" on the settings page, and since #524 509m it is sent only when its button ("Hold to
+Request Shutdown") is held, as Pause All is. The line under the top bar is the result of the last press, in plain words only (no key,
 code, PID or path; an outcome code shows only as its short words; a failure only the technical text states
 adds "details in Troubleshooting and Ledger"). A start that launched a daemon and got no Runtime from it
 also shows that daemon's log path there, selectable to copy. Every ledger window's top bar has the technical
@@ -2530,7 +2548,7 @@ but that bridge, which the question then names (closing is held off while it is 
     pause not set yet, or not confirmed by the start that brought the instances or by the last read) is
     closed formally before the failure is shown, and the list says it is stopped; a Runtime that may still
     run is listed with whether it is under the first pause, or that the pause is not confirmed and it may be
-    playing, and how to stop it (open `<root>\ui\acui.exe` and press "Request Shutdown", or run
+    playing, and how to stop it (open `<root>\ui\acui.exe` and hold "Request Shutdown", or run
     `"<root>\runtime\actingctl.exe" request-shutdown --state-root "<root>\state"`); when step 14 failed
     after its close, the Runtime is already stopped and keeps the first pause for its next start. Then a
     watchdog it installed (`"<root>\runtime\actingctl.exe" watchdog uninstall --root "<root>"`), the
@@ -2659,7 +2677,7 @@ registered watchdog tasks (`Get-ScheduledTask` in a hidden Windows PowerShell, r
 reads its tasks), reads that root's `actingd.config.json` and nothing else, and marks on page 6 the
 emulators it binds.
 
-**Uninstalling:** there is no uninstaller. Stop the Runtime with "Request Shutdown" in this installation's
+**Uninstalling:** there is no uninstaller. Stop the Runtime by holding "Request Shutdown" in this installation's
 console; if automatic start is on, then run `"<root>\runtime\actingctl.exe" watchdog uninstall --root
 "<root>"` (the console's settings page only shows the watchdog); then delete the whole `<root>` folder and
 the shortcuts the wizard made (the finish page lists them).
