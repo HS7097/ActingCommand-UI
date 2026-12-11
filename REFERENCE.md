@@ -1051,7 +1051,12 @@ The main window is the **workbench**. Its top bar has a lamp with the Runtime in
 "Troubleshooting and Ledger" button and, at its far end, Settings; before them (#524 509l) the text
 size's three choices and "Background and Cards" (#524 509o), which opens a choice card of the three
 looks, light, dark and black; these write what the settings page's boxes
-write, and those boxes follow them; under it is the plain-words result of
+write, and those boxes follow them. When one row cannot hold them all (#524 509u; English and the
+larger text sizes are likelier to), the text size's choices through Settings move together to a second
+row, at its right, the lamp, the status, Start, the two held buttons and the performance button staying
+on the first: so every button, Settings among them, and the Runtime's status show at any window width
+and in either language, none pushed out of the window; the status's words give way first, but never
+all of them. Under it is the plain-words result of
 the last press. Then one of two pages. The main page has two columns: the left one is for the instances and their applications,
 with an "Add Application" button that opens a panel which only shows, in the page's place (see "Application
 configuration"); the right one has the
@@ -1700,7 +1705,10 @@ dark:
     kept; one not read within 10 seconds is let go. One that cannot be read, is too large, is not a
     picture, is too slow, or whose dialog or thread could not start leaves the gradient, and the top
     of the windows says so in amber, "The background picture is not shown, so the default gradient
-    is:" and why, as the technical log does.
+    is:" and why, as the technical log does. For a file that is not a picture the English line ends
+    with the decoder's own words; the Chinese line keeps to its own words, and the decoder's are
+    only in the technical log (#524 509u). A file that cannot be read gives the system's words, in
+    the system's language, in both.
   As the System is only this box's, and follows the system between
   light and dark, never into black; in Win7 Aero the button is off and reads "Aero Is Light".
   What As the System shows is what Windows keeps as the person's choice for apps (`AppsUseLightTheme`),
