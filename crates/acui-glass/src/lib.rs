@@ -72,6 +72,18 @@ pub fn set_caption(
     backend::set_caption(window, dark, black)
 }
 
+/// #524 509s: asks the person, in the system's dialog owned by `window` and titled `title`, for a
+/// picture file of the kinds the console decodes, offered under the name `kinds`. None when they
+/// close it without picking; an error in words for the log when it could not be shown. Only a path:
+/// nothing of the file is read here. Off Windows there is no dialog.
+pub fn pick_picture(
+    window: &impl HasWindowHandle,
+    title: &str,
+    kinds: &str,
+) -> Result<Option<std::path::PathBuf>, String> {
+    backend::pick_picture(window, title, kinds)
+}
+
 /// The frame's measurements, in logical px. The native layer turns them into
 /// physical px at each use, by the window's DPI at that moment.
 #[derive(Debug, Clone, Copy)]

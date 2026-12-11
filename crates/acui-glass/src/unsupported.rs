@@ -31,6 +31,15 @@ pub fn set_caption(
     Ok(crate::CaptionSet { dark_mode: none(), color: none() })
 }
 
+/// No file dialog here.
+pub fn pick_picture(
+    _window: &impl HasWindowHandle,
+    _title: &str,
+    _kinds: &str,
+) -> Result<Option<std::path::PathBuf>, String> {
+    Err("no file dialog off Windows".to_owned())
+}
+
 pub fn attach(
     _window: &impl HasWindowHandle,
     _geometry: Geometry,

@@ -9,6 +9,7 @@ mod dwm;
 mod gaussian;
 mod hittest;
 mod hwnd;
+mod pick;
 mod scheme;
 mod subclass;
 mod underlay;
@@ -18,6 +19,7 @@ pub use subclass::{
 };
 
 pub use caption::set_caption;
+pub use pick::pick_picture;
 pub use scheme::system_dark;
 
 use crate::Capability;

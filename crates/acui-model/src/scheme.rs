@@ -142,9 +142,38 @@ pub const fn caption_shown(look: CaptionLook, color_taken: bool) -> Shown {
     }
 }
 
+/// #524 509s: the longest side a background picture is kept at, in pixels: enough for a window
+/// across a 2560 px screen, the picture filling it and cut at its edges.
+pub const PICTURE_MAX_SIDE: u32 = 2560;
+
+/// #524 509s: the size a picture of `width` × `height` is scaled down to so that neither side is
+/// over `max_side`, its proportions kept (each side at least 1 px); as it is when it fits already.
+pub fn fit_within(width: u32, height: u32, max_side: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= max_side || longest == 0 {
+        return (width, height);
+    }
+    let scale = |side: u32| {
+        let scaled = u64::from(side) * u64::from(max_side) / u64::from(longest);
+        u32::try_from(scaled).unwrap_or(max_side).max(1)
+    };
+    (scale(width), scale(height))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_scaled_down_to_fit_and_never_up() {
+        assert_eq!(fit_within(1920, 1080, 2560), (1920, 1080));
+        assert_eq!(fit_within(2560, 1440, 2560), (2560, 1440));
+        assert_eq!(fit_within(5120, 2880, 2560), (2560, 1440));
+        assert_eq!(fit_within(3000, 6000, 2560), (1280, 2560));
+        // A sliver keeps a pixel of its short side.
+        assert_eq!(fit_within(10_000, 1, 2560), (2560, 1));
+        assert_eq!(fit_within(0, 0, 2560), (0, 0));
+    }
 
     #[test]
     fn the_four_spellings_read_back_and_nothing_else_reads() {

@@ -56,6 +56,10 @@ export global Look {
     // all; the console's windows say so as their look is set, and the setup wizard,
     // which shares this kit, never does: it stays on a plain page.
     in property <bool> with-backdrop;
+    // #524 509s: the picture picked for the background in light and dark, while one is
+    // loaded: drawn in the gradient's place wherever the background is (`backdrop`).
+    in property <image> picture;
+    in property <bool> has-picture;
     // Whether this window draws its own Aero frame instead of the system's:
     // only on Windows, and it falls back to false if that frame cannot be put
     // in place.

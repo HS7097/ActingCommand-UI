@@ -16,7 +16,9 @@ acui-rows = { workspace = true }
 acui-source = { workspace = true }
 anyhow = { workspace = true }
 getrandom = { workspace = true }
-image = { workspace = true }
+# #524 509s: a background picture is any of the kinds its dialog offers; Slint already has
+# these decoders in the lock.
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "webp"] }
 # preserve_order: a saved actingd config keeps its keys in the file's order.
 serde_json = { workspace = true, features = ["preserve_order"] }
 slint = { workspace = true }
