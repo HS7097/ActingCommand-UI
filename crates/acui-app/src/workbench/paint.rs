@@ -5460,7 +5460,7 @@ pub fn panel(ui: &Ui) {
             let mut failed = false;
             for account in &accounts {
                 if let Readings::Rows { rows: read, .. } = &account.readings {
-                    rows.extend(read.iter().map(|row| resource_row(labels, row)));
+                    rows.extend(read.iter().map(|row| reading_row(labels, row)));
                 }
                 let (note, note_failed) = readings_note(labels, &account.readings);
                 if !note.is_empty() {
@@ -5486,7 +5486,7 @@ pub fn panel(ui: &Ui) {
 
 /// One reading's row: its name, its amount, or that it was not read now (with the last reading's
 /// time) or has expired, in amber; its goal; and when it was read.
-fn resource_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
+fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
     let (amount, stale, at) = match row.amount {
         Amount::Read { amount, at_ms } => (amount.to_string(), false, Some(at_ms)),
         Amount::Expired { amount, at_ms } => {
@@ -5536,8 +5536,8 @@ fn resource_tile(labels: &Labels, account: &PanelAccount) -> ResourceTileView {
         alias: account.alias.as_str().into(),
         in_use: account.in_use,
         more: first.len() < read.len(),
-        rows: models(first.iter().map(|row| resource_row(labels, row)).collect()),
-        all: models(read.iter().map(|row| resource_row(labels, row)).collect()),
+        rows: models(first.iter().map(|row| reading_row(labels, row)).collect()),
+        all: models(read.iter().map(|row| reading_row(labels, row)).collect()),
         note: note.into(),
         note_failed,
     }
