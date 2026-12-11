@@ -4356,7 +4356,7 @@ pub const EN: Labels = Labels {
     no_binding_records: "No Binding Records",
     port_status_unread: "Applications Not Fully Read (Status or Fact Snapshot); See the Card",
     instance_pick_gone: "The last status read no longer reports the picked application {}; the application box is back on All Applications",
-    application_pick_unconfirmed: "The last application read failed (status or fact snapshot), so the picked application {} cannot be confirmed; the application box is back on All Applications",
+    instance_pick_unconfirmed: "The last application read failed (status or fact snapshot), so the picked application {} cannot be confirmed; the application box is back on All Applications",
     all_tasks: "All Tasks",
     all_tasks_cut: "All Tasks (This Application's List Is Cut Short)",
     task_option: "{} · {}",
