@@ -2009,9 +2009,12 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
 - A pool read from rows of a list (Runtime `crates/policy/src/resource_targets.rs` 970-974) is published
   under its list's key, which holds no number: its amount is the Goals page's own reading, at its own time,
   and once a light read finds such a key it is not read lightly again until the next `GoalView`.
-- A reading that has expired says "(expired)" after its amount, in amber. When the newest read fails, no
-  amount shows as now: each line says "Not read (last 12:03)" in amber, with when it was last read, and
-  under them "Not read this time:" and the client's codes, in red.
+- A reading that has expired says "(expired)" after its amount, in grey. A resource the Goals page has no
+  usable reading of says why, as that page does, in grey: "No reading yet", "The reading has expired",
+  "The reading is not reliable enough", "The reading is not a valid amount", or "No usable reading".
+- Amber is kept for a read that failed: when the newest read fails, no amount shows as now. Each line
+  says "Not read (last 12:03)" in amber, with when it was last read, and under them "Not read this
+  time:" and the client's codes, in red.
 - Without a goals page (a Runtime before #455) the panel says so; with no resource the Runtime reads, it
   says that.
 - Stamina, sanity, oil and paid currency are among no Goals page's resource entries (the four games'

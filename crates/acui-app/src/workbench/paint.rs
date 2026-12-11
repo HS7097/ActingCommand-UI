@@ -5484,18 +5484,22 @@ pub fn panel(ui: &Ui) {
     window.set_resource_note_failed(failed);
 }
 
-/// One reading's row: its name, its amount, or that it was not read now (with the last reading's
-/// time) or has expired, in amber; its goal; and when it was read.
+/// One reading's row: its name; its amount; or, in grey, that it has expired (the amount) or why
+/// the Goals page has no reading of it, in its words; or, in amber, that the newest read failed
+/// (with the last reading's time): amber is for that alone (the coordinator's ruling of 12-12).
+/// Then its goal, and when it was read.
 fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
-    let (amount, stale, at) = match row.amount {
-        Amount::Read { amount, at_ms } => (amount.to_string(), false, Some(at_ms)),
+    let (amount, tone, at) = match row.amount {
+        Amount::Read { amount, at_ms } => (amount.to_string(), Tone::Plain, Some(at_ms)),
         Amount::Expired { amount, at_ms } => {
-            (fill(labels.resource_expired, &[&amount.to_string()]), true, Some(at_ms))
+            (fill(labels.resource_expired, &[&amount.to_string()]), Tone::Faint, Some(at_ms))
         }
+        Amount::Pending(Some(why)) => (pending_text(labels, why).to_owned(), Tone::Faint, None),
+        Amount::Pending(None) => (labels.goals_pending_unstated.to_owned(), Tone::Faint, None),
         Amount::Unread { last_ms: Some(last) } => {
-            (fill(labels.resource_unread_since, &[&format_minute(last)]), true, None)
+            (fill(labels.resource_unread_since, &[&format_minute(last)]), Tone::Failed, None)
         }
-        Amount::Unread { last_ms: None } => (labels.resource_unread.to_owned(), true, None),
+        Amount::Unread { last_ms: None } => (labels.resource_unread.to_owned(), Tone::Failed, None),
     };
     let goal =
         row.goal.map_or_else(String::new, |goal| fill(labels.resource_goal, &[&goal.to_string()]));
@@ -5503,10 +5507,19 @@ fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
     ResourceRowView {
         title: row.title.as_str().into(),
         amount: amount.into(),
-        stale,
+        stale: tone == Tone::Failed,
+        faint: tone == Tone::Faint,
         goal: goal.into(),
         time: time.into(),
     }
+}
+
+/// How a reading's amount is coloured: as text, in grey, or in amber.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Plain,
+    Faint,
+    Failed,
 }
 
 /// What an account's readings say beside their rows, or in their place, and whether that is a

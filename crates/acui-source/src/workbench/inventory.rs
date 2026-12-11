@@ -21,7 +21,9 @@ use acui_rows::code;
 use actingcommand_contract::{FactContent, FactRecord, FactValue};
 use actingcommand_runtime_client::RuntimeClient;
 
-use super::goals::{GoalLine, GoalsAnswer, GoalsLoaded, ResourceLine};
+use super::goals::{
+    GoalLine, GoalsAnswer, GoalsLoaded, Pending, Progress, Reading, ResourceLine,
+};
 use super::{pack, ReadLane};
 use crate::{ClientFailure, NoConnection};
 
@@ -206,7 +208,11 @@ pub enum Amount {
     Read { amount: i64, at_ms: u64 },
     /// The fact's expiry has passed: the amount it held, and when it was read.
     Expired { amount: i64, at_ms: u64 },
-    /// Nothing to show: the last reading's time, when there was one.
+    /// No usable reading, by the Goals page: why, as the page says it (none when it says none).
+    /// No failure of a read here: what the Runtime holds says so (#524 509r2, the coordinator's
+    /// ruling of 12-12: said in grey, apart from a read that failed).
+    Pending(Option<Pending>),
+    /// The newest read failed: the last reading's time, when there was one.
     Unread { last_ms: Option<u64> },
 }
 
@@ -244,7 +250,14 @@ pub fn rows(lines: &[GoalLine], light: Option<&BTreeMap<String, Observed>>) -> V
 
 fn amount_of(line: &ResourceLine, observed: Option<&Observed>) -> Amount {
     let page = match line.reading {
-        Some(super::goals::Reading::Read { current, at_ms }) => Some((current, at_ms)),
+        Some(Reading::Read { current, at_ms }) => Some((current, at_ms)),
+        _ => None,
+    };
+    // Why the page has no reading: on its line, or on its goal's, which then holds the reason the
+    // line leaves out (`super::goals::reading_beside`).
+    let pending = match (line.reading, line.goal.as_ref().map(|goal| goal.progress)) {
+        (Some(Reading::Pending(why)), _) => why,
+        (_, Some(Progress::Awaiting(why))) => Some(why),
         _ => None,
     };
     match (observed, page) {
@@ -261,7 +274,7 @@ fn amount_of(line: &ResourceLine, observed: Option<&Observed>) -> Amount {
         (None | Some(Observed { amount: None, .. }), Some((amount, at_ms))) => {
             Amount::Read { amount, at_ms }
         }
-        (None | Some(Observed { amount: None, .. }), None) => Amount::Unread { last_ms: None },
+        (None | Some(Observed { amount: None, .. }), None) => Amount::Pending(pending),
     }
 }
 
@@ -272,6 +285,7 @@ pub fn unread_since(rows: Vec<ResourceRow>) -> Vec<ResourceRow> {
         .map(|row| {
             let last_ms = match row.amount {
                 Amount::Read { at_ms, .. } | Amount::Expired { at_ms, .. } => Some(at_ms),
+                Amount::Pending(_) => None,
                 Amount::Unread { last_ms } => last_ms,
             };
             ResourceRow { amount: Amount::Unread { last_ms }, ..row }
@@ -415,14 +429,38 @@ mod tests {
             vec![
                 ("a title", Amount::Read { amount: 120, at_ms: 2_000 }, Some(500)),
                 ("b title", Amount::Expired { amount: 8, at_ms: 2_000 }, None),
-                ("c title", Amount::Unread { last_ms: None }, None),
+                ("c title", Amount::Pending(None), None),
                 ("e title", Amount::Read { amount: 3, at_ms: 1_500 }, None),
-                ("f title", Amount::Unread { last_ms: None }, None),
+                ("f title", Amount::Pending(None), None),
             ]
         );
         // With no light read yet, the page's own reading stands.
         let page_only = super::rows(&lines, None);
         assert_eq!(page_only[0].amount, Amount::Read { amount: 100, at_ms: 1_000 });
+    }
+
+    #[test]
+    fn a_row_never_read_says_why_as_the_page_does() {
+        // On its line; or on its goal's, which then holds the reason the line leaves out.
+        let pending = |why| Some(Reading::Pending(why));
+        let missing = line("a", Some("inventory.a"), pending(Some(Pending::Missing)), None);
+        let mut awaiting = line("b", Some("inventory.b"), None, Some(50));
+        if let GoalLine::Resource(resource) = &mut awaiting {
+            if let Some(goal) = resource.goal.as_mut() {
+                goal.progress = Progress::Awaiting(Pending::Expired);
+            }
+        }
+        let unstated = line("c", Some("inventory.c"), pending(None), None);
+        let amounts: Vec<Amount> =
+            rows(&[missing, awaiting, unstated], None).into_iter().map(|row| row.amount).collect();
+        assert_eq!(
+            amounts,
+            [
+                Amount::Pending(Some(Pending::Missing)),
+                Amount::Pending(Some(Pending::Expired)),
+                Amount::Pending(None),
+            ]
+        );
     }
 
     #[test]
@@ -433,11 +471,13 @@ mod tests {
             row(Amount::Expired { amount: 3, at_ms: 900 }),
             row(Amount::Unread { last_ms: Some(800) }),
             row(Amount::Unread { last_ms: None }),
+            // Never read: the failure is said on it now, with no time of a reading before.
+            row(Amount::Pending(Some(Pending::Missing))),
         ];
         let amounts: Vec<Amount> = unread_since(rows).into_iter().map(|row| row.amount).collect();
         assert_eq!(
             amounts,
-            [Some(1_000), Some(900), Some(800), None].map(|last_ms| Amount::Unread { last_ms })
+            [Some(1_000), Some(900), Some(800), None, None].map(|last_ms| Amount::Unread { last_ms })
         );
     }
 
