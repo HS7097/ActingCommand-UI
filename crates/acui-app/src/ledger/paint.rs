@@ -950,6 +950,7 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::RecoveryStartForced { .. } => labels.notice_recovery_start_forced,
         RuntimeNotice::RuleOutcomeUndeclared => labels.notice_rule_outcome_undeclared,
         RuntimeNotice::RuleMaximumNotOptedIn => labels.notice_rule_maximum_not_opted_in,
+        RuntimeNotice::PlacementHeld { .. } => labels.notice_placement_held,
     }
 }
 
@@ -1044,11 +1045,17 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         RuntimeNotice::RuleMaximumNotOptedIn => {
             (labels.notice_rule_maximum_not_opted_in_detail, None)
         }
+        RuntimeNotice::PlacementHeld { .. } => (labels.notice_placement_held_detail, None),
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
     // A switch that keeps failing (Runtime 0.12.147) names the step its latest failure was at.
     if let RuntimeNotice::SwitchFailing { step: Some(step), .. } = notice {
         lines.push(field(labels, "switch_step", labels.switch_step(step).to_owned(), step.clone()));
+    }
+    // A placement of the emulator host program held (Runtime 0.12.155) names what held it.
+    if let RuntimeNotice::PlacementHeld { hold: Some(hold) } = notice {
+        let words = labels.placement_hold(hold).to_owned();
+        lines.push(field(labels, "placement_hold", words, hold.clone()));
     }
     if let Some(code) = cause {
         let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());
