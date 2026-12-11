@@ -607,12 +607,14 @@ export struct AddPanelData {
     left-failed: bool,
 }
 
-// #524 509r2: one resource's reading under the live view: its name, how much (amber while it
-// was not read now, or has expired), its goal, and when it was read; each in the console's words.
+// #524 509r2: one resource's reading under the live view: its name, how much (or why there is
+// none), its goal, and when it was read; each in the console's words.
 export struct ResourceRowView {
     title: string,
     amount: string,
+    // Amber: the newest read failed. Grey: expired, or why the Goals page has no reading of it.
     stale: bool,
+    faint: bool,
     goal: string,
     time: string,
 }
@@ -4707,7 +4709,7 @@ component ResourceRows {
                 text: row.amount;
                 width: 130px * Scale.factor;
                 font-size: Scale.body-font;
-                color: row.stale ? Severity.warning : Look.text;
+                color: row.stale ? Severity.warning : row.faint ? Look.text-secondary : Look.text;
                 overflow: elide;
                 vertical-alignment: center;
             }
@@ -4788,7 +4790,7 @@ component ResourceTile inherits Rectangle {
             Text {
                 text: row.amount;
                 font-size: Scale.body-font;
-                color: row.stale ? Severity.warning : Look.text;
+                color: row.stale ? Severity.warning : row.faint ? Look.text-secondary : Look.text;
                 overflow: elide;
             }
         }
