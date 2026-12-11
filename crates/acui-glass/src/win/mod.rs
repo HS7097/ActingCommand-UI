@@ -3,6 +3,7 @@
 //! hit test and holds its state (`subclass`); a second window under it carries
 //! its glass (`underlay`), through Composition (`context`) and a blur (`gaussian`).
 
+mod caption;
 mod context;
 mod dwm;
 mod gaussian;
@@ -16,6 +17,7 @@ pub use subclass::{
     attach, detach, detach_to_sink, fade_out, hide_glass, same_window, set_chrome, set_geometry, show_glass,
 };
 
+pub use caption::set_caption;
 pub use scheme::system_dark;
 
 use crate::Capability;

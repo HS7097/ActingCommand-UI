@@ -21,6 +21,16 @@ pub fn system_dark() -> Option<bool> {
     None
 }
 
+/// No title bar attribute is asked here.
+pub fn set_caption(
+    _window: &impl HasWindowHandle,
+    _dark: bool,
+    _black: bool,
+) -> Result<crate::CaptionSet, GlassError> {
+    let none = || Err("no title bar attribute off Windows".to_owned());
+    Ok(crate::CaptionSet { dark_mode: none(), color: none() })
+}
+
 pub fn attach(
     _window: &impl HasWindowHandle,
     _geometry: Geometry,

@@ -108,6 +108,40 @@ impl Shown {
     }
 }
 
+/// #524 509p (the owner's word of 12-11: the title bar is to change with the look): what a
+/// window's system title bar is asked to be drawn in. `dark`: the system's dark title bar;
+/// `black`: its colour set to black as well, which only Windows 11 takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptionLook {
+    pub dark: bool,
+    pub black: bool,
+}
+
+/// The title bar of the look showing: light for light, dark for dark, black for black; light in
+/// the Win7 Aero skin, whose page is light whatever the look (and whose own frame, when it draws
+/// one, hides the system's bar).
+pub const fn caption_of(shown: Shown, aero: bool) -> CaptionLook {
+    match shown {
+        _ if aero => CaptionLook { dark: false, black: false },
+        Shown::Light => CaptionLook { dark: false, black: false },
+        Shown::Dark => CaptionLook { dark: true, black: false },
+        Shown::Black => CaptionLook { dark: true, black: true },
+    }
+}
+
+/// What the bar shows once asked for `look`, by whether the system took its colour
+/// (`color_taken`): black only where it did; on a Windows without the attribute (Windows 10) a
+/// black look's bar is dark.
+pub const fn caption_shown(look: CaptionLook, color_taken: bool) -> Shown {
+    if look.black && color_taken {
+        Shown::Black
+    } else if look.dark {
+        Shown::Dark
+    } else {
+        Shown::Light
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +190,35 @@ mod tests {
             assert_eq!(ColorScheme::Dark.shown(system_dark), Shown::Dark);
             assert_eq!(ColorScheme::Black.shown(system_dark), Shown::Black);
         }
+    }
+
+    #[test]
+    fn the_title_bar_follows_the_look_showing_and_aero_is_light() {
+        let light = CaptionLook { dark: false, black: false };
+        let dark = CaptionLook { dark: true, black: false };
+        let black = CaptionLook { dark: true, black: true };
+        assert_eq!(caption_of(Shown::Light, false), light);
+        assert_eq!(caption_of(Shown::Dark, false), dark);
+        assert_eq!(caption_of(Shown::Black, false), black);
+        for shown in CARD {
+            assert_eq!(caption_of(shown, true), light, "{shown:?} under Aero");
+        }
+        // What shows, not what is stored: the system's dark gives a dark bar.
+        assert_eq!(caption_of(ColorScheme::System.shown(true), false), dark);
+        assert_eq!(caption_of(ColorScheme::System.shown(false), false), light);
+    }
+
+    #[test]
+    fn a_black_bar_falls_back_to_dark_where_its_colour_is_not_taken() {
+        let black = caption_of(Shown::Black, false);
+        assert_eq!(caption_shown(black, true), Shown::Black);
+        assert_eq!(caption_shown(black, false), Shown::Dark);
+        let dark = caption_of(Shown::Dark, false);
+        assert_eq!(caption_shown(dark, true), Shown::Dark);
+        assert_eq!(caption_shown(dark, false), Shown::Dark);
+        let light = caption_of(Shown::Light, false);
+        assert_eq!(caption_shown(light, true), Shown::Light);
+        assert_eq!(caption_shown(light, false), Shown::Light);
     }
 
     #[test]

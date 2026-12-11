@@ -52,6 +52,26 @@ pub fn system_dark() -> Option<bool> {
     backend::system_dark()
 }
 
+/// #524 509p: what came of asking the system to draw a window's title bar dark or not, and its
+/// colour black or the system's own: each attribute's answer, a refusal in words for the log
+/// (which attribute, and what the system returned).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptionSet {
+    pub dark_mode: Result<(), String>,
+    pub color: Result<(), String>,
+}
+
+/// #524 509p: asks the system to draw `window`'s title bar `dark` or light, and `black` or in
+/// its own colour. A window without a handle yet is an error; off Windows there is nothing to
+/// ask, and both attributes say so.
+pub fn set_caption(
+    window: &impl HasWindowHandle,
+    dark: bool,
+    black: bool,
+) -> Result<CaptionSet, GlassError> {
+    backend::set_caption(window, dark, black)
+}
+
 /// The frame's measurements, in logical px. The native layer turns them into
 /// physical px at each use, by the window's DPI at that moment.
 #[derive(Debug, Clone, Copy)]

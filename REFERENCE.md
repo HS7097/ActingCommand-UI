@@ -1680,6 +1680,10 @@ dark:
   dimmed toward white in light and toward black in dark, behind cards that let it through; the lists,
   pickers and pop-ups inside or over a card stay opaque. Black is for OLED screens: a black page, and
   cards fully opaque and black, edged in a dark grey so that a card can be told from the page. The
+  system's title bar of the workbench and of every ledger window follows the look showing (#524
+  509p): light, dark (`DWMWA_USE_IMMERSIVE_DARK_MODE`), or black (`DWMWA_CAPTION_COLOR`, which only
+  Windows 11 takes: on Windows 10 a black look's bar is dark); in Win7 Aero it is light. An attribute
+  the system refuses is said in the technical log, by its name and what the system returned. The
   setup wizard keeps its plain page. The workbench's top bar has "Background and Cards" for it as well,
   which opens a choice card of light, dark and black under itself, the one showing marked; a press on
   one picks it and closes the card. As the System is only this box's, and follows the system between
