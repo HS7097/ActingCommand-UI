@@ -104,7 +104,7 @@ pub fn alias_issue(alias: &str, limit: usize) -> Option<AliasIssue> {
 pub fn alias_problem(alias: &str, limit: usize) -> Option<Said> {
     let issue = alias_issue(alias, limit)?;
     if issue == AliasIssue::Empty {
-        return Some(Said::new("有实例的名字空着，请给它起一个名字", "An instance has no name; give it one"));
+        return Some(Said::new("有应用的名字空着，请给它起一个名字", "An application has no name; give it one"));
     }
     let shown = if issue == AliasIssue::Control {
         alias.escape_debug().to_string()

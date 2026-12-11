@@ -417,8 +417,8 @@ pub fn discover(given: Option<&Path>, log: &mut dyn FnMut(Said)) -> Discovery {
         Ok(None) => {
             discovery.absent = true;
             discovery.problem = Some(Said::new(
-                "没找到 MuMu 模拟器；可以先装成没有实例的控制面，以后再加",
-                "No MuMu emulator was found; the install can go on without instances and add them later",
+                "没找到 MuMu 模拟器；可以先装成没有实例和应用的控制面，以后再加",
+                "No MuMu emulator was found; the install can go on without instances or applications and add them later",
             ));
             return discovery;
         }

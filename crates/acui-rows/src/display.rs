@@ -11,7 +11,7 @@ const EVENT_TYPES: [(&str, &str, &str); 135] = [
     ("runtime.takeover", "运行时已接管", "Runtime Takeover"),
     ("runtime.failed", "运行时失败", "Runtime Failed"),
     ("runtime.lifecycle_observed", "运行时生命周期已观察", "Runtime Lifecycle Observed"),
-    ("runtime.instance_bound", "运行时实例已绑定", "Runtime Instance Bound"),
+    ("runtime.instance_bound", "运行时应用已绑定", "Runtime Application Bound"),
     ("runtime.fact_recorded", "运行时事实已记录", "Runtime Fact Recorded"),
     ("runtime.fact_invalidated", "运行时事实已作废", "Runtime Fact Invalidated"),
     ("runtime.fact_snapshot", "运行时事实快照", "Runtime Fact Snapshot"),
