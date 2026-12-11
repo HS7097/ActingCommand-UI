@@ -135,6 +135,7 @@ pub mod device;
 pub mod goal_records;
 pub mod goals;
 pub mod groups;
+pub mod inventory;
 pub mod matrix;
 pub mod pack;
 pub mod preview;
@@ -279,6 +280,9 @@ pub struct ReadLane {
     servers: ServerCache,
     /// #524 509l: the part `items` last read, by what it was read for ([`ItemsCache`]).
     items: Option<ItemsCache>,
+    /// #524 509r2: what the resource readings' lane read last of each account's `GoalView`
+    /// ([`inventory::NamesHeld`]).
+    names: BTreeMap<String, inventory::NamesHeld>,
 }
 
 /// The part `items` as read for the evaluation of one account's needs in one owner epoch:
@@ -319,6 +323,7 @@ impl ReadLane {
             records_unsupported: None,
             servers: ServerCache::default(),
             items: None,
+            names: BTreeMap::new(),
         }
     }
 

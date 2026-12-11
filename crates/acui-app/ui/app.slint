@@ -441,6 +441,9 @@ export struct InstanceRowItem {
 // (UI-3e1-b), and whether the account's rules panel is open in the picture's place.
 export struct RescueBar {
     shown: bool,
+    // #524 509r2, on a device's page: over the bar, which application its buttons act on, or
+    // that none uses the device now.
+    target: string,
     reason: string,
     check-shown: bool,
     check-offered: bool,
@@ -602,6 +605,29 @@ export struct AddPanelData {
     left-shown: bool,
     left: string,
     left-failed: bool,
+}
+
+// #524 509r2: one resource's reading under the live view: its name, how much (amber while it
+// was not read now, or has expired), its goal, and when it was read; each in the console's words.
+export struct ResourceRowView {
+    title: string,
+    amount: string,
+    stale: bool,
+    goal: string,
+    time: string,
+}
+
+// #524 509r2: one instance's tile on a device's page: its name, whether it uses the device now,
+// its few first readings and all of them, what it says with none (red when a read failed), and
+// whether the tile shows fewer than all.
+export struct ResourceTileView {
+    alias: string,
+    in-use: bool,
+    rows: [ResourceRowView],
+    all: [ResourceRowView],
+    note: string,
+    note-failed: bool,
+    more: bool,
 }
 
 export struct OverlayItem {
@@ -822,6 +848,15 @@ export global Strings {
     // grey what a refresh costs.
     in property <string> refresh-frame;
     in property <string> refresh-cost;
+    // #524 509r2: the resource readings' heading; on a tile that its application uses the device
+    // now, and that a click shows all of it; in the opened tile, the way to the application's own
+    // page.
+    in property <string> resource-title;
+    // Under the readings, in grey: that stamina, sanity and the like are not read yet.
+    in property <string> resource-pending-kinds;
+    in property <string> resource-in-use;
+    in property <string> resource-more;
+    in property <string> resource-open;
     // The rescue bar under the live view's title: "reconnect and check"; the emulator's row, its
     // caption and its three buttons; the game's row, its caption and its two buttons; "stop this
     // run", and "close this task" in its place of a run the scheduler dispatched.
@@ -4652,6 +4687,203 @@ component AddInstancePanel {
 // window's technical lines. The panel that adds an instance is the exception: an installer
 // operation's id and file, a process's pid and a backend's own word are what a person looks up.
 // Closing it ends the program.
+// #524 509r2: an instance's resource readings, one line each: its name, how much, its goal and
+// when it was read, in columns of their own widths from the left, the rest of the line left blank.
+component ResourceRows {
+    in property <[ResourceRowView]> rows;
+    VerticalLayout {
+        spacing: 2px;
+        for row in root.rows: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: row.title;
+                width: 140px * Scale.factor;
+                font-size: Scale.body-font;
+                color: Look.text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: row.amount;
+                width: 130px * Scale.factor;
+                font-size: Scale.body-font;
+                color: row.stale ? Severity.warning : Look.text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: row.goal;
+                width: 110px * Scale.factor;
+                font-size: Scale.grey-font;
+                color: Look.text-secondary;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: row.time;
+                font-size: Scale.grey-font;
+                color: Look.text-caption;
+                overflow: elide;
+                vertical-alignment: center;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// #524 509r2: one instance's square on a device's page: its name, and on its right that it uses
+// the device now; its few first readings, each its name over its amount; what it says with none;
+// at its foot that a click shows all. Edged in the accent while open. What does not fit is cut.
+component ResourceTile inherits Rectangle {
+    in property <ResourceTileView> tile;
+    in property <bool> open;
+    callback clicked();
+    clip: true;
+    border-radius: 6px;
+    border-width: root.open ? 2px : 1px;
+    border-color: root.open ? Look.accent : Look.card-border;
+    background: Look.surface;
+    accessible-role: button;
+    accessible-label: root.tile.alias;
+    accessible-action-default => {
+        root.clicked();
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+            Text {
+                text: root.tile.alias;
+                font-size: Scale.body-font;
+                font-weight: 600;
+                color: Look.text;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            if root.tile.in-use: Text {
+                text: Strings.resource-in-use;
+                font-size: Scale.grey-font;
+                color: Look.accent;
+                horizontal-stretch: 0;
+            }
+        }
+        for row in root.tile.rows: VerticalLayout {
+            vertical-stretch: 0;
+            Text {
+                text: row.title;
+                font-size: Scale.grey-font;
+                color: Look.text-secondary;
+                overflow: elide;
+            }
+            Text {
+                text: row.amount;
+                font-size: Scale.body-font;
+                color: row.stale ? Severity.warning : Look.text;
+                overflow: elide;
+            }
+        }
+        if root.tile.note != "": Text {
+            text: root.tile.note;
+            font-size: Scale.grey-font;
+            color: root.tile.note-failed ? Severity.error : Look.text-caption;
+            wrap: word-wrap;
+            vertical-stretch: 0;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        if root.tile.more: Text {
+            text: Strings.resource-more;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            vertical-stretch: 0;
+        }
+    }
+}
+
+// #524 509r2: a device's tiles, each of one size, as many to a line as the width takes, from the
+// left, the rest of the last line left blank; under them the one opened, whole, with the way to
+// its instance's page. A click on a tile opens it, on the one open closes it.
+component ResourceTiles {
+    in property <[ResourceTileView]> tiles;
+    in-out property <int> open: -1;
+    callback instance-opened(string);
+    property <length> size: 176px * Scale.factor;
+    property <length> gap: 8px;
+    property <int> per-row: max(1, floor((root.width + root.gap) / (root.size + root.gap)));
+    property <int> lines: ceil(root.tiles.length / root.per-row);
+    property <ResourceTileView> opened: root.tiles[root.open];
+    VerticalLayout {
+        spacing: 8px;
+        Rectangle {
+            height: max(0px, root.lines * (root.size + root.gap) - root.gap);
+            vertical-stretch: 0;
+            for tile[index] in root.tiles: ResourceTile {
+                x: mod(index, root.per-row) * (root.size + root.gap);
+                y: floor(index / root.per-row) * (root.size + root.gap);
+                width: root.size;
+                height: root.size;
+                tile: tile;
+                open: root.open == index;
+                clicked => {
+                    root.open = root.open == index ? -1 : index;
+                }
+            }
+        }
+        if root.open >= 0 && root.open < root.tiles.length: Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Look.accent;
+            background: Look.surface;
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: root.opened.alias;
+                        font-size: Scale.body-font;
+                        font-weight: 600;
+                        color: Look.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 0;
+                    }
+                    SkinButton {
+                        text: Strings.resource-open;
+                        horizontal-stretch: 0;
+                        clicked => {
+                            root.instance-opened(root.opened.alias);
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                ResourceRows {
+                    rows: root.opened.all;
+                }
+                if root.opened.note != "": Text {
+                    text: root.opened.note;
+                    font-size: Scale.grey-font;
+                    color: root.opened.note-failed ? Severity.error : Look.text-caption;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
 export component WorkbenchWindow inherits Window {
     title: Strings.window-title;
     icon: @image-url("../assets/acui-256.png");
@@ -4785,6 +5017,17 @@ export component WorkbenchWindow inherits Window {
     in property <string> refresh-reason;
     in property <string> refresh-line;
     in property <bool> refresh-failed;
+    // #524 509r2: whether the right column shows a device's page, its row on the left rail picked,
+    // with only the live view's tab. Under the refresh, while read: the resource readings of the
+    // instance whose picture shows, or on a device's page a tile for each of its instances and
+    // which is open; what the panel says with no rows, red when a read failed.
+    in property <bool> device-page;
+    in property <bool> resource-shown;
+    in property <[ResourceRowView]> resource-rows;
+    in property <[ResourceTileView]> resource-tiles;
+    in-out property <int> resource-open: -1;
+    in property <string> resource-note;
+    in property <bool> resource-note-failed;
     // Which of the right column's three tabs shows (UI-3f1); a press asks for another, and the
     // console says which shows. Under the second, in the picture's place, the account's daily task
     // list: above its rows, its rows, and while open its own tasks without a package. Under the
@@ -4919,6 +5162,8 @@ export component WorkbenchWindow inherits Window {
     // By the card's alias: the card picked, and its own "pause this account" and "resume this
     // account".
     callback account-picked(string);
+    // #524 509r2: a device's row on the left rail picked, by its name.
+    callback device-picked(string);
     callback account-pause(string);
     callback account-resume(string);
     // A device row's own button, by its device group's name (#524 509d).
@@ -5378,6 +5623,8 @@ export component WorkbenchWindow inherits Window {
                                         picked => {
                                             if (!item.head) {
                                                 root.account-picked(item.alias);
+                                            } else {
+                                                root.device-picked(item.alias);
                                             }
                                         }
                                         pause-pressed => {
@@ -5559,7 +5806,8 @@ export component WorkbenchWindow inherits Window {
                                                 root.right-tab-picked(WorkbenchTab.picture);
                                             }
                                         }
-                                        SkinTab {
+                                        // A device's page has the live view alone (#524 509r2).
+                                        if !root.device-page: SkinTab {
                                             label: Strings.tasks-tab;
                                             active: root.right-tab == WorkbenchTab.tasks;
                                             horizontal-stretch: 0;
@@ -5567,7 +5815,7 @@ export component WorkbenchWindow inherits Window {
                                                 root.right-tab-picked(WorkbenchTab.tasks);
                                             }
                                         }
-                                        SkinTab {
+                                        if !root.device-page: SkinTab {
                                             label: Strings.goals-tab;
                                             active: root.right-tab == WorkbenchTab.goals;
                                             horizontal-stretch: 0;
@@ -5599,6 +5847,11 @@ export component WorkbenchWindow inherits Window {
                                     // to, which wrap. At the first row's end, a fixture's account's
                                     // as well, "auto rules" (UI-3e1-b), marked while its panel is
                                     // open; UI-3d's way to take over goes before it.
+                                    // #524 509r2, on a device's page: which application the bar's
+                                    // buttons act on, or that none uses the device now.
+                                    if root.picture-tab && root.rescue.shown && root.rescue.target != "": Notice {
+                                        text: root.rescue.target;
+                                    }
                                     if root.picture-tab && root.rescue.shown && (root.rescue.check-shown || root.rescue.rules-shown): HorizontalLayout {
                                         spacing: 14px;
                                         vertical-stretch: 0;
@@ -5907,6 +6160,43 @@ export component WorkbenchWindow inherits Window {
                                     }
                                     if root.picture-tab && !root.rescue.rules-open && root.refresh-shown: Text {
                                         text: Strings.refresh-cost;
+                                        font-size: Scale.grey-font;
+                                        color: Look.text-caption;
+                                        wrap: word-wrap;
+                                        min-height: self.preferred-height;
+                                        vertical-stretch: 0;
+                                    }
+                                    // #524 509r2: under the refresh, the resource readings of the
+                                    // instance whose picture shows, from the left; on a device's
+                                    // page a tile for each of its instances. The column scrolls to
+                                    // them: the frame keeps its size.
+                                    // A device's page has no heading over its tiles (the owner's
+                                    // word of 12-12).
+                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown && !root.device-page: Text {
+                                        text: Strings.resource-title;
+                                        font-size: Scale.body-font;
+                                        font-weight: 600;
+                                        color: Look.text;
+                                        vertical-stretch: 0;
+                                    }
+                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown && !root.device-page: ResourceRows {
+                                        rows: root.resource-rows;
+                                        vertical-stretch: 0;
+                                    }
+                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown && root.device-page: ResourceTiles {
+                                        tiles: root.resource-tiles;
+                                        open <=> root.resource-open;
+                                        vertical-stretch: 0;
+                                        instance-opened(alias) => {
+                                            root.account-picked(alias);
+                                        }
+                                    }
+                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown && root.resource-note != "": Notice {
+                                        text: root.resource-note;
+                                        failed: root.resource-note-failed;
+                                    }
+                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown: Text {
+                                        text: Strings.resource-pending-kinds;
                                         font-size: Scale.grey-font;
                                         color: Look.text-caption;
                                         wrap: word-wrap;

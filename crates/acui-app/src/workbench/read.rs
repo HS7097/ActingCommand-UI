@@ -42,6 +42,14 @@
 //! Every read states how many writes had landed when it began (`super::wrote`): one
 //! begun before a write landed may say what that write changed, and does not count.
 //!
+//! `acui-panel` (#524 509r2) reads, while the live view shows, the resource readings of the
+//! accounts its slot names (`PanelFor`): the one whose picture shows, or the instances of the
+//! device whose page shows. Each waits on the fact gate (Runtime
+//! `crates/runtime-host/src/host/instance_fact_read.rs` 49-58 at 7c24ffe8), as the fact snapshot
+//! does, so neither on the lamp's connection nor behind the slow thread's longer reads: a
+//! connection of its own. Each account's `GoalView`, which names its resources, at most once in
+//! ten minutes or as the panel is shown anew (`acui_source::workbench::inventory`).
+//!
 //! Two lines of the technical log are what a limit on reads is checked by: a read
 //! that took long, as it happens, and every read's count and longest time at the
 //! end of the run (`Tally`).
@@ -56,6 +64,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use acui_source::workbench::goals::GoalsRead;
+use acui_source::workbench::inventory::PanelRead;
 use acui_source::workbench::pack::PacksRead;
 use acui_source::workbench::{ConfigRead, ExplainRead, LiveRead, ReadLane, StartRead, TasksRead};
 use acui_source::ClientFailure;
@@ -64,7 +73,7 @@ use crate::launcher::spawn_worker;
 use crate::report;
 
 /// `READS` has one row for each `Read`, in its order: `Tally` counts by it.
-const READ_KINDS: usize = 7;
+const READ_KINDS: usize = 8;
 
 #[rustfmt::skip]
 static READS: [Cadence; READ_KINDS] = [
@@ -79,7 +88,21 @@ static READS: [Cadence; READ_KINDS] = [
     Cadence { read: Read::Packs,   lane: Lane::Slow, every: Some(Every { shown: secs(60), minimized: None,           failed: secs(60) }) },
     // Only while an account's Goals tab shows, on the switches' clock (`List::Goals`).
     Cadence { read: Read::Goals,   lane: Lane::Slow, every: Some(Every { shown: secs(60), minimized: None,           failed: secs(60) }) },
+    // Only while the live view shows the accounts its slot names (`PanelFor`).
+    Cadence { read: Read::Panel,   lane: Lane::Panel, every: Some(Every { shown: secs(30), minimized: None,         failed: secs(60) }) },
 ];
+
+/// The accounts whose resource readings the panel's lane reads while the live view shows them
+/// (#524 509r2), and `anew`, the event loop's count of the times it named others or the view was
+/// shown anew, which has each account's `GoalView` read again. Empty, the read is never due.
+pub type PanelFor = Arc<Mutex<Option<Paneled>>>;
+
+/// What the panel's slot names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paneled {
+    pub aliases: Vec<String>,
+    pub anew: u64,
+}
 
 /// The account whose daily task list shows, while it does (UI-3f1), and whether its switches are
 /// read (UI-3f2); or whose Goals tab shows (Workflow #455 T1-C), and whether they are read: the
@@ -168,6 +191,8 @@ pub enum Read {
     Packs,
     /// An account's goals (Workflow #455 T1-C).
     Goals,
+    /// The resource readings under the live view (#524 509r2), of every account the slot names.
+    Panel,
 }
 
 impl Read {
@@ -180,6 +205,7 @@ impl Read {
             Self::Tasks => "task list",
             Self::Packs => "pack schedule",
             Self::Goals => "goal view",
+            Self::Panel => "resource readings",
         }
     }
 
@@ -194,6 +220,7 @@ impl Read {
 pub enum Lane {
     Live,
     Slow,
+    Panel,
 }
 
 impl Lane {
@@ -202,6 +229,7 @@ impl Lane {
         match self {
             Self::Live => "acui-live",
             Self::Slow => "acui-slow",
+            Self::Panel => "acui-panel",
         }
     }
 
@@ -210,6 +238,7 @@ impl Lane {
         match self {
             Self::Live => secs(5),
             Self::Slow => secs(20),
+            Self::Panel => secs(10),
         }
     }
 }
@@ -247,12 +276,17 @@ pub enum Landing {
     Packs { alias: String, read: Result<PacksRead, ClientFailure> },
     /// The goals of the account the slot named, likewise.
     Goals { alias: String, read: Result<GoalsRead, ClientFailure> },
+    /// The resource readings of each account the panel's slot named, in its order.
+    Panel(Vec<(String, Result<PanelRead, ClientFailure>)>),
     /// The read panicked: the panic's message, for the log.
     Panicked { read: Read, message: String },
 }
 
 impl Landing {
     fn failed(&self) -> bool {
+        if let Self::Panel(reads) = self {
+            return reads.iter().any(|(_, read)| read.is_err());
+        }
         !matches!(
             self,
             Self::Live(LiveRead::Read(_))
@@ -276,6 +310,8 @@ pub struct Tally {
 struct ReadTally {
     count: AtomicU64,
     longest_ms: AtomicU64,
+    /// #524 509r2: all of them, for their mean.
+    total_ms: AtomicU64,
 }
 
 impl Tally {
@@ -284,6 +320,7 @@ impl Tally {
         tally.count.fetch_add(1, Ordering::SeqCst);
         let took = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
         tally.longest_ms.fetch_max(took, Ordering::SeqCst);
+        tally.total_ms.fetch_add(took, Ordering::SeqCst);
     }
 
     /// The line the technical log gets at the end of the run.
@@ -292,11 +329,14 @@ impl Tally {
             .iter()
             .map(|cadence| {
                 let tally = &self.reads[cadence.read as usize];
+                let count = tally.count.load(Ordering::SeqCst);
+                let mean = tally.total_ms.load(Ordering::SeqCst).checked_div(count).unwrap_or(0);
                 format!(
-                    "{}: {} reads, longest {} ms",
+                    "{}: {} reads, longest {} ms, mean {} ms",
                     cadence.read.name(),
-                    tally.count.load(Ordering::SeqCst),
+                    count,
                     tally.longest_ms.load(Ordering::SeqCst),
+                    mean,
                 )
             })
             .collect();
@@ -317,13 +357,21 @@ impl Due {
     /// out a stop: the window coming back reads it anyway. One without a clock is due
     /// only when poked, minimized or not. The task list's is never due while no account's
     /// list shows (`listed`), poked or not: it waits for one; nor are its switches' while the
-    /// slot does not name them, nor an account's goals while the slot does not name them.
-    fn at(&self, shown: bool, listed: Option<&Listed>, now: Instant) -> Option<Instant> {
+    /// slot does not name them, nor an account's goals while the slot does not name them, nor the
+    /// resource readings while the panel's slot names no account (`paneled`).
+    fn at(
+        &self,
+        shown: bool,
+        listed: Option<&Listed>,
+        paneled: bool,
+        now: Instant,
+    ) -> Option<Instant> {
         let named = |list: List| listed.is_some_and(|listed| listed.list == list);
         let waits = match self.cadence.read {
             Read::Tasks => !listed.is_some_and(|listed| matches!(listed.list, List::Tasks { .. })),
             Read::Packs => !named(List::Tasks { packs: true }),
             Read::Goals => !named(List::Goals { read: true }),
+            Read::Panel => !paneled,
             Read::Status | Read::Explain | Read::Config | Read::Start => false,
         };
         if waits {
@@ -345,30 +393,24 @@ impl Due {
 }
 
 /// `lane`'s thread: the sender is what keeps it reading.
-pub fn spawn(
-    lane: Lane,
-    root: PathBuf,
-    shown: Arc<AtomicBool>,
-    tasks_for: TasksFor,
-    tally: Arc<Tally>,
-    write_gen: Arc<AtomicU64>,
-) -> io::Result<Sender<Poke>> {
+/// What a reading thread is handed: whether the workbench shows, the slots the event loop names
+/// accounts in, the reads' tally and the count of writes landed.
+pub struct Shared {
+    pub shown: Arc<AtomicBool>,
+    pub tasks_for: TasksFor,
+    pub panel_for: PanelFor,
+    pub tally: Arc<Tally>,
+    pub write_gen: Arc<AtomicU64>,
+}
+
+pub fn spawn(lane: Lane, root: PathBuf, shared: Shared) -> io::Result<Sender<Poke>> {
     let (sender, commands) = mpsc::channel();
-    spawn_worker(lane.name(), move || {
-        run(lane, root, &commands, &shown, &tasks_for, &tally, &write_gen)
-    })?;
+    spawn_worker(lane.name(), move || run(lane, root, &commands, &shared))?;
     Ok(sender)
 }
 
-fn run(
-    lane: Lane,
-    root: PathBuf,
-    commands: &Receiver<Poke>,
-    shown: &AtomicBool,
-    tasks_for: &TasksFor,
-    tally: &Tally,
-    write_gen: &AtomicU64,
-) {
+fn run(lane: Lane, root: PathBuf, commands: &Receiver<Poke>, shared: &Shared) {
+    let Shared { shown, tasks_for, panel_for, tally, write_gen } = shared;
     let mut connection = ReadLane::new(root.clone(), lane.io());
     let mut plan: Vec<Due> = READS
         .iter()
@@ -376,13 +418,18 @@ fn run(
         .map(|cadence| Due { cadence, last: None, failed: false, poked: false })
         .collect();
     // The account the task list's and its switches' reads are of as they come due; none, they do
-    // not come due.
+    // not come due. Likewise the accounts of the resource readings.
     let listed = || tasks_for.lock().unwrap_or_else(|held| held.into_inner()).clone();
+    let paneled = || panel_for.lock().unwrap_or_else(|held| held.into_inner()).clone();
     loop {
         let now = Instant::now();
         let is_shown = shown.load(Ordering::SeqCst);
         let is_listed = listed();
-        let next = plan.iter().filter_map(|due| due.at(is_shown, is_listed.as_ref(), now)).min();
+        let is_paneled = paneled().is_some();
+        let next = plan
+            .iter()
+            .filter_map(|due| due.at(is_shown, is_listed.as_ref(), is_paneled, now))
+            .min();
         let wait = next.map_or(NOTHING_DUE, |at| at.saturating_duration_since(now));
         match commands.recv_timeout(wait) {
             Ok(poke) => mark(&mut plan, poke),
@@ -400,8 +447,9 @@ fn run(
         for due in &mut plan {
             let now = Instant::now();
             let listed_now = listed();
+            let paneled_now = paneled();
             let is_due = due
-                .at(shown.load(Ordering::SeqCst), listed_now.as_ref(), now)
+                .at(shown.load(Ordering::SeqCst), listed_now.as_ref(), paneled_now.is_some(), now)
                 .is_some_and(|at| at <= now);
             if !is_due {
                 continue;
@@ -411,7 +459,7 @@ fn run(
             let generation = write_gen.load(Ordering::SeqCst);
             let asked = listed_now.as_ref().map(|listed| listed.alias.as_str());
             let landing = match catch_unwind(AssertUnwindSafe(|| {
-                read_on(read, &mut connection, asked)
+                read_on(read, &mut connection, asked, paneled_now.as_ref())
             })) {
                 Ok(landing) => landing,
                 Err(panic) => {
@@ -441,8 +489,14 @@ fn mark(plan: &mut [Due], poke: Poke) {
 
 /// `read` on `connection`; the task list's, its switches' and the goals' of the account `listed`
 /// names, which it always does when any of those reads is due (`Due::at`): an empty alias would be
-/// refused as no alias at all.
-fn read_on(read: Read, connection: &mut ReadLane, listed: Option<&str>) -> Landing {
+/// refused as no alias at all. The resource readings of each account `paneled` names, one after
+/// the other.
+fn read_on(
+    read: Read,
+    connection: &mut ReadLane,
+    listed: Option<&str>,
+    paneled: Option<&Paneled>,
+) -> Landing {
     match read {
         Read::Status => Landing::Live(connection.read_live()),
         Read::Explain => Landing::Explain(connection.read_explain()),
@@ -460,6 +514,18 @@ fn read_on(read: Read, connection: &mut ReadLane, listed: Option<&str>) -> Landi
             let alias = listed.unwrap_or_default();
             Landing::Goals { alias: alias.to_owned(), read: connection.read_goals(alias) }
         }
+        Read::Panel => Landing::Panel(
+            paneled
+                .map(|paneled| {
+                    let anew = paneled.anew;
+                    paneled
+                        .aliases
+                        .iter()
+                        .map(|alias| (alias.clone(), connection.read_panel(alias, anew)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ),
     }
 }
 

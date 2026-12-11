@@ -1971,6 +1971,54 @@ Scheduling Is Paused". Its own button:
   It lifts the console's own pauses only: a member under another's pause (another tool's, a placement's)
   stays paused, and the row says "… is under another's pause (…), which Resume the Whole Device leaves".
 
+This part is written in the terms settled on 2026-12-12: one device (an emulator or a phone) is an
+**instance**, and each game on it an **application**, one entry of the Runtime configuration's
+`instances[]`. The rest of this reference still calls each game's entry an instance until the whole
+interface is renamed, in a slice of its own.
+
+A click on the device row (#524 509r2) shows **the device's page** on the right, the row edged as picked:
+- The live view alone, with no Daily Tasks or Goals tab.
+- Titled "<name> · This Instance's Screen": its applications share that screen, so it is named as no
+  application's. The application whose frames it shows is fixed as the row is clicked: the one using the
+  device now (as the row says), else the first, and it is not switched after. While that one cannot have
+  the device, the refresh says why, as it does anywhere.
+- Over the rescue bar, "The buttons below act on the application <name>". While no application uses the
+  device, "No application uses this instance now: to launch or restart a game, open that application's
+  page" follows, and the bar offers no game row, so a press there starts no application that only happens
+  to come first. Reconnect and check stays.
+- Under the refresh, with no heading, a square tile for each application, all of one size, as many to a
+  line as the width takes, from the left. A tile shows the application's name, "In use" when it uses the
+  device now, its first three resources that were read (then the others, in the order of its Goals page),
+  and "Click for all" when it has more.
+- A click opens the tile: under the tiles, all of its readings, a line each, with **Go to This
+  Application's Page**; another click closes it.
+- A click on an application's card, or on another tab, leaves the device's page.
+
+The live view's refresh button is **Refresh This Instance's Latest Picture**. Under the live view of one
+application, under the refresh, its **Resource readings**, a line each, from the left: the resource's name,
+how much, its goal ("Goal …", when it has one), and when it was read ("read 12:03").
+- Only what the Runtime read, never a number of the console's own. The resources are the entries of the
+  application's Goals page whose pool the Runtime can read, named and ordered as there; the amounts are the
+  instance facts those pools are published as.
+- The names and goals come from its `GoalView`, read once as the view shows, as another application is
+  picked, and at most every ten minutes after.
+- The amounts come from `InstanceFactSnapshot`, every 30 seconds (60 after a failure) while the view shows
+  and the window is not minimized, and at once as it is shown or another application is picked, on a
+  connection of its own: both reads wait on the Runtime's fact gate, so neither goes on the lamp's. Each key is read by its prefix up to its last dot (`inventory.arknights.` for
+  `inventory.arknights.lmd`), one read a prefix.
+- A pool read from rows of a list (Runtime `crates/policy/src/resource_targets.rs` 970-974) is published
+  under its list's key, which holds no number: its amount is the Goals page's own reading, at its own time,
+  and once a light read finds such a key it is not read lightly again until the next `GoalView`.
+- A reading that has expired says "(expired)" after its amount, in amber. When the newest read fails, no
+  amount shows as now: each line says "Not read (last 12:03)" in amber, with when it was last read, and
+  under them "Not read this time:" and the client's codes, in red.
+- Without a goals page (a Runtime before #455) the panel says so; with no resource the Runtime reads, it
+  says that.
+- Stamina, sanity, oil and paid currency are among no Goals page's resource entries (the four games'
+  Goals pages list materials only), so the panel ends in grey with "Stamina, sanity and the like are not read yet: only the
+  Goals page's materials are listed". When the Runtime gives their readings of its own, they will come
+  before the materials.
+
 Each instance's card has a button of its own. While the instance has no pause of its own it is **Pause
 This Instance's Scheduling**: one `PauseScheduling` of that instance alone, with the console's own reason
 `console_pause_account` and the same drain timeout as Pause All (the lowest the Runtime takes, 1 s), sent

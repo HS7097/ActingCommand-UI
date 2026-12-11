@@ -89,6 +89,7 @@ pub mod card;
 pub mod goals;
 pub mod model;
 pub mod paint;
+pub mod panel;
 pub mod picture;
 pub mod preview;
 pub mod read;
@@ -121,7 +122,8 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use self::model::{Link, News, Page, RightTab};
 use self::preview::{Order, PreviewTally};
 use self::read::{
-    Lane, Landing, List, Listed, Poke, Read, Tally, TasksFor, START_RETRY, START_TRIES,
+    Lane, Landing, List, Listed, PanelFor, Paneled, Poke, Read, Shared, Tally, TasksFor,
+    START_RETRY, START_TRIES,
 };
 use self::tools::{Job, NamesRead, ToolFailure, WatchdogRead};
 use crate::launcher;
@@ -135,6 +137,11 @@ const SHOWN_CHECK: Duration = Duration::from_secs(1);
 pub struct Reading {
     live: Option<Sender<Poke>>,
     slow: Option<Sender<Poke>>,
+    /// #524 509r2: the resource readings' thread, the accounts it reads (`panel_sync`), and how
+    /// many times it was named others or shown anew.
+    panel: Option<Sender<Poke>>,
+    panel_for: PanelFor,
+    panel_anew: u64,
     /// The thread that runs `actingctl`, or why there is none.
     tools: Result<Sender<Job>, String>,
     /// The picture's thread, or why there is none; and what it read.
@@ -160,6 +167,7 @@ impl Reading {
         let slot = match lane {
             Lane::Live => &mut self.live,
             Lane::Slow => &mut self.slow,
+            Lane::Panel => &mut self.panel,
         };
         let gone = slot.as_ref().is_some_and(|sender| sender.send(poke).is_err());
         if gone {
@@ -213,17 +221,19 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
     };
     let shown = Arc::new(AtomicBool::new(true));
     let tasks_for: TasksFor = Arc::new(Mutex::new(None));
+    let panel_for: PanelFor = Arc::new(Mutex::new(None));
     let tally = Arc::new(Tally::default());
     let write_gen = Arc::new(AtomicU64::new(0));
     let spawned = |lane: Lane| {
         let root = launcher.state_root.clone();
-        let (shown, tasks_for, tally, write_gen) = (
-            Arc::clone(&shown),
-            Arc::clone(&tasks_for),
-            Arc::clone(&tally),
-            Arc::clone(&write_gen),
-        );
-        match read::spawn(lane, root, shown, tasks_for, tally, write_gen) {
+        let shared = Shared {
+            shown: Arc::clone(&shown),
+            tasks_for: Arc::clone(&tasks_for),
+            panel_for: Arc::clone(&panel_for),
+            tally: Arc::clone(&tally),
+            write_gen: Arc::clone(&write_gen),
+        };
+        match read::spawn(lane, root, shared) {
             Ok(sender) => Some(sender),
             Err(error) => {
                 lane_failed(ui, lane, error.to_string());
@@ -231,7 +241,7 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
             }
         }
     };
-    let (live, slow) = (spawned(Lane::Live), spawned(Lane::Slow));
+    let (live, slow, panel) = (spawned(Lane::Live), spawned(Lane::Slow), spawned(Lane::Panel));
     let tools = tools::spawn(launcher.tool_paths(), launcher.state_root.clone())
         .map_err(|error| error.to_string());
     let preview_tally = Arc::new(PreviewTally::default());
@@ -247,6 +257,9 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
     *ui.reading.borrow_mut() = Some(Reading {
         live,
         slow,
+        panel,
+        panel_for,
+        panel_anew: 0,
         tools,
         preview,
         preview_tally,
@@ -315,6 +328,22 @@ pub fn account_picked(ui: &Ui, alias: &str) {
     }
 }
 
+/// #524 509r2: a device's row picked on the left rail: the right column shows its page, the
+/// picture of the instance using it and a tile for each of its instances, read at once.
+pub fn device_picked(ui: &Ui, name: &str) {
+    let changed = ui.model.borrow_mut().pick_device(name);
+    if changed {
+        if let Some(window) = ui.workbench() {
+            window.set_resource_open(-1);
+        }
+        preview::sync(ui);
+        tasks_sync(ui);
+        paint::cards(ui);
+        paint::picture(ui);
+        paint::tasks(ui);
+    }
+}
+
 /// A tab of the right column picked (UI-3f1), by a click or from the keyboard: the live view,
 /// the account's daily task list, or its goals (Workflow #455 T1-C). Only the one shown reads.
 pub fn tab_picked(ui: &Ui, tab: RightTab) {
@@ -344,6 +373,38 @@ pub fn tasks_fold_toggled(ui: &Ui) {
 fn tasks_sync(ui: &Ui) {
     if tasks_follow(ui) {
         ask(ui, Read::Tasks.lane(), Poke::List);
+    }
+    panel_sync(ui);
+}
+
+/// #524 509r2: which accounts' resource readings the panel's lane is to read now
+/// (`Model::panel_wanted`), into its slot (`PanelFor`), the one place that says so, each time
+/// `tasks_sync` may change too. The panel shown anew, or of other accounts, is read at once, and
+/// their `GoalView`s with it.
+fn panel_sync(ui: &Ui) {
+    let wanted = ui.model.borrow().panel_wanted();
+    let fresh = {
+        let mut reading = ui.reading.borrow_mut();
+        let Some(reading) = reading.as_mut() else {
+            return;
+        };
+        let held = reading.panel_for.lock().unwrap_or_else(|held| held.into_inner()).clone();
+        if held.as_ref().map(|held| &held.aliases) == wanted.as_ref() {
+            return;
+        }
+        let next = match wanted {
+            Some(aliases) => {
+                reading.panel_anew += 1;
+                Some(Paneled { aliases, anew: reading.panel_anew })
+            }
+            None => None,
+        };
+        let fresh = next.is_some();
+        *reading.panel_for.lock().unwrap_or_else(|held| held.into_inner()) = next;
+        fresh
+    };
+    if fresh {
+        poke(ui, Lane::Panel);
     }
 }
 
@@ -509,6 +570,7 @@ fn check_shown() {
     if changed {
         preview::sync(&ui);
         list_fresh = tasks_follow(&ui);
+        panel_sync(&ui);
         paint::picture(&ui);
         paint::tasks(&ui);
     } else if shown {
@@ -561,6 +623,10 @@ fn landed(landing: Landing, generation: u64) {
         Landing::Tasks { alias, read } => tasks_landed(&ui, &alias, read),
         Landing::Packs { alias, read } => packs_landed(&ui, &alias, read),
         Landing::Goals { alias, read } => goals_landed(&ui, &alias, read),
+        Landing::Panel(reads) => {
+            ui.model.borrow_mut().panel_landed(reads);
+            paint::panel(&ui);
+        }
         Landing::Config(read) => config_landed(&ui, read),
         Landing::Start(read) => {
             start_landed(&ui, read.map_err(|failure| failure_line(&failure)));
@@ -604,6 +670,7 @@ fn live_landed(ui: &Ui, read: LiveRead) {
     }
     // Before the slow thread is poked: online or not, the account gone or listed.
     let list_fresh = tasks_follow(ui);
+    panel_sync(ui);
     // What was asked for on the command line and cannot be had is said, not passed over.
     if let Some(alias) = &landed.unknown_account {
         report::log(

@@ -41,6 +41,7 @@ use acui_source::workbench::goals::{
     Unapplied, ValueControl, VariableLine, VariableState, WriteInvalid, WriteProblem,
     ORDER_SEARCH_FROM, VALUE_BYTES,
 };
+use acui_source::workbench::inventory::{self, Amount, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
 use acui_source::workbench::preview::Overlay;
 use acui_source::workbench::rules::{IdleChoice, IdleNow, QuietOf, QuietRead, QuietShown};
@@ -66,7 +67,8 @@ use super::card::{
     ReasonClass, Runner,
 };
 use super::goals::{GoalBars, GoalSaid, GoalsView, OtherNeed, PickSaid, PickerView, WritesNow};
-use super::model::{Fault, Page, RightTab};
+use super::model::{Fault, PanelAccount, PanelView, Page, RightTab};
+use super::panel::Readings;
 use super::picture::{
     DimWhy, Doing, EmptyWhy, Offline, Origin, OverlayView, PictureView, RefreshHold, RefreshWhyNot,
     Refreshed, Unread,
@@ -91,7 +93,8 @@ use crate::ui::Ui;
 use crate::{
     AccountCard, GoalControl, GoalLaneChoice, GoalListData, GoalOffer, GoalPick,
     GoalPickRow, GoalPickerData, GoalRowData, GoalRowKind, IdlePick, InstanceRowItem, OverlayItem,
-    PresetChoice, QuietData, QuietEditor, QuietLine, RescueBar, RescueOp, RulesData, SettingItem,
+    PresetChoice, QuietData, QuietEditor, QuietLine, RescueBar, RescueOp, ResourceRowView,
+    ResourceTileView, RulesData, SettingItem,
     StatusTone, TargetItem, TaskListData, TaskRowData, TaskTone, WorkbenchPage, WorkbenchTab,
     WorkbenchWindow,
 };
@@ -258,6 +261,8 @@ fn device_card(ui: &Ui, labels: &Labels, device: &DeviceView) -> AccountCard {
         resume_shown,
         entry_offered,
         head: true,
+        // #524 509r2: edged as picked while its page shows.
+        selected: ui.model.borrow().device_page() == Some(device.name.as_str()),
         ..AccountCard::default()
     }
 }
@@ -275,6 +280,7 @@ fn device_card(ui: &Ui, labels: &Labels, device: &DeviceView) -> AccountCard {
 /// `refresh` paints with it.
 pub fn picture(ui: &Ui) {
     refresh(ui);
+    panel(ui);
     let Some(window) = ui.workbench() else {
         return;
     };
@@ -282,6 +288,12 @@ pub fn picture(ui: &Ui) {
     let (account, view, overlays_on) = {
         let model = ui.model.borrow();
         let account = model.picture_account().map(str::to_owned).unwrap_or_default();
+        // #524 509r2: a device's page names its screen, the instance's (the device's), never
+        // one application's: several share it. The rescue bar says which one its buttons act on.
+        let account = match model.device_page() {
+            Some(device) => fill(labels.device_screen, &[device]),
+            None => account,
+        };
         (account, model.picture_view(now_ms()), model.pictures().overlays_on())
     };
     window.set_picture_account(account.into());
@@ -680,7 +692,7 @@ pub fn rescue(ui: &Ui) {
         return;
     };
     let labels = ui.labels();
-    let (alias, view, rules) = {
+    let (alias, view, rules, device) = {
         let model = ui.model.borrow();
         let alias = model.picture_account().map(str::to_owned);
         let view = alias.as_deref().and_then(|alias| model.rescue_view(alias));
@@ -688,12 +700,28 @@ pub fn rescue(ui: &Ui) {
             .as_deref()
             .filter(|_| model.rules_open())
             .and_then(|alias| model.rules_view(alias));
-        (alias, view, rules)
+        // #524 509r2: on a device's page, whether the application whose bar this is uses the
+        // device now.
+        let device = model.device_page().map(|_| model.picture_in_use());
+        (alias, view, rules, device)
     };
     let mut bar = match (alias.as_deref(), view) {
         (Some(alias), Some(RescueView::Online(rows))) => {
             rescue_told(ui, alias, &rows);
-            rescue_bar(ui, labels, alias, &rows)
+            let mut bar = rescue_bar(ui, labels, alias, &rows);
+            // #524 509r2: on a device's page the bar says which application its buttons act on;
+            // while none uses the device, it offers no game's row, so that a press there starts no
+            // application that only happens to come first.
+            match device {
+                Some(true) => bar.target = fill(labels.rescue_target, &[alias]).into(),
+                Some(false) => {
+                    let target = fill(labels.rescue_target, &[alias]);
+                    bar.target = format!("{target} · {}", labels.rescue_target_idle).into();
+                    bar.game_shown = false;
+                }
+                None => {}
+            }
+            bar
         }
         (_, Some(RescueView::Offline { stop })) => {
             let (close_line, close_failed) = match &stop {
@@ -745,6 +773,8 @@ fn rescue_bar(ui: &Ui, labels: &Labels, alias: &str, rows: &RescueRows) -> Rescu
     };
     RescueBar {
         shown: true,
+        // A device's page's, which its caller says (`rescue`).
+        target: SharedString::default(),
         reason: reason.into(),
         check_shown: rows.check.is_some(),
         check_offered: offered(rows.check),
@@ -5401,6 +5431,118 @@ fn task_said_text(ui: &Ui, labels: &Labels, said: &TaskSaid) -> (String, TaskTon
 
 /// Puts `items` into the list the window already shows, a row at a time; only the
 /// list it starts with is replaced.
+/// #524 509r2: whether the right column shows a device's page, and the panel under the live view:
+/// the resource readings of the instance whose picture shows, a row each; or on a device's page a
+/// tile for each of its instances, its first readings and all of them; what it says with none, red
+/// when a read failed; and the panel's lane's own fault. Nothing while the panel is not read.
+pub fn panel(ui: &Ui) {
+    let Some(window) = ui.workbench() else {
+        return;
+    };
+    let labels = ui.labels();
+    let (view, device_page) = {
+        let model = ui.model.borrow();
+        (model.panel_view(labels.tongue), model.device_page().is_some())
+    };
+    window.set_device_page(device_page);
+    window.set_resource_shown(!matches!(view, PanelView::Hidden));
+    let (rows, tiles, note, failed) = match view {
+        PanelView::Hidden => (Vec::new(), Vec::new(), String::new(), false),
+        PanelView::Shown { device: true, accounts, fault } => {
+            let tiles = accounts.iter().map(|account| resource_tile(labels, account)).collect();
+            let note = fault.map(|fault| fill(labels.resource_fault, &[&fault.text(labels)]));
+            let failed = note.is_some();
+            (Vec::new(), tiles, note.unwrap_or_default(), failed)
+        }
+        PanelView::Shown { device: false, accounts, fault } => {
+            let mut rows = Vec::new();
+            let mut notes = Vec::new();
+            let mut failed = false;
+            for account in &accounts {
+                if let Readings::Rows { rows: read, .. } = &account.readings {
+                    rows.extend(read.iter().map(|row| reading_row(labels, row)));
+                }
+                let (note, note_failed) = readings_note(labels, &account.readings);
+                if !note.is_empty() {
+                    notes.push(note);
+                }
+                failed |= note_failed;
+            }
+            if let Some(fault) = fault {
+                notes.push(fill(labels.resource_fault, &[&fault.text(labels)]));
+                failed = true;
+            }
+            (rows, Vec::new(), notes.join(" · "), failed)
+        }
+    };
+    sync(window.get_resource_rows(), rows, |rows| window.set_resource_rows(rows));
+    if tiles.is_empty() {
+        window.set_resource_open(-1);
+    }
+    sync(window.get_resource_tiles(), tiles, |tiles| window.set_resource_tiles(tiles));
+    window.set_resource_note(note.into());
+    window.set_resource_note_failed(failed);
+}
+
+/// One reading's row: its name, its amount, or that it was not read now (with the last reading's
+/// time) or has expired, in amber; its goal; and when it was read.
+fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
+    let (amount, stale, at) = match row.amount {
+        Amount::Read { amount, at_ms } => (amount.to_string(), false, Some(at_ms)),
+        Amount::Expired { amount, at_ms } => {
+            (fill(labels.resource_expired, &[&amount.to_string()]), true, Some(at_ms))
+        }
+        Amount::Unread { last_ms: Some(last) } => {
+            (fill(labels.resource_unread_since, &[&format_minute(last)]), true, None)
+        }
+        Amount::Unread { last_ms: None } => (labels.resource_unread.to_owned(), true, None),
+    };
+    let goal =
+        row.goal.map_or_else(String::new, |goal| fill(labels.resource_goal, &[&goal.to_string()]));
+    let time = at.map_or_else(String::new, |at| fill(labels.resource_read_at, &[&format_minute(at)]));
+    ResourceRowView {
+        title: row.title.as_str().into(),
+        amount: amount.into(),
+        stale,
+        goal: goal.into(),
+        time: time.into(),
+    }
+}
+
+/// What an account's readings say beside their rows, or in their place, and whether that is a
+/// failure: being read, no goals page, nothing the Runtime reads, or why the newest read failed.
+fn readings_note(labels: &Labels, readings: &Readings) -> (String, bool) {
+    match readings {
+        Readings::Reading => (labels.resource_reading.to_owned(), false),
+        Readings::Unsupported => (labels.resource_unsupported.to_owned(), false),
+        Readings::NoResource => (labels.resource_none.to_owned(), false),
+        Readings::Rows { failed: Some(failure), .. } => {
+            (fill(labels.resource_failed, &[&failure_codes_text(failure)]), true)
+        }
+        Readings::Rows { failed: None, .. } => (String::new(), false),
+    }
+}
+
+/// One instance's tile on its device's page: its first readings (`inventory::tile_rows`), all of
+/// them for when it is opened, and whether it shows fewer than all.
+fn resource_tile(labels: &Labels, account: &PanelAccount) -> ResourceTileView {
+    let read: &[ResourceRow] = match &account.readings {
+        Readings::Rows { rows, .. } => rows,
+        Readings::Reading | Readings::Unsupported | Readings::NoResource => &[],
+    };
+    let first = inventory::tile_rows(read);
+    let (note, note_failed) = readings_note(labels, &account.readings);
+    ResourceTileView {
+        alias: account.alias.as_str().into(),
+        in_use: account.in_use,
+        more: first.len() < read.len(),
+        rows: models(first.iter().map(|row| reading_row(labels, row)).collect()),
+        all: models(read.iter().map(|row| reading_row(labels, row)).collect()),
+        note: note.into(),
+        note_failed,
+    }
+}
+
 pub(super) fn sync<T: Clone + PartialEq + 'static>(
     current: ModelRc<T>,
     items: Vec<T>,

@@ -21,6 +21,7 @@ use acui_source::workbench::groups::{self, Place};
 use acui_source::workbench::goals::{
     self, GoalAct, GoalLine, GoalsAnswer, GoalsPage, GoalsRead, OrderEdit, OrderRule, ValueControl,
 };
+use acui_source::workbench::inventory::PanelRead;
 use acui_source::workbench::pack::{self, PacksAnswer, PacksRead};
 use acui_source::workbench::{
     ActivityKind, ConfigRead, ExplainRead, FenceFact, InstanceLive, LiveRead, LiveSnapshot,
@@ -31,6 +32,7 @@ use acui_source::{ClientFailure, PauseFact};
 
 use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, RulesView};
 use super::add::AddPanel;
+use super::panel::{Panel, Readings};
 use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
     picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, OtherNeed, OtherNeeds,
@@ -434,6 +436,30 @@ pub struct Model {
     /// The panel "add an instance" (Workflow #492 C2): whether it shows, what it read, and what a
     /// person picked on it (`super::add`).
     add: AddPanel,
+    /// #524 509r2: the device whose page the right column shows, its row on the left rail picked:
+    /// the picture of the instance using it (`pick_device`) and a tile for each of its instances.
+    /// None: the picked instance's own page. A card picked leaves it.
+    device_page: Option<String>,
+    /// #524 509r2: what the panel's lane read of each account (`super::panel`), and that lane's
+    /// fault, as for the others.
+    panel: Panel,
+    panel_fault: Option<Fault>,
+}
+
+/// The panel under the live view (#524 509r2), as `Model::panel_view` leaves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PanelView {
+    Hidden,
+    /// `device`: a device's page, a tile for each account; else the rows of its one account.
+    Shown { device: bool, accounts: Vec<PanelAccount>, fault: Option<Fault> },
+}
+
+/// One account of the panel: its readings, and whether it uses its device now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelAccount {
+    pub alias: String,
+    pub readings: Readings,
+    pub in_use: bool,
 }
 
 /// What of an account's device is out from here (`Model::device_busy`).
@@ -579,6 +605,9 @@ impl Model {
             rules_open: false,
             resume_elsewhere,
             add: AddPanel::default(),
+            device_page: None,
+            panel: Panel::default(),
+            panel_fault: None,
         }
     }
 
@@ -823,7 +852,9 @@ impl Model {
                         let server = servers
                             .and_then(|servers| servers.get(&instance.alias))
                             .map(String::as_str);
-                        let selected = picked == Some(instance.alias.as_str());
+                        // #524 509r2: on a device's page, its row is the one marked.
+                        let selected = picked == Some(instance.alias.as_str())
+                            && self.device_page.is_none();
                         let elsewhere = &self.resume_elsewhere;
                         let account = actions::account_view(
                             instance,
@@ -951,7 +982,91 @@ impl Model {
             self.rescue.unconfirm();
             self.actions.rules_reset();
         }
-        changed
+        // #524 509r2: an instance's card leaves its device's page, its picture the same or not.
+        self.device_page.take().is_some() || changed
+    }
+
+    /// #524 509r2: the row of the device `name` picked on the left rail: the right column shows
+    /// its page, the live view under its own tab with the picture of the instance using the device
+    /// now (the first the newest `Status` names an activity of, as its row says), else of its
+    /// first, and under it a tile for each of its instances. Whether that changed what shows;
+    /// nothing changes for a device no `Status` lists an instance of.
+    pub fn pick_device(&mut self, name: &str) -> bool {
+        let members = self.device_members(name);
+        let busy = members.iter().find(|alias| {
+            self.instances.iter().any(|instance| {
+                instance.alias == **alias && instance.activity.is_some()
+            })
+        });
+        let Some(shown) = busy.or(members.first()).cloned() else {
+            return false;
+        };
+        let changed = self.pick_account(&shown);
+        let tab = self.pick_tab(RightTab::Picture);
+        let was = self.device_page.replace(name.to_owned());
+        changed || tab || was.as_deref() != Some(name)
+    }
+
+    /// The device whose page the right column shows (#524 509r2).
+    pub fn device_page(&self) -> Option<&str> {
+        self.device_page.as_deref()
+    }
+
+    /// Whether the newest `Status` names an activity of the account whose picture shows: it uses
+    /// its device now (#524 509r2).
+    pub fn picture_in_use(&self) -> bool {
+        let Some(alias) = self.picture_account() else {
+            return false;
+        };
+        self.instances.iter().any(|instance| instance.alias == alias && instance.activity.is_some())
+    }
+
+    /// #524 509r2: the accounts whose resource readings the panel's lane is to read now, if any:
+    /// while the live view shows, online, the instances of the device whose page shows, or the one
+    /// whose picture shows, while the newest `Status` lists it.
+    pub fn panel_wanted(&self) -> Option<Vec<String>> {
+        if !self.picture_tab_shows() {
+            return None;
+        }
+        self.online_epoch()?;
+        if let Some(name) = &self.device_page {
+            let members = self.device_members(name);
+            return (!members.is_empty()).then_some(members);
+        }
+        let alias = self.picture_account()?;
+        self.instances.iter().any(|instance| instance.alias == alias).then(|| vec![alias.to_owned()])
+    }
+
+    /// What one read of the panel's lane came to (#524 509r2): its fault is over.
+    pub fn panel_landed(&mut self, reads: Vec<(String, Result<PanelRead, ClientFailure>)>) {
+        self.panel_fault = None;
+        for (alias, read) in reads {
+            self.panel.landed(&alias, read);
+        }
+    }
+
+    /// The panel under the live view (#524 509r2): nothing while it is not read, or the readings
+    /// of each account it reads, with its fault while its lane has one.
+    pub fn panel_view(&self, language: Language) -> PanelView {
+        let Some(aliases) = self.panel_wanted() else {
+            return PanelView::Hidden;
+        };
+        let accounts = aliases
+            .into_iter()
+            .map(|alias| {
+                let readings = self.panel.readings(&alias, language);
+                let in_use = self
+                    .instances
+                    .iter()
+                    .any(|instance| instance.alias == alias && instance.activity.is_some());
+                PanelAccount { alias, readings, in_use }
+            })
+            .collect();
+        PanelView::Shown {
+            device: self.device_page.is_some(),
+            accounts,
+            fault: self.panel_fault.clone(),
+        }
     }
 
     /// The right column's tab (UI-3f1).
@@ -965,6 +1080,10 @@ impl Model {
     pub fn pick_tab(&mut self, tab: RightTab) -> bool {
         if self.right_tab == tab {
             return false;
+        }
+        // #524 509r2: a device's page has only the live view; another tab is its instance's.
+        if tab != RightTab::Picture {
+            self.device_page = None;
         }
         self.right_tab = tab;
         self.rescue.unconfirm();
@@ -2470,6 +2589,7 @@ impl Model {
             Read::Tasks => &mut self.tasks_fault,
             Read::Packs => &mut self.packs_fault,
             Read::Goals => &mut self.goals_fault,
+            Read::Panel => &mut self.panel_fault,
             // A start report's panic is one of its failures (`start_failed`), not a fault
             // of a read that a later one of its kind clears: there is no later one.
             Read::Start => return false,
@@ -2492,6 +2612,7 @@ impl Model {
         match lane {
             Lane::Live => &mut self.live_fault,
             Lane::Slow => &mut self.slow_fault,
+            Lane::Panel => &mut self.panel_fault,
         }
     }
 
