@@ -104,12 +104,14 @@ pub struct Labels {
     /// the second option says it has no glass there.
     pub theme: &'static str,
     pub theme_options: [&'static str; 2],
-    /// #524 509l: light or dark, its box's options in `ColorScheme` index order, and the
-    /// workbench top bar's button: what a press goes to, or that the Aero skin is light.
+    /// #524 509l, 509o: the look, its box's options in `acui_model::scheme::BOX` order; the
+    /// workbench top bar's button of the background and cards, and its choice card's options in
+    /// `acui_model::scheme::CARD` order; and what the button says in the Aero skin, which is
+    /// light.
     pub scheme: &'static str,
-    pub scheme_options: [&'static str; 3],
-    pub scheme_to_light: &'static str,
-    pub scheme_to_dark: &'static str,
+    pub scheme_options: [&'static str; 4],
+    pub backdrop: &'static str,
+    pub backdrop_options: [&'static str; 3],
     pub scheme_aero_fixed: &'static str,
     pub severity_min: [&'static str; 4],
     pub severity_max: [&'static str; 4],
@@ -1374,6 +1376,9 @@ pub struct Labels {
     pub card_climbing: &'static str,
     pub card_awaiting_person: &'static str,
     pub card_cause_unknown: &'static str,
+    /// A card's cause when every round of a linear package's `again` block came back to its page
+    /// (Runtime 0.12.154, `contained_task_again_rounds_exhausted`; #524 509o).
+    pub cause_again_rounds_exhausted: &'static str,
     pub card_recovering: &'static str,
     pub card_ladder_hold: &'static str,
     /// A server the newest fact snapshot does not name, which one of this owner epoch did:
@@ -2508,9 +2513,9 @@ pub const ZH: Labels = Labels {
         if cfg!(windows) { "Win7 Aero" } else { "Win7 Aero（实心）" },
     ],
     scheme: "明暗",
-    scheme_options: ["跟随系统", "暗色", "浅色"],
-    scheme_to_light: "切到浅色",
-    scheme_to_dark: "切到暗色",
+    scheme_options: ["跟随系统", "浅色", "暗色", "纯黑（OLED）"],
+    backdrop: "背景与卡片",
+    backdrop_options: ["浅色", "暗色", "纯黑（OLED）"],
     scheme_aero_fixed: "Aero 固定浅色",
     severity_min: ["严重度不限", "≥ 警告", "≥ 错误", "≥ 致命"],
     severity_max: ["上限不限", "≤ 信息", "≤ 警告", "≤ 错误"],
@@ -3491,6 +3496,7 @@ pub const ZH: Labels = Labels {
     card_climbing: "自动恢复中",
     card_awaiting_person: "等你处理：{}",
     card_cause_unknown: "设备没确认关好",
+    cause_again_rounds_exhausted: "这会儿进不去，过一阵再试",
     card_recovering: "设备没确认关好，正在自动恢复",
     card_ladder_hold: "恢复等待中",
     card_schedule_unreadable: "运行原因暂时读不到",
@@ -4272,9 +4278,9 @@ pub const EN: Labels = Labels {
         if cfg!(windows) { "Win7 Aero" } else { "Win7 Aero (Solid)" },
     ],
     scheme: "Light or Dark",
-    scheme_options: ["As the System", "Dark", "Light"],
-    scheme_to_light: "Go Light",
-    scheme_to_dark: "Go Dark",
+    scheme_options: ["As the System", "Light", "Dark", "Black (OLED)"],
+    backdrop: "Background and Cards",
+    backdrop_options: ["Light", "Dark", "Black (OLED)"],
     scheme_aero_fixed: "Aero Is Light",
     severity_min: ["Any Level", "≥ Warning", "≥ Error", "≥ Fatal"],
     severity_max: ["Any Upper Bound", "≤ Info", "≤ Warning", "≤ Error"],
@@ -5261,6 +5267,7 @@ pub const EN: Labels = Labels {
     card_climbing: "Recovering automatically",
     card_awaiting_person: "Needs you: {}",
     card_cause_unknown: "the device was not confirmed closed",
+    cause_again_rounds_exhausted: "it could not get in for now and tries again in a while",
     card_recovering: "The device was not confirmed closed; recovering automatically",
     card_ladder_hold: "Waiting to recover",
     card_schedule_unreadable: "Why it is not running cannot be read right now",

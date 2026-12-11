@@ -139,63 +139,12 @@ impl Theme {
     }
 }
 
-/// #524 509l: light or dark in the flat skin, as `color_scheme` spells it: as the system has
-/// it (the default, what the windows did before there was a choice), dark or light. Picked in
-/// any window or by the workbench's top bar, applied to every window at once and saved, like the
-/// theme; the Aero skin is light whatever it says. A value that is none of them is an issue: the
-/// windows follow the system, and the line is kept as written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorScheme {
-    System,
-    Dark,
-    Light,
-}
-
-impl ColorScheme {
-    pub const fn wire(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Dark => "dark",
-            Self::Light => "light",
-        }
-    }
-
-    pub fn from_wire(text: &str) -> Option<Self> {
-        match text {
-            "system" => Some(Self::System),
-            "dark" => Some(Self::Dark),
-            "light" => Some(Self::Light),
-            _ => None,
-        }
-    }
-
-    /// The box's order, and `Look.scheme`'s.
-    pub const fn from_index(index: i32) -> Self {
-        match index {
-            1 => Self::Dark,
-            2 => Self::Light,
-            _ => Self::System,
-        }
-    }
-
-    pub const fn index(self) -> i32 {
-        match self {
-            Self::System => 0,
-            Self::Dark => 1,
-            Self::Light => 2,
-        }
-    }
-
-    /// The top bar's press, from what shows now: the other of the two, never the system's,
-    /// which only the box picks.
-    pub const fn toggled(dark_now: bool) -> Self {
-        if dark_now {
-            Self::Light
-        } else {
-            Self::Dark
-        }
-    }
-}
+/// #524 509l, 509o: the flat skin's look, as `color_scheme` spells it (`system`, `light`, `dark`,
+/// `black`), light when the file names none (`acui_model::scheme`). Picked in any window's box
+/// or by the workbench's choice card, applied to every window at once and saved, like the theme;
+/// the Aero skin is light whatever it says. A value that is none of them is an issue: the windows
+/// show light, and the line is kept as written.
+pub use acui_model::scheme::{ColorScheme, Shown};
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -221,7 +170,7 @@ impl Default for Settings {
             language: Language::Zh,
             text_size: TextSize::Standard,
             theme: Theme::Flat,
-            color_scheme: ColorScheme::System,
+            color_scheme: ColorScheme::default(),
             state_root: None,
             actingd_config: None,
             actingd_exe: None,

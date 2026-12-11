@@ -1049,8 +1049,9 @@ acui --help
 
 The main window is the **workbench**. Its top bar has a lamp with the Runtime in plain words, Start, a
 "Troubleshooting and Ledger" button and, at its far end, Settings; before them (#524 509l) the text
-size's three choices and a button that goes light or dark, which write what the settings page's boxes
-write, and which those boxes follow; under it is the plain-words result of
+size's three choices and "Background and Cards" (#524 509o), which opens a choice card of the three
+looks, light, dark and black; these write what the settings page's boxes
+write, and those boxes follow them; under it is the plain-words result of
 the last press. Then one of two pages. The main page has two columns: the left one is for the instances,
 with an "Add Instance" button that opens a panel which only shows, in the page's place (see "Instance
 configuration"); the right one has the
@@ -1059,7 +1060,7 @@ technical log. Settings switches
 to the settings page, where the same button reads "Back to Workbench": first those same lines, with
 where the technical log is, then the
 Runtime's settings, then "Runtime" (Request Shutdown, "Start the Runtime again automatically") and
-"Appearance" (the text size, the language, the theme, and light or dark). The Runtime's settings come from the running Runtime (read again on going to the page), in two
+"Appearance" (the text size, the language, the theme, and the look). The Runtime's settings come from the running Runtime (read again on going to the page), in two
 groups, "Everyday" and "Advanced": which keys show and in which group is the Runtime's own tiering, and the
 four settings of the performance preset are only on the top bar. Each says its value, where it comes
 from, how it is changed (shown only for now, changed under that instance's Auto Rules on the main page,
@@ -1666,22 +1667,28 @@ dark:
   `EN`); there is no gettext. A read face's own error text is shown verbatim, untranslated.
 - **Theme**: Modern Flat / Win7 Aero (`flat` / `aero` in the settings file). **Takes effect on the spot**,
   nothing is restarted: the choice sets the skin of every window's own `Look` global, which every page,
-  card, text and control of the interface is drawn from (`crates/acui-app/ui/kit/`). Modern Flat follows
-  the system's light or dark setting; inside a Win7 Aero window the page stays light whatever the system
+  card, text and control of the interface is drawn from (`crates/acui-app/ui/kit/`). Modern Flat is
+  drawn in the look picked (below); inside a Win7 Aero window the page stays light whatever the system
   says. The startup failure window is always Modern Flat, as it comes before the theme does. On a system other than Windows the second option is named
   Win7 Aero (Solid).
-- **Light or Dark** (#524 509l): As the System / Dark / Light (`system` / `dark` / `light` in the settings
-  file, `system` when it says none). **Takes effect on the spot** in every window, as the theme does, and
-  only in Modern Flat: in Win7 Aero the box is off, and the page stays light. As the System is what the
-  windows did before there was a choice. The workbench's top bar has a button for it as well, which goes
-  to the other of what shows now ("Go Light" while dark shows, "Go Dark" otherwise) and never back to
-  the system's, which only this box picks; in Win7 Aero it is off and reads "Aero Is Light".
-  What shows now is what is picked, and with As the System what Windows keeps as the person's choice for
-  apps (`AppsUseLightTheme`), read as the button is pressed and again with each read of the Runtime's
-  status, so that its words follow the system; off Windows it is taken for light. On Windows a value
-  that does not read (not there, not a DWORD) is taken for light as well: then with As the System
-  the button may read "Go Dark" while dark shows, and pressing it goes dark; the windows themselves
-  still follow the system, as the widgets are left to it.
+- **Look** (#524 509l, 509o): As the System / Light / Dark / Black (OLED) (`system` / `light` / `dark` /
+  `black` in the settings file). **Light when the file names none**: before v0.12.63 that was As the
+  System, so a console whose file never named one shows light after the update (the owner's ruling of
+  12-11). **Takes effect on the spot** in the workbench and every ledger window, as the theme does, and
+  only in Modern Flat: in Win7 Aero the box is off, and the page stays light. Light and dark are
+  Workflow #509's option B: the page is a gradient of blue, violet and green with two faint shapes,
+  dimmed toward white in light and toward black in dark, behind cards that let it through; the lists,
+  pickers and pop-ups inside or over a card stay opaque. Black is for OLED screens: a black page, and
+  cards fully opaque and black, edged in a dark grey so that a card can be told from the page. The
+  setup wizard keeps its plain page. The workbench's top bar has "Background and Cards" for it as well,
+  which opens a choice card of light, dark and black under itself, the one showing marked; a press on
+  one picks it and closes the card. As the System is only this box's, and follows the system between
+  light and dark, never into black; in Win7 Aero the button is off and reads "Aero Is Light".
+  What As the System shows is what Windows keeps as the person's choice for apps (`AppsUseLightTheme`),
+  read again with each read of the Runtime's status, so that the dimming and the card's mark follow the
+  system; off Windows it is taken for light. On Windows a value that does not read (not there, not a
+  DWORD) is taken for light as well: then with As the System the dimming may be white while the
+  widgets show dark; the widgets themselves still follow the system, as they are left to it.
 
   On Windows, Win7 Aero draws the window's own frame: a caption band and an 8px edge of see-through glass,
   Win7's caption buttons, and a window that fades in over 250 ms and out over 180 ms. Moving, snapping,
@@ -1741,8 +1748,9 @@ lang = "zh"
 text_size = "standard"
 # flat | aero; set from the theme dropdown, the workbench and the ledger windows are drawn by it
 theme = "flat"
-# system | dark | light; light or dark in Modern Flat, from its box or the workbench's top bar
-color_scheme = "system"
+# system | light | dark | black; the look in Modern Flat, from its box or the workbench's
+# "Background and Cards"; light when the file names none
+color_scheme = "light"
 # optional, absolute paths; the global settings file's only, not used in root mode
 state_root = '<install root>\state'
 actingd_config = '<install root>\actingd.config.json'

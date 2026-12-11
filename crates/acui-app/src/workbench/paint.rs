@@ -132,6 +132,10 @@ const CAPTURE_BACKEND_OPEN_FAILED: &str = "capture_backend_open_failed";
 const INPUT_CHECK_FAILED: &str = "input_check_failed";
 const CAPTURE_CHECK_FAILED: &str = "capture_check_failed";
 const PAIRED_BACKEND_OPEN_FAILED: &str = "paired_backend_open_failed";
+/// A run whose `again` block's every round came back to its page (Runtime 0.12.154, LINEAR-AGAIN,
+/// warning; `contracts/outcome-codes/index/execution-kernel.md` at 0f4ee8e7), as a card's cause
+/// says it (`cause_words`): it could not get in for now, and is tried again later.
+const AGAIN_ROUNDS_EXHAUSTED: &str = "contained_task_again_rounds_exhausted";
 
 /// Which page shows.
 pub fn page(ui: &Ui) {
@@ -5887,6 +5891,11 @@ fn unlisted_told(ui: &Ui, why: &str) {
 /// A fence's cause in plain words. The card never shows the code: one the tables do
 /// not know gets a general sentence, and goes to the log once.
 fn cause_words(ui: &Ui, labels: &Labels, cause: &str) -> String {
+    // Runtime 0.12.154 (LINEAR-AGAIN): every round of a linear package's `again` block came back
+    // to the block's page and the run ended; the code table has only its category's words.
+    if cause == AGAIN_ROUNDS_EXHAUSTED {
+        return labels.cause_again_rounds_exhausted.to_owned();
+    }
     match explain(cause, labels.tongue.outcome_tongue()) {
         Ok(Some(words)) => words.short.to_owned(),
         Ok(None) => {

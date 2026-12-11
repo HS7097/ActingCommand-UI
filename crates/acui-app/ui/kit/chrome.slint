@@ -101,6 +101,38 @@ component FrameEdges inherits Rectangle {
     }
 }
 
+// #524 509o (Workflow #509 3.2 option B, the owner's ruling of 12-11): what the
+// page shows behind the cards in the flat skin's light and dark looks. A
+// gradient of three colours of the console's own, with two faint shapes over it,
+// dimmed toward the page's own colour so that the cards and their text stand
+// out: white over light, black over dark. Nothing of it can be pressed or read.
+component Backdrop inherits Rectangle {
+    background: @linear-gradient(135deg, #3b5bdb 0%, #7048e8 50%, #0ca678 100%);
+    clip: true;
+    // A wedge from the lower left, and a disc toward the lower right.
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 1280;
+        viewbox-height: 800;
+        fill: #ffffff14;
+        commands: "M 0 560 L 420 260 L 860 800 L 0 800 Z";
+    }
+    Rectangle {
+        width: min(parent.width, parent.height) * 0.55;
+        height: self.width;
+        x: parent.width * 0.81 - self.width / 2;
+        y: parent.height * 0.8 - self.height / 2;
+        border-radius: self.width / 2;
+        background: #ffffff0f;
+    }
+    // The dimming.
+    Rectangle {
+        background: Look.shown == 1 ? #000000 : #ffffff;
+        opacity: 0.35;
+    }
+}
+
 // Holds a window's contents on its page, with the frame the theme draws round
 // it. In the Aero skin the std widgets in the window are set light, to sit on
 // Win7's white page; back in the flat skin they follow the system's light or
@@ -121,8 +153,8 @@ export component WindowChrome inherits Rectangle {
     property <int> scheme: Look.scheme;
     // A window starts in the flat skin and the std widgets' own setting,
     // which follows the system; Look.skin and Look.scheme are set only once it
-    // exists. #524 509l: dark or light when one is picked; else, as before, the
-    // system's, which the std widgets go on following.
+    // exists. #524 509l, 509o: light when light is picked, dark when dark or
+    // black is; else the system's, which the std widgets go on following.
     init => {
         if (root.aero || root.scheme != 0) {
             root.apply-scheme();
@@ -136,8 +168,8 @@ export component WindowChrome inherits Rectangle {
     }
     function apply-scheme() {
         Palette.color-scheme = root.aero ? ColorScheme.light
-            : root.scheme == 1 ? ColorScheme.dark
-            : root.scheme == 2 ? ColorScheme.light
+            : root.scheme == 1 ? ColorScheme.light
+            : root.scheme == 2 || root.scheme == 3 ? ColorScheme.dark
             : ColorScheme.unknown;
     }
     stage := Rectangle {
@@ -173,6 +205,13 @@ export component WindowChrome inherits Rectangle {
             client := Rectangle {
                 background: Look.page;
                 clip: Look.chrome;
+                // Under the contents, filling the page and passing on no size.
+                if Look.backdrop: Backdrop {
+                    x: 0px;
+                    y: 0px;
+                    width: client.width;
+                    height: client.height;
+                }
                 @children
             }
         }

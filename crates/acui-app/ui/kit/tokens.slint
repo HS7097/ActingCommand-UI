@@ -44,13 +44,18 @@ export global Look {
     // The skin this window is drawn in: set before the window shows, and again
     // whenever a theme is picked in any window.
     in property <Skin> skin;
-    // #524 509l: light or dark in the flat skin: 0 as the system has it, 1 dark,
-    // 2 light; set as the skin is. The Aero skin is light whatever this says.
+    // #524 509l, 509o: the flat skin's look as picked: 0 as the system has it, 1
+    // light, 2 dark, 3 black (`acui_model::scheme::BOX`); set as the skin is. The
+    // Aero skin is light whatever this says.
     in property <int> scheme;
-    // Whether the system shows apps dark, as Windows keeps it, read again as the
-    // workbench reads the Runtime's status: what "as the system has it" shows.
-    // False where it cannot be read.
-    in property <bool> system-dark;
+    // The look showing: 0 light, 1 dark, 2 black (`acui_model::scheme::CARD`); with
+    // the system's picked, as Windows keeps it, read again as the workbench reads
+    // the Runtime's status, and light where it cannot be read.
+    in property <int> shown;
+    // #524 509o: whether this window draws the console's background and cards at
+    // all; the console's windows say so as their look is set, and the setup wizard,
+    // which shares this kit, never does: it stays on a plain page.
+    in property <bool> with-backdrop;
     // Whether this window draws its own Aero frame instead of the system's:
     // only on Windows, and it falls back to false if that frame cannot be put
     // in place.
@@ -73,12 +78,25 @@ export global Look {
     callback toggle-maximize();
     callback close();
     out property <bool> aero: root.skin == Skin.aero;
+    // #524 509o (the owner's ruling of 12-11, Workflow #509 3.2 option B): in the
+    // flat skin, light and dark are drawn on a gradient behind see-through cards
+    // (`backdrop`); black, for OLED screens, on black with cards fully opaque and
+    // black, edged in a dark grey so that a card can be told from the page.
+    out property <bool> black: !root.aero && root.scheme == 3;
+    out property <bool> backdrop: root.with-backdrop && !root.aero && !root.black;
     // The page the window's contents are drawn on, and the window's own ground:
-    // under its own frame the window is clear, for the glass to show.
-    out property <brush> page: root.aero ? #ffffff : Palette.background;
+    // under its own frame the window is clear, for the glass to show. The gradient
+    // is over the page, inside the window's chrome.
+    out property <brush> page: root.aero ? #ffffff : root.black ? #000000 : Palette.background;
     out property <brush> window-background: root.aero && root.chrome ? transparent : root.page;
-    out property <brush> card-background: root.aero ? #ffffff : Palette.alternate-background;
-    out property <brush> card-border: root.aero ? #dfdfdf : Palette.border;
+    // A card lets the gradient through; a list, a picker or a pop-up inside or over
+    // one is drawn on `surface`, which does not.
+    out property <brush> card-background: root.aero ? #ffffff
+        : root.black ? #000000
+        : root.backdrop ? Palette.alternate-background.with-alpha(root.shown == 1 ? 0.78 : 0.82)
+        : Palette.alternate-background;
+    out property <brush> surface: root.aero ? #ffffff : root.black ? #000000 : Palette.alternate-background;
+    out property <brush> card-border: root.aero ? #dfdfdf : root.black ? #2a2a2a : Palette.border;
     out property <brush> card-title: root.aero ? #003399 : Palette.foreground;
     // Text, then four steps back from it: values that stand a little back,
     // the grey lines, captions, and the wire spellings and ids furthest back.

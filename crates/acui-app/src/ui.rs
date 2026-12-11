@@ -57,7 +57,9 @@ macro_rules! apply_appearance {
         let scheme = ui.color_scheme.get();
         window.set_scheme_index(scheme.index());
         window.global::<Look>().set_scheme(scheme.index());
-        window.global::<Look>().set_system_dark(crate::ui::system_dark());
+        window.global::<Look>().set_shown(scheme.shown(crate::ui::system_dark()).index());
+        // #524 509o: the console's windows draw its background and cards; the wizard does not.
+        window.global::<Look>().set_with_backdrop(true);
         skin::apply_before_show(window.global::<Look>(), ui, $key);
     }};
 }
@@ -396,13 +398,12 @@ impl Ui {
         self.settings_saved(saved);
     }
 
-    /// #524 509l: light or dark picked in either kind of window, or by the workbench's top bar:
-    /// applied now in every window, through each window's own look, and saved, as the theme is;
-    /// a save that fails still leaves it applied, and says so at the top.
+    /// #524 509l, 509o: the look picked in either kind of window's box, or on the workbench's
+    /// choice card: applied now in every window, through each window's own look, and saved, as
+    /// the theme is; a save that fails still leaves it applied, and says so at the top.
     pub fn set_color_scheme(&self, scheme: ColorScheme) {
         let saved = self.settings.save_color_scheme(scheme);
         self.color_scheme.set(scheme);
-        self.refresh_system_dark();
         if let Some(window) = self.workbench() {
             window.set_scheme_index(scheme.index());
             window.global::<Look>().set_scheme(scheme.index());
@@ -411,6 +412,7 @@ impl Ui {
             handle.window.set_scheme_index(scheme.index());
             handle.window.global::<Look>().set_scheme(scheme.index());
         }
+        self.refresh_shown();
         if saved.is_ok() {
             self.notices.borrow_mut().settings.retain(|issue| {
                 !matches!(issue, SettingsIssue::UnknownValue { key: "color_scheme", .. })
@@ -419,27 +421,29 @@ impl Ui {
         self.settings_saved(saved);
     }
 
-    /// #524 509l: the workbench top bar's button: the other of what shows now, dark picked,
-    /// light picked, or the system's as Windows keeps it now; never the system's itself, which
-    /// only the box picks.
-    pub fn toggle_color_scheme(&self) {
-        let dark_now = match self.color_scheme.get() {
-            ColorScheme::Dark => true,
-            ColorScheme::Light => false,
-            ColorScheme::System => system_dark(),
-        };
-        self.set_color_scheme(ColorScheme::toggled(dark_now));
+    /// #524 509o: a look picked on the workbench's choice card, by its place there (light, dark,
+    /// black); never the system's, which only the box picks. A place the card does not have is
+    /// this program's fault: said in the log, and nothing changes.
+    pub fn pick_color_scheme(&self, index: i32) {
+        match ColorScheme::from_card(index) {
+            Some(scheme) => self.set_color_scheme(scheme),
+            None => report::log(
+                "acui-settings",
+                &format!("the choice card of the looks has no choice {index}: nothing changes"),
+            ),
+        }
     }
 
-    /// #524 509l: every window's word of whether the system shows apps dark, read now: what
-    /// the top bar's button says it goes to while the system's is picked.
-    pub fn refresh_system_dark(&self) {
-        let dark = system_dark();
+    /// #524 509l, 509o: every window's look as it shows now: the one picked, the system's read
+    /// now from Windows (as the workbench reads the Runtime's status, too), which the choice
+    /// card marks and the background is dimmed by.
+    pub fn refresh_shown(&self) {
+        let shown = self.color_scheme.get().shown(system_dark()).index();
         if let Some(window) = self.workbench() {
-            window.global::<Look>().set_system_dark(dark);
+            window.global::<Look>().set_shown(shown);
         }
         for handle in self.ledgers() {
-            handle.window.global::<Look>().set_system_dark(dark);
+            handle.window.global::<Look>().set_shown(shown);
         }
     }
 
@@ -1113,9 +1117,9 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.set_color_scheme(ColorScheme::from_index(index));
         }
     });
-    window.on_color_scheme_toggled(|| {
+    window.on_color_scheme_picked(|index| {
         if let Some(ui) = current() {
-            ui.toggle_color_scheme();
+            ui.pick_color_scheme(index);
         }
     });
     window.window().on_close_requested(|| {
@@ -1185,8 +1189,8 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_theme_options(shared(&labels.theme_options));
     global.set_scheme(labels.scheme.into());
     global.set_scheme_options(shared(&labels.scheme_options));
-    global.set_scheme_to_light(labels.scheme_to_light.into());
-    global.set_scheme_to_dark(labels.scheme_to_dark.into());
+    global.set_backdrop(labels.backdrop.into());
+    global.set_backdrop_options(shared(&labels.backdrop_options));
     global.set_scheme_aero_fixed(labels.scheme_aero_fixed.into());
     global.set_severity_min_options(shared(&labels.severity_min));
     global.set_severity_max_options(shared(&labels.severity_max));
