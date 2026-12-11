@@ -708,6 +708,11 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::account_picked(&ui, &alias);
         }
     });
+    window.on_device_picked(|name| {
+        if let Some(ui) = current() {
+            workbench::device_picked(&ui, &name);
+        }
+    });
     window.on_account_pause(|alias| {
         if let Some(ui) = current() {
             workbench::actions::account_pause_pressed(&ui, &alias);
@@ -1366,6 +1371,11 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_goals_picker_back(labels.goals_picker_back.into());
     global.set_refresh_frame(labels.refresh_frame.into());
     global.set_refresh_cost(labels.refresh_cost.into());
+    global.set_resource_title(labels.resource_title.into());
+    global.set_resource_device_title(labels.resource_device_title.into());
+    global.set_resource_in_use(labels.resource_in_use.into());
+    global.set_resource_more(labels.resource_more.into());
+    global.set_resource_open(labels.resource_open.into());
     global.set_rescue_check(labels.rescue_check.into());
     global.set_rescue_emulator(labels.rescue_emulator.into());
     global.set_rescue_emulator_start(labels.rescue_emulator_start.into());

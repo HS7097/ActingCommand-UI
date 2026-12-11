@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! #524 509r2 (the owner's word of 12-12): an instance's resource readings under its live view,
+//! and a device's, one tile for each of its applications. Only what the Runtime read, never a
+//! number of the console's own.
+//!
+//! The names, the goals and which facts to read come from the account's `GoalPageView`
+//! ([`super::goals::ResourceLine`]: its title, its goal, and `fact_key`, the instance fact the
+//! pool's reading is published as), read seldom, as the coordinator ruled on 12-12: when the view
+//! is shown, when another instance is picked, and at most once in ten minutes after. The amounts
+//! between are the light read: the instance's facts of those keys' prefixes
+//! (`RuntimeClient::instance_fact_snapshot_whole`), on a clock near the status read's while the
+//! live view shows ([`prefixes`], [`observed_of`]).
+//!
+//! A reading that cannot be had says so with the time of the last one ([`Amount::Unread`]); an
+//! expired fact is said as expired, never as what holds now.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use acui_rows::code;
+use actingcommand_contract::{FactContent, FactRecord, FactValue};
+use actingcommand_runtime_client::RuntimeClient;
+
+use super::goals::{GoalLine, GoalsAnswer, GoalsLoaded, ResourceLine};
+use super::{pack, ReadLane};
+use crate::{ClientFailure, NoConnection};
+
+/// How many of an application's resources its tile shows before it is opened.
+pub const TILE_ROWS: usize = 3;
+
+/// How long the names, goals and facts read from an account's `GoalView` stand before the panel
+/// asks for them again: the coordinator's ruling of 12-12, at most once in ten minutes.
+pub const NAMES_EVERY: Duration = Duration::from_secs(600);
+
+/// One account's resource readings, as one read of the panel's lane found them.
+#[derive(Debug, Clone)]
+pub struct PanelRead {
+    pub alias: String,
+    pub epoch: String,
+    /// The account's goal page when this read asked for it anew: the panel's names and goals until
+    /// the next. None when the one read before still stands.
+    pub names: Option<GoalsAnswer>,
+    /// The light read, by fact key: none when it was not made, the page naming no fact to read.
+    pub observed: Option<BTreeMap<String, Observed>>,
+    /// When this read was made, in unix ms.
+    pub at_ms: u64,
+}
+
+/// What the panel's lane holds of an account's `GoalView` between two reads of it: which facts
+/// it names, of which owner epoch, asked for under which `anew`, and when.
+#[derive(Debug)]
+pub(super) struct NamesHeld {
+    epoch: String,
+    anew: u64,
+    at: Instant,
+    keys: BTreeSet<String>,
+}
+
+impl ReadLane {
+    /// The resource readings of `alias` (#524 509r2): its `GoalView` first when the one held is of
+    /// another owner epoch, of another `anew` (the event loop's count of the times the panel was
+    /// shown anew or named other accounts), or [`NAMES_EVERY`] old; then, of the facts the view
+    /// names, the records of each prefix ([`prefixes`]), each one `InstanceFactSnapshot`, read whole
+    /// when a page is over one frame. Both wait on the Runtime's fact gate, so not on the lane of
+    /// its lamp. A Runtime with no `GoalView` says so as the names, and nothing is read for it until
+    /// the next of those.
+    pub fn read_panel(&mut self, alias: &str, anew: u64) -> Result<PanelRead, ClientFailure> {
+        self.asked_once_more(|lane| lane.ask_panel(alias, anew))
+    }
+
+    fn ask_panel(&mut self, alias: &str, anew: u64) -> Result<PanelRead, NoConnection> {
+        let client = self.connection()?;
+        let epoch = code(&client.runtime_info().owner_epoch());
+        let now = Instant::now();
+        let stale = self.names.get(alias).is_none_or(|held| {
+            held.epoch != epoch || held.anew != anew || now.duration_since(held.at) >= NAMES_EVERY
+        });
+        let names = if stale {
+            let (answer, keys) = match client.goal_view(alias) {
+                Ok(view) => {
+                    let loaded: GoalsLoaded = super::goals::loaded(view);
+                    let keys = loaded.fact_keys();
+                    (GoalsAnswer::Read(loaded), keys)
+                }
+                Err(error) => match pack::view_unsupported(&error) {
+                    Some(code) => {
+                        self.settled(error);
+                        (GoalsAnswer::Unsupported { code }, BTreeSet::new())
+                    }
+                    None => return Err(NoConnection::Failed(self.settled(error))),
+                },
+            };
+            let held = NamesHeld { epoch: epoch.clone(), anew, at: now, keys };
+            self.names.insert(alias.to_owned(), held);
+            Some(answer)
+        } else {
+            None
+        };
+        let keys = self.names.get(alias).map(|held| held.keys.clone()).unwrap_or_default();
+        let observed = if keys.is_empty() {
+            None
+        } else {
+            match self.ask_facts(&client, alias, &keys) {
+                Ok(observed) => Some(observed),
+                Err(failed) => {
+                    // The names read with it never reach the event loop: read them again next.
+                    if names.is_some() {
+                        self.names.remove(alias);
+                    }
+                    return Err(failed);
+                }
+            }
+        };
+        Ok(PanelRead { alias: alias.to_owned(), epoch, names, observed, at_ms: now_ms() })
+    }
+
+    /// The readings of `keys` on `client`: the records of each of their prefixes.
+    fn ask_facts(
+        &mut self,
+        client: &RuntimeClient,
+        alias: &str,
+        keys: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Observed>, NoConnection> {
+        let mut records = Vec::new();
+        for prefix in prefixes(keys.iter().map(String::as_str)) {
+            match client.instance_fact_snapshot_whole(alias, Some(prefix.as_str())) {
+                Ok(whole) => records.extend(whole.read.snapshot.records),
+                Err(error) => return Err(NoConnection::Failed(self.settled(error))),
+            }
+        }
+        Ok(observed_of(&records, keys, now_ms()))
+    }
+}
+
+/// This computer's clock in unix ms: the Runtime is on the same one, by loopback.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// One fact's reading, as the light read found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Observed {
+    /// None: the fact holds no whole number.
+    pub amount: Option<i64>,
+    pub at_ms: u64,
+    /// Its expiry has passed.
+    pub expired: bool,
+}
+
+/// The prefixes the light read asks for, one read each: each key's text up to and with its first
+/// dot (`inventory.` for `inventory.sanity`), or the whole key when it has none.
+pub fn prefixes<'a>(keys: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+    keys.into_iter()
+        .map(|key| match key.find('.') {
+            Some(at) => key[..=at].to_owned(),
+            None => key.to_owned(),
+        })
+        .collect()
+}
+
+/// The readings of `keys` among `records`, as of `now_ms`: a record of another key is left out,
+/// and so is a key no record names; of two records of one key (of two scopes), the newer.
+pub fn observed_of(
+    records: &[FactRecord],
+    keys: &BTreeSet<String>,
+    now_ms: u64,
+) -> BTreeMap<String, Observed> {
+    let mut observed: BTreeMap<String, Observed> = BTreeMap::new();
+    for record in records.iter().filter(|record| keys.contains(&record.key)) {
+        let amount = match &record.content {
+            FactContent::Inline { value: FactValue::Integer(amount) } => Some(*amount),
+            FactContent::Inline { .. } | FactContent::Artifact { .. } => None,
+        };
+        let expired = record.expires_at_unix_ms.is_some_and(|until| until <= now_ms);
+        let this = Observed { amount, at_ms: record.observed_at_unix_ms, expired };
+        let newer = observed.get(&record.key).is_none_or(|held| held.at_ms < this.at_ms);
+        if newer {
+            observed.insert(record.key.clone(), this);
+        }
+    }
+    observed
+}
+
+/// What a row says of an amount.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Amount {
+    /// As read, at `at_ms`.
+    Read { amount: i64, at_ms: u64 },
+    /// The fact's expiry has passed: the amount it held, and when it was read.
+    Expired { amount: i64, at_ms: u64 },
+    /// Nothing to show: the last reading's time, when there was one.
+    Unread { last_ms: Option<u64> },
+}
+
+/// One resource's row: its title (its entry's name when it has none), its amount, and its goal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceRow {
+    pub title: String,
+    pub amount: Amount,
+    /// The goal's `at_least`, when it has one that reads.
+    pub goal: Option<u64>,
+}
+
+/// The rows of an account's resource entries, in its page's order: each amount from `light`, the
+/// newest light read, when it holds the entry's fact; else the page's own reading, which is the
+/// older of the two; else none, with the last time either read it. An entry whose pool is not
+/// targetable has no fact to read and is left out.
+pub fn rows(lines: &[GoalLine], light: Option<&BTreeMap<String, Observed>>) -> Vec<ResourceRow> {
+    lines
+        .iter()
+        .filter_map(|line| match line {
+            GoalLine::Resource(line) => Some(line),
+            _ => None,
+        })
+        .filter_map(|line| {
+            let key = line.fact_key.as_deref()?;
+            let observed = light.and_then(|light| light.get(key));
+            Some(ResourceRow {
+                title: line.title.clone().unwrap_or_else(|| line.name.clone()),
+                amount: amount_of(line, observed),
+                goal: line.goal.as_ref().and_then(|goal| goal.amount),
+            })
+        })
+        .collect()
+}
+
+fn amount_of(line: &ResourceLine, observed: Option<&Observed>) -> Amount {
+    let page = match line.reading {
+        Some(super::goals::Reading::Read { current, at_ms }) => Some((current, at_ms)),
+        _ => None,
+    };
+    match (observed, page) {
+        (Some(Observed { amount: Some(amount), at_ms, expired: false }), _) => {
+            Amount::Read { amount: *amount, at_ms: *at_ms }
+        }
+        (Some(Observed { amount: Some(amount), at_ms, expired: true }), _) => {
+            Amount::Expired { amount: *amount, at_ms: *at_ms }
+        }
+        // The page read it, and the light read has nothing newer of it.
+        (None, Some((amount, at_ms))) => Amount::Read { amount, at_ms },
+        (Some(Observed { amount: None, at_ms, .. }), page) => {
+            let last = page.map_or(*at_ms, |(_, page_at)| page_at.max(*at_ms));
+            Amount::Unread { last_ms: Some(last) }
+        }
+        (None, None) => Amount::Unread { last_ms: None },
+    }
+}
+
+/// `rows` as the newest read, which failed, leaves them: none of them was read now, each with the
+/// time of the reading it showed, so an amount from before never stands for what holds now.
+pub fn unread_since(rows: Vec<ResourceRow>) -> Vec<ResourceRow> {
+    rows.into_iter()
+        .map(|row| {
+            let last_ms = match row.amount {
+                Amount::Read { at_ms, .. } | Amount::Expired { at_ms, .. } => Some(at_ms),
+                Amount::Unread { last_ms } => last_ms,
+            };
+            ResourceRow { amount: Amount::Unread { last_ms }, ..row }
+        })
+        .collect()
+}
+
+/// A tile's rows, at most [`TILE_ROWS`]: those that read, in the page's order, then, while there is
+/// room, the others in the same order, so a tile says what it could not read rather than hide it.
+pub fn tile_rows(rows: &[ResourceRow]) -> Vec<ResourceRow> {
+    let read = |row: &&ResourceRow| matches!(row.amount, Amount::Read { .. });
+    rows.iter()
+        .filter(read)
+        .chain(rows.iter().filter(|row| !read(row)))
+        .take(TILE_ROWS)
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench::goals::{PoolState, Progress, Reading, StoredGoal};
+
+    fn integer(value: i64) -> serde_json::Value {
+        serde_json::json!({"type": "integer", "value": value})
+    }
+
+    fn record(
+        key: &str,
+        value: serde_json::Value,
+        observed: u64,
+        expires: Option<u64>,
+    ) -> FactRecord {
+        serde_json::from_value(serde_json::json!({
+            "scope": {"kind": "instance", "instance_id": "alpha"},
+            "key": key,
+            "content": {"kind": "inline", "value": value},
+            "observed_at_unix_ms": observed,
+            "expires_at_unix_ms": expires,
+            "confidence_milli": 1000,
+            "source_detector": "detector",
+            "source_snapshot_id": "snapshot",
+            "schema_version": "1",
+            "resource_bundle_hash": "hash",
+            "invalidate_on": [],
+        }))
+        .expect("a fact record's form")
+    }
+
+    fn read(current: i64, at_ms: u64) -> Option<Reading> {
+        Some(Reading::Read { current, at_ms })
+    }
+
+    fn line(
+        name: &str,
+        key: Option<&str>,
+        reading: Option<Reading>,
+        goal: Option<u64>,
+    ) -> GoalLine {
+        GoalLine::Resource(ResourceLine {
+            name: name.to_owned(),
+            title: Some(format!("{name} title")),
+            pool: PoolState::Open,
+            reading,
+            fact_key: key.map(str::to_owned),
+            goal: goal.map(|amount| StoredGoal {
+                amount: Some(amount),
+                progress: Progress::NoCondition,
+                until_ms: None,
+                lapsed: false,
+            }),
+            set: None,
+            elsewhere: None,
+            same_name: None,
+        })
+    }
+
+    #[test]
+    fn the_light_read_asks_each_prefix_once() {
+        let asked = prefixes(["inventory.sanity", "inventory.orundum", "resource.ap", "bare"]);
+        let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+        assert_eq!(asked, vec!["bare", "inventory.", "resource."]);
+    }
+
+    #[test]
+    fn a_reading_is_the_record_of_its_key_and_an_expired_one_says_so() {
+        let text = serde_json::json!({"type": "string", "value": "x"});
+        let records = [
+            record("inventory.a", integer(120), 1_000, Some(9_000)),
+            record("inventory.b", integer(7), 2_000, Some(4_000)),
+            record("inventory.c", text, 3_000, None),
+            record("inventory.other", integer(1), 3_000, None),
+            // An older record of the same key does not stand for the newer one.
+            record("inventory.a", integer(90), 500, None),
+        ];
+        let keys: BTreeSet<String> =
+            ["inventory.a", "inventory.b", "inventory.c"].map(str::to_owned).into_iter().collect();
+        let observed = observed_of(&records, &keys, 5_000);
+        let seen = |amount, at_ms, expired| Observed { amount, at_ms, expired };
+        assert_eq!(observed.len(), 3);
+        assert_eq!(observed["inventory.a"], seen(Some(120), 1_000, false));
+        assert_eq!(observed["inventory.b"], seen(Some(7), 2_000, true));
+        assert_eq!(observed["inventory.c"], seen(None, 3_000, false));
+    }
+
+    #[test]
+    fn a_row_takes_the_newest_reading_and_never_an_old_one_as_new() {
+        let lines = [
+            GoalLine::Heading(Some("group".to_owned())),
+            line("a", Some("inventory.a"), read(100, 1_000), Some(500)),
+            line("b", Some("inventory.b"), read(9, 1_000), None),
+            line("c", Some("inventory.c"), None, None),
+            line("d", None, None, None),
+            line("e", Some("inventory.e"), read(3, 1_500), None),
+        ];
+        let seen = |amount, at_ms, expired| Observed { amount, at_ms, expired };
+        let light = BTreeMap::from([
+            ("inventory.a".to_owned(), seen(Some(120), 2_000, false)),
+            ("inventory.b".to_owned(), seen(Some(8), 2_000, true)),
+            ("inventory.e".to_owned(), seen(None, 2_500, false)),
+        ]);
+        let rows = rows(&lines, Some(&light));
+        let said: Vec<(&str, Amount, Option<u64>)> =
+            rows.iter().map(|row| (row.title.as_str(), row.amount, row.goal)).collect();
+        assert_eq!(
+            said,
+            vec![
+                ("a title", Amount::Read { amount: 120, at_ms: 2_000 }, Some(500)),
+                ("b title", Amount::Expired { amount: 8, at_ms: 2_000 }, None),
+                ("c title", Amount::Unread { last_ms: None }, None),
+                ("e title", Amount::Unread { last_ms: Some(2_500) }, None),
+            ]
+        );
+        // With no light read yet, the page's own reading stands.
+        let page_only = super::rows(&lines, None);
+        assert_eq!(page_only[0].amount, Amount::Read { amount: 100, at_ms: 1_000 });
+    }
+
+    #[test]
+    fn a_failed_read_shows_no_amount_only_when_it_was_last_read() {
+        let row = |amount| ResourceRow { title: "a".to_owned(), amount, goal: Some(5) };
+        let rows = vec![
+            row(Amount::Read { amount: 7, at_ms: 1_000 }),
+            row(Amount::Expired { amount: 3, at_ms: 900 }),
+            row(Amount::Unread { last_ms: Some(800) }),
+            row(Amount::Unread { last_ms: None }),
+        ];
+        let amounts: Vec<Amount> = unread_since(rows).into_iter().map(|row| row.amount).collect();
+        assert_eq!(
+            amounts,
+            [Some(1_000), Some(900), Some(800), None].map(|last_ms| Amount::Unread { last_ms })
+        );
+    }
+
+    #[test]
+    fn a_tile_shows_the_first_three_that_read() {
+        let row = |title: &str, amount| ResourceRow { title: title.to_owned(), amount, goal: None };
+        let read = |amount| Amount::Read { amount, at_ms: 1 };
+        let unread = Amount::Unread { last_ms: None };
+        let titles = |rows: &[ResourceRow]| -> Vec<String> {
+            tile_rows(rows).into_iter().map(|row| row.title).collect()
+        };
+        let many =
+            [row("a", unread), row("b", read(1)), row("c", read(2)), row("d", read(3)), row("e", read(4))];
+        assert_eq!(titles(&many), ["b", "c", "d"]);
+        // Fewer than three read: those, then the others in the page's order.
+        let few = [row("a", unread), row("b", read(1)), row("c", unread), row("d", unread)];
+        assert_eq!(titles(&few), ["b", "a", "c"]);
+        // As many as there are, when that is all.
+        assert_eq!(titles(&[row("a", read(1)), row("b", unread)]), ["a", "b"]);
+        assert!(titles(&[]).is_empty());
+    }
+}

@@ -1971,6 +1971,29 @@ Scheduling Is Paused". Its own button:
   It lifts the console's own pauses only: a member under another's pause (another tool's, a placement's)
   stays paused, and the row says "… is under another's pause (…), which Resume the Whole Device leaves".
 
+A click on the device row (#524 509r2) shows **the device's page** on the right, the row edged as picked:
+the live view alone, with no Daily Tasks or Goals tab, titled "device · instance", whose picture is of the
+instance using the device now (as the row says), else of its first; and under the refresh, under
+"Instances on this device", a square tile for each of its instances, all of one size, as many to a line as
+the width takes, from the left. A tile shows the instance's name, "In use" when it uses the device now,
+and its first three resources that were read (then the others, in the order of its Goals page), and
+"Click for all" when it has more. A click opens the tile: under the tiles, all of its readings, a line
+each, with **Go to This Instance's Page**; another click closes it. A click on an instance's card, or on
+another tab, leaves the device's page.
+
+Under the live view of one instance, under the refresh, its **Resource readings**, a line each, from the
+left: the resource's name, how much, its goal ("Goal …", when it has one), and when it was read
+("read 12:03"). Only what the Runtime read, never a number of the console's own: the resources are the
+entries of the instance's Goals page whose pool the Runtime can read, named and ordered as there; the
+amounts are the instance's facts those pools are published as. The names and goals come from the
+instance's `GoalView`, read once as the view shows, as another instance is picked, and at most every ten
+minutes after; the amounts from `InstanceFactSnapshot` of those facts' prefixes, every 5 seconds while the
+view shows and the window is not minimized, on a connection of its own (both wait on the Runtime's fact
+gate, so not on the lamp's). A reading that has expired says "(expired)" after its amount, in amber. When
+the newest read fails, no amount shows as now: each line says "Not read (last 12:03)" in amber, with when
+it was last read, and under them "Not read this time:" and the client's codes, in red. Without a goals
+page (a Runtime before #455) the panel says so; with no resource the Runtime reads, it says that.
+
 Each instance's card has a button of its own. While the instance has no pause of its own it is **Pause
 This Instance's Scheduling**: one `PauseScheduling` of that instance alone, with the console's own reason
 `console_pause_account` and the same drain timeout as Pause All (the lowest the Runtime takes, 1 s), sent

@@ -258,6 +258,12 @@ pub enum GoalsAnswer {
 pub struct GoalsLoaded(Box<GoalView>);
 
 impl GoalsLoaded {
+    /// #524 509r2: the instance facts the view's targetable pools are published as, which the live
+    /// view's resource readings read between two reads of the view ([`super::inventory`]).
+    pub fn fact_keys(&self) -> BTreeSet<String> {
+        self.0.targets.targetable.iter().map(|open| open.fact_key.clone()).collect()
+    }
+
     /// The pool the resource entry `name` names, as the view gives it (#524 509j): what its line's
     /// `needs` row and its line in `lines` are found by. None of an entry of no resource.
     pub fn pool_of(&self, name: &str) -> Option<&str> {
@@ -453,6 +459,11 @@ pub struct ResourceLine {
     /// None while the pool is not targetable, and while the goal waits for a reading, which says
     /// why already ([`Progress::Awaiting`]).
     pub reading: Option<Reading>,
+    /// #524 509r2: the instance fact the pool's reading is published as, as the view's
+    /// `TargetableResource.fact_key` names it; none while the pool is not targetable. What the
+    /// live view's resource readings read between two reads of this page
+    /// (`super::inventory`).
+    pub fact_key: Option<String>,
     /// None: no goal, the default.
     pub goal: Option<StoredGoal>,
     /// Who set it; none when the record names nobody (a target a v2 document wrote).
@@ -1178,6 +1189,12 @@ pub(super) fn goals_read(
     }
 }
 
+/// The view alone, without the parts of its `GoalPageView` (#524 509r2): what the live view's
+/// resource readings take their names, goals and facts from.
+pub(super) fn loaded(view: GoalView) -> GoalsLoaded {
+    GoalsLoaded(Box::new(view))
+}
+
 /// A Runtime's answer that it has no such read, by the code that says so
 /// (`super::pack::view_unsupported`).
 pub(super) fn goals_unsupported(epoch: String, alias: &str, code: &'static str) -> GoalsRead {
@@ -1331,6 +1348,15 @@ impl Targets<'_> {
             .iter()
             .find(|open| open.resource == pool)
             .map(|open| reading(&open.observation))
+    }
+
+    /// The instance fact `pool`'s reading is published as, while the pool is targetable.
+    fn fact_key(&self, pool: &str) -> Option<String> {
+        self.view
+            .targetable
+            .iter()
+            .find(|open| open.resource == pool)
+            .map(|open| open.fact_key.clone())
     }
 
     /// The stored target of `id` in document form, while the document is of a form read here.
@@ -1617,6 +1643,7 @@ fn resource_line(
         title: text_of(entry.entry.as_ref(), "title", tongue),
         pool: pool.map_or(PoolState::Unlisted, |pool| targets.pool(pool)),
         reading,
+        fact_key: pool.and_then(|pool| targets.fact_key(pool)),
         goal,
         set: entry.set.as_ref().map(set_by),
         elsewhere,
@@ -3376,6 +3403,7 @@ mod tests {
                     title: Some("gold".to_owned()),
                     pool: PoolState::Open,
                     reading: Some(Reading::Read { current: 1200, at_ms: OBSERVED }),
+                    fact_key: Some("inventory.pool.gold".to_owned()),
                     goal: Some(goal(
                         5000,
                         Progress::Computed { current: 1200, at_ms: OBSERVED, gap: 3800 },
@@ -3657,6 +3685,7 @@ mod tests {
                     title: Some("keys".to_owned()),
                     pool: PoolState::Closed(Closed::OutOfScope),
                     reading: None,
+                    fact_key: None,
                     goal: None,
                     set: None,
                     elsewhere: None,
@@ -4050,6 +4079,7 @@ mod tests {
                     title: Some("gold".to_owned()),
                     pool: PoolState::Closed(Closed::UnmappedTask),
                     reading: None,
+                    fact_key: None,
                     goal: Some(goal(50, Progress::NoCondition)),
                     set: None,
                     // A v2 document's target names no setter: set elsewhere, with the document's
@@ -4284,6 +4314,7 @@ mod tests {
                 title: Some("scale".to_owned()),
                 pool: PoolState::NoStep,
                 reading: Some(Reading::Read { current: 2, at_ms: OBSERVED }),
+                fact_key: Some("inventory.pool.scale".to_owned()),
                 goal: Some(goal(40, Progress::Computed { current: 2, at_ms: OBSERVED, gap: 38 })),
                 set: Some(SetBy { at_ms: SET_AT, by: Setter::Lab(Some(LabEntry::Authoring)) }),
                 elsewhere: Some(NOTHING),
