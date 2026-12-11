@@ -183,9 +183,10 @@ pub struct Labels {
     /// `EventSource`, in the contract's declaration order.
     pub sources: [(&'static str, &'static str); 8],
     /// Field key to label, for the instance card and the detail pane; the four before the last are
-    /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last names the
-    /// step a switch failed at (`switch_steps`).
-    pub fields: [(&'static str, &'static str); 57],
+    /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
+    /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
+    /// program (`placement_holds`).
+    pub fields: [(&'static str, &'static str); 58],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -195,6 +196,10 @@ pub struct Labels {
     /// `application_switch_step`, by wire value (Runtime `contracts/outcome-codes/catalog.json`
     /// 10767-10790 at 99b2a8d3): the step of the switch before a run that failed.
     pub switch_steps: [(&'static str, &'static str); 4],
+    /// `placement_hold`, by wire value (Runtime 0.12.155, Workflow #511 HOSTDESK-HELD,
+    /// `contracts/outcome-codes/runtime-host.json` at 1f15b562): what held a placement of the
+    /// emulator host program on the desktop its setting names, as the Runtime says it, no more.
+    pub placement_holds: [(&'static str, &'static str); 5],
     pub artifact_kinds: [(&'static str, &'static str); 6],
     pub media_types: [(&'static str, &'static str); 4],
     pub checksum: &'static str,
@@ -990,6 +995,10 @@ pub struct Labels {
     pub notice_rule_outcome_undeclared_detail: &'static str,
     pub notice_rule_maximum_not_opted_in: &'static str,
     pub notice_rule_maximum_not_opted_in_detail: &'static str,
+    /// A placement of the emulator host program held (Runtime 0.12.155): only what is and why,
+    /// as the Runtime says it; nothing of what may come of it.
+    pub notice_placement_held: &'static str,
+    pub notice_placement_held_detail: &'static str,
     /// The same of "pause this account": watched, confirmed late, did not hold, held and was
     /// lifted later by a resume; and still on its way, its runs finishing up or its device being
     /// handed back, once it has been watched for its longest, which is neither confirmed nor
@@ -2635,6 +2644,7 @@ pub const ZH: Labels = Labels {
         ("in_the_way", "挡着的事"),
         ("cause_code", "原因码"),
         ("switch_step", "卡在哪一步"),
+        ("placement_hold", "挡着的原因"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -2716,6 +2726,13 @@ pub const ZH: Labels = Labels {
         ("stop", "停不掉同一台上的另一个应用"),
         ("startup_package", "启动包没把游戏拉到主页"),
         ("lease_renewal", "启动后续用设备没续上"),
+    ],
+    placement_holds: [
+        ("emulator_running", "还有模拟器开着"),
+        ("busy_process", "厂商的命令行正在跑，等了一会儿没等到它结束"),
+        ("service_twice", "模拟器的服务起了两份"),
+        ("host_ambiguous", "主程序不止一个，分不清是哪个"),
+        ("changed_meanwhile", "读的时候和动手前情况变了"),
     ],
     artifact_kinds: [
         ("capture.frame", "截图帧"),
@@ -3222,6 +3239,8 @@ pub const ZH: Labels = Labels {
     notice_rule_outcome_undeclared_detail: "Runtime 读这个游戏的标准包时发现，有一条规则（触发、停止条件之类）用到了它的任务包没声明的结果，所以这条规则每次派发都会在碰设备之前被拒。是哪条规则，这条记录里看不到，用 Lab 的 standard-pack check 查。要在任务包里声明这个结果，或者把它从规则里拿掉",
     notice_rule_maximum_not_opted_in: "有条规则由调度派永远跑不了",
     notice_rule_maximum_not_opted_in_detail: "Runtime 读这个游戏的标准包时发现，有一条规则的任务包会按弹窗里的「最大」，而这条规则没写 dispatch_parameters，所以调度派它的每一次都会在碰设备之前结束：没有碰设备，什么都没买。这个包要由调度跑，就在规则里写 dispatch_parameters；只打算手动跑，就不用管。是哪条规则，用 Lab 的 standard-pack check 查",
+    notice_placement_held: "模拟器主程序没搬到设定的桌面",
+    notice_placement_held_detail: "这台的模拟器要启动前，本该把模拟器的主程序搬到设置里定的桌面（后台或前台），这次有东西挡着，没搬，也没有因此启动或关掉任何程序；启动照常进行，主程序在厂商的命令行把它拉起的地方。挡着的原因见下一行。同一个原因在一段间隔里只记一次（emulator_host.placement_spacing_ms）",
     account_pause_watching: "还没收到确认，正在看它立住没有…",
     account_pause_late: "确认得晚：这个实例已暂停调度",
     account_pause_not_held: "这次暂停没有立住：现在这个实例没有暂停，可以再按一次",
@@ -4400,6 +4419,7 @@ pub const EN: Labels = Labels {
         ("in_the_way", "In the Way"),
         ("cause_code", "Cause Code"),
         ("switch_step", "Step That Failed"),
+        ("placement_hold", "What Held It"),
     ],
     provenances: [
         ("physical_device", "Physical Device"),
@@ -4481,6 +4501,13 @@ pub const EN: Labels = Labels {
         ("stop", "Could not stop another app on the device"),
         ("startup_package", "The startup package did not reach the game's home"),
         ("lease_renewal", "The device's lease was not renewed after the startup"),
+    ],
+    placement_holds: [
+        ("emulator_running", "An emulator was still running"),
+        ("busy_process", "The vendor's command line was running, and did not end in the wait"),
+        ("service_twice", "The emulator's service was running twice"),
+        ("host_ambiguous", "More than one host program ran, and which one could not be told"),
+        ("changed_meanwhile", "What was read changed before anything was done"),
     ],
     artifact_kinds: [
         ("capture.frame", "Capture Frame"),
@@ -4987,6 +5014,8 @@ pub const EN: Labels = Labels {
     notice_rule_outcome_undeclared_detail: "Reading this game's standard pack, the Runtime found a rule (a trigger, a stop condition or the like) that names an outcome its package does not declare, so every dispatch of the rule is refused before it touches the device. Which rule this record does not say: find it with the Lab's standard-pack check. Declare the outcome in the package, or take it out of the rule",
     notice_rule_maximum_not_opted_in: "A Rule Can Never Run under the Scheduler",
     notice_rule_maximum_not_opted_in_detail: "Reading this game's standard pack, the Runtime found a rule whose package presses a dialog's maximum while the rule does not write dispatch_parameters, so every scheduled run of it ends before it touches the device: nothing touched, nothing bought. If the package is to run under the scheduler, write dispatch_parameters in the rule; if it is only for direct runs, nothing is needed. Find the rule with the Lab's standard-pack check",
+    notice_placement_held: "The Emulator Host Was Not Moved to Its Desktop",
+    notice_placement_held_detail: "Before this instance's emulator started, the emulator host program was to be put on the desktop the settings name (background or foreground), and something held it: it was not moved, and nothing was started or ended for it. The start went on, the host program where the vendor's command line brings it up. What held it is on the next line. One reason is told once within a spacing (emulator_host.placement_spacing_ms)",
     account_pause_watching: "Not confirmed yet: watching whether the pause took hold…",
     account_pause_late: "Confirmed late: this instance's scheduling is paused",
     account_pause_not_held: "This pause did not take hold: this instance is not paused now. You can press it again",
@@ -6020,6 +6049,12 @@ impl Labels {
     /// The words of a switch's failed step, or the wire token itself.
     pub fn switch_step<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.switch_steps, wire).unwrap_or(wire)
+    }
+
+    /// The words of what held a placement of the emulator host program, or the wire token
+    /// itself.
+    pub fn placement_hold<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.placement_holds, wire).unwrap_or(wire)
     }
 
     /// A reason's short phrase by its class's key, if the table has it.

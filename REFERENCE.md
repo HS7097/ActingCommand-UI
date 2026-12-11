@@ -2326,6 +2326,17 @@ through or was stopped.
   `policy_task_request_invalid`, for a scheduled run whose scheduling context did not match it, which
   never started (the next one is dispatched as usual). The public projection drops the run's alias, and
   the instance's run records have the details.
+- **The emulator host not moved to its desktop (ledger window)**: from Runtime v0.12.155,
+  `emulator_host_placement_held`, a `runtime.failed` warning under the instance, "The Emulator Host Was
+  Not Moved to Its Desktop" (#524 509q): before the instance's emulator started, the emulator host
+  program was to be put on the desktop `emulator_host.next_start` names, and something held it, so it
+  was not moved and nothing was started or ended for it; the start went on. A line under it says what
+  held it, the record's `placement_hold`: an emulator still running (`emulator_running`), the vendor's
+  command line running past the wait (`busy_process`), the emulator's service running twice
+  (`service_twice`), more than one host program (`host_ambiguous`), or what was read changing before
+  anything was done (`changed_meanwhile`). Only what is and why, as the Runtime says it. One reason is
+  told once within `emulator_host.placement_spacing_ms`. The public projection drops the desktops and
+  the programs that ran.
 
 ## Instance configuration
 

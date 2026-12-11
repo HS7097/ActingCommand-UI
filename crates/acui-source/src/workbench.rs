@@ -1115,6 +1115,15 @@ const RECOVERY_START_FORCED: &str = "recovery_emulator_start_hand_off_refused";
 /// projection drops the game, the rule, the package and the paths.
 const RULE_OUTCOME_UNDECLARED: &str = "standard_pack_rule_outcome_undeclared";
 const RULE_MAXIMUM_NOT_OPTED_IN: &str = "standard_pack_rule_maximum_not_opted_in";
+/// The code of the record the Runtime writes from 0.12.155 on (Workflow #511 HOSTDESK-HELD;
+/// `contracts/outcome-codes/runtime-host.json` at 1f15b562) when a placement of the emulator host
+/// program on the desktop `emulator_host.next_start` names was due before a start and the process
+/// table held it: a `runtime.failed` record at warning under the instance, told once per word
+/// within `emulator_host.placement_spacing_ms`, host-wide. The value that says what held it
+/// (contract `outcome/keys.rs` 111 at 1f15b562: a vocabulary token, `host_placement_hold`, which
+/// the public projection keeps); the projection drops the alias, both desktops and the images.
+const PLACEMENT_HELD: &str = "emulator_host_placement_held";
+const PLACEMENT_HOLD: &str = "placement_hold";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -1261,6 +1270,14 @@ pub enum RuntimeNotice {
     /// dialog's maximum, so every scheduled run of it is refused before it touches the device
     /// (`contained_task_spend_unbounded_refused`), nothing bought; recorded once per rule.
     RuleMaximumNotOptedIn,
+    /// `emulator_host_placement_held` (warning, Runtime 0.12.155, Workflow #511 HOSTDESK-HELD):
+    /// before a start of the instance's emulator, the emulator host program was to be put on the
+    /// desktop the setting names, and something held it, so nothing was started or ended for it;
+    /// the start went on, the host program where the vendor's command line brings it up. `hold`:
+    /// what held it, the record's `placement_hold` (`emulator_running`, `busy_process`,
+    /// `service_twice`, `host_ambiguous` or `changed_meanwhile`). Which desktops, and which
+    /// programs ran, the projection drops.
+    PlacementHeld { hold: Option<String> },
 }
 
 impl RuntimeNotice {
@@ -1288,6 +1305,7 @@ impl RuntimeNotice {
             Self::RecoveryStartForced { .. } => RECOVERY_START_FORCED,
             Self::RuleOutcomeUndeclared => RULE_OUTCOME_UNDECLARED,
             Self::RuleMaximumNotOptedIn => RULE_MAXIMUM_NOT_OPTED_IN,
+            Self::PlacementHeld { .. } => PLACEMENT_HELD,
         }
     }
 }
@@ -1301,8 +1319,8 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the twenty-one codes on top. Any other record
-/// is none, every other `runtime.failed` among them (the scheduler driver's
+/// family whose public projection's outcome has one of the twenty-two codes on top. Any other
+/// record is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
 pub fn runtime_notice(event: &ProjectedEvent) -> Option<RuntimeNotice> {
@@ -1357,6 +1375,10 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
         }
         RULE_OUTCOME_UNDECLARED => RuntimeNotice::RuleOutcomeUndeclared,
         RULE_MAXIMUM_NOT_OPTED_IN => RuntimeNotice::RuleMaximumNotOptedIn,
+        PLACEMENT_HELD => {
+            let hold = outcome.value(PLACEMENT_HOLD).and_then(|value| value.as_str());
+            RuntimeNotice::PlacementHeld { hold: hold.map(str::to_owned) }
+        }
         _ => return None,
     })
 }
@@ -3706,6 +3728,30 @@ mod tests {
             assert_eq!(notice.code(), code);
             assert_eq!(notice_of(&record), Some(notice), "{code}");
         }
+        // A placement of the emulator host program held (0.12.155, HOSTDESK-HELD), as the
+        // public projection hands it on: of its values only `placement_hold`, a vocabulary token;
+        // which desktops and which programs ran it drops. Built as projected, since the pinned
+        // key table may not have the keys yet.
+        for hold in
+            ["emulator_running", "busy_process", "service_twice", "host_ambiguous", "changed_meanwhile"]
+        {
+            let projected: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "emulator_host_placement_held",
+                "category": "warning",
+                "values": {"placement_hold": hold},
+            }))
+            .expect("a record outcome's form");
+            let notice = RuntimeNotice::PlacementHeld { hold: Some(hold.to_owned()) };
+            assert_eq!(notice.code(), "emulator_host_placement_held");
+            assert_eq!(notice_of(&projected), Some(notice), "{hold}");
+        }
+        let bare: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "emulator_host_placement_held",
+            "category": "warning",
+            "values": {},
+        }))
+        .expect("a record outcome's form");
+        assert_eq!(notice_of(&bare), Some(RuntimeNotice::PlacementHeld { hold: None }));
         // Another `runtime.failed` record: the scheduler driver's after a stopped run.
         let stopped = Outcome::new(host("contained_task_cancelled")).codes_only();
         assert_eq!(notice_of(&stopped), None);

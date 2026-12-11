@@ -1448,6 +1448,12 @@ Runtime v0.12.53 起），调度器派的运行是「关闭这个任务」（UI-
   值得报给开发。v0.12.150 起还有两种：原因码是 `lease_missing` 或 `lease_mismatch` 的，是这一趟跑过了时限、租约已经被收走，所以没写
   结束记录（这台可能先被隔离一阵、之后自己恢复，多半是有一步过了时限还没返回）；原因码是 `policy_run_*` 或 `policy_task_request_invalid`
   的，是调度给这一趟的上下文和它对不上，这一趟没有开始，下一次照常派。公开投影丢掉了这一趟的实例名，详情看这台的运行记录。
+- **模拟器主程序没搬到设定的桌面（账本窗口）**：Runtime v0.12.155 起，`emulator_host_placement_held` 是记在实例下的
+  `runtime.failed` 警告，监控台叫它「模拟器主程序没搬到设定的桌面」（#524 509q）：这台的模拟器要启动前，本该把模拟器的主程序搬到
+  `emulator_host.next_start` 定的桌面，有东西挡着，没搬，也没有因此启动或关掉任何程序；启动照常进行。下面一行写挡着的原因，即记录的
+  `placement_hold`：还有模拟器开着（`emulator_running`）、厂商的命令行正在跑、等了一会儿没等到它结束（`busy_process`）、模拟器的服务
+  起了两份（`service_twice`）、主程序不止一个分不清（`host_ambiguous`）、读的时候和动手前情况变了（`changed_meanwhile`）。只说现状和原因，
+  照 Runtime 给的写。同一个原因在 `emulator_host.placement_spacing_ms` 里只记一次。公开投影丢掉了两个桌面和当时在跑的程序名。
 
 ## 实例配置
 
