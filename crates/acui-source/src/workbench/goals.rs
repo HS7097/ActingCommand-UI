@@ -258,10 +258,23 @@ pub enum GoalsAnswer {
 pub struct GoalsLoaded(Box<GoalView>);
 
 impl GoalsLoaded {
-    /// #524 509r2: the instance facts the view's targetable pools are published as, which the live
-    /// view's resource readings read between two reads of the view ([`super::inventory`]).
+    /// #524 509r2: the instance facts the pools of the page's resource entries are published as,
+    /// while targetable: what the live view's resource readings read between two reads of the view
+    /// ([`super::inventory`]). A pool no entry names is not among its rows, and not read.
     pub fn fact_keys(&self) -> BTreeSet<String> {
-        self.0.targets.targetable.iter().map(|open| open.fact_key.clone()).collect()
+        let named: BTreeSet<&str> = self
+            .0
+            .entries
+            .iter()
+            .filter_map(|entry| entry.resource.as_ref().map(|resource| resource.pool.as_str()))
+            .collect();
+        self.0
+            .targets
+            .targetable
+            .iter()
+            .filter(|open| named.contains(open.resource.as_str()))
+            .map(|open| open.fact_key.clone())
+            .collect()
     }
 
     /// The pool the resource entry `name` names, as the view gives it (#524 509j): what its line's

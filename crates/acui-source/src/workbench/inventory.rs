@@ -47,13 +47,16 @@ pub struct PanelRead {
 }
 
 /// What the panel's lane holds of an account's `GoalView` between two reads of it: which facts
-/// it names, of which owner epoch, asked for under which `anew`, and when.
+/// it names, of which owner epoch, asked for under which `anew`, and when; and which of those
+/// facts a light read found holding no number (a list's, which the page's own reading stands for),
+/// not read again until the view is.
 #[derive(Debug)]
 pub(super) struct NamesHeld {
     epoch: String,
     anew: u64,
     at: Instant,
     keys: BTreeSet<String>,
+    lists: BTreeSet<String>,
 }
 
 impl ReadLane {
@@ -90,18 +93,29 @@ impl ReadLane {
                     None => return Err(NoConnection::Failed(self.settled(error))),
                 },
             };
-            let held = NamesHeld { epoch: epoch.clone(), anew, at: now, keys };
+            let lists = BTreeSet::new();
+            let held = NamesHeld { epoch: epoch.clone(), anew, at: now, keys, lists };
             self.names.insert(alias.to_owned(), held);
             Some(answer)
         } else {
             None
         };
-        let keys = self.names.get(alias).map(|held| held.keys.clone()).unwrap_or_default();
+        let keys: BTreeSet<String> = self
+            .names
+            .get(alias)
+            .map(|held| held.keys.difference(&held.lists).cloned().collect())
+            .unwrap_or_default();
         let observed = if keys.is_empty() {
             None
         } else {
             match self.ask_facts(&client, alias, &keys) {
-                Ok(observed) => Some(observed),
+                Ok(observed) => {
+                    if let Some(held) = self.names.get_mut(alias) {
+                        let lists = observed.iter().filter(|(_, seen)| seen.amount.is_none());
+                        held.lists.extend(lists.map(|(key, _)| key.clone()));
+                    }
+                    Some(observed)
+                }
                 Err(failed) => {
                     // The names read with it never reach the event loop: read them again next.
                     if names.is_some() {
@@ -149,11 +163,13 @@ pub struct Observed {
     pub expired: bool,
 }
 
-/// The prefixes the light read asks for, one read each: each key's text up to and with its first
-/// dot (`inventory.` for `inventory.sanity`), or the whole key when it has none.
+/// The prefixes the light read asks for, one read each: each key's text up to and with its last
+/// dot (`inventory.arknights.` for `inventory.arknights.lmd`), or the whole key when it has none;
+/// so a read takes the keys of one family, and no list of another family under the same root
+/// (`inventory.list.…`).
 pub fn prefixes<'a>(keys: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
     keys.into_iter()
-        .map(|key| match key.find('.') {
+        .map(|key| match key.rfind('.') {
             Some(at) => key[..=at].to_owned(),
             None => key.to_owned(),
         })
@@ -238,13 +254,14 @@ fn amount_of(line: &ResourceLine, observed: Option<&Observed>) -> Amount {
         (Some(Observed { amount: Some(amount), at_ms, expired: true }), _) => {
             Amount::Expired { amount: *amount, at_ms: *at_ms }
         }
-        // The page read it, and the light read has nothing newer of it.
-        (None, Some((amount, at_ms))) => Amount::Read { amount, at_ms },
-        (Some(Observed { amount: None, at_ms, .. }), page) => {
-            let last = page.map_or(*at_ms, |(_, page_at)| page_at.max(*at_ms));
-            Amount::Unread { last_ms: Some(last) }
+        // The page read it, and the light read has nothing newer of it; or what the light read
+        // found holds no number: a pool read from rows of a list is published under its list's
+        // key (Runtime `crates/policy/src/resource_targets.rs` 970-974 at 7c24ffe8), whose amount
+        // only the Runtime's own reading of the page gives, at its own time.
+        (None | Some(Observed { amount: None, .. }), Some((amount, at_ms))) => {
+            Amount::Read { amount, at_ms }
         }
-        (None, None) => Amount::Unread { last_ms: None },
+        (None | Some(Observed { amount: None, .. }), None) => Amount::Unread { last_ms: None },
     }
 }
 
@@ -335,9 +352,19 @@ mod tests {
 
     #[test]
     fn the_light_read_asks_each_prefix_once() {
-        let asked = prefixes(["inventory.sanity", "inventory.orundum", "resource.ap", "bare"]);
+        let asked = prefixes([
+            "inventory.arknights.lmd",
+            "inventory.arknights.book1",
+            "resource.arknights.daily_sanity",
+            "resource.sanity",
+            "inventory.list.depot",
+            "bare",
+        ]);
         let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
-        assert_eq!(asked, vec!["bare", "inventory.", "resource."]);
+        assert_eq!(
+            asked,
+            ["bare", "inventory.arknights.", "inventory.list.", "resource.", "resource.arknights."]
+        );
     }
 
     #[test]
@@ -369,13 +396,16 @@ mod tests {
             line("b", Some("inventory.b"), read(9, 1_000), None),
             line("c", Some("inventory.c"), None, None),
             line("d", None, None, None),
-            line("e", Some("inventory.e"), read(3, 1_500), None),
+            // Pools read from rows of one list: the list's fact holds no number, so the page's own
+            // reading stands, at its own time; without one, nothing is read.
+            line("e", Some("inventory.list.k"), read(3, 1_500), None),
+            line("f", Some("inventory.list.k"), None, None),
         ];
         let seen = |amount, at_ms, expired| Observed { amount, at_ms, expired };
         let light = BTreeMap::from([
             ("inventory.a".to_owned(), seen(Some(120), 2_000, false)),
             ("inventory.b".to_owned(), seen(Some(8), 2_000, true)),
-            ("inventory.e".to_owned(), seen(None, 2_500, false)),
+            ("inventory.list.k".to_owned(), seen(None, 2_500, false)),
         ]);
         let rows = rows(&lines, Some(&light));
         let said: Vec<(&str, Amount, Option<u64>)> =
@@ -386,7 +416,8 @@ mod tests {
                 ("a title", Amount::Read { amount: 120, at_ms: 2_000 }, Some(500)),
                 ("b title", Amount::Expired { amount: 8, at_ms: 2_000 }, None),
                 ("c title", Amount::Unread { last_ms: None }, None),
-                ("e title", Amount::Unread { last_ms: Some(2_500) }, None),
+                ("e title", Amount::Read { amount: 3, at_ms: 1_500 }, None),
+                ("f title", Amount::Unread { last_ms: None }, None),
             ]
         );
         // With no light read yet, the page's own reading stands.

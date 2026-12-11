@@ -1372,7 +1372,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_refresh_frame(labels.refresh_frame.into());
     global.set_refresh_cost(labels.refresh_cost.into());
     global.set_resource_title(labels.resource_title.into());
-    global.set_resource_device_title(labels.resource_device_title.into());
+    global.set_resource_pending_kinds(labels.resource_pending_kinds.into());
     global.set_resource_in_use(labels.resource_in_use.into());
     global.set_resource_more(labels.resource_more.into());
     global.set_resource_open(labels.resource_open.into());

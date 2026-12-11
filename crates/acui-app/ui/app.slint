@@ -441,6 +441,9 @@ export struct InstanceRowItem {
 // (UI-3e1-b), and whether the account's rules panel is open in the picture's place.
 export struct RescueBar {
     shown: bool,
+    // #524 509r2, on a device's page: over the bar, which application its buttons act on, or
+    // that none uses the device now.
+    target: string,
     reason: string,
     check-shown: bool,
     check-offered: bool,
@@ -845,11 +848,12 @@ export global Strings {
     // grey what a refresh costs.
     in property <string> refresh-frame;
     in property <string> refresh-cost;
-    // #524 509r2: the resource readings' heading; a device's page's tiles' heading; on a tile that
-    // its instance uses the device now, and that a click shows all of it; in the opened tile, the
-    // way to the instance's own page.
+    // #524 509r2: the resource readings' heading; on a tile that its application uses the device
+    // now, and that a click shows all of it; in the opened tile, the way to the application's own
+    // page.
     in property <string> resource-title;
-    in property <string> resource-device-title;
+    // Under the readings, in grey: that stamina, sanity and the like are not read yet.
+    in property <string> resource-pending-kinds;
     in property <string> resource-in-use;
     in property <string> resource-more;
     in property <string> resource-open;
@@ -5843,6 +5847,11 @@ export component WorkbenchWindow inherits Window {
                                     // to, which wrap. At the first row's end, a fixture's account's
                                     // as well, "auto rules" (UI-3e1-b), marked while its panel is
                                     // open; UI-3d's way to take over goes before it.
+                                    // #524 509r2, on a device's page: which application the bar's
+                                    // buttons act on, or that none uses the device now.
+                                    if root.picture-tab && root.rescue.shown && root.rescue.target != "": Notice {
+                                        text: root.rescue.target;
+                                    }
                                     if root.picture-tab && root.rescue.shown && (root.rescue.check-shown || root.rescue.rules-shown): HorizontalLayout {
                                         spacing: 14px;
                                         vertical-stretch: 0;
@@ -6161,8 +6170,10 @@ export component WorkbenchWindow inherits Window {
                                     // instance whose picture shows, from the left; on a device's
                                     // page a tile for each of its instances. The column scrolls to
                                     // them: the frame keeps its size.
-                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown: Text {
-                                        text: root.device-page ? Strings.resource-device-title : Strings.resource-title;
+                                    // A device's page has no heading over its tiles (the owner's
+                                    // word of 12-12).
+                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown && !root.device-page: Text {
+                                        text: Strings.resource-title;
                                         font-size: Scale.body-font;
                                         font-weight: 600;
                                         color: Look.text;
@@ -6183,6 +6194,14 @@ export component WorkbenchWindow inherits Window {
                                     if root.picture-tab && !root.rescue.rules-open && root.resource-shown && root.resource-note != "": Notice {
                                         text: root.resource-note;
                                         failed: root.resource-note-failed;
+                                    }
+                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown: Text {
+                                        text: Strings.resource-pending-kinds;
+                                        font-size: Scale.grey-font;
+                                        color: Look.text-caption;
+                                        wrap: word-wrap;
+                                        min-height: self.preferred-height;
+                                        vertical-stretch: 0;
                                     }
                                     // Under the second tab, in the place of all of the live view:
                                     // the account's daily task list (UI-3f1), its rows at the top

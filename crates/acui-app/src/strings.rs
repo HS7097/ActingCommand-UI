@@ -2140,14 +2140,21 @@ pub struct Labels {
     /// (`thread_failed` filled in); out across a restart.
     pub refresh_frame: &'static str,
     pub refresh_cost: &'static str,
-    /// #524 509r2, under the refresh: the resource readings' heading; on a device's page the
-    /// tiles' heading, and on a tile that its instance uses the device now, that a click shows all
-    /// of it, and in the opened tile the way to that instance's own page. What a panel says with
-    /// no rows: being read; no goals page to name them by; none the Runtime reads; the newest read
-    /// failed (the client's words). On a row: not read now; not read, with the last reading's time;
-    /// expired (the amount); the goal (its amount); when read (time). The lane's own fault.
+    /// #524 509r2, under the refresh: the resource readings' heading; on a tile that its
+    /// application uses the device now, that a click shows all of it, and in the opened tile the
+    /// way to that application's own page. What a panel says with no rows: being read; no goals
+    /// page to name them by; none the Runtime reads; the newest read failed (the client's words).
+    /// On a row: not read now; not read, with the last reading's time; expired (the amount); the
+    /// goal (its amount); when read (time). The lane's own fault. Under the readings, that stamina,
+    /// sanity and the like are not read yet (the owner's choice of 12-12: the materials first).
+    /// A device's page's title (the device's name); over its rescue bar, which application the
+    /// buttons act on (its name), and that none uses the device now, so the game's row is not
+    /// offered there.
     pub resource_title: &'static str,
-    pub resource_device_title: &'static str,
+    pub resource_pending_kinds: &'static str,
+    pub device_screen: &'static str,
+    pub rescue_target: &'static str,
+    pub rescue_target_idle: &'static str,
     pub resource_in_use: &'static str,
     pub resource_more: &'static str,
     pub resource_open: &'static str,
@@ -4047,13 +4054,16 @@ pub const ZH: Labels = Labels {
     picture_points_unconverted: "这一步的输入没有换算",
     picture_points_incomplete: "这次运行的显示换算没读全（详情见技术日志），这一步的点没画",
     picture_aspect_undeclared: "这个标准包没有声明支持 {} 的画面，任务可能跑不准",
-    refresh_frame: "刷新一帧",
+    refresh_frame: "刷新这台实例的最新画面",
     refresh_cost: "每次刷新会截一张图存进账本（约 1–3 MB），按留存规则自动清理；截图时会短暂占用设备",
     resource_title: "资源读数",
-    resource_device_title: "这部设备上的实例",
+    resource_pending_kinds: "体力、理智这类读数还没接上，现在只列目标页上的材料",
+    device_screen: "{} · 这台实例的屏幕",
+    rescue_target: "下面的按钮作用在应用「{}」上",
+    rescue_target_idle: "现在没有应用在用这台实例：要启动或重启游戏，点进那个应用的页面",
     resource_in_use: "正在用",
     resource_more: "点开看全部",
-    resource_open: "去这个实例的页面",
+    resource_open: "去这个应用的页面",
     resource_reading: "正在读资源……",
     resource_unsupported: "这个 Runtime 没有目标页，读不了资源",
     resource_none: "目标页上没有 Runtime 读得到的资源",
@@ -5843,13 +5853,16 @@ pub const EN: Labels = Labels {
     picture_points_unconverted: "This step's input was not converted",
     picture_points_incomplete: "This run's display map was not read whole (see the technical log); this step's points are not drawn",
     picture_aspect_undeclared: "This standard pack does not declare {} pictures; tasks may misread them",
-    refresh_frame: "Capture One Frame",
+    refresh_frame: "Refresh This Instance's Latest Picture",
     refresh_cost: "Each refresh saves a screenshot in the ledger (about 1–3 MB), cleaned up by the retention rules; taking it briefly occupies the device",
     resource_title: "Resource readings",
-    resource_device_title: "Instances on this device",
+    resource_pending_kinds: "Stamina, sanity and the like are not read yet: only the Goals page's materials are listed",
+    device_screen: "{} · This Instance's Screen",
+    rescue_target: "The buttons below act on the application {}",
+    rescue_target_idle: "No application uses this instance now: to launch or restart a game, open that application's page",
     resource_in_use: "In use",
     resource_more: "Click for all",
-    resource_open: "Go to this instance's page",
+    resource_open: "Go to This Application's Page",
     resource_reading: "Reading the resources…",
     resource_unsupported: "This Runtime has no goals page to name resources by",
     resource_none: "The goals page lists no resource the Runtime reads",

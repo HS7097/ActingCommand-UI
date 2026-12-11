@@ -1012,6 +1012,15 @@ impl Model {
         self.device_page.as_deref()
     }
 
+    /// Whether the newest `Status` names an activity of the account whose picture shows: it uses
+    /// its device now (#524 509r2).
+    pub fn picture_in_use(&self) -> bool {
+        let Some(alias) = self.picture_account() else {
+            return false;
+        };
+        self.instances.iter().any(|instance| instance.alias == alias && instance.activity.is_some())
+    }
+
     /// #524 509r2: the accounts whose resource readings the panel's lane is to read now, if any:
     /// while the live view shows, online, the instances of the device whose page shows, or the one
     /// whose picture shows, while the newest `Status` lists it.

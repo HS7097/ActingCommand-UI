@@ -288,10 +288,11 @@ pub fn picture(ui: &Ui) {
     let (account, view, overlays_on) = {
         let model = ui.model.borrow();
         let account = model.picture_account().map(str::to_owned).unwrap_or_default();
-        // #524 509r2: a device's page names the device, then whose picture it is.
+        // #524 509r2: a device's page names its screen, the instance's (the device's), never
+        // one application's: several share it. The rescue bar says which one its buttons act on.
         let account = match model.device_page() {
-            Some(device) if !account.is_empty() => format!("{device} · {account}"),
-            _ => account,
+            Some(device) => fill(labels.device_screen, &[device]),
+            None => account,
         };
         (account, model.picture_view(now_ms()), model.pictures().overlays_on())
     };
@@ -691,7 +692,7 @@ pub fn rescue(ui: &Ui) {
         return;
     };
     let labels = ui.labels();
-    let (alias, view, rules) = {
+    let (alias, view, rules, device) = {
         let model = ui.model.borrow();
         let alias = model.picture_account().map(str::to_owned);
         let view = alias.as_deref().and_then(|alias| model.rescue_view(alias));
@@ -699,12 +700,28 @@ pub fn rescue(ui: &Ui) {
             .as_deref()
             .filter(|_| model.rules_open())
             .and_then(|alias| model.rules_view(alias));
-        (alias, view, rules)
+        // #524 509r2: on a device's page, whether the application whose bar this is uses the
+        // device now.
+        let device = model.device_page().map(|_| model.picture_in_use());
+        (alias, view, rules, device)
     };
     let mut bar = match (alias.as_deref(), view) {
         (Some(alias), Some(RescueView::Online(rows))) => {
             rescue_told(ui, alias, &rows);
-            rescue_bar(ui, labels, alias, &rows)
+            let mut bar = rescue_bar(ui, labels, alias, &rows);
+            // #524 509r2: on a device's page the bar says which application its buttons act on;
+            // while none uses the device, it offers no game's row, so that a press there starts no
+            // application that only happens to come first.
+            match device {
+                Some(true) => bar.target = fill(labels.rescue_target, &[alias]).into(),
+                Some(false) => {
+                    let target = fill(labels.rescue_target, &[alias]);
+                    bar.target = format!("{target} · {}", labels.rescue_target_idle).into();
+                    bar.game_shown = false;
+                }
+                None => {}
+            }
+            bar
         }
         (_, Some(RescueView::Offline { stop })) => {
             let (close_line, close_failed) = match &stop {
@@ -756,6 +773,8 @@ fn rescue_bar(ui: &Ui, labels: &Labels, alias: &str, rows: &RescueRows) -> Rescu
     };
     RescueBar {
         shown: true,
+        // A device's page's, which its caller says (`rescue`).
+        target: SharedString::default(),
         reason: reason.into(),
         check_shown: rows.check.is_some(),
         check_offered: offered(rows.check),
