@@ -115,8 +115,10 @@ pub struct Labels {
     /// #524 509s: on the choice card, under the looks: choose a background picture, back to the
     /// default gradient, and in black that black takes none; the dialog's title and the name of
     /// the file kinds it offers. Why no picture shows (the reason filled in): the file could not
-    /// be read; it is too large (its MB, the limit's); not a picture read here; no answer in time
-    /// (seconds); the dialog could not be shown; the reading thread did not start.
+    /// be read; it is too large (its MB, the limit's); not a picture read here (the decoder's words,
+    /// in English only: the Chinese line keeps to its own words, the coordinator's ruling of 12-12,
+    /// and the technical log has the decoder's); no answer in time (seconds); the dialog could not
+    /// be shown; the reading thread did not start.
     pub backdrop_pick: &'static str,
     pub backdrop_default: &'static str,
     pub backdrop_black_none: &'static str,
@@ -2578,7 +2580,7 @@ pub const ZH: Labels = Labels {
     backdrop_failed: "背景图片没换上，先用默认渐变：{}",
     backdrop_unreadable: "读不了这个文件（{}）",
     backdrop_too_large: "文件有 {} MB，超过了 {} MB 的上限",
-    backdrop_not_a_picture: "这不是这里能读的图片（{}）",
+    backdrop_not_a_picture: "这不是这里能读的图片",
     backdrop_too_slow: "{} 秒内没读完",
     backdrop_dialog_failed: "选文件的窗口打不开（{}）",
     backdrop_no_thread: "读图片的线程没起来（{}）",

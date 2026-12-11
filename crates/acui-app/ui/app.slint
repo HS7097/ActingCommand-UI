@@ -5371,18 +5371,34 @@ export component WorkbenchWindow inherits Window {
                     padding-left: 12px;
                     padding-right: 12px;
                     spacing: 6px;
-                    HorizontalLayout {
+                    // #524 509u: one row while the Runtime's controls and the tools fit beside
+                    // each other at their own widths, the tools at its right; else the tools on
+                    // a row of their own under the controls, at its right too. So every button,
+                    // the settings' among them, and the Runtime's status show at any width and
+                    // in either language, none pushed out of the window.
+                    bar := Rectangle {
+                        property <length> gap: 10px;
+                        property <bool> two-rows: run.preferred-width + self.gap + tools.preferred-width > self.width;
+                        property <length> row-height: max(run.preferred-height, tools.preferred-height);
+                        vertical-stretch: 0;
+                        height: self.two-rows ? run.preferred-height + 6px + tools.preferred-height : self.row-height;
+                    run := HorizontalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: bar.two-rows ? bar.width : bar.width - bar.gap - tools.preferred-width;
+                        height: bar.two-rows ? self.preferred-height : bar.row-height;
                         spacing: 10px;
+                        alignment: start;
                         StatusDot { tone: root.lamp-tone; }
-                        // Gives way before the buttons do; what is cut short here is
-                        // never the only place a failure is said.
+                        // Gives way before the buttons do, but never to nothing; what is cut
+                        // short here is never the only place a failure is said.
                         Text {
                             text: root.status-text;
                             font-size: Scale.body-font;
                             color: root.status-failed ? Severity.error : Look.text;
                             vertical-alignment: center;
                             overflow: elide;
-                            min-width: 0px;
+                            min-width: min(self.preferred-width, 90px * Scale.factor);
                             horizontal-stretch: 0;
                         }
                         SkinButton {
@@ -5416,7 +5432,13 @@ export component WorkbenchWindow inherits Window {
                                 root.perf-open = !root.perf-open;
                             }
                         }
-                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    tools := HorizontalLayout {
+                        x: max(0px, bar.width - self.preferred-width);
+                        y: bar.two-rows ? run.preferred-height + 6px : 0px;
+                        width: min(self.preferred-width, bar.width);
+                        height: bar.two-rows ? self.preferred-height : bar.row-height;
+                        spacing: 10px;
                         // #524 509l (Workflow #509 section 3.1): the text size and light or dark at hand,
                         // writing what the settings page's boxes write, which follow them.
                         HorizontalLayout {
@@ -5465,6 +5487,7 @@ export component WorkbenchWindow inherits Window {
                                 root.page-picked(root.page == WorkbenchPage.settings ? WorkbenchPage.main : WorkbenchPage.settings);
                             }
                         }
+                    }
                     }
                     // Each row only as wide as its buttons need, so all of it shows in
                     // the narrowest window at the largest text. Open only from the button
@@ -5785,8 +5808,10 @@ export component WorkbenchWindow inherits Window {
                             // the one line that says which is in effect; the concurrent runs,
                             // their stepper and buttons; and the bar's 8px over and under them
                             // and the 6px between.
+                            // #524 509u: the tools' row under it, while they take one.
                             property <length> top-bar-height: 8px
                                 + max(self.button-height, self.body-line)
+                                + (bar.two-rows ? 6px + max(Scale.row + 6px, self.button-height) : 0px)
                                 + 6px + max(Scale.row + 6px, self.button-height)
                                 + 6px + self.body-line
                                 + 6px + max(self.stepper-height, self.button-height)
