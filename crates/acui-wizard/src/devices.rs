@@ -317,8 +317,8 @@ fn refusal_words(outcome: &Value) -> Said {
             _ => Said::new("这部手机现在不能绑定", "the phone cannot be bound now"),
         },
         Some("device_bindings_invalid") => Said::new(
-            "绑定文件不接受这次绑定（比如这部手机已经绑给了另一个实例）",
-            "the binding file refuses this binding (the phone may be bound to another instance already)",
+            "绑定文件不接受这次绑定（比如这部手机已经绑给了另一个应用）",
+            "the binding file refuses this binding (the phone may be bound to another application already)",
         ),
         Some("device_list_failed") => Said::new(
             "设备桥的 adb 没能列出设备",

@@ -2,16 +2,16 @@
 
 # ActingCommand Console reference
 
-> This file holds the detail that was moved out of the README on 2026-11-25: how the versions fit together, the data source, what changed, frame material, running, interface language, text size and theme (the settings file), the launcher, instance configuration, the setup wizard acsetup, MCP for agents, the four layers and four crates, the icon, and what the read face blocks. It is written up to UI v0.12.33, many of its paragraphs date from earlier versions, and it is not updated with every release. For the current state read the [README](./README.md); where this file disagrees with the README, the README is right.
+> This file holds the detail that was moved out of the README on 2026-11-25: how the versions fit together, the data source, what changed, frame material, running, interface language, text size and theme (the settings file), the launcher, application configuration, the setup wizard acsetup, MCP for agents, the four layers and four crates, the icon, and what the read face blocks. It is written up to UI v0.12.33, many of its paragraphs date from earlier versions, and it is not updated with every release. For the current state read the [README](./README.md); where this file disagrees with the README, the README is right.
 
 **⚠️ Pre-release, debug phase: interfaces, configuration and file formats still change, and only the newest version is supported. See "Development status".**
 
 This is ActingCommand's **human console**, a native program. On one Runtime state root it opens
 the ledger's **official read face**, and renders the view pages the ledger itself hands out into a
-an interface of a timeline and a detail pane, with the instance card in a left pane shown on a press (#509);
+an interface of a timeline and a detail pane, with the application card in a left pane shown on a press (#509);
 it reads the ledger and never writes it.
 Through the Runtime's `ui` channel it also pauses and resumes scheduling, sets goals on its goals tab, and
-starts the Runtime or asks it to close.
+starts the Runtime or asks it to close. In this document an **instance** is one emulator or one phone, and an **application** is one game on it: what the Runtime's configuration lists as an instance (`instances[]`).
 
 It is not part of the Runtime; it is the Runtime's **external, detachable client**.
 
@@ -45,14 +45,14 @@ pack declares and guesses nothing.
   from v0.12.76; see "Data source"). Its
   `runtime-client` starts at 12 because every pause it sends carries the request member `pause_mode` of
   revision 12, and ends at 14 because the contract crate it is built on reads revision 14: the status
-  member `unavailable`, which Runtime v0.12.76 to v0.12.83 answer for no instance. Revision 13 before it is the
+  member `unavailable`, which Runtime v0.12.76 to v0.12.83 answer for no application. Revision 13 before it is the
   capture backend `acib_screen_capture` of an iOS handset's read-only observation, and the frame reduced
   to the base of a display within a pixel of the base's shape. It does
   not fit v0.12.72 or earlier, which declare `runtime-client` at most 11: such a Runtime cannot decode a
   pause that carries `pause_mode`, so it ends the connection without an answer and sets no pause (see "Data
   source"). So move the Runtime to v0.12.73 or later first, then switch to this console. Runtime v0.12.75
-  answers `pause_mode` for every instance pause, so a console whose `runtime-client` ends below 12 (11 or
-  lower: pinned to v0.12.71 or earlier) fails to read any status that carries an instance pause and latches its connection: move such a
+  answers `pause_mode` for every application's pause, so a console whose `runtime-client` ends below 12 (11 or
+  lower: pinned to v0.12.71 or earlier) fails to read any status that carries an application's pause and latches its connection: move such a
   console to one that reads 12 before the Runtime goes to v0.12.75. A console pinned to v0.12.73 or v0.12.74 (UI
   v0.12.25, v0.12.26) keeps working with v0.12.75, all but an iOS handset's observation and the
   projection of a display of such a size; before an iOS handset is configured, every console must be one
@@ -158,7 +158,7 @@ answers come from:
   verifies each against the whole file, and the client checks the assembled length and sha256 — the same
   result shape as the offline whole-object read. The console no longer assembles ranges itself.
 - Medium, corrupt tail, writer-process record and the repair count are the offline read face's
-  observations of files; the Runtime does not state these on the page. Online, the instance card's
+  observations of files; the Runtime does not state these on the page. Online, the application card's
   "storage format" says "determined by the Runtime", the repair count says the Runtime does not state it,
   the event count is the pinned position (the contract states sequences are gap-free from 1, so the count
   at a position is that position), and "writer process" states the connected Runtime itself
@@ -166,22 +166,22 @@ answers come from:
   read yet" until a page at the current pin has come back — again each time the pin moves — and then
   whether every page read back at the current pin was whole; offline it is the opening's own observation.
 - At open, one `status()` and then one `runtime_fact_snapshot()` on the same connection give the pin
-  (above) and the instance card its "runtime instances" lines. Status is read again only on a person's
+  (above) and the application card its "Runtime applications" lines. Status is read again only on a person's
   jump to the latest and, on a connection of its own and without moving the pin, after a resume a person
   sent ("Conditional resume", below); while following, every poll reads the task facts again, whether or
   not the pin moved. The first two lines state the sequence each read was taken at; the fact snapshot may be past the
   pin taken from the status, and while following the status stays where it was read as the pin moves on,
   so this is state as last read, not state at the pin. By contract the status read takes the Runtime's memory only and
   appends no ledger record (AO-4q); its position is the ledger's committed head when it was sampled. Then,
-  per instance the status registers: its alias (the instance id in grey), port, lease (leased / takeover
-  cooldown / idle, plus the queued request count when there is one), and the instance facts
+  per application the status registers (a Runtime instance): its alias (the application id in grey), port, lease (leased / takeover
+  cooldown / idle, plus the queued request count when there is one), and the application facts
   `task.game`, `task.server` and `task.page` (the page label the last recognition matched) verbatim, or
   "not recorded". A fact whose id the status does not register gets a row that says so. If either read
   fails, the lines state the Runtime's refusal, the client error and any host failure, one per line;
   the session still opens as long as the other read states a head, and does not open when neither does
   (below). Offline, the read face's `runtime_facts_at` replays the fact store at the
   pinned position itself, the same position every page reads at: the lines state that position, that
-  there is no lease offline, and each instance's id (short; the full id in grey) with its three facts. A
+  there is no lease offline, and each application's id (short; the full id in grey) with its three facts. A
   ledger with no event yet says so; a replay the read face declines states its reason, and a failed one
   its code, operation, io kind (for an io error) and detail, one per line. The replay runs once as the
   session opens (after the window shows, on the window's reader thread), bounded by a 30-second deadline.
@@ -190,7 +190,7 @@ answers come from:
 points at, online; otherwise **no ledger is opened**: `auto` never opens the offline face by itself, which
 would open the local ledger (on a production machine, the big one under the state root) without anyone
 asking. The window then reads nothing of the ledger — no page, no material, no port map, no fact
-replay. The instance card's first line, "read face", says why (`runtime-info.json` absent, or the client
+replay. The application card's first line, "read face", says why (`runtime-info.json` absent, or the client
 error code and operation of the failed connection); the list says no events were read, in red when the
 connection failed, and the controls that would query the ledger are off, as for an unopened face (below);
 the top bar offers "Reopen", which tries online again, and a button, "Open Offline (Read-Only, for a Copy
@@ -201,11 +201,11 @@ directly. With
 `online`, a failed connection **is an error carrying the client's error code**; it does not quietly
 switch to offline. Across both read faces, a Runtime that connects but states no ledger head — neither its
 status read nor its fact snapshot — is an error in any mode, with both reads' reasons and no fallback. Neither error ends the console: the window stays, the list and the
-instance card state in red why the read face did not open, and "Reopen" is offered.
+application card state in red why the read face did not open, and "Reopen" is offered.
 
 When the offline read face cannot be opened — with `offline`, or after the press of "Open Offline" — the
 console does not exit: the window shows the face **unopened**, which is what a fresh state root looks like
-to the offline face, since the Runtime creates the ledger on its first start. The instance card then has only its first line, "read
+to the offline face, since the Runtime creates the ledger on its first start. The application card then has only its first line, "read
 face", which says the ledger could not be opened and states the read face's own `code`, `operation` and
 `detail` verbatim, and for an io error its io kind (`LedgerIoKind`: `not_found`, `permission_denied`,
 …). The kind, never the localized `detail`, tells "no ledger yet" from "a ledger that cannot be read":
@@ -287,11 +287,11 @@ matches or implements but one reading: from v0.12.81 a variable the rules of the
 values for, while no value set on the application applies, is named on the goal page without
 `effective_json`, `source` and `display`, as the rule of the task that runs decides; the goal page says
 "Each rule decides" for it (see "Goals"). In the outcome-code catalog it embeds, v0.12.78 to v0.12.81
-add two codes, both reasons a candidate is not dispatched, which an instance card and the daily task list
+add two codes, both reasons a candidate is not dispatched, which an application card and the daily task list
 now say in words of their own: `goal_value_excludes_rule` (the value set on the goal page is not the one
 this task's rule carries, so it is held back) and `goal_value_rule_refused` (the package no longer takes
 the value its rule carries, in amber); they retire five A/B install codes the console never named, and no
-new name is `console_` or `setup_`. A card's words for `instance_asleep_wake_due` now name the instance,
+new name is `console_` or `setup_`. A card's words for `instance_asleep_wake_due` now name the application,
 not its emulator. The pin before, v0.12.77 (`3285143f`), against v0.12.76 (`f6e2cd26`): v0.12.77 moves no
 range: `runtime-client` [12, 14], `actingd-config` [5, 35], `package` [3, 21], `ledger` [3, 9],
 `install-control` [0, 0] and `runtime-outcomes` [1, 1] stay, and so do the console's ranges. No Cargo.toml
@@ -299,22 +299,22 @@ or Cargo.lock of the Runtime changed, so both locks change only in the rev. Of t
 console links, only two changed: the contract crate adds two outcome keys, `entry_recovery_end` (a
 vocabulary, kept in the public projection) and `trigger_rule` (a name, which it drops), and rewords two
 comments of the goal check's walk; runtime-config adds `LadderConfig::classify_unexcluded`. The policy
-crate, which runtime-client depends on and the console does not call, now judges an asleep instance's
+crate, which runtime-client depends on and the console does not call, now judges an asleep application's
 candidates and no longer marks a task that can do something irreversible. Those touch nothing the
 console builds, matches or implements. In the outcome-code catalog it embeds, v0.12.77 adds
 nine codes, two locations (`instance_entry_block`, `take_up_entry_recoveries`) and the vocabulary
 `entry_recovery_end` (3 words), and retires one code, `resource_target_package_irreversible`, which the
 console never named; no new name is `console_` or `setup_`. Of the nine, four are reasons a candidate is
-not dispatched, which an instance card and the daily task list now say in words of their own:
-`instance_entry_blocked` (the instance cannot get tasks in, and waits for its recovery; from Runtime
+not dispatched, which an application card and the daily task list now say in words of their own:
+`instance_entry_blocked` (the application cannot get tasks in, and waits for its recovery; from Runtime
 v0.12.144 one task's failure alone no longer blocks it: two tasks failing at their entry within the
 reminder time with no run let in between do, or a failure whose own recovery did not recover),
 `instance_entry_task_waiting` (this task failed at its entry and is tried again later, its
 earliest time shown), `instance_entry_task_set_aside` (it keeps failing at its entry while other tasks
 get in, so it is set aside until its activity window ends, in amber) and `instance_asleep_wake_due` (the
 emulator its idle action stopped is being woken for the task). Three are `runtime.failed` warnings of an
-entry-blocked instance, which the ledger window now names (see "Launcher", "An entry-blocked
-instance"). The other two keep the words every code of their category has: `instance_idle_stop_withheld`
+entry-blocked application, which the ledger window now names (see "Launcher", "An entry-blocked
+application"). The other two keep the words every code of their category has: `instance_idle_stop_withheld`
 (a `device_state_observed` warning: a wake started the emulator and no run was admitted since, so the
 idle check does not stop it again) and `recovery_rung_skipped_emulator_restarted_in_stretch` (the
 outcome of a recovery rung skipped because the emulator was restarted already in the stretch). The pin
@@ -323,7 +323,7 @@ ranges and no lower end: `runtime-client` from [12, 13] to [12, 14], `actingd-co
 [5, 35] and `package` from [3, 20] to [3, 21]; `ledger` [3, 9], `install-control` [0, 0] and
 `runtime-outcomes` [1, 1] stay. The console's `runtime-client` moves to [12, 14]: the contract crate it is
 built on decodes revision 14, the status member `unavailable` (`InstanceUnavailable`), which the console
-does not show yet and which v0.12.76 answers for no instance, since a reader below 14 refuses a status
+does not show yet and which v0.12.76 answers for no application, since a reader below 14 refuses a status
 that carries it; the release whose Runtime first answers it raises the lower end to 14. The console's
 `actingd-config` stays [5, 32]: revision 35 adds the four keys `scheduling.unavailable_probe.*`, which
 the Runtime's console tiers leave hidden (they have no row there), so neither the console nor the setup
@@ -343,13 +343,13 @@ name (`instance_unavailable_probe_failed`, `instance_unavailable_probe_passed`,
 `instance_unavailable_awaiting_person` and `fact_store_capacity_share_reached`; `queue_unavailable_probes`
 and `run_unavailable_probe`), and `text_read_blocks_truncated` gains the optional value `requested`. Each
 new record is a `runtime.failed` one. What the console does differently is the ledger window's words for
-these four records (see "Launcher", "An unavailable instance's probes and its facts"). The pin before,
+these four records (see "Launcher", "An unavailable application's probes and its facts"). The pin before,
 v0.12.75 (`945727d4`), against v0.12.74 (`1067dfaf`): v0.12.75 moves one
 range, the Runtime's `runtime-client`, from [3, 12] to [12, 13]; `ledger` [3, 9], `package` [3, 20],
 `actingd-config` [5, 34], `install-control` [0, 0] and `runtime-outcomes` [1, 1] stay. The console's
 `runtime-client` moves to [12, 13]; its other ranges stay. The lower end is the last part of revision 12
-(#480 PG-2e): the Runtime now answers the status members `pause_mode`, for every instance pause, and
-`in_the_way`, before stage `released`, so a reader below 12 refuses every status that carries an instance
+(#480 PG-2e): the Runtime now answers the status members `pause_mode`, for every application's pause, and
+`in_the_way`, before stage `released`, so a reader below 12 refuses every status that carries an application's
 pause, and the Runtime cannot tell such a reader apart on a connection. Revision 13 (#479 F-3b, with F-3a
 in the same row) adds no request and no member, only two things a reader below 13 refuses: the frame
 reduced to the base of a display within a pixel of the base's shape (1334×750 and 1366×768 to 1280×720),
@@ -371,7 +371,7 @@ outcome-code catalog it embeds, v0.12.75 adds three codes and no location, none 
 or `setup_` name (`capture_ios_failed`, `capture_frame_all_black`, `device_acib_missing`), and four keys
 with their vocabularies, `ios_capture_problem` (19 words), `acib_problem` (25), `acib_stage` (5) and
 `idle_wake_cause` (4); `instance_idle_action` gains the optional values `idle_wake_cause` and `task_id`.
-What the console does differently is what it says of an instance pause (both in "Launcher"): a card says,
+What the console does differently is what it says of an application's pause (both in "Launcher"): a card says,
 of anyone's pause still on its way, what the status says its latest check read in its way, and the ledger
 window offers the resume of another party's pause still on its way by the mode the status answers.
 v0.12.75 is also the slice that gives an iOS handset a capture backend, read-only, through
@@ -379,7 +379,7 @@ v0.12.75 is also the slice that gives an iOS handset a capture backend, read-onl
 schedules on such a handset. The pin before that, v0.12.74 (`1067dfaf`), against v0.12.73 (`a8d0aa43`), the
 pin before it: v0.12.74 raises `package` to 20 and the Runtime's `actingd-config` to [5, 34]; `ledger` [3, 9], `runtime-client` [3, 12],
 `install-control` [0, 0] and `runtime-outcomes` [1, 1] stay, and so do the console's ranges. Revision 34
-of `actingd-config` (#479 F-2) adds one optional member of an instance's `device`, `system`: `android`
+of `actingd-config` (#479 F-2) adds one optional member of an `instances[]` entry's `device`, `system`: `android`
 (also what an absent member means) or `ios`, a handset's only, which the Runtime reports as the manifest
 row `instance.<instance id>.device_system` only for an entry that names it, hidden in `ui_tier`, read at
 assembly and not settable. The console's `actingd-config` stays at [5, 32], as it did for revision 33
@@ -402,7 +402,7 @@ bindings file's schema v2), runtime-config's row `device_system` and the executi
 `HandsetEndpoint::Ios` touch nothing the console builds, matches or implements. In the outcome-code catalog it embeds, v0.12.74 adds nineteen codes and one
 location, none retired and no `console_` or `setup_` name, among them `scheduling_pause_settled`,
 `scheduling_pause_lifted_not_quiet` and `scheduling_resume_without_backend`. What the console does
-differently is the resume of an instance and the ledger window (both in "Launcher"): a resume says, by its receipt's cause, when nothing connected, a person's pause lifted
+differently is the resume of an application and the ledger window (both in "Launcher"): a resume says, by its receipt's cause, when nothing connected, a person's pause lifted
 before it finished up (`scheduling_resume_without_reconnect`, which a v0.12.73 Runtime already answers)
 or an iOS handset this Runtime has no backend for, whose resume connects nothing and leaves a fence as it
 is (`scheduling_resume_without_backend`); and the ledger window gives the six records of a pause's life
@@ -436,11 +436,11 @@ four vocabularies, and the tokens `global_paused` of `emulator_autostart_skip_re
 `interrupt_limit_cause_invalid` of `standard_pack_problem`, with no code retired or removed and no `console_`
 or `setup_` name; no code changed its category between the two pins (`scheduling_pause_kept_at_shutdown` was
 an error in v0.12.72 and is informing since v0.12.73), and a Runtime code still gets its category's general
-sentence. What the console does differently is the pause and the resume of an instance (#480 PG-2c; see
+sentence. What the console does differently is the pause and the resume of an application (#480 PG-2c; see
 "Launcher"): a person's pause stands until a person lifts it, answers within the drain timeout and the 30 s
 checkpoint grace, perhaps still on its way and with what is in its way, is not lifted by a failure of the
-Runtime's own, and is resumed in every stage, without a reconnect while its device is not handed back yet
-(a fenced instance, or one whose hand-back has begun closing its device session, still reconnects).
+Runtime's own, and is resumed in every stage, without a reconnect while its instance is not handed back yet
+(a fenced application, or one whose hand-back has begun closing its instance session, still reconnects).
 v0.12.72 (#480 PG-1) also keeps the Runtime from starting an emulator by itself under a global pause. #398
 DB-3: actinglab makes its own standard handles not inheritable as it starts, so an adb server it starts no
 longer holds the setup wizard's pipes; the wizard still reads the Lab's answer without the pipes' end, for a
@@ -467,7 +467,7 @@ eight `record_…` codes of the Lab's recording), four keys, five vocabularies, 
 `drop_problem`, and `no_effect` in place of `optional_after_problem`'s `no_click`, with no location, no code
 retired or removed and no `console_` or `setup_` name. #398 DB-1 lets `devices bind` bind a handset against
 a candidate configuration before it is put in place (`--config`) and record the channel `ui`
-(`--bound-via ui`), for an installer; the setup wizard binds each phone's instance with it while it
+(`--bound-via ui`), for an installer; the setup wizard binds each phone's application with it while it
 installs, by the device key a v0.12.72 Lab lists a phone by before an installation (#398 DB-2; see "Setup
 wizard acsetup", step 7). The next start records `ui`
 as `runtime.instance_bound`'s `device.bound_via`, a word the contract crate already had, so the console
@@ -497,7 +497,7 @@ values serializes byte for byte as under revision 10, and the console sends no r
 builds a game's `ui` from it in the same shape, reads `ui.json` no more and warns `standard_pack_ui_retired`
 for a root that still holds it. The console takes its task names and the Daily Tasks' package table from
 that answer and, with any warning, uses neither: package rows show their package ids, without the
-Irreversible and Risky markers, and every task is listed by its task id under "This instance: some plans do
+Irreversible and Risky markers, and every task is listed by its task id under "This application: some plans do
 not match a task pack". A root that still holds `ui.json` is enough for that. The setup wizard lays a bundle
 as the Runtime's own `place` does since `package` 16: it lays `pack-catalog.json` and refuses a bundle that
 carries `ui.json`, saying that the bundle is of the format before Runtime 0.12.68. It installs only into a new
@@ -519,12 +519,12 @@ changes no outcome code. v0.12.67 against v0.12.63 (v0.12.64, v0.12.65 and v0.12
 raises `runtime-client` to 10, and the console's `runtime-client` range followed to [3, 10];
 `actingd-config` [5, 33], `install-control` [0, 0],
 `ledger` [3, 8], `package` [3, 15] and `runtime-outcomes` [1, 1] stay, and no crate the locks list changed
-its dependencies, so `Cargo.lock` changes only in the rev. Revision 10 (#437 G1) gives an instance's row of
+its dependencies, so `Cargo.lock` changes only in the rev. Revision 10 (#437 G1) gives an application's row of
 the status the optional `device_held` (`device_group_wait` `close_unconfirmed` and the `alias` of the member
-the device is held for), sent only for a member of a device group of several while the device is held for
+the instance is held for), sent only for a member of a device group of several while the instance is held for
 another member's unconfirmed close; the row refuses members it does not know, so a console built on
 v0.12.66 or earlier fails a whole status that carries it (`runtime_receipt_decode_failed`). No installation sends
-it today, as the Runtime refuses at load a configuration with several applications on one device
+it today, as the Runtime refuses at load a configuration with several applications on one instance
 (`several_members_unsupported`); the slice that lets one load raises the Runtime's `runtime-client` minimum
 to 10, which this console already reads. It reads the status and does not show `device_held`. Revision 10
 is also the one at which an observation on a display that maps to its package's base size (#392 DA-5ab)
@@ -573,7 +573,7 @@ setup wizard holds a bundle's range to the one the Runtime zip declares, and the
 carry did not change. No crate the locks list changed its dependencies, so `Cargo.lock` changes only in the
 rev. Each note below says from which release (v0.12.60: `actingd-config` 32 and `package` 12; revision 30 adds
 `scheduling.device_group.switch_failure_cooldown_ms` (#437 MAPP-2b), revision 31 an `instances[]` entry's
-optional `start_paused` (#453 S2: the first start that sees such an entry pauses its instance with
+optional `start_paused` (#453 S2: the first start that sees such an entry pauses its application with
 `instance.added`, the reason the Lab's `instance add` already used; read at assembly, not settable) and
 revision 32 `scheduling.device_group.max_queue_wait_ms` (#437 ORD-1c); all three are `hidden` in `ui_tier`,
 so the settings page shows no new row, and nothing in this repository rewrites an existing configuration
@@ -593,7 +593,7 @@ refusing anything else `channel_request_refused`; every kind this console sends 
 key it sets is of those two tiers; #434 LAB-6S1b, v0.12.58: the contract crate no longer judges a request
 by its envelope's origin beyond the set of client origins, and the ten `invalid_…_origin` codes of the
 gates it dropped are retired; v0.12.56's configuration
-revision 29 adds `scheduling.task_held` (`enabled`, `after_ms`), also per instance (#438 HELD-1), and an
+revision 29 adds `scheduling.task_held` (`enabled`, `after_ms`), also per application (#438 HELD-1), and an
 `instances[]` entry's `device_group` (#437 MAPP-1, read at assembly, not settable), every new key `hidden`
 in `ui_tier`, so the settings page shows no new row; ledger revision 8 does not move (no record carries the
 initiator), and the ledger crate's run recovery no longer counts a record whose outcome code is of the
@@ -604,7 +604,7 @@ keys, one location, the vocabularies `device_group_problem`, `device_group_wait`
 `held_state` and new tokens of `argument_problem`, `install_caveat`, `install_refusal` and
 `standard_pack_problem`, with those ten origin codes retired, none removed and no `console_` or `setup_`
 name; `package` revision 10 (#444 NOTICES-2, a bundle's `notices/`) is acsetup's; policy, which
-runtime-client links, gained device groups (MAPP-1); ledger-forensics, artifact-store, runtime-database
+runtime-client links, gained the grouping of applications on one instance (`device_group`, MAPP-1); ledger-forensics, artifact-store, runtime-database
 and selection-policy have the same source, and the defaults file runtime-config and ledger-forensics embed
 only gained the `task_held` defaults and the ladder profile `without_emulator_restart`, which
 ledger-forensics does not read; the Runtime's `Cargo.lock` only gained its own two new programs
@@ -624,13 +624,13 @@ stops a scheduled run too, asked by actinglab `task stop` or the Lab's tool, whi
 actinglab `run stop` still refuse every scheduled run, and this console's button for a scheduled run is
 Close This Task, which closes the task and then stops this run (#429 UI-3e3, UI-3e2b, see the rescue bar
 under "Launcher"); v0.12.54's configuration revision 28 adds the value `auto` of `idle.action` and the keys
-`idle.return_home_min_gap_ms` and `idle.stop_emulator_min_gap_ms`, each also per instance (#386 IDLE-2),
+`idle.return_home_min_gap_ms` and `idle.stop_emulator_min_gap_ms`, each also per application (#386 IDLE-2),
 and `instance.<instance id>.scheduling.pool_lines` (#428 SCHED-C1e), every new key `hidden` in `ui_tier`,
 so the settings page shows no new row; the settings page shows `auto` as "choose by the idle time", and
-an instance's rules panel says "It is now “choose by the idle time”, which is not offered here" and does
+an application's rules panel says "It is now “choose by the idle time”, which is not offered here" and does
 not offer it; the requests `PackScheduleView` and `EditPackSchedule` gained the success codes
 `request_pack_schedule_view_completed` and `request_edit_pack_schedule_completed` (#429 R-8), and the
-console reads an instance's `PackScheduleView` and writes `EditPackSchedule` of the instance's own scope
+console reads an application's `PackScheduleView` and writes `EditPackSchedule` of the application's own scope
 (the Daily Tasks switches, below, and the rescue bar's Close This Task, which writes the same row); `contained_task_state_invalid` says what was invalid with the optional values
 `state_problem` (vocabulary `state_problem`: `held_state_unusable`, `no_move_from_page`,
 `runtime_invariant`, `transition_refused`), `phase_id`, `package_id`, `page_id` and `pack_operation_id`
@@ -640,7 +640,7 @@ success codes, `consumption_fact_unusable`, `policy_fact_rows_exceeded` and
 `list_max_bound` and `state_problem` and the token `list_bytes_exceeded` of `reading_problem`, with no
 code retired, removed or re-categorised and no `console_` or `setup_` name; the ledger crate pairs a
 stopped run's record with its `task.failed` terminal and recovers such a run as `stopped` (R-6b); policy
-and selection-policy, which runtime-client links, gained the lines of a pool per instance (SCHED-C1e), a
+and selection-policy, which runtime-client links, gained the lines of a pool per application (SCHED-C1e), a
 run's consumption read from a fact (#428 SCHED-C1f1), a no-progress guard held only for its own cause
 (#428 SS-4b) and the lower bound of a list maximum (#428 S168-LB1b); runtime-client gained the read by
 key prefix and reads a stopped run's summary;
@@ -653,7 +653,7 @@ completes, which one built on v0.12.47, where the kind had no success code, woul
 run the scheduler or the Runtime itself started, `scheduled_contained_task_not_client_cancellable`, names who
 started it with the key `run_origin` (vocabulary `run_origin`: `policy`, `host`); from this version the
 console's Stop This Run on the rescue bar stops a run another tool started (see after Pause This
-Instance's Scheduling); since v0.12.47 the interfaces the console meets have not moved (`actingd-config` [5, 27],
+Application's Scheduling); since v0.12.47 the interfaces the console meets have not moved (`actingd-config` [5, 27],
 `ledger` [3, 7], `runtime-client` [3, 6], `StopInstanceRun` being a revision-3 kind; `package` [3, 8],
 since v0.12.50, is acsetup's), the contract crate otherwise only gained the runtime fact
 `config.catalog_provenance` (#428 SCHED-C1b), the list readings under `inventory.list.` (#428 S168-4), a
@@ -683,7 +683,7 @@ in the outcome-code catalog it embeds the warning `vision_gpu_unavailable`, the 
 and `lab_operation_completed`, the vocabularies `gpu_unavailable_reason`, `gpu_fallback` and `pool_line_hold` and
 the provider `directml`, with `watchdog_launcher_spawn_failed` and `resource_check_release_retired` retired;
 `runtime-client` reads official OCR evidence on DirectML and keeps the Runtime's answer to a Lab operation whose
-check failed, neither a request the console makes; policy gained the business tier's turn across instances
+check failed, neither a request the console makes; policy gained the business tier's turn across applications
 (SS-2f) and pool lines with the capped spending order (SS-2h); ledger, ledger-forensics, runtime-config and the
 other Runtime crates the console links are unchanged;
 v0.12.43's #404 FS-3: ledger revision 7 adds the confirmations `tracked` and `track_lost` of a `task.selection_evaluated`
@@ -694,12 +694,12 @@ otherwise only gained the performance status's optional members `memory` and `vi
 warning `perf_memory_unavailable`, the value keys `confirm` and `shift_px` and the new vocabulary `selection_confirm`; artifact-store's frame stores
 count what they hold for that status, and the other Runtime crates the console links are unchanged;
 v0.12.40's #402 HS-5: a switch to MuMu native touch no longer needs the game running, and a fence that the
-device's own backend open caused no longer refuses a switch, so "Use File Value" on the settings page can lift
+instance's own backend open caused no longer refuses a switch, so "Use File Value" on the settings page can lift
 it once the file's backends pass their self-check; v0.12.39's ledger revision 6,
 #402 HS-2b, lets the console read the lifecycle record
 `device.backend_switched` the Runtime writes when it switches an instance's touch and capture backends while it
-runs, which a console built on revision 5 cannot read; the settings page switches each device's two
-backends (in its row of the table of the instances since #524 509m) while the Runtime runs, #402 HS-1 to HS-4, and waits for a switch's answer as
+runs, which a console built on revision 5 cannot read; the settings page switches each instance's two
+backends (in its row of the table of the applications since #524 509m) while the Runtime runs, #402 HS-1 to HS-4, and waits for a switch's answer as
 long as the contract's `BACKEND_SWITCH_WAIT_MS` and the client's IO margin say;
 with v0.12.38's frame reads off the ledger writer, #422 RA-1, and Workflow #432 AGT-1b's optional status member
 `agent_wake`, which the console reads and does not show, on top of #429 R-0b, R-4, R-11, R-7a and 114-A; it keeps
@@ -745,61 +745,61 @@ version exists only in the tag.
   otherwise it states that a complete identifier is required. The "source module" options are **rebuilt
   from the loaded rows on every load**, and the selected item is resolved by **module name** — the list
   changes, and an index is not a statement that keeps.
-- **Instance filtering by port (offline read face only)**: an ADB port is the identity of an emulator
+- **Application filtering by port (offline read face only)**: an ADB port is the identity of an emulator
   instance. At startup, at the same snapshot position, the `runtime.instance_bound` facts are read
   **once** via `actingcommand_ledger_forensics::instance_bindings`, yielding **every** `instance_id`
   **ever bound** under each port (in first-binding order). Selecting a port in the "port" dropdown queries
   the ledger again at the same snapshot with that whole group of ids as `EventQuery.instance_ids` — the
-  whole group together, never split, never only part of it; "all instances" clears it. The dropdown items
-  are in ascending port order and state the port number and the abbreviated instance id of the most recent
+  whole group together, never split, never only part of it; "all applications" clears it. The dropdown items
+  are in ascending port order and state the port number and the abbreviated application id of the most recent
   binding, with ` +n` appended when one port has more than one id. Port and `instance_` id are mutually
   exclusive: if both are given, the filter error line states it outright, with no default precedence.
   When the ledger holds no binding facts, the box has only the item "no binding records" and is disabled;
   when there are binding facts but not one of them gives a port (serial-port configurations and the like),
-  the box has only "all instances" and is disabled — in both cases the id box can still take an
+  the box has only "all applications" and is disabled — in both cases the id box can still take an
   `instance_` id directly. When reading the bindings fails, the box holds only the read face's error code,
-  and the instance card states that code too; under the online read face the same box picks an instance
-  instead (next item). With a port selected, the instance card additionally states the instance alias,
+  and the application card states that code too; under the online read face the same box picks an application
+  instead (next item). With a port selected, the application card additionally states the application alias,
   the port, the source (`physical_device` / `fixture_simulation` verbatim on the lower layer), the number
   of bound ids and the sequence number of the most recent binding; the severity counts and the row count
-  still come from the re-queried rows. Rows gain a "port" column: an event with no instance
+  still come from the re-queried rows. Rows gain a "port" column: an event with no application
   association says "host"; one with an association whose id's most recent binding gave HOST:PORT says the
   port number; one with an association but absent from the port table (fixtures, serial-port
-  configurations, no binding seen) says the abbreviated instance id — no port is invented.
-- **Instance filtering online**: online there is no binding read, so the same box lists the instances
-  the Runtime's status read reports now: "all instances" first, the default, then one item per instance
-  in the status's order (by alias) — its alias, and " · port N" when the status states that instance's
-  ADB port; a serial-configured instance, or one without an ADB target, gets its alias alone, and no port
+  configurations, no binding seen) says the abbreviated application id — no port is invented.
+- **Application filtering online**: online there is no binding read, so the same box lists the applications
+  the Runtime's status read reports now: "all applications" first, the default, then one item per application
+  in the status's order (by alias) — its alias, and " · port N" when the status states that application's
+  ADB port; a serial-configured application, or one without an ADB target, gets its alias alone, and no port
   is invented. Only the ids that status reports are listed; the ids a port was bound to earlier belong to
   the offline read face. Picking one queries the ledger again with that one id as
   `EventQuery.instance_ids`, every page bounded as every online page is (`from_sequence` and
   `to_sequence`, limit 256, at the pin), for the timeline, "read earlier" and following alike; "all
-  instances" clears it. The list is made again at every status read: at open, on a jump to the latest,
+  applications" clears it. The list is made again at every status read: at open, on a jump to the latest,
   and after a resume a person sent; following reads no status and leaves it as it is. When that read no
-  longer reports the picked instance, or it or the fact snapshot read with it fails and so cannot confirm
-  it, the pick goes back to "all instances", the filter error line names the instance, and the rows read
+  longer reports the picked application, or it or the fact snapshot read with it fails and so cannot confirm
+  it, the pick goes back to "all applications", the filter error line names the application, and the rows read
   under the pick go: the view is read again from the pin (after a jump to the latest that could not move
   the pin it stays empty, beside the jump's error, until a person reads again). A pick carried into a
-  reopened window is checked the same way. A status read that reports no instance leaves the box saying
-  so; a failed status or fact snapshot read leaves it saying the instances were not fully read (status or
-  fact snapshot), see the instance card; either way the box is disabled, and the id box still takes an
-  `instance_` id. A picked instance and an `instance_` id are mutually exclusive, as offline.
-- **Task filtering online** (Workflow #512): the task box stands beside the instance box on the filters'
-  second row (#509: level, module and the performance switch on the first; instance, task and id on the
-  second, each box named). Until an instance is picked online it is greyed out and says to pick one
-  first. With one picked, it lists that instance's tasks as the Daily Tasks tab reads them (the one instance's
+  reopened window is checked the same way. A status read that reports no application leaves the box saying
+  so; a failed status or fact snapshot read leaves it saying the applications were not fully read (status or
+  fact snapshot), see the application card; either way the box is disabled, and the id box still takes an
+  `instance_` id. A picked application and an `instance_` id are mutually exclusive, as offline.
+- **Task filtering online** (Workflow #512): the task box stands beside the application box on the filters'
+  second row (#509: level, module and the performance switch on the first; application, task and id on the
+  second, each box named). Until an application is picked online it is greyed out and says to pick one
+  first. With one picked, it lists that application's tasks as the Daily Tasks tab reads them (the one application's
   `ScheduleExplanation`, with its candidate rows): "all tasks" first, the default, then the task selected
-  for the instance and its candidate rows in the Runtime's order, each once, by the name the Daily Tasks
-  tab gives it, with the task id beside it where two share a name. A task the instance no longer
+  for the application and its candidate rows in the Runtime's order, each once, by the name the Daily Tasks
+  tab gives it, with the task id beside it where two share a name. A task the application no longer
   schedules is not listed, though its runs stay in the ledger. Picking one queries the ledger again with
-  its task id as `EventQuery.policy_task_prefix` beside the instance: the Runtime keeps the records of the
+  its task id as `EventQuery.policy_task_prefix` beside the application: the Runtime keeps the records of the
   scheduled runs whose policy task id starts with it, AND with every other filter, for the timeline,
   "read earlier" and following alike, so the view shows every run of that task one after another; a run
   started by hand and a record of no run are not kept. "All tasks" clears it, and so does any change of
-  the instance pick, a status read that takes the pick away included. The list is read on a thread and a
-  connection of its own, each time the instance is picked; while it is read, and when it cannot be, the
-  box holds one item that says so and is disabled: the read's code (picking the instance again reads it
-  again), an instance with no task now, or a Runtime that cannot take a task. A Runtime whose build
+  the application pick, a status read that takes the pick away included. The list is read on a thread and a
+  connection of its own, each time the application is picked; while it is read, and when it cannot be, the
+  box holds one item that says so and is disabled: the read's code (picking the application again reads it
+  again), an application with no task now, or a Runtime that cannot take a task. A Runtime whose build
   manifest declares `runtime-client` below 20 (before v0.12.130) cannot decode the query member and ends
   the connection, so before the list is read the console reads `interfaces.speaks.runtime-client` from
   the `BUILD-MANIFEST.json` beside the Runtime's programs, in the folder of the `actingd.exe` this run
@@ -825,7 +825,7 @@ version exists only in the tag.
   states the positions the loaded windows cover ("read positions A–B"), with "source incomplete" appended
   when a window's page said its read was incomplete — except a page that only the Runtime's read budget
   stopped (#411 A51): its cursor goes on, and the window follows it. At a pin of 0 the ledger holds no
-  record: no page is asked, and the top bar says the ledger is empty. Two lines of the instance card count,
+  record: no page is asked, and the top bar says the ledger is empty. Two lines of the application card count,
   over the loaded windows: "Pages Read", the windows and pages read, then ("locate N") the point reads,
   one page each, that located the time cursor this view starts from (0 to 8; 0 when it was located before
   at this pin, or no cursor is set); "Pages Cut", the pages the read budget
@@ -869,7 +869,7 @@ version exists only in the tag.
 - **Short bursts of alike rows fold into one line**: among the rows outside a recovery group, 3 or more
   alike rows in a row, each at most 120 s from the one before, show as one line: the newest row's
   columns, then a capsule "#oldest–#newest · ×count Folded · Click to Expand". Alike means the same
-  linked instance (or none), event type, level, top outcome code and "stopped" mark, by the ledger's
+  linked application (or none), event type, level, top outcome code and "stopped" mark, by the ledger's
   values alone. A click opens the line in place, each row on its own line as usual (milliseconds and
   link id included), and the capsule says "Click to Collapse"; a second click closes it. An open burst
   stays open as newer or earlier rows join it; a new filter, tab or time cursor reads the view anew with
@@ -962,7 +962,7 @@ projected away — so its frame is the one of the last effect intent of its run 
 under the frame says which event the frame was taken from. The frame is found among the loaded rows
 first; only when they hold no capture of it are the frame's own events read, by the reader thread, with
 one query by frame id (the note under the frame says so while it runs), kept while the pane stays on that
-frame. Online that query also carries the instance the event naming the frame links, when it links one,
+frame. Online that query also carries the application the event naming the frame links, when it links one,
 and reads only the positions within 65,536 either side of that event, within the pin — a capture's
 diagnostic records are appended when its run ends, so they may lie well after it; when that window holds
 no capture, the note says in which positions it looked ("no capture of this frame between positions A
@@ -985,7 +985,7 @@ On the frame, beside the event's own geometry:
   last `task.geometry_observed` record before the effect intent, read as `actingledger task-evidence`
   reads it, and converted by the one function that reading pairs inputs by (`ledger-forensics`
   `input_as_sent`); the console has no conversion of its own. That function builds the map again from the
-  record, under the layout rule the record declares (the game's or the instance's: its `scale_by`,
+  record, under the layout rule the record declares (the game's or the application's: its `scale_by`,
   `scale_area` and `anchor_area`, and the insets its frame carried when the rule measures on the safe
   area), so from UI v0.12.45 on a translated frame, a special resolution such as an iPhone's 1334×750
   under a rule by height, has its points drawn too, where before it said "this step's input was not
@@ -1021,7 +1021,7 @@ On the frame, beside the event's own geometry:
 What the tap marks' conversion reads: one query more per run, `task.geometry_observed` filtered by its
 run id, back to the run's start and no further. In the ledger window, when the selected event's frame
 has an effect intent (or the selected event is one) whose run's display map is not known yet, the reader
-thread reads it once, without run recovery, through its cursor: online by the instance the effect intent
+thread reads it once, without run recovery, through its cursor: online by the application the effect intent
 links, the run id, that one type and the positions 1 to the pin; offline by the run id and the type alone
 (offline a frame's lookup reads by frame id alone too). A run is read once per window session, and again
 only when the pin has moved and an effect intent of it lies past where the last read reached. While it
@@ -1043,7 +1043,7 @@ again in a later round. The end-of-run read count calls it `run maps`.
 ## Running
 
 ```
-acui [--root <install_folder>] [--state-root <state_root>] [--source <auto|offline|online>] [--tab <events|observation|changes|errors|health|lab>] [--page <main|settings>] [--account <instance_name>] [--lang <zh|en>]
+acui [--root <install_folder>] [--state-root <state_root>] [--source <auto|offline|online>] [--tab <events|observation|changes|errors|health|lab>] [--page <main|settings>] [--account <application_name>] [--lang <zh|en>]
 acui --help
 ```
 
@@ -1052,8 +1052,8 @@ The main window is the **workbench**. Its top bar has a lamp with the Runtime in
 size's three choices and "Background and Cards" (#524 509o), which opens a choice card of the three
 looks, light, dark and black; these write what the settings page's boxes
 write, and those boxes follow them; under it is the plain-words result of
-the last press. Then one of two pages. The main page has two columns: the left one is for the instances,
-with an "Add Instance" button that opens a panel which only shows, in the page's place (see "Instance
+the last press. Then one of two pages. The main page has two columns: the left one is for the instances and their applications,
+with an "Add Application" button that opens a panel which only shows, in the page's place (see "Application
 configuration"); the right one has the
 settings file's problems, what falls short of the theme and, only when it cannot be written, the
 technical log. Settings switches
@@ -1063,29 +1063,29 @@ Runtime's settings, then "Runtime" (Request Shutdown, "Start the Runtime again a
 "Appearance" (the text size, the language, the theme, and the look). The Runtime's settings come from the running Runtime (read again on going to the page), in two
 groups, "Everyday" and "Advanced": which keys show and in which group is the Runtime's own tiering, and the
 four settings of the performance preset are only on the top bar. Each says its value, where it comes
-from, how it is changed (shown only for now, changed under that instance's Auto Rules on the main page,
+from, how it is changed (shown only for now, changed under that application's Auto Rules on the main page,
 changed in the configuration file with a Runtime restart, or set by the installer) and when a change
 takes effect; one the file does not name and that has no default says "not set" rather than being left
 out.
 
-The table of the instances (#524 509m) heads the Runtime's settings: one row for each instance the newest
-`Status` lists, in its order, the applications of one device under a line of the device's own, as the
-left rail has them; which instances there are is the Runtime's answer, and none is named in the console.
-Its columns are the instance, its own quiet times, whether the Runtime starts and watches its emulator,
+The table of the applications (#524 509m) heads the Runtime's settings: one row for each application the newest
+`Status` lists, in its order, the applications of one instance under a line of the instance's own, as the
+left rail has them; which applications there are is the Runtime's answer, and none is named in the console.
+Its columns are the application, its own quiet times, whether the Runtime starts and watches its emulator,
 what it does when idle, its touch and capture backends (one column, each on a line of its own after
-its short name, so that the longest name shows whole), and Connection: whether the device's
-emulator ran when the Runtime last read it, with when (on a device's line, the newest of its
+its short name, so that the longest name shows whole), and Connection: whether the instance's
+emulator ran when the Runtime last read it, with when (on an instance's line, the newest of its
 applications' readings, in the same column as the applications' own would be), which is never said
 as how it is now. Each heading says what its column holds
 while the pointer rests on it, and each of the three settings' cells where its value comes from, how it
 is changed and when a change takes effect; a dash is a setting the Runtime reported none of. The Runtime
-reports no port of an instance, so there is no port column. The three settings are changed where they
-were, under the instance's Auto Rules on the main page, and the two backends in the row, as below. Those
-three of an instance the `Status` does not list stay rows of their groups.
+reports no port of an application, so there is no port column. The three settings are changed where they
+were, under the application's Auto Rules on the main page, and the two backends in the row, as below. Those
+three of an application the `Status` does not list stay rows of their groups.
 
-Everyday starts with the quiet times of all instances (`scheduling.blackout.host`): one line per
+Everyday starts with the quiet times of all applications (`scheduling.blackout.host`): one line per
 time, each with Delete, then Add a Time…, Delete All (asked once) and Back to File Setting, the same
-form as an instance's own under its Auto Rules on the main page; each change sends the whole list online
+form as an application's own under its Auto Rules on the main page; each change sends the whole list online
 once; a start equal to its end is not sent, and Whole Day makes 0:00 to 0:00 the next day. Of the other
 rows, only "Days to keep unconfirmed evidence frames" is changed here: type a whole number and press
 Save, or empty the field and save to go
@@ -1094,7 +1094,7 @@ says what it said; the result has a line of its own under the top bar, naming th
 sent once: when its result is unknown, what holds is read again before anything is said, and nothing is
 ever sent again by itself. In its row of the table, each instance the Runtime drives (an emulator or a
 handset entry, not a fixture) has its touch backend and its capture backend, each
-in a drop-down of the backends that kind of device has (ADB input, MaaTouch, minitouch and, on an
+in a drop-down of the backends that kind of instance has (ADB input, MaaTouch, minitouch and, on an
 emulator, MuMu native (Nemu IPC) for touch; ADB screenshot and, on an emulator, DroidCast and MuMu native,
 or on a handset scrcpy, for capture), with where the value comes from (the configuration file, or set
 online, when and through which way, both on one grey line under the row) and the instance's latest
@@ -1108,10 +1108,10 @@ both numbers from the pinned crates), and the row says "Switching…" meanwhile.
 MuMu native capture: picking it brings that capture along, and picking another capture under it first asks
 which touch goes with it, then sends both at once. A value set online offers "Use File Value", which is a
 switch too (both rows together when clearing one alone could break that pair), unless the file's value is
-the one in effect: then the device is left as it is, and the line says only that the file's value is back.
+the one in effect: then the instance is left as it is, and the line says only that the file's value is back.
 The result has a line of its own under the top bar, naming the instance, and a refusal says why in words:
 the instance is busy (with what), played, fenced, not running, or the new backend did not open (and why: for
-MuMu native touch, say, the game package configured for the instance is not installed; since v0.12.40 a game
+MuMu native touch, say, the game package configured for the application is not installed; since v0.12.40 a game
 that is not running is no reason, and only a Runtime rolled back to v0.12.39 or earlier still gives it) and the
 previous one is back or did not come back either; after a refusal the row's boxes go back to what is in
 effect (#524 509m). Nothing is sent again by itself: when a switch's result is unknown the
@@ -1137,103 +1137,103 @@ window's reader stops after the page in hand; opening it again is a new window a
 the workbench ends the program, except while an unlock runs (see "Launcher").
 
 The main page's right column has three tabs, **Live View**, **Daily Tasks** and **Goals** (below), before
-the alias of the instance picked on the left; the tab picked stays for the run, across instances and pages,
-Live View being the first. Daily Tasks is that instance's task packages, those the Runtime's switch view lists with a
+the alias of the application picked on the left; the tab picked stays for the run, across applications and pages,
+Live View being the first. Daily Tasks is that application's task packages, those the Runtime's switch view lists with a
 switch at the front of their row (see the next paragraph): one row per package, with its name (its
 package id when the game's `pack-catalog.json` gives none; `ui.json` before Runtime 0.12.68, see "Data
 source"), "Irreversible" when the Runtime derives it so and "Risky" when its entry there names a risk word
 (the word itself is not shown), why it runs or does not run now in a short phrase at the right of the row (#524; on hover a small box says its whole sentence and its code), and its summary there in
 grey (nothing at all without one, #524). The
-sentence is "Running" (for a direct run, "not scheduled") while the status says the instance runs that
-package; where the dispatch stands while the task selected for the instance is one of the package's;
+sentence is "Running" (for a direct run, "not scheduled") while the status says the application runs that
+package; where the dispatch stands while the task selected for the application is one of the package's;
 else the words of the package's first candidate row in the Runtime's own order, chosen by its reason
 code (a `benefit_unknown` by its `benefit_gap`, a `pool_line_held` by its `pool_line_hold`), with
 "(earliest hh:mm)" when that row has a wake, and under it the other sentences of its tasks once each; on
 the list a reason shows as its short phrase (a class with none, as its sentence), the sentence and its code
-on hover. The instance cards say a reason in its whole sentence, and when the reason is the task's own, not one of the
-instance or the Runtime that holds every task of it alike (its pause, its device, quiet hours, the host
+on hover. The application cards say a reason in its whole sentence, and when the reason is the task's own, not one of the
+application or the Runtime that holds every task of it alike (its pause, its instance, quiet hours, the host
 short of resources, an entry block, the game's maintenance), the task's name before it, "Mail: This task is closed", by the
 package the task runs as named here, else the task's id. No reason code, count or scheduler number shows on a row or a card (only a list row's hover box names the code): a code
 the console has no words for says "Not scheduled right now", and the technical log hears of it once.
-An instance card's main line says the state of the whole instance (#524). While it runs:
+An application card's main line says the state of the whole application (#524). While it runs:
 "Scheduler · <task>" or "Manual · <task>" (a client's direct run, such as `actingctl` or the Lab), and
 "Running" at its right, or "Finishing Up" for a run that ends under a global pause. While a pause is in
-full effect: "Scheduling Paused" ("Scheduling Paused for All Instances" for the global one), and whose
+full effect: "Scheduling Paused" ("Scheduling Paused for All Applications" for the global one), and whose
 pause it is and what lifts it first in the small print. With nothing running and the first candidate row
 saying only that nothing is due now (no task due at all, or its task cooling down, not its time yet, done
-enough, its trigger not met, its window shut, not worth a run, not there or turned off for this instance
+enough, its trigger not met, its window shut, not worth a run, not there or turned off for this application
 and the like): "Nothing to Run Now", and "Next hh:mm" at its right, that row's wake. A task lined up for its turn, a reason a
-person must act on, one of the whole instance, a missing read and a code the console has no words for keep
+person must act on, one of the whole application, a missing read and a code the console has no words for keep
 their sentence on the card; every task's own reason is on the Daily Tasks tab.
 With that file the rows go by its groups and its order, the rest under "Other"; without one, by name.
 Which package a task runs comes from the `task_ids` of the same `actingctl packs` run the names come from:
 a task no row of it lists, and every task when that run failed or had warnings, is listed by its task id
-under "This instance: some plans do not match a task pack", which opens. That run is made when the console
-starts, when another Runtime comes up, and when the instances a status read lists change without one: from
-Runtime v0.12.132 the Lab adds an instance to a running Runtime, and a game's second instance renames the
-task ids of every copy (`id@alias`); the names read before stand until it answers. Above the rows: the instance's
+under "This application: some plans do not match a task pack", which opens. That run is made when the console
+starts, when another Runtime comes up, and when the applications a status read lists change without one: from
+Runtime v0.12.132 the Lab adds an application (a Runtime instance) to a running Runtime, and a game's second application renames the
+task ids of every copy (`id@alias`); the names read before stand until it answers. Above the rows: the application's
 pause or fence in its card's words (another tool's pause without the reason it wrote), which round of the
 evaluation the rows are of ("As evaluated in the round of hh:mm"), and whether the names cannot be read or
 not every task is listed. The list reads one
-`ScheduleExplanation` of that one instance with its candidate rows, answered from memory without the
+`ScheduleExplanation` of that one application with its candidate rows, answered from memory without the
 ledger, only while its tab shows on the main page of a window that is not minimized and the Runtime is
-online: every 15 seconds, 30 after a failure, and at once when the tab, the instance or the owner epoch
+online: every 15 seconds, 30 after a failure, and at once when the tab, the application or the owner epoch
 changes; the live view reads nothing meanwhile. While the Runtime does not answer, a read fails, nothing
-new came for 60 seconds, the instance is not in the evaluation or none was made yet, no row shows, only
+new came for 60 seconds, the application is not in the evaluation or none was made yet, no row shows, only
 why.
 
-The switches (#429 R-8, from Runtime 0.12.55) are drawn from that instance's `PackScheduleView` alone:
+The switches (#429 R-8, from Runtime 0.12.55) are drawn from that application's `PackScheduleView` alone:
 ticked means the Runtime schedules the package now. Under the name, in grey, where that comes from: "Set
-for this instance: turned off (since hh:mm)", "Set for this instance: on", "Inherited from the server: off",
+for this application: turned off (since hh:mm)", "Set for this application: on", "Inherited from the server: off",
 "Inherited from the game: on", "The standard pack's default: …" (not before R-9), with ", until hh:mm"
 when its row ends; a package no row decides now says nothing (the note above the rows says that tasks
 never set go by their standard pack's rules), or "Changes at hh:mm" when a row of it begins later. The
-console writes the instance's own layer only: off is one row from now on, without an end, that the package
-is not scheduled; on goes back to normal, withdrawing the instance's own rows of it when they decide it and
+console writes the application's own layer only: off is one row from now on, without an end, that the package
+is not scheduled; on goes back to normal, withdrawing the application's own rows of it when they decide it and
 the layer below schedules it, and else one row from now on that it is. Either replaces every row of that
-package for the instance, rows that begin later included, and no other package's; a run of it already
-going finishes as usual. Each write names the version of the instance's own scope the view gave; when
+package for the application, rows that begin later included, and no other package's; a run of it already
+going finishes as usual. Each write names the version of the application's own scope the view gave; when
 something else (another tool, the Lab, an agent) changed it since, the Runtime refuses it as a conflict
-and changes nothing, the row says in amber "This instance's task switches were changed elsewhere and are
+and changes nothing, the row says in amber "This application's task switches were changed elsewhere and are
 refreshed: check them, then press again", and nothing is sent again; `fact_observation_not_newer`
 (another list landed in the same millisecond) is sent once more at once on the same connection. One write
-of an instance is out at a time: while it is out, and after an answer that may have changed the switches
+of an application is out at a time: while it is out, and after an answer that may have changed the switches
 or says something else did (it took, a conflict, the same millisecond twice, not confirmed) until a read
-of the view begun after it has come, every switch of the instance is greyed out, still showing what was
+of the view begun after it has come, every switch of the application is greyed out, still showing what was
 read before; after any other refusal, or a write not sent, they come back at once. The rescue bar's Close
-This Task (see "Launcher") writes the same row as off and is one write of the instance too: while it is
-out every switch of the instance is greyed out, and after one that may have written (it took, or is not
+This Task (see "Launcher") writes the same row as off and is one write of the application too: while it is
+out every switch of the application is greyed out, and after one that may have written (it took, or is not
 confirmed) they wait for a read of the view begun after it; while a switch's write is out, that button,
-and Stop This Run of a run another tool started too, is greyed out and says "This instance's task
+and Stop This Run of a run another tool started too, is greyed out and says "This application's task
 switches are being changed; a moment". What each press came
 to shows under its row, with when it landed (but for "Changing…", a conflict, a thread that could not
-start and a restart), until that row is pressed again, the list shows another instance, or the Runtime
+start and a restart), until that row is pressed again, the list shows another application, or the Runtime
 restarts; the list hidden and shown again (another tab or page, the window minimized, the Runtime not
 answering a while) keeps it, and one that took says nothing more. A package the view names that this
 round's evaluation does not match still has a row ("This round's evaluation does not match it"); one the
 list has that the view does not name has no switch and says "This task pack cannot be switched on or off
 on its own here", and the technical log hears of it once. The view is read on the list's terms (the main
-page of a window that is not minimized, this tab, the Runtime online, that instance only), every 60
-seconds, 60 after a failure, and at once when the tab, the instance or the owner epoch changes, a write
+page of a window that is not minimized, this tab, the Runtime online, that application only), every 60
+seconds, 60 after a failure, and at once when the tab, the application or the owner epoch changes, a write
 lands, or after a conflict; nothing new for 180 seconds counts as unreadable, the note above the rows
 says in amber that the task switches cannot be read right now, and no switch shows while the list's rows
 still do. A Runtime before 0.12.55
 (the view answers `not_implemented`, or before 0.12.30 is not known) has the note say that this version of
 the Runtime cannot switch single tasks, and the view is not read on its clock again in that owner epoch;
 but since what said so may have been a connection that ended just before its answer and was made again in
-the same owner epoch, the list shown anew 60 seconds or more after it (the tab opened, another instance
+the same owner epoch, the list shown anew 60 seconds or more after it (the tab opened, another application
 picked, the window restored from minimized, the main page shown again, the Runtime answering again after
 a while) reads the view once more: an answer that says so again keeps it, one that shows the switches
 lets it go and the view is read as usual; a list hidden again before that read lands drops it, and what
 was said before holds until the list is shown anew again. Each read has
 the Runtime bring its fact store up to the ledger under the fact write gate, so it is read seldom; the
 technical log's read counts at the end of a run call it `pack schedule`. The Runtime's own reading of
-instance data (`_fact_refresh`) is not held by a row that turns a package off; a package only a row still
-names, which no task of the instance uses any more, is not in the view, so it is neither shown nor
+application data (`_fact_refresh`) is not held by a row that turns a package off; a package only a row still
+names, which no task of the application uses any more, is not in the view, so it is neither shown nor
 withdrawn here. Once a package turned off reaches the deferral step, the card and the list say "This task
 is turned off".
 
-**Goals** (#455, the goal page) is that instance's goal page, drawn from its `GoalView` alone (#463 V3,
+**Goals** (#455, the goal page) is that application's goal page, drawn from its `GoalView` alone (#463 V3,
 Runtime 0.12.61), the very read the Lab's `goals` answers, and some of it can be changed there (below). On
 a page with something to set (an entry, a value no longer offered or an other resource goal), a line at its
 top says what can be changed there (resource goal amounts and the variables' choices, switches, numbers
@@ -1266,8 +1266,8 @@ resolve", and no bar. Numbers that would put an orange or blue part below 0 draw
 four are said as they are, "Characters need 30 · stock 200 · held 50 · short 180", nothing cut to 0. A
 row with no goal adds in grey what the characters need of the pool, by how it was reached: "The
 characters need 30", "… (a made item; what is in hand covers part of it)", "… (a made item; how many are
-in hand was not read, so it is not split into materials yet)" or "… (to be made; no task on this
-instance makes it)", with no bar. Any other resource whose goal counts and has a reading is drawn from
+in hand was not read, so it is not split into materials yet)" or "… (to be made; no task of this
+application makes it)", with no bar. Any other resource whose goal counts and has a reading is drawn from
 its goal alone: "Held 1200 · goal 5000 | 3800 short", green and blue, and in grey only when it was
 read. Above the lines, in grey, "What the characters need is as evaluated at yyyy-mm-dd hh:mm"; in amber
 "The goals changed just now: the numbers below are of the evaluation before that" while the goals or the
@@ -1304,7 +1304,7 @@ stored in the declaration's own words, with one sentence
 per `variable_problem` word (a word this console does not know by its code, which the technical log hears
 of once); a variable that does not apply in the game says "This does not apply in this game: …", and one
 no root check judges now (`root_unchecked`) "Whether this applies in this game is not known now: …"; a
-placement no pack of the instance offers is greyed with "No pack of this instance offers this"; an
+placement no pack of the application offers is greyed with "No pack of this application offers this"; an
 `ordered` value applied in part lists in grey the items skipped, and one stored and not used lists in grey,
 just under why it is not used, its items no longer offered, by their ids, which have no title any more
 ("Of the value stored, these are no longer offered: …"; the console finds them by the declaration's
@@ -1317,10 +1317,10 @@ its pool's id, with its amount and how far it is as the stored record holds them
 (no `at_least` target with a resource and a whole amount) is named by its target id and says so in amber,
 and the technical log hears of it once. **Resources no goal can be set on**: greyed, with why, "no task produces it" (`unmapped_task`),
 "nothing reads its amount" (`resource_not_observable`), any other reason by its code; a pool a line above
-names says why on that line instead (there also "it is outside this instance's scope",
-`resource_out_of_scope`). A pool outside the instance's scope is never listed in this group: the Runtime
-judges every pool of the active task catalog for the instance, other games' pools included, and no goal of
-this instance can name one of those. Another game's pool that nothing reads is `resource_not_observable`
+names says why on that line instead (there also "it is outside this application's scope",
+`resource_out_of_scope`). A pool outside the application's scope is never listed in this group: the Runtime
+judges every pool of the active task catalog for the application, other games' pools included, and no goal of
+this application can name one of those. Another game's pool that nothing reads is `resource_not_observable`
 for the Runtime, which does not say which game a pool is of, so it stays listed. The group is left out
 whole on a page with nothing else to set, the game's own pools included.
 
@@ -1331,25 +1331,25 @@ nothing on says only why: in grey "The Runtime has not checked this game's stand
 again by itself), or, while the Runtime has no active task catalog (which does not pass by itself), that it
 has none; in amber that the game's standard pack cannot be read and must be repaired first (with the file
 at fault); in grey that it has no schedule file, so nothing is there to set. A page with no entry, no value no
-longer offered and no other target says "This instance has nothing to set now"; when, besides, the game has
-no `goals.json` and no resource takes a goal of the instance, it says instead, in body text rather than the
+longer offered and no other target says "This application has nothing to set now"; when, besides, the game has
+no `goals.json` and no resource takes a goal of the application, it says instead, in body text rather than the
 small grey print, "This game's standard pack offers no goals to set here yet". Under the lines: for a v2
 record, "These resource goals are valid until yyyy-mm-dd hh:mm" (local time; the Runtime's document holds
 for at most a year), or in amber "These resource goals expired at … and no longer count" once it has
 passed; a v3 record, what goals set by name are stored in, has no validity of its own: a goal's own
 lifetime is on its line ("This goal is valid until …", in amber once it lapsed), and the line under the
 lines speaks only once every goal of it lapsed; with no record, "No resource goals are set for this
-instance" while the page has a resource. A goal that lapsed is never in the accent. A record an agent wrote
+application" while the page has a resource. A goal that lapsed is never in the accent. A record an agent wrote
 in the old form (`actingcommand.resource-targets.v1`) adds "These resource goals were written by an agent
 in the old form; shown read-only here", and every control of the page is off then (against such a record
 the Runtime refuses every write `record_unreadable`); one of a form newer than `v3` says in amber that it needs a newer
 console, its other targets' amounts are not shown, and the technical log hears of it once.
 
 The page is read on the switches' terms (the main page of a window that is not minimized, this tab, the
-Runtime online, that instance only): every 60 seconds, 60 after a failure, and at once when the tab, the
-instance or the owner epoch changes or a write lands; the live view and the task list read nothing
+Runtime online, that application only): every 60 seconds, 60 after a failure, and at once when the tab, the
+application or the owner epoch changes or a write lands; the live view and the task list read nothing
 meanwhile. A read that fails shows no lines of an earlier one: it says in red "The goals cannot be read
-right now" with its codes (the host's, the Runtime's, the client's), so also for an instance the Runtime
+right now" with its codes (the host's, the Runtime's, the client's), so also for an application the Runtime
 does not know (`instance_unknown`), one no policy input configures
 (`resource_target_view_instance_unconfigured`) or a stored record it cannot read
 (`resource_target_view_policy_unreadable`, `resource_target_view_policy_inconsistent`); when the client
@@ -1395,7 +1395,7 @@ no **Clear** or **Back to Default**, and says in grey "Another line on this page
 cannot be cleared reliably here; change it with the Lab"; a resource entry's own **Clear** stays (the
 Runtime takes its pool's goal first). Tiers are only shown; remedy parameters are not on this page. Every control is off
 while the page lists nothing (`not_checked_yet`, `root_failing`, `no_schedule`), while the record stored
-is of the old form (v1), while a write of the instance is out, and after an answer until the page read
+is of the old form (v1), while a write of the application is out, and after an answer until the page read
 again has come.
 
 **Numbers and orders** (#455 G3). An `integer` variable has a field, "New value", with the unit it is
@@ -1436,7 +1436,7 @@ used, the default; of one applied in part, the value stored without the items no
 long to store: N bytes, at most 1024"). **Discard Changes** goes back to the ids in use. A draft whose
 value was changed elsewhere since it was begun says "This value was changed elsewhere after you began:
 discard your changes and start again" and is not saved, only discarded. The drafts and what the search
-fields hold stay through the page's reads, and go once a save took, as the tab shows another instance, or
+fields hold stay through the page's reads, and go once a save took, as the tab shows another application, or
 as the Runtime starts again. A list saved as it is in use writes nothing.
 
 The keyboard: each list is one Tab stop; the Up and Down keys move its mark; Return in the list of options
@@ -1492,7 +1492,7 @@ sent, and the line says in amber "By the confirmation the page was no
 longer the one asked about (read again, or not readable now): nothing was sent. Look again, then press
 again"; else it goes
 naming that page's version. While the question waits, its line's amount box and **Set** are greyed, as is
-a list's editor, so what is confirmed is the amount or list asked about. **Cancel**, a press anywhere else, another instance or a
+a list's editor, so what is confirmed is the amount or list asked about. **Cancel**, a press anywhere else, another application or a
 restart lets the question go.
 
 The write goes on a fresh person's connection (the `ui` channel, the full receipt) at the slow reads' io
@@ -1511,7 +1511,7 @@ named makes a second write after a first that took meet a version conflict, neve
 without the write (`runtime_operation_unsupported`, `not_implemented`), the page only shown in that owner
 epoch, said once above the lines; any other refusal (`instance_unknown`, `channel_binding_missing`, …) in
 red on its line with its codes. What a press came to is said on its line with when it landed, until that
-line is pressed again, the tab shows another instance, or the Runtime starts again; every answer goes in
+line is pressed again, the tab shows another application, or the Runtime starts again; every answer goes in
 the technical log under `acui-act-goal`.
 
 `--state-root` applies to this run only and overrides `state_root` in the settings file; if neither is
@@ -1561,8 +1561,8 @@ one the configuration names, as written, so a configuration copied from another 
 console to that installation's Runtime (on this machine, perhaps the one in daily use). So in root mode the
 console checks the Runtime its state root names before it connects to it at all, for its reads (the
 workbench's status, schedule, settings and picture, the ledger windows, the launcher's probes) as for a
-person's requests (Request Shutdown, recording a Start, Pause All and Put All on Duty, an instance's pause and
-resume, a resume in the ledger window, a change of settings, a device's operation, a refresh of the picture,
+person's requests (Request Shutdown, recording a Start, Pause All and Put All on Duty, an application's pause and
+resume, a resume in the ledger window, a change of settings, an instance's operation, a refresh of the picture,
 switching or closing a task, stopping a run). It takes the process id from the state root's
 `runtime-info.json`, reading the file alone, and asks the system for that process's program file, which, as
 the system resolves it (links followed, `\\?\` dropped), must lie in `<install folder>\runtime\`, or in a
@@ -1597,8 +1597,8 @@ name; the technical log's `place` line of each start names the installation fold
 `--source` selects the ledger window's read face (see above).
 `--tab` specifies the ledger window's startup tab (for screenshots and review), and its values are the
 views' own wire names. `--page` is of the same kind: it only picks the workbench page the window opens on,
-`main` (the default) or `settings` (for screenshots). `--account` is of the same kind too: the instance card
-selected when the window opens, by the instance's name (the first card otherwise, and when no instance of that name is listed, which
+`main` (the default) or `settings` (for screenshots). `--account` is of the same kind too: the application card
+selected when the window opens, by the application's name (the first card otherwise, and when no application of that name is listed, which
 the technical log says). `--lang` applies to **this run only**, overrides the language in the settings
 file, and is not written back to the settings file.
 
@@ -1611,8 +1611,8 @@ by default, 1100×700 minimum, its middle column stretching with the window and 
 keeping a fixed width. The windows follow the system DPI; the program sets no scaling of its own.
 
 Offline acceptance material: `tools/fixture-state-root` is a small generator, its own package outside the
-workspace and its build, that starts the pinned Runtime host on two fake devices and leaves a small v0.12
-state root (instance bindings with ports, two capture frames with material, a few hundred events, more
+workspace and its build, that starts the pinned Runtime host on two fake instances and leaves a small v0.12
+state root (application bindings with ports, two capture frames with material, a few hundred events, more
 than one offline page). The manual workflow `fixture` (`.github/workflows/fixture.yml`, Windows) builds and
 runs it and uploads the zipped root as the artifact `fixture-state-root-<commit>`; unzip it to a writable
 directory and open it with `acui --state-root <root> --source offline`. It is material, not a test.
@@ -1787,9 +1787,9 @@ backslashes.
 
 `resume_elsewhere_reasons` names the pauses the console leaves to whoever set them. The Runtime keeps
 no actor with a pause, only its reason, so the pauses that must not be lifted from here are named by
-their reasons: a pause with one of them gets neither Put All on Duty, Resume This Instance's Scheduling nor "Resume
+their reasons: a pause with one of them gets neither Put All on Duty, Resume This Application's Scheduling nor "Resume
 Scheduling…", only the words "this pause is to be lifted by whoever set it", on the top bar, on the
-instance cards and in the ledger window. No box writes the key, and a save of another key keeps its line byte for byte, like any
+application cards and in the ledger window. No box writes the key, and a save of another key keeps its line byte for byte, like any
 line; the 0.12 setup wizard never writes this global file (it writes only `<root>\acui.toml` in the root
 it installs, with the one line `lang`; see "Setup wizard acsetup"), so it never drops the line. It is one line, its key bare or in quotes, a TOML array of
 strings in double or single quotes, a trailing comma allowed; `[]`, or no line at all, is the default:
@@ -1800,7 +1800,7 @@ an item not quoted or not such a reason, a comment after the value, a line of th
 key in quotes that do not pair — is said in red at the top of every window, with the file and the
 line, and **fails closed**: until it is fixed, whatever another line of the key says, no pause except
 the console's own two offers a resume anywhere in the console: Pause All, the global pause with reason
-`console_pause_all`, and Pause This Instance's Scheduling, an instance's pause with reason `console_pause_account`
+`console_pause_all`, and Pause This Application's Scheduling, an application's pause with reason `console_pause_account`
 (see "Launcher"); either reason on the other scope gets none. A settings file that is there but
 cannot be read, or no configuration directory, fails closed the same way. A deployment's pause stays
 the installer's in any case, and a pause the Lab's rescue module set stays its operation's (see
@@ -1874,10 +1874,10 @@ finished only says so. Of probes in flight, only the newest one's answer is show
   killed (on timeout, or when reading its status fails; below).
 - **Unlock owner**: offered only when the terminal outcome of the last start has the code
   `owner_resource_unconfirmed`
-  — actingd refused the state root because its last Runtime owner exited with device resources in use or
+  — actingd refused the state root because its last Runtime owner exited with instance resources in use or
   unconfirmed. The workbench then says an unlock is needed and points at "Troubleshooting and Ledger", and
   every ledger window shows an "Unlock Owner…" button below its technical lines. The first press runs
-  nothing: it only shows the statement "the device resources of the last Runtime are released" and a
+  nothing: it only shows the statement "the instance resources of the last Runtime are released" and a
   "Confirm and Unlock" button. The second press runs, from `actingd_exe` (absolute, as for Start), exactly
   `unlock-owner --config <actingd_config> --actor acui --confirm-resources-released`, on a worker thread,
   with no console window (`CREATE_NO_WINDOW` on Windows: its output is captured, not detached), stdout
@@ -1945,61 +1945,61 @@ after the person confirms it, and a pause whose reason the settings file lists i
 "Settings file") is to be lifted by whoever set it, so it cannot be lifted there. The ledger window can
 resume, conditionally, a pause another tool set (below). The global pause the setup wizard sets after a
 new installation's first start (reason `first-start`) has words of its own: Put All on Duty's
-confirmation, the instance cards and the line under the task list say it is the pause after setup, to be
+confirmation, the application cards and the line under the task list say it is the pause after setup, to be
 lifted once all looks right; who lifts it, and how, is as for any other tool's global pause. Those words go
 by the reason string alone: a global pause another tool sets with the same reason `first-start` is shown
 the same way. Start at boot is an option of the setup wizard; see "Setup wizard acsetup".
 
-**Several applications on one device** (#524 509d): the instances on one device name one device
-group in the Runtime's configuration (an instance entry's `device_group`, Runtime v0.12.56 on; the
+**Several applications on one instance** (#524 509d): the applications on one instance name one device
+group in the Runtime's configuration (an `instances[]` entry's `device_group`, Runtime v0.12.56 on; the
 snapshot's row `instance.<instance id>.device_group`, not settable online). When two or more name one,
-the left column shows them as a tree: first a row of the device, with the group's name, how many
-applications and which one uses the device now (from what the status says that one does; nothing when it
+the left column shows them as a tree: first a row of the instance, with the group's name, how many
+applications and which one uses the instance now (from what the status says that one does; nothing when it
 says none), then an indented card of each application, whose button is **Pause This Application's
-Scheduling** or **Resume This Application's Scheduling**. A name one instance gives alone is as no name,
-and its card shows as usual; which instances share a device is the configuration's, never the console's.
-The device row says how far its pauses stand: "All Scheduled", "Paused: …; still scheduled: …",
+Scheduling** or **Resume This Application's Scheduling**. A name one application gives alone is as no name,
+and its card shows as usual; which applications share an instance is the configuration's, never the console's.
+The instance row says how far its pauses stand: "All Scheduled", "Paused: …; still scheduled: …",
 "Pausing, Waiting for the Run in Flight to End" (a member's pause still drains, and the run in flight ends
-first, from Runtime v0.12.146 a startup package run before a scheduled one too), or "The Whole Device's
+first, from Runtime v0.12.146 a startup package run before a scheduled one too), or "The Whole Instance's
 Scheduling Is Paused". Its own button:
-- **Pause the Whole Device's Scheduling**, while any member is still scheduled. The Runtime pauses one
-  instance or all, never a device (Runtime `contracts/device-group.md` 1334-1337), so the console presses
+- **Pause the Whole Instance's Scheduling**, while any member is still scheduled. The Runtime pauses one
+  application or all, never a whole instance (Runtime `contracts/device-group.md` 1334-1337), so the console presses
   each scheduled member's own Pause This Application's Scheduling, one request each, each answered on its
   own card. One that is refused or not sent stays scheduled and the others stay paused, nothing rolled
   back; the row says "… did not pause; its card says why", and the button stays to be pressed again.
-- **Resume the Whole Device's Scheduling**, while every member is paused and some by the console itself.
+- **Resume the Whole Instance's Scheduling**, while every member is paused and some by the console itself.
   It lifts the console's own pauses only: a member under another's pause (another tool's, a placement's)
-  stays paused, and the row says "… is under another's pause (…), which Resume the Whole Device leaves".
+  stays paused, and the row says "… is under another's pause (…), which Resume the Whole Instance leaves".
 
-This part is written in the terms settled on 2026-12-12: one device (an emulator or a phone) is an
+This reference is written in the terms settled on 2026-12-12: one device (an emulator or a phone) is an
 **instance**, and each game on it an **application**, one entry of the Runtime configuration's
-`instances[]`. The rest of this reference still calls each game's entry an instance until the whole
-interface is renamed, in a slice of its own.
+`instances[]`. The whole reference uses these terms since the interface was renamed in a slice of its own
+(#524 509t); `instance` in a Runtime name, code or command (`instance_id`, `actinglab instance add`) still means an application.
 
-A click on the device row (#524 509r2) shows **the device's page** on the right, the row edged as picked:
+A click on the instance row (#524 509r2) shows **the instance's page** on the right, the row edged as picked:
 - The live view alone, with no Daily Tasks or Goals tab.
 - Titled "<name> · This Instance's Screen": its applications share that screen, so it is named as no
   application's. The application whose frames it shows is fixed as the row is clicked: the one using the
-  device now (as the row says), else the first, and it is not switched after. While that one cannot have
-  the device, the refresh says why, as it does anywhere.
+  instance now (as the row says), else the first, and it is not switched after. While that one cannot have
+  the instance, the refresh says why, as it does anywhere.
 - Over the rescue bar, "The buttons below act on the application <name>". While no application uses the
-  device, "No application uses this instance now: to launch or restart a game, open that application's
+  instance, "No application uses this instance now: to launch or restart a game, open that application's
   page" follows, and the bar offers no game row, so a press there starts no application that only happens
   to come first. Reconnect and check stays.
 - Under the refresh, with no heading, a square tile for each application, all of one size, as many to a
   line as the width takes, from the left. A tile shows the application's name, "In use" when it uses the
-  device now, its first three resources that were read (then the others, in the order of its Goals page),
+  instance now, its first three resources that were read (then the others, in the order of its Goals page),
   and "Click for all" when it has more.
 - A click opens the tile: under the tiles, all of its readings, a line each, with **Go to This
   Application's Page**; another click closes it.
-- A click on an application's card, or on another tab, leaves the device's page.
+- A click on an application's card, or on another tab, leaves the instance's page.
 
 The live view's refresh button is **Refresh This Instance's Latest Picture**. Under the live view of one
 application, under the refresh, its **Resource readings**, a line each, from the left: the resource's name,
 how much, its goal ("Goal …", when it has one), and when it was read ("read 12:03").
 - Only what the Runtime read, never a number of the console's own. The resources are the entries of the
   application's Goals page whose pool the Runtime can read, named and ordered as there; the amounts are the
-  instance facts those pools are published as.
+  application facts those pools are published as.
 - The names and goals come from its `GoalView`, read once as the view shows, as another application is
   picked, and at most every ten minutes after.
 - The amounts come from `InstanceFactSnapshot`, every 30 seconds (60 after a failure) while the view shows
@@ -2022,46 +2022,46 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
   Goals page's materials are listed". When the Runtime gives their readings of its own, they will come
   before the materials.
 
-Each instance's card has a button of its own. While the instance has no pause of its own it is **Pause
-This Instance's Scheduling**: one `PauseScheduling` of that instance alone, with the console's own reason
+Each application's card has a button of its own. While the application has no pause of its own it is **Pause
+This Application's Scheduling**: one `PauseScheduling` of that application alone, with the console's own reason
 `console_pause_account` and the same drain timeout as Pause All (the lowest the Runtime takes, 1 s), sent
 once on a worker thread over a fresh person's connection (actor `user`) and never again by itself. No new
-task of that instance is scheduled. It is a person's pause (`stand`, Runtime v0.12.73 on, #480 PG-2c):
+task of that application is scheduled. It is a person's pause (`stand`, Runtime v0.12.73 on, #480 PG-2c):
 nothing but a person's resume lifts it, not something in its way, not a shutdown of the Runtime, not a
-failure of the Runtime's own. Unlike the global pause an instance pause drains: a task still running on the
-instance once that second has passed is asked to stop at its next checkpoint, and then the device is handed
+failure of the Runtime's own. Unlike the global pause an application's pause drains: a task still running on the
+application once that second has passed is asked to stop at its next checkpoint, and then the instance is handed
 back once nothing uses it. The Runtime answers once that is done or, at the latest, at the end of the drain
 timeout and its 30 s checkpoint grace, 31 s after the press, which the card says while it is out. An answer
 before the hand-back is done is no failure, and the Runtime carries the rest on by itself. From a Runtime
-that answers an instance pause's mode and what is in its way in its status (v0.12.75 on, #480 PG-2e), the
-line under the button then says only that the instance's scheduling is paused, from the first status read
+that answers an application pause's mode and what is in its way in its status (v0.12.75 on, #480 PG-2e), the
+line under the button then says only that the application's scheduling is paused, from the first status read
 that shows the pause, and the card's main line says the rest (below); the technical log keeps what the
 answer said. From an older Runtime that line says what was still in its way at the answer (a task still
-running, a scheduled task not settled yet, another party holding the device, the Runtime's own emulator
-start or stuck recovery, another request queued for the instance, a client's reset owed, a close of the
-device session refused for now or a check that failed, each tried again), or, with nothing in its way at
-that moment, that it was still waiting for the running tasks or still handing the device back, until a
-read shows the device handed back.
+running, a scheduled task not settled yet, another party holding the instance, the Runtime's own emulator
+start or stuck recovery, another request queued for the application, a client's reset owed, a close of the
+instance session refused for now or a check that failed, each tried again), or, with nothing in its way at
+that moment, that it was still waiting for the running tasks or still handing the instance back, until a
+read shows the instance handed back.
 
-The card's main line says where any instance pause still on its way stands, the console's own or another
-party's: **Finishing up: <task>** while its runs drain, **Handing the device back** while its device is
+The card's main line says where any application's pause still on its way stands, the console's own or another
+party's: **Finishing up: <task>** while its runs drain, **Handing the instance back** while its instance is
 handed back. From v0.12.75 the status also says what the pause's latest check read in its way, and the line
 adds it as that check's words: "Finishing up: <task>; still in the way at the last check: …" and "Handing
-the device back; in the way at the last check: …". The status runs no check of its own, so the words are as
+the instance back; in the way at the last check: …". The status runs no check of its own, so the words are as
 old as the pause's latest check: up to ten seconds after a check that failed, and older while a check waits
-(for a run it drains again, or for the instance's admission guard another party holds). While the runs
+(for a run it drains again, or for the application's admission guard another party holds). While the runs
 drain, the one thing the drain reads, a task still running, is not said again: "Finishing up" with its task
 says it already, and that the task was asked to stop at its next checkpoint holds only past the pause's
 drain timeout, which another party's pause may set to a minute (`actingctl pause`) or five (the Lab's
 `pause` row). A task the hand-back finds running is said as "a task is still running" alone, for the
 same reason: the hand-back drains it again under that same drain timeout before it asks it to stop. With no word the line says the stage alone, never that nothing is in the way: the status
 answers none before the hand-back's first check, which may wait for the admission guard as long as the
-caller's time, up to 330 s under the Lab's default drain. A pause is quiet once its device is handed back,
+caller's time, up to 330 s under the Lab's default drain. A pause is quiet once its instance is handed back,
 which only the stage says; the card then says who lifts it. The mode is not kept across a restart of the
 Runtime: every pause restored at a start answers `stand`, a tool's hold among them, and who set a pause is
-still told by its reason. A close of the device session that could not be confirmed fences the instance
-and is not tried again: on the console's own pause the card says so, and that Resume This Instance's
-Scheduling connects it again; on another party's it says only that the instance is fenced and the close is
+still told by its reason. A close of the instance session that could not be confirmed fences the application
+and is not tried again: on the console's own pause the card says so, and that Resume This Application's
+Scheduling connects it again; on another party's it says only that the application is fenced and the close is
 not tried again, since the card has no button for that pause (the ledger window may offer its resume,
 below).
 
@@ -2069,70 +2069,70 @@ Of a pause pressed on the card, the line under the button says as well when a re
 before it finished up (no pause holds then),
 and when the Runtime closed before it finished up (the pause is kept, and the next start restores it). A
 pause the Runtime answers as failed is said in red with the code and its words, and with no claim either
-way about the pause: a failure in a stage (a fatal error, or one that fenced the instance) leaves a
+way about the pause: a failure in a stage (a fatal error, or one that fenced the application) leaves a
 person's pause in effect, while a fatal error before the pause was recorded leaves none, and the answer
 does not tell the two apart, so the card's state says whether a pause holds. A refusal, a pause the
 Runtime denied or whose record it could not write, set nothing. Under the pause the console set there, in whatever
-stage, the button is **Resume This Instance's Scheduling**: one conditional `ResumeScheduling` of that
-instance, its condition the owner epoch and the revision of the status read the card was painted from, so
+stage, the button is **Resume This Application's Scheduling**: one conditional `ResumeScheduling` of that
+application, its condition the owner epoch and the revision of the status read the card was painted from, so
 the Runtime refuses it and lifts nothing once that pause has changed. It goes at one press, without the
 confirmation Put All on Duty asks of another tool's pause, since the console set this pause itself; the
-Runtime resumes a person's pause in every stage. A pause whose device is handed back is resumed by
-connecting the device again, which can take about half a minute; a reconnect that fails is said in red with
-its code, and the resume stands. One still draining or handing its device back is lifted at once and
+Runtime resumes a person's pause in every stage. A pause whose instance is handed back is resumed by
+connecting the instance again, which can take about half a minute; a reconnect that fails is said in red with
+its code, and the resume stands. One still draining or handing its instance back is lifted at once and
 connects nothing (what still used the instance goes on); but a fenced
-instance (a close of its device session that could not be confirmed) and one whose hand-back has already
-begun closing its device session are resumed by the reconnect, as a handed-back one is. Whether a
+application (a close of its instance session that could not be confirmed) and one whose hand-back has already
+begun closing its instance session are resumed by the reconnect, as a handed-back one is. Whether a
 reconnect ran is said by the cause the Runtime's answer carries, which the console reads since its pin to
 v0.12.74 (`resume_scheduling_expected_as`), not by the shape of the self-check, both of whose
 sides are then `ok: false` with no code: with `scheduling_resume_without_reconnect` (which a v0.12.73
-Runtime already answers) the card says that the instance's scheduling is resumed and that, the pause not
-having finished up, the device was not connected again. An iOS handset (Runtime v0.12.74 on), whose device
+Runtime already answers) the card says that the application's scheduling is resumed and that, the pause not
+having finished up, the instance was not connected again. An iOS handset (Runtime v0.12.74 on), whose device
 system has no input backend in this Runtime (v0.12.75 gives it a read-only capture backend, nothing more),
 is the exception to every reconnect: its resume lifts the pause in any stage and connects nothing, a fenced
 one's too, whose fence stays (nothing can certify it again until the Runtime can operate it), and with
-`scheduling_resume_without_backend` the card says that the instance's scheduling is resumed and that, an
-iOS phone this Runtime version cannot operate yet, no device was connected. Neither is red. Two codes of the
+`scheduling_resume_without_backend` the card says that the application's scheduling is resumed and that, an
+iOS phone this Runtime version cannot operate yet, no instance was connected. Neither is red. Two codes of the
 resume's self-check name no failed reconnect, and the card says what they mean, in red only when the code's
-category is not informing: `dispatch_paused_instance`, an instance added while the Runtime was stopped whose
+category is not informing: `dispatch_paused_instance`, an application added while the Runtime was stopped whose
 first-start pause was not applied yet, so the Runtime holds it again with that pause (`instance.added`) and
-the card says it is resumed but held again by it; and `player_hold_active`, a player holding the device, so
+the card says it is resumed but held again by it; and `player_hold_active`, a player holding the instance, so
 nothing reconnected. A third, `instance_not_running`, says the emulator was off when the resume checked the
-device: the card says the instance's scheduling is resumed and that, its emulator not running, no device
+instance: the card says the application's scheduling is resumed and that, its emulator not running, no instance
 was connected this time, which is no failure and never red. That line goes by itself once the status shows
-the instance doing anything (its emulator's start or its startup flow among them); a line of a reconnect
-that failed goes once the status shows a run on the instance, which needed the device connected. What a
+the application doing anything (its emulator's start or its startup flow among them); a line of a reconnect
+that failed goes once the status shows a run of the application, which needed the instance connected. What a
 press came to is said on the card: done (a resume done while a global pause holds adds that no task is scheduled for the
-instance until that one is lifted too); a pause that already holds, which keeps its reason; a refusal,
-in red, its code verbatim and the code's words (a fixture instance, for one, is refused with
+application until that one is lifted too); a pause that already holds, which keeps its reason; a refusal,
+in red, its code verbatim and the code's words (a fixture application, for one, is refused with
 `fixture_execution_scope_forbidden`); or not confirmed, which is not sent again. While
 `resume_elsewhere_reasons` cannot be used the card still lifts this pause, as the top bar still lifts its
 own Pause All; a settings file that lists `console_pause_account` leaves it to "whoever set it", like
-any reason listed. The card resumes only the console's own instance pause: any other pause of the
-instance, another tool's or one set with `actingctl pause --instance`, is said on the card by who lifts it
-as before, and the ledger window resumes those it may (below). A newly added instance's pause (reason
+any reason listed. The card resumes only the console's own application pause: any other pause of the
+application, another tool's or one set with `actingctl pause --instance`, is said on the card by who lifts it
+as before, and the ledger window resumes those it may (below). A newly added application's pause (reason
 `instance.added`: the Runtime holds an `instances[]` entry that declares `start_paused` with it at the first
 start that sees it, or, when another pause already held the entry then, at that pause's release; and the
-Lab's `instance add` sets it on the instance it has just added) has words of its
-own while the ledger window resumes it: the card says "Newly added instance: its scheduling is held until
+Lab's `instance add` sets it on the application it has just added) has words of its
+own while the ledger window resumes it: the card says "Newly added application: its scheduling is held until
 you resume it in Troubleshooting and Ledger", and the line above the Daily Tasks list says it too, in
 place of "Paused by another tool" and the raw reason; when only whoever set it lifts it (the settings file
 lists that reason, or `resume_elsewhere_reasons` cannot be used), the card says so, as for any reason
 listed. From the command line, `actingctl pause
 --state-root <state root> --instance <alias>` and `actingctl resume` with the same flags, or the MCP tools
-`ac_pause` / `ac_resume` (see "MCP for agents"), still pause and resume one instance.
+`ac_pause` / `ac_resume` (see "MCP for agents"), still pause and resume one application (the Runtime's `--instance`).
 
-Over the live view, the rescue bar has one more row while the instance does something: **Stop This Run**
+Over the live view, the rescue bar has one more row while the application does something: **Stop This Run**
 for a run another tool started (#429 UI-3e2, R-6's first slice, Runtime v0.12.53 or later), and **Close
 This Task** for a run the scheduler dispatched (UI-3e2b, R-8 and R-6b, Runtime v0.12.55 or later); a
-scheduled run has no button that only stops it. It can be pressed while the instance's activity in the
+scheduled run has no button that only stops it. It can be pressed while the application's activity in the
 last status read names its `request_id`: a run another tool started (`direct_run`: a run of the Lab's
 `run start`, `actingctl task-run` or the MCP tool `ac_run_pack`, say), and a scheduled run that names its
 `package_id` too (`policy_run`, one finishing under the global pause included). The Runtime's own steps
 (starting, recovering or winding down when idle) send nothing: the button stays off and says why. One
 press sends it, with no second question, and no pause, quiet time or fence holds it back. Stop This Run
 sends one `StopInstanceRun` on a worker thread over a fresh person's connection, `wait_ms` 5 s; the
-Runtime stops the run at its next checkpoint, resets the device itself with the run's own lease, and
+Runtime stops the run at its next checkpoint, resets the instance itself with the run's own lease, and
 answers. What it came to is said under the row, with when; never a code or a request id on screen, and
 the stopped run's request id only in the technical log. After an answer that the run still stops
 (`settled: false`), or one not confirmed, the stop is sent once more, and only once, when a status read
@@ -2141,7 +2141,7 @@ nothing sends it on a timer, and a refusal or one not sent is not sent again. Th
 had ended, as the follow-up reads it, is said with the time the console learned it ("Stopped (learned
 at hh:mm:ss)"), not the time the Runtime ended the run, which was earlier; an answer within the first
 request's wait is said with its time alone. A Runtime that restarted,
-an instance no longer listed or a reading thread gone leaves the result unknown, and nothing more is
+an application no longer listed or a reading thread gone leaves the result unknown, and nothing more is
 sent; a run that does not end is waited for as long as it runs, with no limit of the console's own. A
 Runtime before v0.12.53 answers `not_implemented` (which records nothing), and both buttons then stay
 off for that Runtime's owner epoch. Whether another console or tool already asked the run to stop is not
@@ -2149,20 +2149,20 @@ seen here: another press costs only three more ledger records (`ui.action`, `com
 `command.validated` or `command.rejected`), and still reads the result.
 
 Close This Task closes the task first and then stops this run, on one fresh person's connection: it reads
-the instance's `PackScheduleView`; when the run's package is in it, it writes one row of the instance's own
+the application's `PackScheduleView`; when the run's package is in it, it writes one row of the application's own
 scope from now on, without an end, that the package is not scheduled (the very row the Daily Tasks
 switch writes when turned off, naming no version, so that another package changed a moment ago does not
 make it a conflict; `fact_observation_not_newer` is sent once more at once), and only once that is
 Completed sends the stop above. A close row not written (refused, not sent, not confirmed) stops nothing,
 and the line says "Not closed: …. This run was not stopped either" or that whether the close was written
-is not known. A package the view does not name (the instance's daily tasks do not run it: a reading's
+is not known. A package the view does not name (the application's daily tasks do not run it: a reading's
 maintenance, or the catalog changed since the dispatch) gets no row, which the list could neither show
-nor withdraw, and its run is only stopped: once it stopped, "This task pack is not one of this instance's
+nor withdraw, and its run is only stopped: once it stopped, "This task pack is not one of this application's
 daily tasks, so only this run was stopped"; otherwise (not confirmed, still stopping, refused, a restart
-and the like) "This task pack is not one of this instance's daily tasks, so nothing was closed here",
+and the like) "This task pack is not one of this application's daily tasks, so nothing was closed here",
 followed by what the stop came to. A view that is not read does nothing ("Not closed: …"); a view whose
 connection ended before its answer (the client's `runtime_operation_unsupported`) is a view not read too
-("Not closed: the connection ended before this instance's task switches were read …. This run was not
+("Not closed: the connection ended before this application's task switches were read …. This run was not
 stopped either"), not a Runtime without task switches. A view or a close row answered `not_implemented`
 (before 0.12.55) does nothing either, and Close This Task then stays off for that Runtime's owner epoch
 ("This Runtime cannot close a task from here yet"), as the Daily Tasks switches are not read then (and,
@@ -2172,13 +2172,13 @@ whether the task was closed and whether this run stopped are both unknown, the c
 saying what holds, and nothing is sent again. Once closed, the line begins "Closed this task
 (hh:mm:ss); it is no longer scheduled", followed by what the stop came to, and once the run stopped, "To
 bring the task back, turn it on under Daily Tasks": that is the way back, where its row then says "Set
-for this instance: turned off (since hh:mm)". The follow-up only stops; it writes no close row again.
-While the close is out every switch of the instance is greyed out; while a switch's write is out the button
-is, and Stop This Run too ("This instance's task switches are being changed; a moment"). In the ledger, the close is one
+for this application: turned off (since hh:mm)". The follow-up only stops; it writes no close row again.
+While the close is out every switch of the application is greyed out; while a switch's write is out the button
+is, and Stop This Run too ("This application's task switches are being changed; a moment"). In the ledger, the close is one
 `fact.published`, the stop three records, a follow-up three more. Of a package that has daily tasks and
-also reads instance data, the close row closes its daily tasks, and the Runtime's reading of instance data
+also reads application data, the close row closes its daily tasks, and the Runtime's reading of application data
 (`_fact_refresh`) is dispatched as before. A scheduled run still queued or being prepared is not in the
-status read and cannot be pressed; Pause This Instance's Scheduling keeps such runs from going. A stop is no failure:
+status read and cannot be pressed; Pause This Application's Scheduling keeps such runs from going. A stop is no failure:
 nothing retries, backs off, pauses the task or starts a ladder. A direct run's lines are as before, and
 it writes no close row. In the ledger window, a stopped scheduled run's `task.failed` (`contained_task_cancelled`),
 its `policy.execution_recorded` (result `stopped`) and the scheduler driver's `runtime.failed` say
@@ -2188,10 +2188,10 @@ the Daily Tasks tab a dispatch that is over this round says "Ended this round", 
 through or was stopped.
 
 - **Conditional resume (ledger window)**: below the technical lines the window lists the global pause and
-  each instance's pause of its last status read (reason, revision, since), each by its own scope. One
+  each application's pause of its last status read (reason, revision, since), each by its own scope. One
   another tool or the console itself set (the console's own line says "Paused by This Console", not
-  "Paused by Another Tool") — the global one, an instance's whose device is handed back, or, by the mode
-  the status answers (Runtime v0.12.75 on), a person's instance pause still on its way, the console's own
+  "Paused by Another Tool") — the global one, an application's whose instance is handed back, or, by the mode
+  the status answers (Runtime v0.12.75 on), a person's application pause still on its way, the console's own
   or another party's — carries
   "Resume Scheduling…": the first press only shows the statement "resume this one pause" and "Confirm
   and Resume"; the confirm sends one conditional `ResumeScheduling` on a worker thread, over a fresh
@@ -2208,77 +2208,77 @@ through or was stopped.
   deployment's — any reason starting with `deploy-` — which the
   installer lifts (the console does not run `release-hold`); and one the Lab's rescue module set (Runtime
   0.12.48 on), its reason exactly `lab-<operation>-<unix ms>` with the operation one of `config`,
-  `deploy`, `down`, `instance` (the instance add, 0.12.52 on), `place`, `restore` and `rollback`, which
+  `deploy`, `down`, `instance` (its `instance add`, which adds an application, 0.12.52 on), `place`, `restore` and `rollback`, which
   that operation lifts as it finishes, except
   `down`, the stop, whose pause stays until it is lifted from the Lab ("a Lab rescue operation set this
   pause, and the operation lifts it when it finishes; one a stop set (reason starting lab-down-) is not
   lifted by itself: like one an operation that has stopped left behind, lift it from the Lab"), on the
-  top bar and the instance cards too. While
+  top bar and the application cards too. While
   that settings line cannot be used, every pause but a deployment's, a Lab rescue's and the console's
-  own two (Pause All, the global pause with reason `console_pause_all`, and Pause This Instance's Scheduling, an
-  instance's with reason `console_pause_account`) is of the first kind. Two pauses set for a person to
+  own two (Pause All, the global pause with reason `console_pause_all`, and Pause This Application's Scheduling, an
+  application's with reason `console_pause_account`) is of the first kind. Two pauses set for a person to
   lift after looking are neither a deployment's nor a Lab rescue's, so they carry "Resume Scheduling…"
   like another tool's pause unless `resume_elsewhere_reasons` lists their reason or, as just said, cannot
   be used, when they are of the first kind: `instance.added`, which the Lab's rescue
-  module's `instance add` (Runtime INST-5) sets on the instance it has just added and which, unlike that
+  module's `instance add` (Runtime INST-5) sets on the application it has just added and which, unlike that
   module's `lab-…` pauses, no operation lifts; and `policy_settlement_facts_skipped`, the hold the
-  Runtime's start sets on an instance whose settlement facts it could not record (Runtime ISO-START-1).
+  Runtime's start sets on an application whose settlement facts it could not record (Runtime ISO-START-1).
   No Runtime release up to 0.12.51 sets either; both come with 0.12.52, and the pinned 0.12.81
   has both; from 0.12.60 the Runtime's start also sets `instance.added` on an entry that declares
   `start_paused` (#453 S2). The pinned Runtime also sets it on such an entry that start found held by a
   pause of another reason, when that pause is released while the Runtime runs (a person's resume from
-  this window included), so it is not always the instance's first pause. An instance's `instance.added`
-  line says "Pause of a Newly Added Instance" in place of "Paused by Another Tool", with the same reason,
+  this window included), so it is not always the application's first pause. An application's `instance.added`
+  line says "Pause of a Newly Added Application" in place of "Paused by Another Tool", with the same reason,
   revision and since; whether it is offered, and who lifts it, are as above. A Lab recording's hold
   (Runtime 0.12.64 on) is a kind of its own: an
-  instance's pause whose reason is exactly `lab-record-<unix ms>`, digits only after the prefix (the
-  Lab's `record start` pauses only the instance it records; the same reason on another scope, and any
+  application's pause whose reason is exactly `lab-record-<unix ms>`, digits only after the prefix (the
+  Lab's `record start` pauses only the application it records; the same reason on another scope, and any
   other `lab-` reason, is as before). Its line says "Held by a Lab Recording", that the Lab is
-  recording on this instance and that ending the recording lifts it, and how long ago the hold began,
+  recording on this application and that ending the recording lifts it, and how long ago the hold began,
   by the milliseconds in its reason ("Hold Began 3 days ago"), so a fresh one and a forgotten one can
-  be told apart at a glance; the instance card and the Daily Tasks tab say the same. Ending the
+  be told apart at a glance; the application card and the Daily Tasks tab say the same. Ending the
   recording (`record stop`, `record archive`) resumes only the pause that shows that reason; a pause
   has no expiry, so a recording left unended, or one whose end could not release its pause (the Lab
-  then keeps the hold), keeps its instance out of scheduling, and the window still offers a resume,
+  then keeps the hold), keeps its application out of scheduling, and the window still offers a resume,
   "Resume Scheduling Anyway…". Its first press adds to the line what that does: once resumed,
-  scheduling comes back to the instance, and if the recording has not ended every press it makes
+  scheduling comes back to the application, and if the recording has not ended every press it makes
   after that carries the warning `instance_not_held` in its answer, and what it records may mix in a
   scheduled task's screens; and that the Runtime refuses the resume if the pause has changed, as when
   the recording has just ended and lifted it. Beside it come the statement "resume this one pause;
-  the recording no longer holds the instance" and "Confirm and Resume Anyway". The confirm sends one
+  the recording no longer holds the application" and "Confirm and Resume Anyway". The confirm sends one
   conditional `ResumeScheduling`, as for any other pause. After such a resume the recording's end
   finds no pause of its own and answers `already_gone`, which is no failure. One whose reason
   `resume_elsewhere_reasons` lists, or any while that line cannot be used, is of the first kind: only
-  why, no button. Any other instance pause still draining or handing its device back says what it is
-  still doing and what its latest check read in its way, as the instance card says it (above), and gets the
+  why, no button. Any other application pause still draining or handing its instance back says what it is
+  still doing and what its latest check read in its way, as the application card says it (above), and gets the
   button by the mode the status answers, the one the Runtime judges a resume by: a person's pause
   (`stand`: the console's own, `actingctl pause`'s, MCP's, the Lab's `pause` row's) in every stage, since
   it stands until a person lifts it and may stay on its way with no bound (a close that could not be
-  confirmed keeps it handing its device back until a person's resume); a tool's hold (`quiet_or_lift`, a
-  Lab recording's) only once its device is handed back, since the Runtime refuses it before. The mode decides only whether the Runtime takes a resume now. Who lifts a pause is
+  confirmed keeps it handing its instance back until a person's resume); a tool's hold (`quiet_or_lift`, a
+  Lab recording's) only once its instance is handed back, since the Runtime refuses it before. The mode decides only whether the Runtime takes a resume now. Who lifts a pause is
   still its reason's to say, so a pause only whoever set it lifts, a deployment's and a Lab rescue's get no
   button in any stage; and the mode does not say whose a pause is, since it is not kept across a restart:
   every pause restored at a start answers `stand`, a recording's hold too, which its reason still tells and
   whose words and warning stay. From a Runtime before v0.12.75, whose status answers no mode, only the
-  console's own instance pause gets the button while still on its way, as before. The ledger's records of
+  console's own application pause gets the button while still on its way, as before. The ledger's records of
   a pause's life (below) move none of this: they say what happened, not what holds. The
-  console's own instance pause is a person's, which the Runtime resumes in every stage (v0.12.73 on); one
-  still draining or handing its device back is lifted without a reconnect, unless the instance is fenced or
-  its hand-back has begun closing its device session, when the resume reconnects it. An iOS handset's
+  console's own application pause is a person's, which the Runtime resumes in every stage (v0.12.73 on); one
+  still draining or handing its instance back is lifted without a reconnect, unless the application is fenced or
+  its hand-back has begun closing its instance session, when the resume reconnects it. An iOS handset's
   resume (Runtime v0.12.74 on) never reconnects: it lifts the pause and connects nothing, and a fenced
   one stays fenced. The result line says either by the cause the Runtime's answer carries: "the pause
-  had not finished up, so the device was not connected again" (`scheduling_resume_without_reconnect`),
-  or "it is an iOS phone, which this Runtime version cannot operate yet, so no device was connected"
+  had not finished up, so the instance was not connected again" (`scheduling_resume_without_reconnect`),
+  or "it is on an iOS phone, which this Runtime version cannot operate yet, so no instance was connected"
   (`scheduling_resume_without_backend`), neither in red. A resume whose self-check names
-  `dispatch_paused_instance` says that the instance, added while the Runtime was stopped, is held again by its
-  first-start pause, and one naming `player_hold_active` that a player holds the device, so it was not
+  `dispatch_paused_instance` says that the application, added while the Runtime was stopped, is held again by its
+  first-start pause, and one naming `player_hold_active` that a player holds the instance, so it was not
   connected again; each with the code and its words, in red only when the code's category is not
-  informing. One naming `instance_not_running` says that the emulator is not running, so no device was
+  informing. One naming `instance_not_running` says that the emulator is not running, so no instance was
   connected this time, which is no failure, never in red. Each line shows its pause's reason verbatim,
   whatever the operator wrote.
-- **A pause's life (ledger window)**: from Runtime v0.12.74 (#480 PG-2d) each moment of an instance
+- **A pause's life (ledger window)**: from Runtime v0.12.74 (#480 PG-2d) each moment of an application
   pause's life that its answer and its stage do not tell is one `runtime.lifecycle_observed` record of
-  phase `device_state_observed`, under the instance and the links of the pause's own request (an iOS
+  phase `device_state_observed`, under the application and the links of the pause's own request (an iOS
   phone's pause no request set has fresh links of its own), so typing that request id (the detail's
   Request ID) into the id box gathers one pause's records; its level is its code's category. The window
   reads them as it reads every row, online and offline, in the public projection, which keeps their codes
@@ -2287,12 +2287,12 @@ through or was stopped.
   Code): `scheduling_pause_standing`, "Pause Still Finishing Up", with where it stood, what was
   in its way (a close that could not be confirmed said without the card's button, since the record does
   not say whose pause it was) and, for a check that failed, the code under it; `scheduling_pause_settled`, "Pause Finished
-  Up": the tasks stopped and the device was handed back, and the pause still holds;
+  Up": the tasks stopped and the instance was handed back, and the pause still holds;
   `scheduling_resume_without_reconnect`, resumed before it finished up and not reconnected, a record filed
   under the pause's request, not the resume's; `scheduling_pause_kept_at_shutdown`, with its stage: the
   Runtime closed before the pause finished up, and the pause stays until the next start;
   `scheduling_pause_lifted_not_quiet`, a warning and so in the Errors tab too: a tool's pause lifted before
-  the instance was quiet, so it paused nothing, with what was in its way and the code of the failure that
+  the application was quiet, so it paused nothing, with what was in its way and the code of the failure that
   ended it, but not which tool's it was, which the projection leaves out; and
   `scheduling_resume_without_backend`, an iOS phone's pause lifted with nothing connected. Any other
   `device_state_observed` record (the emulator watch's, the idle check's) shows as before. From v0.12.75
@@ -2300,40 +2300,40 @@ through or was stopped.
   woke, `idle_wake_cause` (`task_due`, `action_changed`, `owed_at_start` or `planned_time_reached`), which
   the public projection keeps, online and offline, and the console shows as a plain value of the payload,
   with no words of its own; the `task_id` beside a `task_due`, a name, the projection leaves out. These
-  records say what happened, and neither the instance cards nor the pause lines read them: what a pause is
+  records say what happened, and neither the application cards nor the pause lines read them: what a pause is
   doing now is the status's stage, and from v0.12.75 the status also says its mode and what its latest
   check read in its way. A settled record comes only after the stage is `released`, and from v0.12.75 the
   Runtime writes it, as a kept-at-shutdown record after the caller's time, only while the pause still
   holds, under the gate every lift takes: none comes after the lift or the resume's own record, and a pause
   resumed first, quiet within its caller's time or restored at a start writes no settled record at all.
-- **An unavailable instance's probes and its facts (ledger window)**: from Runtime v0.12.76 four
-  kinds of `runtime.failed` record, mostly under an instance, get the console's own words: a few after the event name on
+- **An unavailable application's probes and its facts (ledger window)**: from Runtime v0.12.76 four
+  kinds of `runtime.failed` record, mostly under an application, get the console's own words: a few after the event name on
   the row, which stays "Runtime Failed", and lines of the detail, their outcome in a sentence (Outcome)
   and, when the record names one (the last never does), the code its `failure_code` names with its words
-  (Cause Code). The first three are of an instance its device self-check made unavailable to the
+  (Cause Code). The first three are of an application its instance's self-check made unavailable to the
   scheduler, which the Runtime then checks again by itself: `instance_unavailable_probe_failed`, "Automatic
   Check Failed", one such check that did not pass, with why when the record says;
-  `instance_unavailable_probe_passed`, "Automatic Check Passed, Instance Available Again", an info, with
+  `instance_unavailable_probe_passed`, "Automatic Check Passed, Application Available Again", an info, with
   why it had been unavailable when the record says; `instance_unavailable_awaiting_person`, "Unavailable
-  Too Long, Needs a Person", the instance unavailable for the configured reminder time while the checks go
+  Too Long, Needs a Person", the application unavailable for the configured reminder time while the checks go
   on, with why it is unavailable when the record says, and, when its cause code is `panic_caught`,
   "Automatic Checks Stopped by an Error, Needs a Person": the automatic check itself failed, so the
-  instance gets no more of them in this unavailability until the Runtime restarts, and a person's check or
-  resume that passes makes it available again. The fourth, `fact_store_capacity_share_reached`, "Instance
-  Facts Nearly Full", says that the instance's own facts reached four fifths of their limit; facts bringing
+  application gets no more of them in this unavailability until the Runtime restarts, and a person's check or
+  resume that passes makes it available again. The fourth, `fact_store_capacity_share_reached`, "Application
+  Facts Nearly Full", says that the application's own facts reached four fifths of their limit; facts bringing
   new keys the limit has no room for are refused, while those only updating keys it already holds are
   still taken. The public projection keeps of these records only the code, `operation` and
-  `failure_code`, so a row cannot say which check it was, how long the instance has been unavailable or
+  `failure_code`, so a row cannot say which check it was, how long the application has been unavailable or
   when the next check is due. The three warnings are in
   the Errors tab too. The status member `unavailable` (revision 14) the console decodes but does not show
   yet: that is a later slice (#489).
-- **An entry-blocked instance (ledger window)**: from Runtime v0.12.77 three more kinds of
-  `runtime.failed` record under an instance, all warnings, get the console's own words the same way. They
-  come of runs that fail at their entry, the game left on a screen no package knows: the instance is
+- **An entry-blocked application (ledger window)**: from Runtime v0.12.77 three more kinds of
+  `runtime.failed` record under an application, all warnings, get the console's own words the same way. They
+  come of runs that fail at their entry, the game left on a screen no package knows: the application is
   blocked, its candidates wait, and the Runtime recovers it by itself.
-  `instance_entry_blocked_awaiting_person`, "Tasks Keep Failing to Get In, Needs a Person": tasks on the
-  instance have kept failing to get in, with none getting in between, for the configured reminder time;
-  bring the game to a known screen, then run a task on the instance, or pause and resume it.
+  `instance_entry_blocked_awaiting_person`, "Tasks Keep Failing to Get In, Needs a Person": tasks of the
+  application have kept failing to get in, with none getting in between, for the configured reminder time;
+  bring the game to a known screen, then run a task of the application, or pause and resume it.
   `instance_entry_blocked_recovery_failed`, "Could Not Get In, Automatic Recovery Did Not Help", whose
   detail says how the recovery ended by the record's `entry_recovery_end`: it ran out (`exhausted`) and
   is tried again by itself on a growing interval; the game asked for an update (`update_dialog`), so no
@@ -2343,27 +2343,27 @@ through or was stopped.
   keeps failing to get in while other tasks get in, and reached its failure threshold, so it is not
   scheduled again before its activity window ends; placing its mended package schedules it again at once.
   From Runtime v0.12.144, a fourth: `instance_entry_task_failing_awaiting_person`, "A Task Keeps Failing
-  to Get In, Needs a Look": one task keeps failing at its entry and no run has got in on the instance
-  since its first failure, for the configured reminder time. Unlike the first, the instance is not
+  to Get In, Needs a Look": one task keeps failing at its entry and no run of the application has got in
+  since its first failure, for the configured reminder time. Unlike the first, the application is not
   blocked by it: the other tasks are scheduled as before, and the Runtime goes on trying this task at its
   intervals. Look at the task's package and its entry (placing a mended package starts its count again),
-  or bring the game to a known screen and run a task on the instance. Which task, how many times and for
+  or bring the game to a known screen and run a task of the application. Which task, how many times and for
   how long are in the Runtime's own log, not in the row. It is told once per such series; a run let in
-  on the instance ends the series.
+  for the application ends the series.
   Each names the failure at the entry as its cause code when the record does. The public projection
   keeps `operation`, `failure_code` and `entry_recovery_end` and drops the rest, so a row cannot say
   which task, for how long, or when the next try is.
 - **An application that keeps failing to come to the front (ledger window)**: from Runtime v0.12.147,
-  `instance_switch_failing_awaiting_person`, a `runtime.failed` warning under the instance, "The App Keeps
-  Failing to Come to the Front, Needs a Look": the switch that brings the instance's application to the
+  `instance_switch_failing_awaiting_person`, a `runtime.failed` warning under the application, "The App Keeps
+  Failing to Come to the Front, Needs a Look": the switch that brings the application to the
   front before a run has failed at least twice in a row, for the configured reminder time. It is a
   reminder of that moment, not a state: the series ends when a switch or a run succeeds, scheduling is
   resumed or the Runtime restarts, and no record says so, so nothing on the console stays lit for it. Each
-  failed run still counts as failed, and no recovery starts by itself; look at the instance's screen, and
+  failed run still counts as failed, and no recovery starts by itself; look at its instance's screen, and
   restart the application or the emulator with the Runtime's own tools when it does not start. The detail
   names the step that failed (`application_switch_step`: reading which app is in front, stopping another
-  app on the device, the startup package, or renewing the device's lease after the startup) and the cause
-  code; how many times and for how long the public projection drops, and the instance's run records have
+  app on the instance, the startup package, or renewing the instance's lease after the startup) and the cause
+  code; how many times and for how long the public projection drops, and the application's run records have
   the rest.
 - **An internal fault in one run (ledger window)**: from Runtime v0.12.149,
   `contained_task_breach_contained`, a `runtime.failed` warning, "An Internal Fault in This Run; Only It
@@ -2372,14 +2372,14 @@ through or was stopped.
   of its records), or of what the Runtime keeps of that run, failed: the package or the program has
   something to check, most likely a fault of the Runtime or its kernel worth reporting. From v0.12.150 it
   is also told, with `lease_missing` or `lease_mismatch`, for a run that outlived its time limit and whose
-  lease was already taken back, so that it wrote no end record (the instance may be set apart for a while
+  lease was already taken back, so that it wrote no end record (the application may be set apart for a while
   and come back by itself; most likely a step did not return in time), and, with a `policy_run_*` code or
   `policy_task_request_invalid`, for a scheduled run whose scheduling context did not match it, which
   never started (the next one is dispatched as usual). The public projection drops the run's alias, and
-  the instance's run records have the details.
+  the application's run records have the details.
 - **The emulator host not moved to its desktop (ledger window)**: from Runtime v0.12.155,
-  `emulator_host_placement_held`, a `runtime.failed` warning under the instance, "The Emulator Host Was
-  Not Moved to Its Desktop" (#524 509q): before the instance's emulator started, the emulator host
+  `emulator_host_placement_held`, a `runtime.failed` warning under the application, "The Emulator Host Was
+  Not Moved to Its Desktop" (#524 509q): before the application's emulator started, the emulator host
   program was to be put on the desktop `emulator_host.next_start` names, and something held it, so it
   was not moved and nothing was started or ended for it; the start went on. A line under it says what
   held it, the record's `placement_hold`: an emulator still running (`emulator_running`), the vendor's
@@ -2389,14 +2389,14 @@ through or was stopped.
   told once within `emulator_host.placement_spacing_ms`. The public projection drops the desktops and
   the programs that ran.
 
-## Instance configuration
+## Application configuration
 
-The console no longer has an instance-configuration window. From Runtime 0.12.52 an emulator instance is
+The console no longer has an application-configuration window. From Runtime 0.12.52 an application on an emulator is
 added with the Lab's rescue module's `instance add` (Runtime `contracts/install-cli.md`, "Instances, the
-first slice"), which writes the entry and commits the configuration in one call and pauses the instance it
-adds (`instance.added`) until a person resumes it; any other change to the `instances` of the actingd
+first slice"), which writes the entry and commits the configuration in one call and pauses the application it
+adds (`instance.added`) until a person resumes it; any other change to the `instances` (the applications) of the actingd
 configuration (`actingd_config`) is made by hand as the Runtime's installation notes describe, then the
-Runtime is restarted. The workbench's "Add Instance" button opens the panel "Add an Instance" in the
+Runtime is restarted. The workbench's "Add Application" button opens the panel "Add an Application" in the
 main page's place (Workflow #492, slice C2), when the console was opened from an installation folder;
 the note under the button says that the panel only shows for now, and the path of that configuration
 file is below it, selectable to copy. The panel reads, once as it opens and once more at each "Read
@@ -2412,7 +2412,7 @@ picked beforehand when it is the only one; a name, offered from the game and the
 as it is typed; under "Show Advanced Settings" the touch and capture backends, checked as they are
 picked; in amber what could not be read but stops nothing; and an earlier add left unfinished. Its
 "Add" button stays off, saying that adding from here comes in the next version. Finding instances
-comes back with the console's own instance page in a later version.
+comes back with the console's own page for adding applications in a later version.
 
 ## Setup wizard acsetup
 
@@ -2521,11 +2521,11 @@ but that bridge, which the question then names (closing is held off while it is 
    ships no `acib` (so `check-config` warns `device_acib_missing` for such an entry), and that capture has
    never yet been run against a phone, so the box stays greyed. Nothing ticked is
    allowed too: the page then says the wizard installs only the core and sets up no instance, and how to add
-   instances later. Without MuMu, page 6 is passed by and MuMu is not looked for; without Android phone,
+   instances and applications later. Without MuMu, page 6 is passed by and MuMu is not looked for; without Android phone,
    page 7; with neither, page 8 too (Next on Games goes to Options, Back on Options to Games, the step bar
-   shows each page passed by as skipped). Unticking MuMu drops the emulators and instances chosen, as
+   shows each page passed by as skipped). Unticking MuMu drops the emulators chosen and their applications, as
    skipping page 6 does, and ticked again, page 6 looks for MuMu afresh; unticking Android phone drops the
-   phones and their instances and what page 7 found, and ticked again, page 7 lists afresh (the device
+   phones and their applications and what page 7 found, and ticked again, page 7 lists afresh (the device
    bridge it laid stays where it is, and the install takes it). The usage is the window's alone: the plan
    file has no field for it.
 3. **Files**: the install set is checked with a progress bar and a line in plain words under it (how many
@@ -2548,7 +2548,7 @@ but that bridge, which the question then names (closing is held off while it is 
    person ticks the ones to hand over, and Next with none ticked asks first (with Android phone ticked it
    goes on to page 7 instead, where the phones may bring instances). The page says what the
    wizard calls an instance from here on: each emulator ticked becomes one instance in ActingCommand; an
-   instance is one emulator or one phone, with the games signed in on it. An emulator another ActingCommand on this computer already uses is
+   instance is one emulator or one phone, and each game signed in on it is an application. An emulator another ActingCommand on this computer already uses is
    greyed, and ticking it asks first. The other installations are found two ways: a running
    `actingcommand-actingd.exe`, and a registered watchdog task (which finds a stopped one too); its
    configuration uses an emulator when it binds it by index, name, `serial` or adb port. Without MuMu the
@@ -2576,33 +2576,33 @@ but that bridge, which the question then names (closing is held off while it is 
    wrote where, keeps Next off and deletes nothing; "Refresh", or coming back to the page, lays again (a
    folder that still holds what that lay left is refused as any folder that is not new or empty is), and
    so does a page whose asking or listing failed.
-8. **Instances** (with an emulator or a phone ticked): per ticked emulator, its name on a line of its own
-   and below it the instance's name (by default "game-index"), game and server, the game's box taking the
+8. **Applications** (with an emulator or a phone ticked): per ticked emulator, its name on a line of its own
+   and below it the application's name (by default "game-index"), game and server, the game's box taking the
    rest of the line so a game's name in both languages shows whole; under Advanced, the touch and capture
    methods (both `nemu_ipc` by default) and "Open this emulator when ActingCommand starts" (off by
-   default). Per ticked phone, a phone's instance the same way, named "game-phoneN" by default, with a
+   default). Per ticked phone, a phone's application the same way, named "game-phoneN" by default, with a
    phone's methods under Advanced (`adb_shell_input` and `adb` by default; capture may be `scrcpy`) and no
-   emulator to open; the page says which instances are the emulators' and which the phones'. Names must
+   emulator to open; the page says which applications are on the emulators and which on the phones. Names must
    differ, hold no space, not begin with `-` (the Lab's command line, which binds a phone by its name,
-   would read such a word as an option) and not be too long: with two or more instances on one game, the
+   would read such a word as an option) and not be too long: with two or more applications on one game, the
    Runtime's schedule names each task copy `<id>@<name>`, at most 128 bytes, so a name's limit follows from
    the longest id in that game's `schedule.json`, and a phone's name is at most 248 bytes too.
 9. **Options**: desktop and Start menu shortcuts (on by default); run automatically after sign-in (the
    Runtime's watchdog scheduled task, **off by default**; leave it off when another ActingCommand on this
    computer already runs automatically); start when setup finishes (on); on the first start, keep every
-   instance paused (on: ActingCommand starts playing only after you check each instance in the console and
+   application paused (on: ActingCommand starts playing only after you check each application in the console and
    press "Put All on Duty"). Only a Runtime the wizard started takes the pause, so the pause goes with the
    start: without "start when setup finishes" it is greyed out and unticked, and the page says that the
-   instances then go on duty at the first start (a plan file with instances that asks for the pause without
+   applications then go on duty at the first start (a plan file with applications that asks for the pause without
    the start is refused). The watchdog needs no rule: it never starts a root that never started, so without
    "start when setup finishes" the installation stays down until you start it.
 10. **Confirm**: the location, versions, games, the usage ("MuMu emulator", "Android phone", both, or
     with nothing ticked "only the core, no instance"), with Android phone ticked the phones (how many and
-    their instances' names, or none chosen, to be added later), instances, options, the folders created
+    their applications' names, or none chosen, to be added later), applications, options, the folders created
     and the files written, all listed (with `licenses` when a chosen game or the text-recognition models
-    bring licence files, `install-wizard.config.json` with instances, the start and the pause, and
+    bring licence files, `install-wizard.config.json` with applications, the start and the pause, and
     `state\private\device-bindings.json` with a phone, the one file that keeps the phones' serials); with
-    instances and no first pause, a note that they go on duty as soon as ActingCommand starts. Page 4 says
+    applications and no first pause, a note that they go on duty as soon as ActingCommand starts. Page 4 says
     the same of the folders. Once Install is pressed there is no going back to the earlier pages.
 11. **Install**: step by step, each done, skipped or failed, the step under way with a line of detail and a
     progress bar. Before writing, the install files, the emulators and the folder are checked once more. A
@@ -2611,17 +2611,17 @@ but that bridge, which the question then names (closing is held off while it is 
 12. **Finish**: where it was installed, where the setup log is and which shortcuts were created. "Open
     console" (the new root's `ui\acui.exe`, started apart from the wizard and without any `ACTINGCOMMAND_…`
     or `ACTINGLAB_…` variable the wizard inherited) and "Open folder" are for the person to press; the wizard
-    opens nothing by itself. Only with instances does the page speak of them (all paused for now, and
+    opens nothing by itself. Only with applications does the page speak of them (all paused for now, and
     checking each in the console); with phones' instances it says they are bound, and that they connect
     and show their screen while running tasks comes in a later version. The page also says how to add
-    instances later, since the console cannot add
+    instances and applications later, since the console cannot add
     them yet: run the wizard again into another folder (a second, separate ActingCommand), or wait for a
     later version. A device bridge page 7 laid into another folder than the one installed stays there, and
     the page says where. After a failure the page says which step and why, offers to copy the error and
     to open the setup log (which holds the paths of the install folder and others, the profile folder
     written as `%USERPROFILE%`), and lists how to undo what the install actually did, item by item. A
     Runtime it started that may be running without a pause the install confirmed (no pause asked for, the
-    pause not set yet, or not confirmed by the start that brought the instances or by the last read) is
+    pause not set yet, or not confirmed by the start that brought the applications or by the last read) is
     closed formally before the failure is shown, and the list says it is stopped; a Runtime that may still
     run is listed with whether it is under the first pause, or that the pause is not confirmed and it may be
     playing, and how to stop it (open `<root>\ui\acui.exe` and hold "Request Shutdown", or run
@@ -2648,12 +2648,12 @@ but that bridge, which the question then names (closing is held off while it is 
   vision\               text recognition: ort\ (with ONNX Runtime's licence files, and DirectML.dll with
                         its own in ort\licenses\directml\ when the set carries it) and models\<model>\
   state\                the records (the state root)
-  state\private\device-bindings.json  the phone bindings (with a phone's instance only): each phone's
-                        serial for its instance, kept in this file alone
+  state\private\device-bindings.json  the phone bindings (with a phone's application only): each phone's
+                        serial for its application, kept in this file alone
   actingd.config.json   the Runtime's configuration
-  install-wizard.config.json  the full configuration with the instances (with instances and the first
+  install-wizard.config.json  the full configuration with the applications (with applications and the first
                         pause only; once in place, the same as the line above)
-  actingd.config.json.prev-<ms>  the configuration without the instances, kept by `config replace`
+  actingd.config.json.prev-<ms>  the configuration without the applications, kept by `config replace`
                         when step 14 puts the full one in place
   acui.toml             this installation's console settings (the language only)
   install-wizard.log    the setup log
@@ -2665,15 +2665,15 @@ file by file once more and laid no more); place the vision files, each against
 its hash, and the models' licences in `licenses\vision\`; lay out the standard packs (each zip's SHA-256 computed once more right before, against the set)
 and place the files beside each, each against its hash, in `licenses\<game>\`; check each game with
 `actinglab standard-pack check`; write the configuration (as `actingd.config.json.part` first); bind the
-phones, each phone's instance with `actinglab --json devices bind <name> --device-key <key> --key-salt-env
+phones, each phone's application with `actinglab --json devices bind <name> --device-key <key> --key-salt-env
 ACSETUP_DEVICE_KEY_SALT --config <root>\actingd.config.json.part --bound-via ui --root <root>`, by the
 device key page 7 listed it with under the same run's key salt (again given only in that variable of the Lab's
 environment), against the candidate before its check: the Lab finds the phone again by its key and
 writes its serial for the name into `state\private\device-bindings.json` and nothing else of the state
 root; only `device_binding_changed` passes, and a refusal stops the install with its code and what to do
 (`device_key_unknown`: the phone is not in adb's list now, unplugged or not connected again yet; `device_row_unbindable`: its
-state, debugging not allowed or no driver, for one), the step skipped without a phone's instance; put the
-configuration in place only once `actingd check-config` passes (it refuses a phone's instance without a
+state, debugging not allowed or no driver, for one), the step skipped without a phone's application; put the
+configuration in place only once `actingd check-config` passes (it refuses a phone's application without a
 binding, `device_binding_missing`); hand the root to the Runtime's own installer with `actinglab
 adopt`; write the console settings; create the shortcuts (named after the root folder, such as
 "ActingCommand Console (AC2)", with a number when that name is taken: someone else's is never touched);
@@ -2681,7 +2681,7 @@ start (`actinglab up`: exit 0, and none of the post-start checks its answer list
 `post_check.checks` with `fail_class` true may be `fail`, else the step fails naming each failed check with
 its values, since a start reports a failed check without refusing; one outside that class that fails, a
 slow ledger open for one, is noted only); pause for the first start (`actinglab pause --reason
-first-start`); connect the instances: stop the Runtime, put the configuration with the instances in place,
+first-start`); connect the applications: stop the Runtime, put the configuration with the applications in place,
 start it again (below); confirm the Runtime is online with `actinglab status`; install the watchdog
 (`actinglab watchdog install`). Steps not chosen show "Skipped". Every child program runs without a window;
 the window shows each answer's reading, and the setup log has it too, with the answer's whole output on a
@@ -2694,11 +2694,11 @@ the Lab has exited and its answer ends with its whole result line, the wizard ta
 other (its exit code and outcome judged as ever) and the setup log says the output was still held; an
 answer that is not whole fails as before, saying why.
 
-Why the instances come last: a global pause stops no run already under way, so a Runtime started with its
-instances could dispatch between the start and the pause. With instances and the first pause, step 8
+Why the applications come last: a global pause stops no run already under way, so a Runtime started with its
+applications could dispatch between the start and the pause. With applications and the first pause, step 8
 checks the full configuration, keeps it as `install-wizard.config.json` and puts in place the same
-configuration without the instances (the same salt, state root and MuMu folder, through `check-config`
-too); once the Runtime runs it and the pause is set, step 14 connects the instances in three parts, each
+configuration without the applications (the same salt, state root and MuMu folder, through `check-config`
+too); once the Runtime runs it and the pause is set, step 14 connects the applications in three parts, each
 answer checked:
 
 1. the formal close, `"<root>\runtime\actingctl.exe" request-shutdown --state-root "<root>\state" --wait 60`,
@@ -2711,31 +2711,31 @@ answer checked:
 3. `actinglab up` again, judged as step 12's.
 
 The global pause is a persisted runtime fact that every start that is not installer-held restores before
-any instance is prepared (Runtime `contracts/scheduling-pause.md`, "Persistence, no expiry"), so the start
+any application is prepared (Runtime `contracts/scheduling-pause.md`, "Persistence, no expiry"), so the start
 of part 3 comes up paused. The wizard does not run `config replace` on the running Runtime: on a test
 machine (0.12.58) it was refused that way twice, `install_command_refused` with `post_check_failed`
 (`count` 1), although the file had been swapped and the Runtime restarted with its pause restored. The row
 that failed is `no_seeding`: a new root's state is still tagged `seed` on its first restarts, which `up`'s
 own check passes (with `earlier_runtime` false) and the restart inside `config replace` does not; it fails
-the same with no instance and an unchanged configuration, and the note `guard_failed` `foreign_pauses` (the
+the same with no application and an unchanged configuration, and the note `guard_failed` `foreign_pauses` (the
 first pause) comes either way and fails nothing. In the order above the same machine passed every part: the
 close completed, `config replace` answered `install_command_done` with `runtime_running` false, `up` exited
-0 with all ten post-start checks passed, and `status` showed the first pause, the instances, and the first
+0 with all ten post-start checks passed, and `status` showed the first pause, the applications, and the first
 task waiting on the global pause. The last read is the status once: online, the global pause still the
-first-start one, no instance running a task (a run is a failure, never a success), and every configured
-instance present. Until it passes, the pause counts as not confirmed, and a failure there closes the
+first-start one, no application running a task (a run is a failure, never a success), and every configured
+application present. Until it passes, the pause counts as not confirmed, and a failure there closes the
 Runtime.
 
-Phones' instances come the same way. Step 7 binds them against the full configuration's candidate, so
-step 8's check of it finds each bound; the configuration without the instances names no phone, and a
+Phones' applications come the same way. Step 7 binds them against the full configuration's candidate, so
+step 8's check of it finds each bound; the configuration without the applications names no phone, and a
 configuration without a phone has the binding file read neither by its check nor by its start (Runtime
 `apps/actingd/src/config.rs`: the private binding file is read only when a handset is configured), so the
 first start sees no binding at all, takes a state root that holds only `private\device-bindings.json` as a
-new one (Runtime `contracts/device-binding.md`, "Against a candidate configuration") and has no instance
-for its `bindings` check to look for. Part 3's start registers each phone's instance whether its phone is
+new one (Runtime `contracts/device-binding.md`, "Against a candidate configuration") and has no application
+for its `bindings` check to look for. Part 3's start registers each phone's application whether its phone is
 plugged in or not, so its `bindings` check and the last read find it either way; a phone unplugged by then
 is shown unavailable in the console until it is plugged in again. The first-start pause holds a phone's
-instance as it holds an emulator's: the pause gates every instance's dispatch, whatever its device.
+application as it holds an emulator's: the pause gates every application's dispatch, whatever its instance.
 
 The watchdog comes last, after the last read: it never starts a root that never started, one closed
 formally or one the installer is working on, and starts only one whose last start ended in an error
@@ -2773,11 +2773,11 @@ acsetup install --set <install set folder> --root <new install folder> --plan <p
 Exit codes: 0 done, 1 failed (stderr says which step and why, and lists how to undo what the install did,
 as the failure page does), 2 usage. The plan file holds what the
 window gathers on pages 1 to 10, the usage and the phones aside (`actingcommand.install-wizard-plan.v1`): `language` (`zh` or `en`), `games`
-(game folder names), an optional `mumu_root`, `instances` (each with `index`, `alias`, `game`, `server`, and
+(game folder names), an optional `mumu_root`, `instances` (the applications, each with `index`, `alias`, `game`, `server`, and
 optionally `touch_backend`, `capture_backend`, `start_emulator`, `confirmed_in_use`) and `options`
 (`desktop_shortcut`, `start_menu_shortcut`, `watchdog`, `start_after_install`, `pause_first_start`, with the
 window's defaults). Its rules are the window's; a plan that breaks one stops before anything is written. A
-plan file names no phone: one with `handsets` or an instance whose `device` is a phone's is refused, since a
+plan file names no phone: one with `handsets` or an `instances` entry whose `device` is a phone's is refused, since a
 phone is named by a key made under the window's own run's salt, which no file holds; phones are installed
 from the window, which lists them and binds them in one run. So the command line skips step 7.
 
@@ -2859,7 +2859,7 @@ one frame-grouping function the live picture shares with the ledger window:
   gives back `Session::Unopened` with the ledger's own error (`LedgerOpenFailure`: code, operation,
   detail, io kind) when the ledger refuses the offline face, or, for `auto` that cannot connect,
   `Session::OfflineOffered` with why, opening no face at all; `material_reader()` hands material
-  reading to the background thread. It also reads the instances' task facts once per session
+  reading to the background thread. It also reads the applications' task facts once per session
   (`instance_facts()`): offline replayed at the pinned position, online with their status, the two
   reads the pin is taken from; for the fact snapshot's scope and value types it names the contract crate directly.
 - `acui-model`: a pure Rust view model (tabs, filtering, paging, recovery collapsing, selection), with no
@@ -2935,7 +2935,7 @@ to the Runtime source at the pinned rev.
 - **Event and repair counts: resolved offline; online, the event count only**. `GlobalLedgerMetadata`
   (`crates/ledger/src/global/evidence.rs`) now states `event_count()` and `repair_count()` from the
   authenticated metadata, without verifying any material, so the console no longer needs
-  `GlobalLedger::open_evidence` (same file) for them. The instance card shows both, and the
+  `GlobalLedger::open_evidence` (same file) for them. The application card shows both, and the
   number of rows **loaded in this view** separately; the two are never mixed. Over an incomplete read the
   event count covers only the verified prefix, and the card says so. The SQLite medium has no repair log
   (`None`), and the card says so instead of showing 0; the repair log does not share the event snapshot's
@@ -2952,7 +2952,7 @@ to the Runtime source at the pinned rev.
   (`crates/runtime-client/src/client.rs`) gives the same result shape over verified ranges, and the
   console calls it with the same limit and deadline; the Runtime still verifies the whole material for
   every range (a 3.6 MB frame is 19 ranges of 192 KiB).
-- **Instance facts: resolved on both faces, at different positions**. Online, the fact store is read
+- **Application facts (the Runtime's instance facts): resolved on both faces, at different positions**. Online, the fact store is read
   through `RuntimeClient::runtime_fact_snapshot()` (`crates/runtime-client/src/client.rs`), which
   answers at the Runtime's latest position, at the pin or past it. Offline, `runtime_facts_at`
   (`crates/ledger-forensics/src/runtime_facts.rs`) replays the store at the pinned position itself,

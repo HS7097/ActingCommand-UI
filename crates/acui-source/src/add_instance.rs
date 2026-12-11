@@ -473,12 +473,12 @@ impl LeftAdd {
                 format!("The last add was interrupted half-way (operation {operation_id}); meanwhile the watchdog leaves the Runtime alone. Deal with it first."),
             ),
             Self::HoldLeft { reason, .. } => Said::new(
-                format!("上一次添加停在半路，其他实例还被按住（{reason}）。先把它处理完。"),
-                format!("The last add stopped half-way and the other instances are still held ({reason}). Deal with it first."),
+                format!("上一次添加停在半路，其他应用还被按住（{reason}）。先把它处理完。"),
+                format!("The last add stopped half-way and the other applications are still held ({reason}). Deal with it first."),
             ),
             Self::FailedStopped { operation_id, .. } => Said::new(
-                format!("上一次添加没有做完（编号 {operation_id}）：新实例已经写进配置，Runtime 没在运行。先把它处理完。"),
-                format!("The last add did not finish (operation {operation_id}): the new instance is in the configuration and the Runtime is not running. Deal with it first."),
+                format!("上一次添加没有做完（编号 {operation_id}）：新应用已经写进配置，Runtime 没在运行。先把它处理完。"),
+                format!("The last add did not finish (operation {operation_id}): the new application is in the configuration and the Runtime is not running. Deal with it first."),
             ),
         }
     }
@@ -730,7 +730,7 @@ pub fn alias_trouble(alias: &str, limit: usize, taken: &BTreeSet<String>) -> Opt
     alias_problem(alias, limit).or_else(|| {
         taken
             .contains(alias)
-            .then(|| Said::new("这个名字已经有实例在用。", "An instance already uses this name."))
+            .then(|| Said::new("这个名字已经有应用在用。", "An application already uses this name."))
     })
 }
 
@@ -758,11 +758,11 @@ pub fn existing_alias_trouble(aliases: &[String], limit: usize) -> Option<Said> 
         let reason = issue.reason();
         Some(Said::new(
             format!(
-                "这个游戏已有的实例「{shown}」{}。再加一个同游戏的实例，调度会因为这个名字编不出来，所以先不让加。监控台现在还改不了实例名。",
+                "这个游戏已有的应用「{shown}」{}。再加一个同游戏的应用，调度会因为这个名字编不出来，所以先不让加。监控台现在还改不了应用名。",
                 reason.zh
             ),
             format!(
-                "This game's instance \"{shown}\" has a name the schedule cannot take: {}. With a second instance of the game the schedule could not be composed, so none can be added for now; the console cannot rename an instance yet.",
+                "This game's application \"{shown}\" has a name the schedule cannot take: {}. With a second application of the game the schedule could not be composed, so none can be added for now; the console cannot rename an application yet.",
                 reason.en
             ),
         ))
@@ -786,7 +786,7 @@ pub fn add_mutex_name(root: &Path) -> String {
 /// The words for a phone: `instance add` takes an emulator only (`contracts/install-cli.md:
 /// 820-827`).
 pub fn phones_not_here() -> Said {
-    Said::new("手机实例现在不能从这里添加。", "A phone's instance cannot be added here yet.")
+    Said::new("手机上的应用现在不能从这里添加。", "An application on a phone cannot be added here yet.")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -836,8 +836,8 @@ fn lab_gate(lab: &LabLook, path: Option<AddPath>) -> Gate {
         Ok(lacking) if !lacking.is_empty() => {
             let lacking = lacking.join(", ");
             return Gate::Unmet(Said::new(
-                format!("这个安装的 Lab 不支持从这里添加实例（缺少 {lacking}）。"),
-                format!("This installation's Lab cannot add an instance from here (it lacks {lacking})."),
+                format!("这个安装的 Lab 不支持从这里添加应用（缺少 {lacking}）。"),
+                format!("This installation's Lab cannot add an application from here (it lacks {lacking})."),
             ));
         }
         Ok(_) => {}
@@ -866,8 +866,8 @@ fn layout_gate(install: &Result<InstallStatus, Said>) -> Gate {
         Err(why) => Gate::Unknown(why.clone()),
         Ok(status) if status.layout == "single" && status.adopted => Gate::Met,
         Ok(_) => Gate::Unmet(Said::new(
-            "这个安装不是单目录布局，或还没被安装器接管，Lab 的添加实例用不了。",
-            "This installation is not a single-location root, or the installer has not adopted it, so the Lab cannot add an instance to it.",
+            "这个安装不是单目录布局，或还没被安装器接管，Lab 的添加应用用不了。",
+            "This installation is not a single-location root, or the installer has not adopted it, so the Lab cannot add an application to it.",
         )),
     }
 }
@@ -960,8 +960,8 @@ fn operation_gate(
 fn one_add_gate(adding_here: bool, other_console: &Result<bool, Said>) -> Gate {
     if adding_here {
         return Gate::Unmet(Said::new(
-            "这个监控台正在给这个安装添加实例。",
-            "This console is adding an instance to this installation.",
+            "这个监控台正在给这个安装添加应用。",
+            "This console is adding an application to this installation.",
         ));
     }
     match other_console {
@@ -969,8 +969,8 @@ fn one_add_gate(adding_here: bool, other_console: &Result<bool, Said>) -> Gate {
             Said::new("读不出有没有别的监控台正在添加", "whether another console is adding cannot be read").with_said(why),
         ),
         Ok(true) => Gate::Unmet(Said::new(
-            "另一个监控台窗口正在给这个安装添加实例。",
-            "Another console window is adding an instance to this installation.",
+            "另一个监控台窗口正在给这个安装添加应用。",
+            "Another console window is adding an application to this installation.",
         )),
         Ok(false) => Gate::Met,
     }
@@ -1016,8 +1016,8 @@ fn idle_gate(config: &Result<RootConfig, Said>, runtime: &RuntimeNow) -> Gate {
     let stop = IdleAction::StopEmulator.as_str();
     if values.iter().any(|value| value.as_deref() == Ok(stop)) {
         return Gate::Unmet(Said::new(
-            "这个安装的空闲动作是「关模拟器」，而新实例现在还没法设成由 Runtime 开模拟器，所以暂时加不了。",
-            "This installation's idle action is \"stop the emulator\", and a new instance cannot be set to have its emulator started by the Runtime yet, so none can be added for now.",
+            "这个安装的空闲动作是「关模拟器」，而新应用现在还没法设成由 Runtime 开模拟器，所以暂时加不了。",
+            "This installation's idle action is \"stop the emulator\", and a new application cannot be set to have its emulator started by the Runtime yet, so none can be added for now.",
         ));
     }
     match values.into_iter().find_map(Result::err) {
@@ -1101,8 +1101,8 @@ fn choices_gate(emulators: &Result<Vec<EmulatorRow>, Said>, games: &Result<Vec<G
         Err(why) => return Gate::Unknown(why.clone()),
         Ok(rows) if !rows.iter().any(|row| row.take == Take::Free) => {
             return Gate::Unmet(Said::new(
-                "这台机器上的 MuMu 模拟器都已经绑了实例，或被别的安装占着。先在 MuMu 里新建一个；如果打开了它，等它完全开好，再点「重读」。",
-                "Every MuMu emulator on this machine is bound to an instance already, or used by another installation. Create one in MuMu first; if you start it, wait until it is fully up, then press \"Read Again\".",
+                "这台机器上的 MuMu 模拟器都已经绑了应用，或被别的安装占着。先在 MuMu 里新建一个；如果打开了它，等它完全开好，再点「重读」。",
+                "Every MuMu emulator on this machine is bound to an application already, or used by another installation. Create one in MuMu first; if you start it, wait until it is fully up, then press \"Read Again\".",
             ))
         }
         Ok(_) => {}
@@ -1110,8 +1110,8 @@ fn choices_gate(emulators: &Result<Vec<EmulatorRow>, Said>, games: &Result<Vec<G
     match games {
         Err(why) => Gate::Unknown(why.clone()),
         Ok(games) if games.is_empty() => Gate::Unmet(Said::new(
-            "这个安装里没有装任何游戏的标准包，没法添加实例。",
-            "No game's standard pack is installed here, so no instance can be added.",
+            "这个安装里没有装任何游戏的标准包，没法添加应用。",
+            "No game's standard pack is installed here, so no application can be added.",
         )),
         Ok(games) => match games.iter().find(|game| game.blocked.is_none()) {
             Some(_) => Gate::Met,
@@ -1614,8 +1614,8 @@ fn idle_action_of(root: &Path, document: &Value) -> Result<String, Said> {
 fn config_unfit(document: &Value) -> Option<Said> {
     let refused = |zh: &str, en: &str| {
         Some(Said::new(
-            format!("这个安装的配置{zh}，Lab 的添加实例用不了。"),
-            format!("This installation's configuration {en}, so the Lab cannot add an instance to it."),
+            format!("这个安装的配置{zh}，Lab 的添加应用用不了。"),
+            format!("This installation's configuration {en}, so the Lab cannot add an application to it."),
         ))
     };
     if let Err(failure) = actingcommand_runtime_config::install::settings(document) {
@@ -1633,8 +1633,8 @@ fn config_unfit(document: &Value) -> Option<Said> {
     }
     if document.get("policy").is_none_or(Value::is_null) {
         return Some(Said::new(
-            "这个安装装的时候没选实例，配置里还没有调度策略，Lab 的添加实例用不了。",
-            "This installation was set up without instances and its configuration has no scheduling policy yet, so the Lab cannot add an instance to it.",
+            "这个安装装的时候没选应用，配置里还没有调度策略，Lab 的添加应用用不了。",
+            "This installation was set up without applications and its configuration has no scheduling policy yet, so the Lab cannot add an application to it.",
         ));
     }
     let Some(rows) = document.pointer("/policy/facts/instances").and_then(Value::as_array) else {
@@ -1643,8 +1643,8 @@ fn config_unfit(document: &Value) -> Option<Said> {
     if rows.is_empty() {
         if document.pointer("/policy/catalog").is_some_and(|catalog| !catalog.is_null()) {
             return refused(
-                "还没有实例，而它的调度策略用的是任务目录（policy.catalog），写不出第一个实例",
-                "has no instance yet and its policy uses a catalog (policy.catalog), which no first instance can be written into",
+                "还没有应用，而它的调度策略用的是任务目录（policy.catalog），写不出第一个应用",
+                "has no application yet and its policy uses a catalog (policy.catalog), which no first application can be written into",
             );
         }
         let one_host = document
@@ -1653,8 +1653,8 @@ fn config_unfit(document: &Value) -> Option<Said> {
             .is_some_and(|hosts| hosts.len() == 1 && hosts[0].get("host_id").is_some_and(Value::is_string));
         if !one_host {
             return refused(
-                "还没有实例，而它的调度策略没有恰好声明一台带 host_id 的主机（policy.resources.hosts）",
-                "has no instance yet and its policy does not declare exactly one host with a host_id (policy.resources.hosts)",
+                "还没有应用，而它的调度策略没有恰好声明一台带 host_id 的主机（policy.resources.hosts）",
+                "has no application yet and its policy does not declare exactly one host with a host_id (policy.resources.hosts)",
             );
         }
     }
@@ -2080,7 +2080,7 @@ mod tests {
         let names = taken(&["alpha", "beta"]);
         assert_eq!(alias_trouble("gamma", 97, &names), None);
         let used = alias_trouble("alpha", 97, &names).expect("in use");
-        assert_eq!(used.zh, "这个名字已经有实例在用。");
+        assert_eq!(used.zh, "这个名字已经有应用在用。");
         let spaced = alias_trouble("al pha", 97, &names).expect("spaced");
         assert!(spaced.zh.starts_with("名字 al pha 用不了："), "{spaced}");
         assert!(alias_trouble("--alpha", 97, &names).is_some());
@@ -2092,7 +2092,7 @@ mod tests {
     fn a_game_whose_instance_name_breaks_the_schedule_takes_no_more() {
         assert_eq!(existing_alias_trouble(&["alpha".to_owned(), "beta-2".to_owned()], 97), None);
         let spaced = existing_alias_trouble(&["alpha".to_owned(), "be ta".to_owned()], 97).expect("spaced");
-        assert!(spaced.zh.contains("「be ta」") && spaced.zh.contains("监控台现在还改不了实例名"), "{spaced}");
+        assert!(spaced.zh.contains("「be ta」") && spaced.zh.contains("监控台现在还改不了应用名"), "{spaced}");
         assert!(existing_alias_trouble(&["a".repeat(20)], 10).is_some());
         // A leading `-` matters only as a word of the Lab's command line, not to the schedule.
         assert_eq!(existing_alias_trouble(&["-alpha".to_owned()], 97), None);

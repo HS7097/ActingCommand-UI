@@ -149,10 +149,10 @@ impl Step {
             Step::ConsoleSettings => Said::new("写监控台设置", "Write the console's settings"),
             Step::Shortcuts => Said::new("建快捷方式", "Create the shortcuts"),
             Step::Start => Said::new("启动 Runtime", "Start the Runtime"),
-            Step::Pause => Said::new("首次启动先暂停所有实例", "Pause every instance for the first start"),
+            Step::Pause => Said::new("首次启动先暂停所有应用", "Pause every application for the first start"),
             Step::Bind => Said::new(
-                "接上实例：先停下 Runtime，换上带实例的配置，再启动",
-                "Connect the instances: stop the Runtime, put the configuration with the instances in place, start it again",
+                "接上应用：先停下 Runtime，换上带应用的配置，再启动",
+                "Connect the applications: stop the Runtime, put the configuration with the applications in place, start it again",
             ),
             Step::Status => Said::new("确认 Runtime 在线", "Confirm the Runtime is online"),
             Step::Watchdog => Said::new("装看门狗（开机自动运行）", "Install the watchdog (start at logon)"),
@@ -955,12 +955,12 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
     }
     match &full_path {
         Some(full) => run.step(Step::Bind, |run| bind(run, full, aliases.len()))?,
-        None if aliases.is_empty() => run.skip(Step::Bind, Said::new("没有实例", "no instance"))?,
+        None if aliases.is_empty() => run.skip(Step::Bind, Said::new("没有应用", "no application"))?,
         None => run.skip(
             Step::Bind,
             Said::new(
-                format!("实例已随第 {} 步的配置就位", Step::CheckConfig.number()),
-                format!("the instances came with the configuration of step {}", Step::CheckConfig.number()),
+                format!("应用已随第 {} 步的配置就位", Step::CheckConfig.number()),
+                format!("the applications came with the configuration of step {}", Step::CheckConfig.number()),
             ),
         )?,
     }
@@ -1519,8 +1519,8 @@ fn bind_phones(run: &mut Run<'_>, part: &Path, handsets: &[Handset], salt: &KeyS
     let file = private.join(devices::BINDINGS_FILE);
     for handset in handsets {
         run.plain(Said::new(
-            format!("正在绑定手机实例「{}」……", handset.alias),
-            format!("Binding the phone's instance \"{}\"…", handset.alias),
+            format!("正在绑定手机上的应用「{}」……", handset.alias),
+            format!("Binding the phone's application \"{}\"…", handset.alias),
         ));
         let answer = devices::bind(&root, &handset.alias, &handset.device_key, part, salt);
         run.left.bind_left_running |= matches!(&answer, Err(failed) if failed.left_running);
@@ -1534,12 +1534,12 @@ fn bind_phones(run: &mut Run<'_>, part: &Path, handsets: &[Handset], salt: &KeyS
             run.note(&devices::held_said().with(&handset.alias))?;
         }
         devices::judge_bind(answer.code, answer.line.as_ref()).map_err(|problem| {
-            Said::new("手机实例没有绑上", "the phone's instance was not bound")
+            Said::new("手机上的应用没有绑上", "the phone's application was not bound")
                 .with(&handset.alias)
                 .with_said(&problem)
         })?;
         run.left.phones.push(handset.alias.clone());
-        run.say(Said::new("手机实例已绑定", "the phone's instance is bound").with(format!(
+        run.say(Said::new("手机上的应用已绑定", "the phone's application is bound").with(format!(
             "{} ← {}",
             handset.alias, handset.device_key
         )))?;
@@ -1634,7 +1634,7 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
             }
             fs::rename(part, full)
                 .map_err(|error| io_said("完整配置改不了名", "the full configuration cannot be renamed", full, error))?;
-            run.say(Said::new("带实例的完整配置已通过，先留着，暂停之后再换上", "the full configuration with the instances passed; it waits until the pause holds")
+            run.say(Said::new("带应用的完整配置已通过，先留着，暂停之后再换上", "the full configuration with the applications passed; it waits until the pause holds")
                 .with(full.display()))?;
             let text = fs::read_to_string(full).map_err(|error| io_said("读不回完整配置", "the full configuration cannot be read back", full, error))?;
             let document: Value = serde_json::from_str(&text)
@@ -1651,8 +1651,8 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
             fs::rename(part, config_path)
                 .map_err(|error| io_said("配置改不了名", "the configuration cannot be renamed into place", config_path, error))?;
             Said::new(
-                "通过；先放不带实例的配置，带实例的完整配置等暂停之后换上",
-                "passed; the configuration without instances is in place, the full one waits for the pause",
+                "通过；先放不带应用的配置，带应用的完整配置等暂停之后换上",
+                "passed; the configuration without applications is in place, the full one waits for the pause",
             )
             .with(format!("{}, {}", config_path.display(), full.display()))
         }
@@ -1741,8 +1741,8 @@ fn pause(run: &mut Run<'_>) -> Result<Said, Said> {
     }
     run.left.pause = Pause::Held;
     Ok(Said::new(
-        "已暂停所有实例；在监控台确认无误后点「全部开始执勤」",
-        "every instance is paused; after a look in the console, press \"put all on duty\"",
+        "已暂停所有应用；在监控台确认无误后点「全部开始执勤」",
+        "every application is paused; after a look in the console, press \"put all on duty\"",
     )
     .with(format!("reason {FIRST_START_REASON}")))
 }
@@ -1768,11 +1768,11 @@ fn bind(run: &mut Run<'_>, full: &Path, count: usize) -> Result<Said, Said> {
     run.left.running = false;
     run.left.closed = true;
 
-    run.plain(Said::new("正在换上带实例的设置……", "Switching to the settings with the instances…"));
+    run.plain(Said::new("正在换上带应用的设置……", "Switching to the settings with the applications…"));
     let swapped = runtime::config_replace(&root, full, &sha256)?;
     run.answered(Said::new("config replace 答复", "config replace answered"), &swapped)?;
     let replaced = runtime::judge_replace(swapped.code, swapped.line.as_ref()).map_err(|problem| {
-        Said::new("没能换上带实例的配置", "the configuration with the instances was not put in place")
+        Said::new("没能换上带应用的配置", "the configuration with the applications was not put in place")
             .with_said(&problem)
             .with(swapped.reason())
     })?;
@@ -1780,10 +1780,10 @@ fn bind(run: &mut Run<'_>, full: &Path, count: usize) -> Result<Said, Said> {
     let (now, _) = sha256_file(&live, &mut |_: u64| {})
         .map_err(|error| io_said("读不出配置文件", "the configuration cannot be read", &live, error))?;
     if !now.eq_ignore_ascii_case(&sha256) {
-        return Err(Said::new("就位的配置不是带实例的那一份", "the configuration in place is not the one with the instances")
+        return Err(Said::new("就位的配置不是带应用的那一份", "the configuration in place is not the one with the applications")
             .with(format!("{}: {now}, expected {sha256}", live.display())));
     }
-    run.say(Said::new("带实例的配置已换上（Runtime 停着）", "the configuration with the instances is in place (no Runtime running)")
+    run.say(Said::new("带应用的配置已换上（Runtime 停着）", "the configuration with the applications is in place (no Runtime running)")
         .with(format!(
             "{}, replaced file kept as {}",
             replaced.code.as_deref().unwrap_or("?"),
@@ -1797,10 +1797,10 @@ fn bind(run: &mut Run<'_>, full: &Path, count: usize) -> Result<Said, Said> {
     let started = up(run, Said::new("换上配置以后 Runtime 没有正常起来", "the Runtime did not start cleanly with the new configuration"))?;
     run.left.pause = Pause::Held;
     Ok(Said::new(
-        "已停下、换上带实例的配置、再启动",
-        "closed, the configuration with the instances put in place, started again",
+        "已停下、换上带应用的配置、再启动",
+        "closed, the configuration with the applications put in place, started again",
     )
-    .with(format!("{count} instances"))
+    .with(format!("{count} applications"))
     .with_said(&started))
 }
 
@@ -1867,12 +1867,12 @@ fn status(run: &mut Run<'_>, paused: bool, aliases: &[String]) -> Result<Said, S
         .map(String::as_str)
         .collect();
     if !missing.is_empty() {
-        return Err(Said::new("Runtime 的状态里缺少这些实例", "the Runtime's status lacks these instances").with(missing.join(", ")));
+        return Err(Said::new("Runtime 的状态里缺少这些应用", "the Runtime's status lacks these applications").with(missing.join(", ")));
     }
     if paused {
         run.left.pause = Pause::Held;
     }
-    let mut summary = Said::new("在线", "online").with(format!("{} instances", read.aliases.len()));
+    let mut summary = Said::new("在线", "online").with(format!("{} applications", read.aliases.len()));
     if let Some(reason) = read.global_pause {
         summary = summary.with(format!("global pause {reason}"));
     }
