@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use acui_model::scheme::{caption_of, caption_shown, CaptionLook};
 use acui_rows::LedgerView;
 use acui_source::SourceMode;
 use slint::{CloseRequestResponse, ComponentHandle, PlatformError, Timer};
@@ -95,6 +96,9 @@ pub struct Ui {
     /// The workbench was asked to close while an unlock ran: it stayed, and
     /// says why until the unlock is over.
     pub close_refused: Cell<bool>,
+    /// #524 509p: the title bar each window was last asked for, so that the system is asked
+    /// again, and the log hears of it, only when the look changes.
+    captions: RefCell<BTreeMap<WindowKey, CaptionLook>>,
 }
 
 /// The settings file's problems: what it held at the start that this run could
@@ -140,6 +144,7 @@ impl Ui {
             ledgers: RefCell::new(BTreeMap::new()),
             next_id: Cell::new(1),
             close_refused: Cell::new(false),
+            captions: RefCell::new(BTreeMap::new()),
         });
         CURRENT.with(|current| *current.borrow_mut() = Rc::downgrade(&ui));
         ui
@@ -181,6 +186,8 @@ impl Ui {
         launcher::paint(self);
         window.show()?;
         self.skins.after_show(WindowKey::Workbench);
+        // #524 509p: its title bar in the look, as soon as it has a native window.
+        self.refresh_shown();
         Ok(())
     }
 
@@ -243,6 +250,8 @@ impl Ui {
         self.skins.after_show(WindowKey::Ledger(id));
         self.window_shown(Ok(()));
         handle.start(None);
+        // #524 509p: its title bar in the look, as soon as it has a native window.
+        self.refresh_shown();
     }
 
     /// What became of a ledger window asked for: a failure stays on the
@@ -264,6 +273,8 @@ impl Ui {
     /// own stays through its fade (`Ui::finish_ledger_close`).
     fn close_ledger(&self, id: u64) -> CloseRequestResponse {
         let key = WindowKey::Ledger(id);
+        // A window of this id is never made again; what its bar was asked for goes with it.
+        self.captions.borrow_mut().remove(&key);
         let closing = self.skins.begin_close(self, key);
         if matches!(closing, Closing::Underway) {
             return CloseRequestResponse::KeepWindowShown;
@@ -388,6 +399,8 @@ impl Ui {
             handle.window.set_theme_index(theme.index());
             self.skins.switch(self, WindowKey::Ledger(handle.id), theme);
         }
+        // #524 509p: the Aero skin's title bar is light, the flat skin's the look's.
+        self.refresh_shown();
         // The save rewrote the line a bad value stood on, so the warning the
         // start gave about that line ("kept as it is") is no longer true.
         if saved.is_ok() {
@@ -438,12 +451,55 @@ impl Ui {
     /// now from Windows (as the workbench reads the Runtime's status, too), which the choice
     /// card marks and the background is dimmed by.
     pub fn refresh_shown(&self) {
-        let shown = self.color_scheme.get().shown(system_dark()).index();
+        let shown = self.color_scheme.get().shown(system_dark());
         if let Some(window) = self.workbench() {
-            window.global::<Look>().set_shown(shown);
+            window.global::<Look>().set_shown(shown.index());
         }
         for handle in self.ledgers() {
-            handle.window.global::<Look>().set_shown(shown);
+            handle.window.global::<Look>().set_shown(shown.index());
+        }
+        // #524 509p: the system's title bar of each window too, in the look showing.
+        let look = caption_of(shown, self.theme.get() == Theme::Aero);
+        if let Some(window) = self.workbench() {
+            self.set_caption(WindowKey::Workbench, window.window(), look);
+        }
+        for handle in self.ledgers() {
+            self.set_caption(WindowKey::Ledger(handle.id), handle.window.window(), look);
+        }
+    }
+
+    /// #524 509p: asks the system to draw `window`'s title bar as `look` says, when it was last
+    /// asked for another. A window with no native handle yet is asked again at the next status
+    /// read, and the log hears of it once; an attribute the system refuses is said in the log, by
+    /// its name and what the system returned, with what the bar shows instead.
+    fn set_caption(&self, key: WindowKey, window: &slint::Window, look: CaptionLook) {
+        if self.captions.borrow().get(&key) == Some(&look) {
+            return;
+        }
+        let handle = window.window_handle();
+        let set = match acui_glass::set_caption(&handle, look.dark, look.black) {
+            Ok(set) => set,
+            Err(error) => {
+                let line = format!("{key:?}: the title bar was not asked for yet: {error}");
+                if self.model.borrow_mut().first_told(&line) {
+                    report::log_quiet("acui-window", &line);
+                }
+                return;
+            }
+        };
+        self.captions.borrow_mut().insert(key, look);
+        let refused: Vec<&str> = [&set.dark_mode, &set.color]
+            .into_iter()
+            .filter_map(|answer| answer.as_ref().err())
+            .map(String::as_str)
+            .collect();
+        if !refused.is_empty() {
+            let shows = caption_shown(look, set.color.is_ok());
+            let line = format!(
+                "{key:?}: the title bar asked {look:?} shows {shows:?}; {}",
+                refused.join("; ")
+            );
+            report::log("acui-window", &line);
         }
     }
 
