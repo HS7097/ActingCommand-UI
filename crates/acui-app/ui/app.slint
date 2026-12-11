@@ -1984,9 +1984,11 @@ component FrameCanvas inherits Rectangle {
                               root.height / 1px / max(root.extent-height, 1));
     property <length> frame-width: root.extent-width * root.fit * 1px;
     property <length> frame-height: root.extent-height * root.fit * 1px;
-    property <length> frame-x: (root.width - root.frame-width) / 2;
+    // #524 509r (the owner's word of 12-12): a frame sits at the left, as what is under it does,
+    // and nothing is drawn beside it; only the box that says why there is no frame yet is filled.
+    property <length> frame-x: root.ready ? 0px : (root.width - root.frame-width) / 2;
     property <length> frame-y: (root.height - root.frame-height) / 2;
-    background: #1c1c1c;
+    background: root.ready ? transparent : #1c1c1c;
     border-radius: 3px;
     clip: true;
     accessible-role: image;
