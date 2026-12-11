@@ -15,7 +15,10 @@
 //! key, since in a root every path comes from the root: each such line is a warning,
 //! and kept.
 //!
-//! The keys: `lang`, `text_size`, `theme` and `color_scheme` (#524 509l), and the
+//! The keys: `lang`, `text_size`, `theme` and `color_scheme` (#524 509l);
+//! `backdrop_image` (#524 509s), the picture the flat skin's light and dark show behind their
+//! cards, an absolute path in single quotes, written only as a picture is picked and emptied
+//! (`''`) as the default gradient is picked again; and the
 //! optional `state_root`, `actingd_config` and `actingd_exe`
 //! (absolute paths, written as TOML literal strings in single quotes; the per-user
 //! file's only), and
@@ -152,6 +155,8 @@ pub struct Settings {
     pub text_size: TextSize,
     pub theme: Theme,
     pub color_scheme: ColorScheme,
+    /// #524 509s: the picture behind the cards in light and dark; none, the gradient.
+    pub backdrop_image: Option<PathBuf>,
     /// The state root to open when `--state-root` is not given.
     pub state_root: Option<PathBuf>,
     /// The actingd configuration file the launcher passes as `--config`.
@@ -171,6 +176,7 @@ impl Default for Settings {
             text_size: TextSize::Standard,
             theme: Theme::Flat,
             color_scheme: ColorScheme::default(),
+            backdrop_image: None,
             state_root: None,
             actingd_config: None,
             actingd_exe: None,
@@ -425,6 +431,8 @@ fn read(path: Option<PathBuf>, root_file: bool, chosen: Chosen) -> Loaded {
                 Some(scheme) => settings.color_scheme = scheme,
                 None => issues.push(unknown("color_scheme")),
             },
+            // A preference, in a root's own file as well; empty, the gradient.
+            "backdrop_image" => settings.backdrop_image = path_value(value),
             "state_root" | "actingd_config" | "actingd_exe" if root_file => {
                 issues.push(SettingsIssue::PathKeyIgnored {
                     path: path.clone(),
@@ -570,6 +578,21 @@ impl SettingsFile {
     /// #524 509l: writes light or dark, and nothing else, for the same reason.
     pub fn save_color_scheme(&self, scheme: ColorScheme) -> Result<(), SettingsIssue> {
         self.save_key("color_scheme", &format!("\"{}\"", scheme.wire()))
+    }
+
+    /// #524 509s: writes the background picture's path, or `''` for none, and nothing else. A
+    /// path a TOML literal string cannot hold (a `'` or a line break in it) is not written: the
+    /// failure says why.
+    pub fn save_backdrop_image(&self, picture: Option<&Path>) -> Result<(), SettingsIssue> {
+        let text = picture.map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+        if text.contains(['\'', '\n', '\r']) {
+            let path = self.path.clone().ok_or(SettingsIssue::NoConfigDir)?;
+            let error = "the picture's path holds a ' or a line break, which the settings file \
+                         cannot keep"
+                .to_owned();
+            return Err(SettingsIssue::SaveFailed { path, error });
+        }
+        self.save_key("backdrop_image", &format!("'{text}'"))
     }
 
     /// Sets one key to `value` (TOML as written, quotes included). The file is

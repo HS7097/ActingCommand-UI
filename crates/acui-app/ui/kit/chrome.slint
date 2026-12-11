@@ -126,6 +126,15 @@ component Backdrop inherits Rectangle {
         border-radius: self.width / 2;
         background: #ffffff0f;
     }
+    // #524 509s: a picture picked in their place, filling the page and cut at its edges.
+    if Look.has-picture: Image {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        source: Look.picture;
+        image-fit: cover;
+    }
     // The dimming.
     Rectangle {
         background: Look.shown == 1 ? #000000 : #ffffff;

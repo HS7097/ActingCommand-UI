@@ -1686,7 +1686,22 @@ dark:
   the system refuses is said in the technical log, by its name and what the system returned. The
   setup wizard keeps its plain page. The workbench's top bar has "Background and Cards" for it as well,
   which opens a choice card of light, dark and black under itself, the one showing marked; a press on
-  one picks it and closes the card. As the System is only this box's, and follows the system between
+  one picks it and closes the card. Under them, past a rule, are the background picture's two rows
+  (#524 509s):
+  - **Choose a Background Picture…** opens the system's file dialog for a PNG, JPEG, WebP, BMP or GIF.
+    Once picked, light and dark draw it in the gradient's place, filling the page and cut at its
+    edges, dimmed by the look as the gradient is; the cards stay see-through. Black and Win7 Aero draw
+    no background, so no picture either; in black both rows are off, with "Black takes no background
+    picture" under them.
+  - **Use the Default Gradient** puts the gradient back, and is on only while a picture is set.
+  - The picture's path is kept only in the settings file's `backdrop_image`. It is read only as it is
+    picked and as the console starts, on a thread of its own: a file over 40 MB is not read; once
+    decoded, a picture whose longest side is over 2560 px is scaled down to that, its proportions
+    kept; one not read within 10 seconds is let go. One that cannot be read, is too large, is not a
+    picture, is too slow, or whose dialog or thread could not start leaves the gradient, and the top
+    of the windows says so in amber, "The background picture is not shown, so the default gradient
+    is:" and why, as the technical log does.
+  As the System is only this box's, and follows the system between
   light and dark, never into black; in Win7 Aero the button is off and reads "Aero Is Light".
   What As the System shows is what Windows keeps as the person's choice for apps (`AppsUseLightTheme`),
   read again with each read of the Runtime's status, so that the dimming and the card's mark follow the
@@ -1755,6 +1770,9 @@ theme = "flat"
 # system | light | dark | black; the look in Modern Flat, from its box or the workbench's
 # "Background and Cards"; light when the file names none
 color_scheme = "light"
+# optional, an absolute path; the picture behind light and dark, written by "Choose a Background
+# Picture…" under "Background and Cards", and emptied to '' by "Use the Default Gradient"
+backdrop_image = '<path of the picture>'
 # optional, absolute paths; the global settings file's only, not used in root mode
 state_root = '<install root>\state'
 actingd_config = '<install root>\actingd.config.json'

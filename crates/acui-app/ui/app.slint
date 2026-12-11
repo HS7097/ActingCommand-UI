@@ -695,6 +695,10 @@ export global Strings {
     in property <[string]> scheme-options;
     in property <string> backdrop;
     in property <[string]> backdrop-options;
+    // #524 509s: the card's background picture rows, and in black that it takes none.
+    in property <string> backdrop-pick;
+    in property <string> backdrop-default;
+    in property <string> backdrop-black-none;
     in property <string> scheme-aero-fixed;
     in property <[string]> severity-min-options;
     in property <[string]> severity-max-options;
@@ -2728,7 +2732,11 @@ component SchemePicker {
     in property <bool> enabled;
     in property <[string]> options;
     in property <int> shown;
+    // #524 509s: whether a background picture is set, loaded or not.
+    in property <bool> picture-set;
     callback picked(int);
+    callback picture-pick();
+    callback picture-clear();
     HorizontalLayout {
         SkinButton {
             text: root.text;
@@ -2741,8 +2749,11 @@ component SchemePicker {
     card := PopupWindow {
         x: 0px;
         y: root.height + 4px;
-        width: max(root.width, 200px * Scale.factor);
-        height: root.options.length * (Scale.row + 6px + 6px) + 10px;
+        width: max(root.width, 240px * Scale.factor);
+        // The looks and the picture's two rows, each a segment and its spacing; the rule
+        // between them; in black, the line that says it takes none.
+        height: (root.options.length + 2) * (Scale.row + 6px + 6px) + 10px + 1px + 6px
+            + (Look.black ? Scale.row + 6px : 0px);
         close-policy: close-on-click-outside;
         Rectangle {
             background: Look.surface;
@@ -2760,6 +2771,37 @@ component SchemePicker {
                         root.picked(index);
                         card.close();
                     }
+                }
+                // #524 509s: a picture of the person's own behind the cards, in light and dark
+                // only; black takes none, and says so.
+                Rectangle {
+                    height: 1px;
+                    background: Look.card-border;
+                }
+                SkinSegment {
+                    label: Strings.backdrop-pick;
+                    enabled: !Look.black;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        card.close();
+                        root.picture-pick();
+                    }
+                }
+                SkinSegment {
+                    label: Strings.backdrop-default;
+                    enabled: !Look.black && root.picture-set;
+                    horizontal-stretch: 1;
+                    clicked => {
+                        card.close();
+                        root.picture-clear();
+                    }
+                }
+                if Look.black: Text {
+                    text: Strings.backdrop-black-none;
+                    font-size: Scale.grey-font;
+                    color: Look.text-caption;
+                    vertical-alignment: center;
+                    height: Scale.row + 6px;
                 }
             }
         }
@@ -5288,6 +5330,11 @@ export component WorkbenchWindow inherits Window {
     callback color-scheme-changed(int);
     // #524 509o: a look picked on the top bar's choice card, by its place there.
     callback color-scheme-picked(int);
+    // #524 509s: a background picture asked for on the choice card, or the gradient again; and
+    // whether one is set, loaded or not, for the card to offer the gradient back.
+    callback backdrop-picture-pick();
+    callback backdrop-picture-clear();
+    in property <bool> backdrop-picture-set;
 
     // The page, and the frame the theme draws round it.
     WindowChrome {
@@ -5393,8 +5440,15 @@ export component WorkbenchWindow inherits Window {
                             enabled: !Look.aero;
                             options: Strings.backdrop-options;
                             shown: Look.shown;
+                            picture-set: root.backdrop-picture-set;
                             picked(index) => {
                                 root.color-scheme-picked(index);
+                            }
+                            picture-pick => {
+                                root.backdrop-picture-pick();
+                            }
+                            picture-clear => {
+                                root.backdrop-picture-clear();
                             }
                         }
                         SkinButton {

@@ -22,8 +22,12 @@ use std::time::Duration;
 use acui_model::scheme::{caption_of, caption_shown, CaptionLook};
 use acui_rows::LedgerView;
 use acui_source::SourceMode;
-use slint::{CloseRequestResponse, ComponentHandle, PlatformError, Timer};
+use slint::{
+    CloseRequestResponse, ComponentHandle, Image, PlatformError, Rgba8Pixel, SharedPixelBuffer,
+    Timer, TimerMode,
+};
 
+use crate::backdrop::{self, Trouble};
 use crate::install::InstallIssue;
 use crate::launcher::{self, Launcher, LauncherView};
 use crate::ledger::paint::shared;
@@ -61,6 +65,10 @@ macro_rules! apply_appearance {
         window.global::<Look>().set_shown(scheme.shown(crate::ui::system_dark()).index());
         // #524 509o: the console's windows draw its background and cards; the wizard does not.
         window.global::<Look>().set_with_backdrop(true);
+        // #524 509s: and the picture in the gradient's place, while one is loaded.
+        let picture = ui.backdrop_picture();
+        window.global::<Look>().set_has_picture(picture.is_some());
+        window.global::<Look>().set_picture(picture.unwrap_or_default());
         skin::apply_before_show(window.global::<Look>(), ui, $key);
     }};
 }
@@ -99,6 +107,20 @@ pub struct Ui {
     /// #524 509p: the title bar each window was last asked for, so that the system is asked
     /// again, and the log hears of it, only when the look changes.
     captions: RefCell<BTreeMap<WindowKey, CaptionLook>>,
+    /// #524 509s: the background picture (`crate::backdrop`).
+    backdrop: RefCell<BackdropState>,
+}
+
+/// #524 509s: the picture the settings file names; the count of reads begun, by which an answer
+/// of one a later pick, clear or time-out let go of is dropped; the clock of the read out; the
+/// image while one is loaded; and why none shows.
+#[derive(Default)]
+struct BackdropState {
+    path: Option<std::path::PathBuf>,
+    generation: u64,
+    timer: Option<Timer>,
+    picture: Option<Image>,
+    trouble: Option<Trouble>,
 }
 
 /// The settings file's problems: what it held at the start that this run could
@@ -145,6 +167,10 @@ impl Ui {
             next_id: Cell::new(1),
             close_refused: Cell::new(false),
             captions: RefCell::new(BTreeMap::new()),
+            backdrop: RefCell::new(BackdropState {
+                path: stored.backdrop_image.clone(),
+                ..BackdropState::default()
+            }),
         });
         CURRENT.with(|current| *current.borrow_mut() = Rc::downgrade(&ui));
         ui
@@ -447,6 +473,151 @@ impl Ui {
         }
     }
 
+    /// #524 509s: the background picture while one is loaded.
+    pub fn backdrop_picture(&self) -> Option<Image> {
+        self.backdrop.borrow().picture.clone()
+    }
+
+    /// #524 509s: reads the picture the settings file names, if any, off this thread: at the
+    /// start, and as one is picked or the gradient picked again. The gradient shows until it
+    /// lands; one that does not land within `backdrop::LOAD_TIMEOUT`, or cannot be had, leaves the
+    /// gradient, and says why at the top of the windows and in the log.
+    pub fn load_backdrop(&self) {
+        let (path, generation) = {
+            let mut state = self.backdrop.borrow_mut();
+            state.generation += 1;
+            state.timer = None;
+            state.picture = None;
+            state.trouble = None;
+            (state.path.clone(), state.generation)
+        };
+        self.paint_backdrop();
+        self.paint_notices();
+        let Some(path) = path else {
+            return;
+        };
+        let begun = backdrop::load(path, move |read| {
+            report::post(backdrop::THREAD, move || {
+                if let Some(ui) = current() {
+                    ui.backdrop_landed(generation, read);
+                }
+            });
+        });
+        if let Err(trouble) = begun {
+            self.backdrop_failed(trouble);
+            return;
+        }
+        let timer = Timer::default();
+        timer.start(TimerMode::SingleShot, backdrop::LOAD_TIMEOUT, move || {
+            if let Some(ui) = current() {
+                ui.backdrop_timed_out(generation);
+            }
+        });
+        self.backdrop.borrow_mut().timer = Some(timer);
+    }
+
+    /// What read `generation` came to: shown, or why not; dropped when a later pick, clear or
+    /// time-out let it go.
+    fn backdrop_landed(
+        &self,
+        generation: u64,
+        read: Result<SharedPixelBuffer<Rgba8Pixel>, Trouble>,
+    ) {
+        if self.backdrop.borrow().generation != generation {
+            report::log_quiet(backdrop::THREAD, "a picture read let go of landed: dropped");
+            return;
+        }
+        match read {
+            Ok(pixels) => {
+                let line = format!("the background picture shows ({} x {})", pixels.width(), pixels.height());
+                {
+                    let mut state = self.backdrop.borrow_mut();
+                    state.timer = None;
+                    state.picture = Some(Image::from_rgba8(pixels));
+                }
+                report::log_quiet(backdrop::THREAD, &line);
+                self.paint_backdrop();
+            }
+            Err(trouble) => self.backdrop_failed(trouble),
+        }
+    }
+
+    /// Read `generation` gave no answer in time: let go of, and the gradient stays.
+    fn backdrop_timed_out(&self, generation: u64) {
+        {
+            let mut state = self.backdrop.borrow_mut();
+            if state.generation != generation || state.timer.is_none() {
+                return;
+            }
+            state.generation += 1;
+        }
+        self.backdrop_failed(Trouble::TooSlow);
+    }
+
+    fn backdrop_failed(&self, trouble: Trouble) {
+        report::log(
+            backdrop::THREAD,
+            &format!("the background picture is not shown, the gradient is: {trouble}"),
+        );
+        {
+            let mut state = self.backdrop.borrow_mut();
+            state.timer = None;
+            state.picture = None;
+            state.trouble = Some(trouble);
+        }
+        self.paint_backdrop();
+        self.paint_notices();
+    }
+
+    /// Every window's background picture as it stands: drawn only in light and dark
+    /// (`Look.backdrop`).
+    fn paint_backdrop(&self) {
+        let picture = self.backdrop_picture();
+        if let Some(window) = self.workbench() {
+            paint_picture(&window.global::<Look>(), picture.as_ref());
+            // The card offers the gradient back while a picture is set, loaded or not.
+            window.set_backdrop_picture_set(self.backdrop_set());
+        }
+        for handle in self.ledgers() {
+            paint_picture(&handle.window.global::<Look>(), picture.as_ref());
+        }
+    }
+
+    /// #524 509s: "choose a background picture" on the choice card: the system's dialog, owned by
+    /// the workbench; a file picked is saved as the setting (a save that fails still shows it, and
+    /// says so, as any box does) and read. Closing the dialog changes nothing.
+    pub fn pick_backdrop(&self) {
+        let Some(window) = self.workbench() else {
+            return;
+        };
+        let labels = self.labels();
+        let handle = window.window().window_handle();
+        match acui_glass::pick_picture(&handle, labels.backdrop_dialog_title, labels.backdrop_kinds) {
+            Ok(None) => {}
+            Ok(Some(path)) => {
+                let saved = self.settings.save_backdrop_image(Some(&path));
+                self.backdrop.borrow_mut().path = Some(path);
+                self.settings_saved(saved);
+                self.load_backdrop();
+            }
+            Err(error) => self.backdrop_failed(Trouble::Dialog(error)),
+        }
+    }
+
+    /// #524 509s: "use the default gradient" on the choice card: the setting emptied, and the
+    /// gradient back in every window.
+    pub fn clear_backdrop(&self) {
+        let saved = self.settings.save_backdrop_image(None);
+        self.backdrop.borrow_mut().path = None;
+        self.settings_saved(saved);
+        self.load_backdrop();
+    }
+
+    /// Whether a picture is set, loaded or not: the card offers the gradient back only then.
+    pub fn backdrop_set(&self) -> bool {
+        self.backdrop.borrow().path.is_some()
+    }
+
     /// #524 509l, 509o: every window's look as it shows now: the one picked, the system's read
     /// now from Windows (as the workbench reads the Runtime's status, too), which the choice
     /// card marks and the background is dimmed by.
@@ -532,6 +703,10 @@ impl Ui {
                 } else {
                     warnings.push(text);
                 }
+            }
+            // #524 509s: why the background picture does not show, while it does not.
+            if let Some(trouble) = &self.backdrop.borrow().trouble {
+                warnings.push(trouble.text(labels));
             }
             let mut own = Vec::new();
             if let Some(why) = self.launcher_view.borrow().not_this_root_text(labels) {
@@ -657,6 +832,12 @@ impl Ui {
 
 /// The shared state, from a job a worker handed to the event loop or from a
 /// window's callback; `None` once the process has let it go.
+/// #524 509s: one window's background picture, or none.
+fn paint_picture(look: &Look<'_>, picture: Option<&Image>) {
+    look.set_has_picture(picture.is_some());
+    look.set_picture(picture.cloned().unwrap_or_default());
+}
+
 pub fn current() -> Option<Rc<Ui>> {
     CURRENT.with(|current| current.borrow().upgrade())
 }
@@ -1183,6 +1364,17 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.pick_color_scheme(index);
         }
     });
+    // #524 509s: the choice card's background picture.
+    window.on_backdrop_picture_pick(|| {
+        if let Some(ui) = current() {
+            ui.pick_backdrop();
+        }
+    });
+    window.on_backdrop_picture_clear(|| {
+        if let Some(ui) = current() {
+            ui.clear_backdrop();
+        }
+    });
     window.window().on_close_requested(|| {
         let Some(ui) = current() else {
             return CloseRequestResponse::HideWindow;
@@ -1252,6 +1444,9 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_scheme_options(shared(&labels.scheme_options));
     global.set_backdrop(labels.backdrop.into());
     global.set_backdrop_options(shared(&labels.backdrop_options));
+    global.set_backdrop_pick(labels.backdrop_pick.into());
+    global.set_backdrop_default(labels.backdrop_default.into());
+    global.set_backdrop_black_none(labels.backdrop_black_none.into());
     global.set_scheme_aero_fixed(labels.scheme_aero_fixed.into());
     global.set_severity_min_options(shared(&labels.severity_min));
     global.set_severity_max_options(shared(&labels.severity_max));

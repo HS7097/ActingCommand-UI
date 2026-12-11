@@ -32,6 +32,7 @@
 mod identity;
 mod install;
 mod launcher;
+mod backdrop;
 mod ledger;
 mod phrase;
 #[allow(unsafe_code)]
@@ -246,6 +247,8 @@ fn run(
     let workbench = WorkbenchWindow::new().map_err(window_failed)?;
     ui.show_workbench(workbench).map_err(window_failed)?;
     workbench::start(&ui, stored.preview_frame_gap);
+    // #524 509s: the background picture the settings file names, read off this thread.
+    ui.load_backdrop();
     if args.tab.is_some() || args.source.is_some() {
         ui.open_ledger(args.source.unwrap_or_default(), args.tab);
     }
