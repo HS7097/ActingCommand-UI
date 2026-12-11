@@ -1271,7 +1271,7 @@ Runtime v0.12.56 起，配置快照里是 `instance.<实例 ID>.device_group` �
 - 只显示 Runtime 读到的数，监控台自己不算任何数。列哪些资源：这个应用目标页上、Runtime 读得到资源池的那些条目，名字和顺序都照目标页；
   数是这些资源池发布成的实例事实。
 - 名字和目标从这个应用的 `GoalView` 拿：画面显示出来时、换选应用时各读一次，之后最多十分钟一次。
-- 数用 `InstanceFactSnapshot` 读，画面显示着、窗口没最小化时每 5 秒一次，走单独一条连接：两种读都要等 Runtime 的事实闸门，
+- 数用 `InstanceFactSnapshot` 读，画面显示着、窗口没最小化时每 30 秒一次（读失败后 60 秒），切到这一页或换了选中的应用时立刻读一次，走单独一条连接：两种读都要等 Runtime 的事实闸门，
   所以不和状态灯走同一条连接。按事实键到最后一个点为止的前缀读（`inventory.arknights.lmd` 读 `inventory.arknights.`），
   一个前缀读一次。
 - 从列表行读出的资源池（Runtime `crates/policy/src/resource_targets.rs` 970-974），发布成的是一条列表事实，不是一个数。

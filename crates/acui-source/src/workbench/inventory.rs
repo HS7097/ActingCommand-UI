@@ -8,8 +8,8 @@
 //! pool's reading is published as), read seldom, as the coordinator ruled on 12-12: when the view
 //! is shown, when another instance is picked, and at most once in ten minutes after. The amounts
 //! between are the light read: the instance's facts of those keys' prefixes
-//! (`RuntimeClient::instance_fact_snapshot_whole`), on a clock near the status read's while the
-//! live view shows ([`prefixes`], [`observed_of`]).
+//! (`RuntimeClient::instance_fact_snapshot_whole`), every 30 seconds while the live view shows, as
+//! the coordinator ruled on 12-12: materials change over minutes ([`prefixes`], [`observed_of`]).
 //!
 //! A reading that cannot be had says so with the time of the last one ([`Amount::Unread`]); an
 //! expired fact is said as expired, never as what holds now.

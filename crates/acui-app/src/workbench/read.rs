@@ -89,7 +89,7 @@ static READS: [Cadence; READ_KINDS] = [
     // Only while an account's Goals tab shows, on the switches' clock (`List::Goals`).
     Cadence { read: Read::Goals,   lane: Lane::Slow, every: Some(Every { shown: secs(60), minimized: None,           failed: secs(60) }) },
     // Only while the live view shows the accounts its slot names (`PanelFor`).
-    Cadence { read: Read::Panel,   lane: Lane::Panel, every: Some(Every { shown: secs(5), minimized: None,          failed: secs(10) }) },
+    Cadence { read: Read::Panel,   lane: Lane::Panel, every: Some(Every { shown: secs(30), minimized: None,         failed: secs(60) }) },
 ];
 
 /// The accounts whose resource readings the panel's lane reads while the live view shows them

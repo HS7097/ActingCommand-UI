@@ -2002,9 +2002,9 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
   instance facts those pools are published as.
 - The names and goals come from its `GoalView`, read once as the view shows, as another application is
   picked, and at most every ten minutes after.
-- The amounts come from `InstanceFactSnapshot`, every 5 seconds while the view shows and the window is not
-  minimized, on a connection of its own: both reads wait on the Runtime's fact gate, so neither goes on the
-  lamp's. Each key is read by its prefix up to its last dot (`inventory.arknights.` for
+- The amounts come from `InstanceFactSnapshot`, every 30 seconds (60 after a failure) while the view shows
+  and the window is not minimized, and at once as it is shown or another application is picked, on a
+  connection of its own: both reads wait on the Runtime's fact gate, so neither goes on the lamp's. Each key is read by its prefix up to its last dot (`inventory.arknights.` for
   `inventory.arknights.lmd`), one read a prefix.
 - A pool read from rows of a list (Runtime `crates/policy/src/resource_targets.rs` 970-974) is published
   under its list's key, which holds no number: its amount is the Goals page's own reading, at its own time,
