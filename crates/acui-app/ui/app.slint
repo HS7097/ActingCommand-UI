@@ -858,8 +858,6 @@ export global Strings {
     // now, and that a click shows all of it; in the opened tile, the way to the application's own
     // page.
     in property <string> resource-title;
-    // Under the readings, in grey: that stamina, sanity and the like are not read yet.
-    in property <string> resource-pending-kinds;
     in property <string> resource-in-use;
     in property <string> resource-more;
     in property <string> resource-open;
@@ -6275,14 +6273,6 @@ export component WorkbenchWindow inherits Window {
                                     if root.picture-tab && !root.rescue.rules-open && root.resource-shown && root.resource-note != "": Notice {
                                         text: root.resource-note;
                                         failed: root.resource-note-failed;
-                                    }
-                                    if root.picture-tab && !root.rescue.rules-open && root.resource-shown: Text {
-                                        text: Strings.resource-pending-kinds;
-                                        font-size: Scale.grey-font;
-                                        color: Look.text-caption;
-                                        wrap: word-wrap;
-                                        min-height: self.preferred-height;
-                                        vertical-stretch: 0;
                                     }
                                     // Under the second tab, in the place of all of the live view:
                                     // the account's daily task list (UI-3f1), its rows at the top
