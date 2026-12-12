@@ -2065,9 +2065,11 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
   - It is asked sparingly: each request projects every application under the scheduler's locks, which
     the scheduler's tick and the readings' publication wait on. All applications share one tick: on any
     page, at most one request every 30 seconds, of one application, chosen among those on screen (the
-    one on an application's page, those of the instance on its page) in turn: one never asked first, the
-    one in view first of all, then the one asked longest ago. So an application's page is read every 30
-    seconds, and each of a phone's three applications every 90.
+    one on an application's page, those of the instance on its page) in turn, the one in view first, then
+    the one asked longest ago. So an application's page is read every 30 seconds, and each of a phone's
+    three applications every 90. One exception: an application not asked yet in this run is asked at
+    once as it is shown, without waiting for the tick, so its rows do not stand empty; each at most once
+    in a run.
   - While the capacity does not read, the amount shows alone; a regenerating pool then has no amount,
     and says why as one not read does. An amount over its capacity (the game holds more) shows as read,
     "300 / 240".

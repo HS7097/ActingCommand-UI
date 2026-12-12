@@ -53,20 +53,21 @@ pub const NAMES_EVERY: Duration = Duration::from_secs(600);
 pub const POOL_TICK: Duration = Duration::from_secs(30);
 
 /// #524 509v: which of `aliases`, in their order (the one in view first), the next `PoolView` is
-/// of, given when each was last asked (`asked`) and when the last was, of any (`last`): none
-/// within a [`POOL_TICK`] of the last, whatever the page (the coordinator's ruling of 12-13); else
-/// the first never asked, else the one asked longest ago.
+/// of, given when each was last asked (`asked`) and when the last was, of any (`last`), as the
+/// coordinator ruled on 12-13: the first never asked, at once, so an application shown anew shows
+/// its pools (each at most once in the lane's life); else none within a [`POOL_TICK`] of the last,
+/// whatever the page; else the one asked longest ago.
 pub fn pool_turn(
     aliases: &[String],
     asked: &BTreeMap<String, Instant>,
     last: Option<Instant>,
     now: Instant,
 ) -> Option<usize> {
-    if last.is_some_and(|last| now.saturating_duration_since(last) < POOL_TICK) {
-        return None;
-    }
     if let Some(fresh) = aliases.iter().position(|alias| !asked.contains_key(alias)) {
         return Some(fresh);
+    }
+    if last.is_some_and(|last| now.saturating_duration_since(last) < POOL_TICK) {
+        return None;
     }
     aliases
         .iter()
@@ -763,16 +764,15 @@ mod tests {
     }
 
     #[test]
-    fn one_application_s_pools_a_tick_in_turn_a_new_one_first() {
+    fn one_application_s_pools_a_tick_in_turn_a_new_one_at_once() {
         let start = Instant::now();
         let at = |seconds: u64| start + Duration::from_secs(seconds);
         let aliases: Vec<String> = ["a", "b", "c"].map(str::to_owned).into();
         // None asked yet: the first, the one in view.
         assert_eq!(pool_turn(&aliases, &BTreeMap::new(), None, at(0)), Some(0));
-        // Within the tick nothing, not even one never asked; after it, a never asked one first.
+        // One never asked goes at once, within the tick too.
         let asked = BTreeMap::from([("a".to_owned(), at(0))]);
-        assert_eq!(pool_turn(&aliases, &asked, Some(at(0)), at(1)), None);
-        assert_eq!(pool_turn(&aliases, &asked, Some(at(0)), at(30)), Some(1));
+        assert_eq!(pool_turn(&aliases, &asked, Some(at(0)), at(1)), Some(1));
         // Each asked: nothing within the tick, then the one asked longest ago.
         let asked = BTreeMap::from([
             ("a".to_owned(), at(60)),
