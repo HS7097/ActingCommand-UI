@@ -2049,9 +2049,10 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
     `regenerating`, or a `capacity.source` of `fact`), in the order the Runtime answers them, which is the
     catalog's; no game's pools are written into the console. With today's catalogs that is the stamina of
     each of the four games and one game's base resource.
-  - Each says "amount / capacity", or the amount alone while the capacity does not read, with when it was
-    read. A regenerating pool's amount is the one the Runtime projected by its rule at the moment it
-    answered; the console reckons nothing on, and the next read brings the next amount.
+  - Each says "amount / capacity", or the amount alone while the capacity does not read, with when the
+    game was read ("read 02:57"). A regenerating pool's amount is the one the Runtime projected by its
+    rule from that reading at the moment it answered, and says so: "Projected 120 / 240"; one that does
+    not regenerate has no mark. The console reckons nothing on, and the next read brings the next amount.
   - Its name is the one in the language shown, else in another, else the valuation's name, else the
     pool's id; a pool shown by its id is told to the technical log by its id alone, never with a reading.
   - A pool that is also on the Goals page shows only up there, its material left out (by the pool's id).
@@ -2062,11 +2063,11 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
     connection on it: the panel then shows no pools and says no error, the technical log has a line, and
     the request is not asked again in that owner epoch.
   - It is asked sparingly: each request projects every application under the scheduler's locks, which
-    the scheduler's tick and the readings' publication wait on. All applications share one tick: at
-    most one application's pools every 30 seconds, of those on screen only (the one on an application's
-    page, those of the instance on its page), in turn, the one in view first; an application seen for
-    the first time is asked at once, without waiting for the tick. So on an instance's page each
-    application's pools are a few minutes old at most.
+    the scheduler's tick and the readings' publication wait on. All applications share one tick: on any
+    page, at most one request every 30 seconds, of one application, chosen among those on screen (the
+    one on an application's page, those of the instance on its page) in turn: one never asked first, the
+    one in view first of all, then the one asked longest ago. So an application's page is read every 30
+    seconds, and each of a phone's three applications every 90.
   - While the capacity does not read, the amount shows alone; a regenerating pool then has no amount,
     and says why as one not read does. An amount over its capacity (the game holds more) shows as read,
     "300 / 240".

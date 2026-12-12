@@ -5495,6 +5495,11 @@ fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
         None => amount.to_string(),
     };
     let (amount, tone, at) = match row.amount {
+        // #524 509v: a regenerating pool's amount is the Runtime's projection from the reading of
+        // its time, which the time beside it is.
+        Amount::Read { amount, at_ms } if row.projected => {
+            (fill(labels.resource_projected, &[&of(amount)]), Tone::Plain, Some(at_ms))
+        }
         Amount::Read { amount, at_ms } => (of(amount), Tone::Plain, Some(at_ms)),
         Amount::Expired { amount, at_ms } => {
             (fill(labels.resource_expired, &[&of(amount)]), Tone::Faint, Some(at_ms))
