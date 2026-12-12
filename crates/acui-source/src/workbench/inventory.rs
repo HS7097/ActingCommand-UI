@@ -751,7 +751,8 @@ mod tests {
 
     #[test]
     fn the_pools_go_ahead_and_a_material_of_one_of_them_is_left_out() {
-        let view = view(vec![pool_row("b", Some(5), true, true, None, Some("B"))]);
+        // The pool and the material name one id, as the game root's files write it.
+        let view = view(vec![pool_row("pool.b", Some(5), true, true, None, Some("B"))]);
         let (pools, _) = pool_rows(&view, Tongue::En);
         let materials = vec![
             material("a", Amount::Read { amount: 1, at_ms: 1 }),
