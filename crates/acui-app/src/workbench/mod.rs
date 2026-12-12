@@ -382,7 +382,19 @@ fn tasks_sync(ui: &Ui) {
 /// `tasks_sync` may change too. The panel shown anew, or of other accounts, is read at once, and
 /// their `GoalView`s with it.
 fn panel_sync(ui: &Ui) {
-    let wanted = ui.model.borrow().panel_wanted();
+    let wanted = {
+        let model = ui.model.borrow();
+        // #524 509v: the one whose picture shows first, so its pools are read first in turn
+        // (`acui_source::workbench::inventory::pool_turn`); the tiles keep their own order.
+        model.panel_wanted().map(|mut aliases| {
+            let shown = model.picture_account();
+            if let Some(at) = aliases.iter().position(|alias| Some(alias.as_str()) == shown) {
+                let first = aliases.remove(at);
+                aliases.insert(0, first);
+            }
+            aliases
+        })
+    };
     let fresh = {
         let mut reading = ui.reading.borrow_mut();
         let Some(reading) = reading.as_mut() else {

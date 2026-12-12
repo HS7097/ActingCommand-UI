@@ -518,10 +518,15 @@ fn read_on(
             paneled
                 .map(|paneled| {
                     let anew = paneled.anew;
+                    // #524 509v: one application's pools a tick, in turn, the one in view first.
+                    let pools = connection.pools_now(&paneled.aliases);
                     paneled
                         .aliases
                         .iter()
-                        .map(|alias| (alias.clone(), connection.read_panel(alias, anew)))
+                        .map(|alias| {
+                            let asked = pools.as_deref() == Some(alias.as_str());
+                            (alias.clone(), connection.read_panel(alias, anew, asked))
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),

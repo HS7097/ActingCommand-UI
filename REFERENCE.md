@@ -2061,8 +2061,15 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
   - A Runtime of v0.12.157 or earlier (`runtime-client` 22 or below) does not know the request and ends the
     connection on it: the panel then shows no pools and says no error, the technical log has a line, and
     the request is not asked again in that owner epoch.
-  - It is read with the resource readings, every 30 seconds, of the applications on screen only (the one
-    on an application's page, those of the instance on its page).
+  - It is asked sparingly: each request projects every application under the scheduler's locks, which
+    the scheduler's tick and the readings' publication wait on. All applications share one tick: at
+    most one application's pools every 30 seconds, of those on screen only (the one on an application's
+    page, those of the instance on its page), in turn, the one in view first; an application seen for
+    the first time is asked at once, without waiting for the tick. So on an instance's page each
+    application's pools are a few minutes old at most.
+  - While the capacity does not read, the amount shows alone; a regenerating pool then has no amount,
+    and says why as one not read does. An amount over its capacity (the game holds more) shows as read,
+    "300 / 240".
   - The readings are only shown: never written to the technical log or any file.
   - The grey line "Stamina, sanity and the like are not read yet" the panel ended with is gone.
 

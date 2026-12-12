@@ -46,6 +46,35 @@ pub const TILE_ROWS: usize = 3;
 /// asks for them again: the coordinator's ruling of 12-12, at most once in ten minutes.
 pub const NAMES_EVERY: Duration = Duration::from_secs(600);
 
+/// #524 509v: the least time between two `PoolView`s of this lane, whatever their applications:
+/// each projects every application under the scheduler's locks, which the scheduler's tick and the
+/// readings' publication wait on (the coordinator's ruling of 12-13). One application a tick, in
+/// turn ([`pool_turn`]); to be set again once the read is timed in production.
+pub const POOL_TICK: Duration = Duration::from_secs(30);
+
+/// #524 509v: which of `aliases`, in their order (the one in view first), the next `PoolView` is
+/// of, given when each was last asked (`asked`) and when the last was, of any (`last`): the first
+/// never asked, at once, so an application shown anew shows its pools; else, a [`POOL_TICK`] after
+/// the last, the one asked longest ago; else none.
+pub fn pool_turn(
+    aliases: &[String],
+    asked: &BTreeMap<String, Instant>,
+    last: Option<Instant>,
+    now: Instant,
+) -> Option<usize> {
+    if let Some(fresh) = aliases.iter().position(|alias| !asked.contains_key(alias)) {
+        return Some(fresh);
+    }
+    if last.is_some_and(|last| now.saturating_duration_since(last) < POOL_TICK) {
+        return None;
+    }
+    aliases
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, alias)| asked.get(*alias).copied())
+        .map(|(at, _)| at)
+}
+
 /// One account's resource readings, as one read of the panel's lane found them.
 #[derive(Debug, Clone)]
 pub struct PanelRead {
@@ -94,11 +123,24 @@ impl ReadLane {
     /// when a page is over one frame. Both wait on the Runtime's fact gate, so not on the lane of
     /// its lamp. A Runtime with no `GoalView` says so as the names, and nothing is read for it until
     /// the next of those.
-    pub fn read_panel(&mut self, alias: &str, anew: u64) -> Result<PanelRead, ClientFailure> {
-        self.asked_once_more(|lane| lane.ask_panel(alias, anew))
+    /// #524 509v: and its `PoolView` when `pools` (`Self::pools_now` names it this round).
+    pub fn read_panel(
+        &mut self,
+        alias: &str,
+        anew: u64,
+        pools: bool,
+    ) -> Result<PanelRead, ClientFailure> {
+        self.asked_once_more(|lane| lane.ask_panel(alias, anew, pools))
     }
 
-    fn ask_panel(&mut self, alias: &str, anew: u64) -> Result<PanelRead, NoConnection> {
+    /// #524 509v: which of `aliases`, the applications the panel reads this round with the one in
+    /// view first, has its `PoolView` asked this round ([`pool_turn`]); none for each other.
+    pub fn pools_now(&self, aliases: &[String]) -> Option<String> {
+        pool_turn(aliases, &self.pools_asked, self.pools_last, Instant::now())
+            .map(|at| aliases[at].clone())
+    }
+
+    fn ask_panel(&mut self, alias: &str, anew: u64, pools: bool) -> Result<PanelRead, NoConnection> {
         let client = self.connection()?;
         let epoch = code(&client.runtime_info().owner_epoch());
         let now = Instant::now();
@@ -153,16 +195,20 @@ impl ReadLane {
             }
         };
         // Last: a Runtime without the request ends the connection on it (`RuntimeClient::pool_view`).
-        let pools = self.ask_pools(&client, alias, &epoch);
+        let pools = if pools { self.ask_pools(&client, alias, &epoch) } else { None };
         Ok(PanelRead { alias: alias.to_owned(), epoch, names, observed, pools, at_ms: now_ms() })
     }
 
     /// #524 509v: the `PoolView` of `alias`, but in an owner epoch whose Runtime said it has none;
-    /// a failure is its answer, the rest of the read standing.
+    /// a failure is its answer, the rest of the read standing. Counted for the tick
+    /// ([`pool_turn`]) whatever it came to.
     fn ask_pools(&mut self, client: &RuntimeClient, alias: &str, epoch: &str) -> Option<PoolsAnswer> {
         if self.pools_unsupported.as_deref() == Some(epoch) {
             return None;
         }
+        let now = Instant::now();
+        self.pools_asked.insert(alias.to_owned(), now);
+        self.pools_last = Some(now);
         Some(match client.pool_view(alias) {
             Ok(view) => PoolsAnswer::Read(Box::new(view)),
             Err(error) => match pack::view_unsupported(&error) {
@@ -708,6 +754,36 @@ mod tests {
         let titles: Vec<String> =
             with_pools(pools, materials).into_iter().map(|row| row.title).collect();
         assert_eq!(titles, ["B", "a", "c"]);
+    }
+
+    #[test]
+    fn one_application_s_pools_a_tick_in_turn_a_new_one_at_once() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let aliases: Vec<String> = ["a", "b", "c"].map(str::to_owned).into();
+        // None asked yet: the first, the one in view.
+        assert_eq!(pool_turn(&aliases, &BTreeMap::new(), None, at(0)), Some(0));
+        // One never asked goes at once, whatever the tick.
+        let asked = BTreeMap::from([("a".to_owned(), at(0))]);
+        assert_eq!(pool_turn(&aliases, &asked, Some(at(0)), at(1)), Some(1));
+        // Each asked: nothing within the tick, then the one asked longest ago.
+        let asked = BTreeMap::from([
+            ("a".to_owned(), at(60)),
+            ("b".to_owned(), at(30)),
+            ("c".to_owned(), at(90)),
+        ]);
+        assert_eq!(pool_turn(&aliases, &asked, Some(at(90)), at(100)), None);
+        assert_eq!(pool_turn(&aliases, &asked, Some(at(90)), at(120)), Some(1));
+        assert_eq!(pool_turn(&[], &asked, None, at(120)), None);
+    }
+
+    #[test]
+    fn a_reading_over_its_capacity_is_shown_as_read() {
+        // The game holds more than its cap: neither cut to it nor taken for an error.
+        let view = view(vec![pool_row("a", Some(300), true, true, None, Some("A"))]);
+        let (rows, _) = pool_rows(&view, Tongue::En);
+        assert_eq!(rows[0].amount, Amount::Read { amount: 300, at_ms: 1_000 });
+        assert_eq!(rows[0].capacity, Some(180));
     }
 
     #[test]
