@@ -283,6 +283,12 @@ pub struct ReadLane {
     /// #524 509r2: what the resource readings' lane read last of each account's `GoalView`
     /// ([`inventory::NamesHeld`]).
     names: BTreeMap<String, inventory::NamesHeld>,
+    /// #524 509v: the owner epoch whose Runtime said it has no `PoolView`: not asked again in it;
+    /// when each application's was last asked, and when the last was, of any
+    /// (`inventory::pool_turn`).
+    pools_unsupported: Option<String>,
+    pools_asked: BTreeMap<String, std::time::Instant>,
+    pools_last: Option<std::time::Instant>,
 }
 
 /// The part `items` as read for the evaluation of one account's needs in one owner epoch:
@@ -324,6 +330,9 @@ impl ReadLane {
             servers: ServerCache::default(),
             items: None,
             names: BTreeMap::new(),
+            pools_unsupported: None,
+            pools_asked: BTreeMap::new(),
+            pools_last: None,
         }
     }
 

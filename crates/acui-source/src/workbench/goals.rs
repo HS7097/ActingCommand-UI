@@ -477,6 +477,10 @@ pub struct ResourceLine {
     /// live view's resource readings read between two reads of this page
     /// (`super::inventory`).
     pub fact_key: Option<String>,
+    /// #524 509v: the id of the pool the entry names, as the game root's files write it; none for an
+    /// entry of no pool. What the panel's pools (`super::inventory::with_pools`) and this line are
+    /// told apart by.
+    pub pool_id: Option<String>,
     /// None: no goal, the default.
     pub goal: Option<StoredGoal>,
     /// Who set it; none when the record names nobody (a target a v2 document wrote).
@@ -1657,6 +1661,7 @@ fn resource_line(
         pool: pool.map_or(PoolState::Unlisted, |pool| targets.pool(pool)),
         reading,
         fact_key: pool.and_then(|pool| targets.fact_key(pool)),
+        pool_id: pool.map(str::to_owned),
         goal,
         set: entry.set.as_ref().map(set_by),
         elsewhere,
@@ -3417,6 +3422,7 @@ mod tests {
                     pool: PoolState::Open,
                     reading: Some(Reading::Read { current: 1200, at_ms: OBSERVED }),
                     fact_key: Some("inventory.pool.gold".to_owned()),
+                    pool_id: Some("pool.gold".to_owned()),
                     goal: Some(goal(
                         5000,
                         Progress::Computed { current: 1200, at_ms: OBSERVED, gap: 3800 },
@@ -3699,6 +3705,7 @@ mod tests {
                     pool: PoolState::Closed(Closed::OutOfScope),
                     reading: None,
                     fact_key: None,
+                    pool_id: Some("pool.keys".to_owned()),
                     goal: None,
                     set: None,
                     elsewhere: None,
@@ -4093,6 +4100,7 @@ mod tests {
                     pool: PoolState::Closed(Closed::UnmappedTask),
                     reading: None,
                     fact_key: None,
+                    pool_id: Some("pool.gold".to_owned()),
                     goal: Some(goal(50, Progress::NoCondition)),
                     set: None,
                     // A v2 document's target names no setter: set elsewhere, with the document's
@@ -4328,6 +4336,7 @@ mod tests {
                 pool: PoolState::NoStep,
                 reading: Some(Reading::Read { current: 2, at_ms: OBSERVED }),
                 fact_key: Some("inventory.pool.scale".to_owned()),
+                pool_id: Some("pool.scale".to_owned()),
                 goal: Some(goal(40, Progress::Computed { current: 2, at_ms: OBSERVED, gap: 38 })),
                 set: Some(SetBy { at_ms: SET_AT, by: Setter::Lab(Some(LabEntry::Authoring)) }),
                 elsewhere: Some(NOTHING),

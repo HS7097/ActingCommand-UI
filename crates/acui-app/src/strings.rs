@@ -2164,13 +2164,15 @@ pub struct Labels {
     /// way to that application's own page. What a panel says with no rows: being read; no goals
     /// page to name them by; none the Runtime reads; the newest read failed (the client's words).
     /// On a row: not read now; not read, with the last reading's time; expired (the amount); the
-    /// goal (its amount); when read (time). The lane's own fault. Under the readings, that stamina,
-    /// sanity and the like are not read yet (the owner's choice of 12-12: the materials first).
+    /// goal (its amount); when read (time). The lane's own fault. #524 509v: a pool's amount over
+    /// its capacity (the amount, the capacity); a regenerating pool's amount, marked as the
+    /// Runtime's projection (the amount).
     /// A device's page's title (the device's name); over its rescue bar, which application the
     /// buttons act on (its name), and that none uses the device now, so the game's row is not
     /// offered there.
     pub resource_title: &'static str,
-    pub resource_pending_kinds: &'static str,
+    pub resource_of_capacity: &'static str,
+    pub resource_projected: &'static str,
     pub device_screen: &'static str,
     pub rescue_target: &'static str,
     pub rescue_target_idle: &'static str,
@@ -4088,7 +4090,8 @@ pub const ZH: Labels = Labels {
     refresh_frame: "刷新这台实例的最新画面",
     refresh_cost: "每次刷新会截一张图存进账本（约 1–3 MB），按留存规则自动清理；截图时会短暂占用实例",
     resource_title: "资源读数",
-    resource_pending_kinds: "体力、理智这类读数还没接上，现在只列目标页上的材料",
+    resource_of_capacity: "{} / {}",
+    resource_projected: "推算 {}",
     device_screen: "{} · 这台实例的屏幕",
     rescue_target: "下面的按钮作用在应用「{}」上",
     rescue_target_idle: "现在没有应用在用这台实例：要启动或重启游戏，点进那个应用的页面",
@@ -5899,7 +5902,8 @@ pub const EN: Labels = Labels {
     refresh_frame: "Refresh This Instance's Latest Picture",
     refresh_cost: "Each refresh saves a screenshot in the ledger (about 1–3 MB), cleaned up by the retention rules; taking it briefly occupies the instance",
     resource_title: "Resource readings",
-    resource_pending_kinds: "Stamina, sanity and the like are not read yet: only the Goals page's materials are listed",
+    resource_of_capacity: "{} / {}",
+    resource_projected: "Projected {}",
     device_screen: "{} · This Instance's Screen",
     rescue_target: "The buttons below act on the application {}",
     rescue_target_idle: "No application uses this instance now: to launch or restart a game, open that application's page",

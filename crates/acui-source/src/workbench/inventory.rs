@@ -13,16 +13,28 @@
 //!
 //! A reading that cannot be had says so with the time of the last one ([`Amount::Unread`]); an
 //! expired fact is said as expired, never as what holds now.
+//!
+//! #524 509v: ahead of those, the pools a person spends from, stamina and its like: the rows of
+//! the application's `PoolView` (`runtime-client` 23) that regenerate, or whose capacity is read
+//! from a fact ([`pool_rows`]), in the answer's order, as the Runtime read them at the request (a
+//! regenerating pool's projected by its rule); the console reckons nothing on. Read with the light
+//! read, on the same clock (the coordinator's ruling of 12-13: 30 seconds or more, only the
+//! applications on screen), and not again in an owner epoch whose Runtime said it has no such read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acui_rows::code;
-use actingcommand_contract::{FactContent, FactRecord, FactValue};
+use acui_rows::outcome::Tongue;
+use actingcommand_contract::{
+    FactContent, FactRecord, FactValue, PoolCapacitySource, PoolReadingPending, PoolViewRow,
+};
+/// #524 509v: the application's pools as `PoolView` answers them, for the panel that holds them.
+pub use actingcommand_contract::PoolView;
 use actingcommand_runtime_client::RuntimeClient;
 
 use super::goals::{
-    GoalLine, GoalsAnswer, GoalsLoaded, Pending, Progress, Reading, ResourceLine,
+    in_language, GoalLine, GoalsAnswer, GoalsLoaded, Pending, Progress, Reading, ResourceLine,
 };
 use super::{pack, ReadLane};
 use crate::{ClientFailure, NoConnection};
@@ -34,6 +46,36 @@ pub const TILE_ROWS: usize = 3;
 /// asks for them again: the coordinator's ruling of 12-12, at most once in ten minutes.
 pub const NAMES_EVERY: Duration = Duration::from_secs(600);
 
+/// #524 509v: the least time between two `PoolView`s of this lane, whatever their applications:
+/// each projects every application under the scheduler's locks, which the scheduler's tick and the
+/// readings' publication wait on (the coordinator's ruling of 12-13). One application a tick, in
+/// turn ([`pool_turn`]); to be set again once the read is timed in production.
+pub const POOL_TICK: Duration = Duration::from_secs(30);
+
+/// #524 509v: which of `aliases`, in their order (the one in view first), the next `PoolView` is
+/// of, given when each was last asked (`asked`) and when the last was, of any (`last`), as the
+/// coordinator ruled on 12-13: the first never asked, at once, so an application shown anew shows
+/// its pools (each at most once in the lane's life); else none within a [`POOL_TICK`] of the last,
+/// whatever the page; else the one asked longest ago.
+pub fn pool_turn(
+    aliases: &[String],
+    asked: &BTreeMap<String, Instant>,
+    last: Option<Instant>,
+    now: Instant,
+) -> Option<usize> {
+    if let Some(fresh) = aliases.iter().position(|alias| !asked.contains_key(alias)) {
+        return Some(fresh);
+    }
+    if last.is_some_and(|last| now.saturating_duration_since(last) < POOL_TICK) {
+        return None;
+    }
+    aliases
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, alias)| asked.get(*alias).copied())
+        .map(|(at, _)| at)
+}
+
 /// One account's resource readings, as one read of the panel's lane found them.
 #[derive(Debug, Clone)]
 pub struct PanelRead {
@@ -44,8 +86,21 @@ pub struct PanelRead {
     pub names: Option<GoalsAnswer>,
     /// The light read, by fact key: none when it was not made, the page naming no fact to read.
     pub observed: Option<BTreeMap<String, Observed>>,
+    /// #524 509v: the application's pools; none when not asked, its Runtime having said in this
+    /// owner epoch that it has no such read.
+    pub pools: Option<PoolsAnswer>,
     /// When this read was made, in unix ms.
     pub at_ms: u64,
+}
+
+/// #524 509v: what a `PoolView` came to.
+#[derive(Debug, Clone)]
+pub enum PoolsAnswer {
+    Read(Box<PoolView>),
+    /// The Runtime has no such read (`runtime-client` below 23): the code that says so.
+    Unsupported { code: &'static str },
+    /// The read failed; the rest of the panel's read stands.
+    Failed(ClientFailure),
 }
 
 /// What the panel's lane holds of an account's `GoalView` between two reads of it: which facts
@@ -69,11 +124,24 @@ impl ReadLane {
     /// when a page is over one frame. Both wait on the Runtime's fact gate, so not on the lane of
     /// its lamp. A Runtime with no `GoalView` says so as the names, and nothing is read for it until
     /// the next of those.
-    pub fn read_panel(&mut self, alias: &str, anew: u64) -> Result<PanelRead, ClientFailure> {
-        self.asked_once_more(|lane| lane.ask_panel(alias, anew))
+    /// #524 509v: and its `PoolView` when `pools` (`Self::pools_now` names it this round).
+    pub fn read_panel(
+        &mut self,
+        alias: &str,
+        anew: u64,
+        pools: bool,
+    ) -> Result<PanelRead, ClientFailure> {
+        self.asked_once_more(|lane| lane.ask_panel(alias, anew, pools))
     }
 
-    fn ask_panel(&mut self, alias: &str, anew: u64) -> Result<PanelRead, NoConnection> {
+    /// #524 509v: which of `aliases`, the applications the panel reads this round with the one in
+    /// view first, has its `PoolView` asked this round ([`pool_turn`]); none for each other.
+    pub fn pools_now(&self, aliases: &[String]) -> Option<String> {
+        pool_turn(aliases, &self.pools_asked, self.pools_last, Instant::now())
+            .map(|at| aliases[at].clone())
+    }
+
+    fn ask_panel(&mut self, alias: &str, anew: u64, pools: bool) -> Result<PanelRead, NoConnection> {
         let client = self.connection()?;
         let epoch = code(&client.runtime_info().owner_epoch());
         let now = Instant::now();
@@ -127,7 +195,32 @@ impl ReadLane {
                 }
             }
         };
-        Ok(PanelRead { alias: alias.to_owned(), epoch, names, observed, at_ms: now_ms() })
+        // Last: a Runtime without the request ends the connection on it (`RuntimeClient::pool_view`).
+        let pools = if pools { self.ask_pools(&client, alias, &epoch) } else { None };
+        Ok(PanelRead { alias: alias.to_owned(), epoch, names, observed, pools, at_ms: now_ms() })
+    }
+
+    /// #524 509v: the `PoolView` of `alias`, but in an owner epoch whose Runtime said it has none;
+    /// a failure is its answer, the rest of the read standing. Counted for the tick
+    /// ([`pool_turn`]) whatever it came to.
+    fn ask_pools(&mut self, client: &RuntimeClient, alias: &str, epoch: &str) -> Option<PoolsAnswer> {
+        if self.pools_unsupported.as_deref() == Some(epoch) {
+            return None;
+        }
+        let now = Instant::now();
+        self.pools_asked.insert(alias.to_owned(), now);
+        self.pools_last = Some(now);
+        Some(match client.pool_view(alias) {
+            Ok(view) => PoolsAnswer::Read(Box::new(view)),
+            Err(error) => match pack::view_unsupported(&error) {
+                Some(code) => {
+                    self.settled(error);
+                    self.pools_unsupported = Some(epoch.to_owned());
+                    PoolsAnswer::Unsupported { code }
+                }
+                None => PoolsAnswer::Failed(ClientFailure::from(self.settled(error))),
+            },
+        })
     }
 
     /// The readings of `keys` on `client`: the records of each of their prefixes.
@@ -223,6 +316,83 @@ pub struct ResourceRow {
     pub amount: Amount,
     /// The goal's `at_least`, when it has one that reads.
     pub goal: Option<u64>,
+    /// #524 509v: the pool's id, as the game root's files write it, when the row names one.
+    pub pool: Option<String>,
+    /// #524 509v: a pool of the `PoolView` ([`pool_rows`]): its capacity, when it reads.
+    pub capacity: Option<u64>,
+    /// #524 509v: whether it is a pool of the `PoolView`, which goes ahead of the materials.
+    pub standing: bool,
+    /// #524 509v: its amount is the Runtime's projection of a regenerating pool's reading, by its
+    /// rule, to the request, from the reading of its time: said so beside it.
+    pub projected: bool,
+}
+
+/// #524 509v: the rows of the pools a person spends from, of `view`, in its order: each that
+/// regenerates, or whose capacity is read from a fact (the coordinator's rule of 12-13; no game's
+/// keys are written here). A row's title is its name in `tongue` (else in another language, as the
+/// Goals page picks it), else the valuation's name, else its id; with the ids of those shown by
+/// their id, for the log. Its amount is the reading at the request, as the Runtime gave it, at the
+/// time it was observed; else why there is none.
+pub fn pool_rows(view: &PoolView, tongue: Tongue) -> (Vec<ResourceRow>, Vec<String>) {
+    let mut unnamed = Vec::new();
+    let rows = view
+        .pools
+        .iter()
+        .filter(|row| shown_pool(row))
+        .map(|row| {
+            let named = row
+                .names
+                .as_ref()
+                .and_then(|names| in_language(&names.0, tongue))
+                .or(row.valuation_name.as_deref())
+                .filter(|name| !name.is_empty());
+            if named.is_none() {
+                unnamed.push(row.pool.clone());
+            }
+            ResourceRow {
+                title: named.unwrap_or(row.pool.as_str()).to_owned(),
+                amount: pool_amount(row, view.read_at_unix_ms),
+                goal: None,
+                pool: Some(row.pool.clone()),
+                capacity: row.capacity.value,
+                standing: true,
+                projected: row.regenerating.is_some() && row.current.is_some(),
+            }
+        })
+        .collect();
+    (rows, unnamed)
+}
+
+/// Whether the panel shows `row` ahead of the materials: it regenerates, or its capacity is a
+/// fact's.
+fn shown_pool(row: &PoolViewRow) -> bool {
+    row.regenerating.is_some() || row.capacity.source == PoolCapacitySource::Fact
+}
+
+fn pool_amount(row: &PoolViewRow, read_at_ms: u64) -> Amount {
+    match (row.current, row.pending) {
+        (Some(amount), _) => {
+            Amount::Read { amount, at_ms: row.observed_at_unix_ms.unwrap_or(read_at_ms) }
+        }
+        (None, pending) => Amount::Pending(pending.and_then(|why| match why {
+            PoolReadingPending::Missing => Some(Pending::Missing),
+            PoolReadingPending::Expired => Some(Pending::Expired),
+            PoolReadingPending::LowConfidence => Some(Pending::LowConfidence),
+            PoolReadingPending::InvalidValue => Some(Pending::InvalidValue),
+            // Observed only through a task's outcome: no reading to wait for.
+            PoolReadingPending::NotObservable => None,
+        })),
+    }
+}
+
+/// #524 509v: `pools` ahead of `materials`, a material of a pool among them left out (by its pool's
+/// id), so no pool shows twice.
+pub fn with_pools(pools: Vec<ResourceRow>, materials: Vec<ResourceRow>) -> Vec<ResourceRow> {
+    let ids: BTreeSet<String> = pools.iter().filter_map(|row| row.pool.clone()).collect();
+    let rest = materials
+        .into_iter()
+        .filter(|row| row.pool.as_ref().is_none_or(|pool| !ids.contains(pool)));
+    pools.into_iter().chain(rest).collect()
 }
 
 /// The rows of an account's resource entries, in its page's order: each amount from `light`, the
@@ -243,6 +413,10 @@ pub fn rows(lines: &[GoalLine], light: Option<&BTreeMap<String, Observed>>) -> V
                 title: line.title.clone().unwrap_or_else(|| line.name.clone()),
                 amount: amount_of(line, observed),
                 goal: line.goal.as_ref().and_then(|goal| goal.amount),
+                pool: line.pool_id.clone(),
+                capacity: None,
+                standing: false,
+                projected: false,
             })
         })
         .collect()
@@ -295,11 +469,14 @@ pub fn unread_since(rows: Vec<ResourceRow>) -> Vec<ResourceRow> {
 
 /// A tile's rows, at most [`TILE_ROWS`]: those that read, in the page's order, then, while there is
 /// room, the others in the same order, so a tile says what it could not read rather than hide it.
+/// #524 509v: the pools of the `PoolView` first, whatever they say, as the coordinator ruled.
 pub fn tile_rows(rows: &[ResourceRow]) -> Vec<ResourceRow> {
     let read = |row: &&ResourceRow| matches!(row.amount, Amount::Read { .. });
+    let materials = || rows.iter().filter(|row| !row.standing);
     rows.iter()
-        .filter(read)
-        .chain(rows.iter().filter(|row| !read(row)))
+        .filter(|row| row.standing)
+        .chain(materials().filter(read))
+        .chain(materials().filter(|row| !read(row)))
         .take(TILE_ROWS)
         .cloned()
         .collect()
@@ -352,6 +529,7 @@ mod tests {
             pool: PoolState::Open,
             reading,
             fact_key: key.map(str::to_owned),
+            pool_id: Some(format!("pool.{name}")),
             goal: goal.map(|amount| StoredGoal {
                 amount: Some(amount),
                 progress: Progress::NoCondition,
@@ -463,9 +641,178 @@ mod tests {
         );
     }
 
+    /// A material's row titled `title`.
+    fn material(title: &str, amount: Amount) -> ResourceRow {
+        ResourceRow {
+            title: title.to_owned(),
+            amount,
+            goal: None,
+            pool: Some(format!("pool.{title}")),
+            capacity: None,
+            standing: false,
+            projected: false,
+        }
+    }
+
+    /// A row of a `PoolView`, of `pool`: read `current` (else missing), its capacity a fact's or a
+    /// constant, regenerating or not, with `names` and `valuation_name`.
+    fn pool_row(
+        pool: &str,
+        current: Option<i64>,
+        capacity_from_fact: bool,
+        regenerating: bool,
+        names: Option<serde_json::Value>,
+        valuation_name: Option<&str>,
+    ) -> serde_json::Value {
+        let mut row = serde_json::json!({
+            "pool": pool,
+            "source": "fact",
+            "fact_key": format!("inventory.{pool}"),
+            "capacity": if capacity_from_fact {
+                serde_json::json!({"source": "fact", "fact_key": format!("resource.{pool}.cap"), "value": 180})
+            } else {
+                serde_json::json!({"source": "constant", "value": 999_999})
+            },
+        });
+        match current {
+            Some(current) => {
+                row["current"] = serde_json::json!(current);
+                row["observed_at_unix_ms"] = serde_json::json!(1_000);
+            }
+            None => row["pending"] = serde_json::json!("missing"),
+        }
+        if regenerating {
+            row["regenerating"] = serde_json::json!({"amount": 1, "per_ms": 360_000});
+        }
+        if let Some(names) = names {
+            row["names"] = names;
+        }
+        if let Some(name) = valuation_name {
+            row["valuation_name"] = serde_json::json!(name);
+        }
+        row
+    }
+
+    fn view(rows: Vec<serde_json::Value>) -> PoolView {
+        let total = rows.len();
+        serde_json::from_value(serde_json::json!({
+            "instance_alias": "alpha",
+            "read_at_unix_ms": 5_000,
+            "as_of_ledger_position": 7,
+            "catalog_hash": "hash",
+            "pools": rows,
+            "pools_total": total,
+        }))
+        .expect("a pool view's form")
+    }
+
+    #[test]
+    fn only_the_pools_that_regenerate_or_whose_capacity_is_a_facts_show_in_order() {
+        let view = view(vec![
+            pool_row("a", Some(10), false, true, None, Some("A")),
+            pool_row("b", Some(20), false, false, None, Some("B")),
+            pool_row("c", Some(30), true, false, None, Some("C")),
+            pool_row("d", None, true, true, None, Some("D")),
+        ]);
+        let (rows, unnamed) = pool_rows(&view, Tongue::En);
+        let said: Vec<(&str, Amount, Option<u64>, bool)> = rows
+            .iter()
+            .map(|row| (row.title.as_str(), row.amount, row.capacity, row.standing))
+            .collect();
+        assert_eq!(
+            said,
+            vec![
+                // A constant capacity says nothing of it: its value is the catalog's.
+                ("A", Amount::Read { amount: 10, at_ms: 1_000 }, Some(999_999), true),
+                ("C", Amount::Read { amount: 30, at_ms: 1_000 }, Some(180), true),
+                ("D", Amount::Pending(Some(Pending::Missing)), Some(180), true),
+            ]
+        );
+        assert!(unnamed.is_empty());
+    }
+
+    #[test]
+    fn a_pool_is_named_in_the_language_shown_else_by_its_valuation_else_by_its_id() {
+        let names = serde_json::json!({"zh-Hans": "理智", "en": "Sanity"});
+        let view = view(vec![
+            pool_row("a", Some(1), false, true, Some(names.clone()), Some("valuation")),
+            pool_row("b", Some(1), false, true, None, Some("valuation")),
+            pool_row("c", Some(1), false, true, None, None),
+            pool_row("d", Some(1), false, true, Some(serde_json::json!({"ja": "スタミナ"})), None),
+        ]);
+        let titles = |tongue| -> Vec<String> {
+            pool_rows(&view, tongue).0.into_iter().map(|row| row.title).collect()
+        };
+        assert_eq!(titles(Tongue::ZhHans), ["理智", "valuation", "c", "スタミナ"]);
+        assert_eq!(titles(Tongue::En), ["Sanity", "valuation", "c", "スタミナ"]);
+        // Only the one shown by its id is told to the log, by its id.
+        assert_eq!(pool_rows(&view, Tongue::En).1, ["c"]);
+    }
+
+    #[test]
+    fn the_pools_go_ahead_and_a_material_of_one_of_them_is_left_out() {
+        // The pool and the material name one id, as the game root's files write it.
+        let view = view(vec![pool_row("pool.b", Some(5), true, true, None, Some("B"))]);
+        let (pools, _) = pool_rows(&view, Tongue::En);
+        let materials = vec![
+            material("a", Amount::Read { amount: 1, at_ms: 1 }),
+            material("b", Amount::Read { amount: 2, at_ms: 1 }),
+            material("c", Amount::Read { amount: 3, at_ms: 1 }),
+        ];
+        let titles: Vec<String> =
+            with_pools(pools, materials).into_iter().map(|row| row.title).collect();
+        assert_eq!(titles, ["B", "a", "c"]);
+    }
+
+    #[test]
+    fn one_application_s_pools_a_tick_in_turn_a_new_one_at_once() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let aliases: Vec<String> = ["a", "b", "c"].map(str::to_owned).into();
+        // None asked yet: the first, the one in view.
+        assert_eq!(pool_turn(&aliases, &BTreeMap::new(), None, at(0)), Some(0));
+        // One never asked goes at once, within the tick too.
+        let asked = BTreeMap::from([("a".to_owned(), at(0))]);
+        assert_eq!(pool_turn(&aliases, &asked, Some(at(0)), at(1)), Some(1));
+        // Each asked: nothing within the tick, then the one asked longest ago.
+        let asked = BTreeMap::from([
+            ("a".to_owned(), at(60)),
+            ("b".to_owned(), at(30)),
+            ("c".to_owned(), at(90)),
+        ]);
+        assert_eq!(pool_turn(&aliases, &asked, Some(at(90)), at(100)), None);
+        assert_eq!(pool_turn(&aliases, &asked, Some(at(90)), at(120)), Some(1));
+        assert_eq!(pool_turn(&[], &asked, None, at(120)), None);
+    }
+
+    #[test]
+    fn a_reading_over_its_capacity_is_shown_as_read() {
+        // The game holds more than its cap: neither cut to it nor taken for an error.
+        let view = view(vec![pool_row("a", Some(300), true, true, None, Some("A"))]);
+        let (rows, _) = pool_rows(&view, Tongue::En);
+        assert_eq!(rows[0].amount, Amount::Read { amount: 300, at_ms: 1_000 });
+        assert_eq!(rows[0].capacity, Some(180));
+        // A regenerating pool's amount is the Runtime's projection, and says so.
+        assert!(rows[0].projected);
+    }
+
+    #[test]
+    fn a_tile_shows_its_pools_first_whatever_they_say() {
+        let read = |amount| Amount::Read { amount, at_ms: 1 };
+        let pool = |title: &str, amount| ResourceRow { standing: true, ..material(title, amount) };
+        let rows = [
+            pool("p", Amount::Pending(None)),
+            material("a", Amount::Pending(None)),
+            material("b", read(1)),
+            material("c", read(2)),
+        ];
+        let titles: Vec<String> = tile_rows(&rows).into_iter().map(|row| row.title).collect();
+        assert_eq!(titles, ["p", "b", "c"]);
+    }
+
     #[test]
     fn a_failed_read_shows_no_amount_only_when_it_was_last_read() {
-        let row = |amount| ResourceRow { title: "a".to_owned(), amount, goal: Some(5) };
+        let row = |amount| ResourceRow { goal: Some(5), ..material("a", amount) };
         let rows = vec![
             row(Amount::Read { amount: 7, at_ms: 1_000 }),
             row(Amount::Expired { amount: 3, at_ms: 900 }),
@@ -483,7 +830,7 @@ mod tests {
 
     #[test]
     fn a_tile_shows_the_first_three_that_read() {
-        let row = |title: &str, amount| ResourceRow { title: title.to_owned(), amount, goal: None };
+        let row = material;
         let read = |amount| Amount::Read { amount, at_ms: 1 };
         let unread = Amount::Unread { last_ms: None };
         let titles = |rows: &[ResourceRow]| -> Vec<String> {

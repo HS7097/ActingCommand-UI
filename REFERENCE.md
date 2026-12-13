@@ -2043,10 +2043,38 @@ how much, its goal ("Goal …", when it has one), and when it was read ("read 12
   time:" and the client's codes, in red.
 - Without a goals page (a Runtime before #455) the panel says so; with no resource the Runtime reads, it
   says that.
-- Stamina, sanity, oil and paid currency are among no Goals page's resource entries (the four games'
-  Goals pages list materials only), so the panel ends in grey with "Stamina, sanity and the like are not read yet: only the
-  Goals page's materials are listed". When the Runtime gives their readings of its own, they will come
-  before the materials.
+- **Stamina and its like come first** (#524 509v, the Runtime's `PoolView`, `runtime-client` 23): in the
+  same read, the application's pools are asked for too.
+  - Only the pools that regenerate, or whose capacity is read from the game, show (a row's
+    `regenerating`, or a `capacity.source` of `fact`), in the order the Runtime answers them, which is the
+    catalog's; no game's pools are written into the console. With today's catalogs that is the stamina of
+    each of the four games and one game's base resource.
+  - Each says "amount / capacity", or the amount alone while the capacity does not read, with when the
+    game was read ("read 02:57"). A regenerating pool's amount is the one the Runtime projected by its
+    rule from that reading at the moment it answered, and says so: "Projected 120 / 240"; one that does
+    not regenerate has no mark. The console reckons nothing on, and the next read brings the next amount.
+  - Its name is the one in the language shown, else in another, else the valuation's name, else the
+    pool's id; a pool shown by its id is told to the technical log by its id alone, never with a reading.
+  - A pool that is also on the Goals page shows only up there, its material left out (by the pool's id).
+    On an instance's page each tile shows these rows first too.
+  - One without a reading says why as the materials do; while this part of the read fails, these rows say
+    "Not read (last …)" in amber.
+  - A Runtime of v0.12.157 or earlier (`runtime-client` 22 or below) does not know the request and ends the
+    connection on it: the panel then shows no pools and says no error, the technical log has a line, and
+    the request is not asked again in that owner epoch.
+  - It is asked sparingly: each request projects every application under the scheduler's locks, which
+    the scheduler's tick and the readings' publication wait on. All applications share one tick: on any
+    page, at most one request every 30 seconds, of one application, chosen among those on screen (the
+    one on an application's page, those of the instance on its page) in turn, the one in view first, then
+    the one asked longest ago. So an application's page is read every 30 seconds, and each of a phone's
+    three applications every 90. One exception: an application not asked yet in this run is asked at
+    once as it is shown, without waiting for the tick, so its rows do not stand empty; each at most once
+    in a run.
+  - While the capacity does not read, the amount shows alone; a regenerating pool then has no amount,
+    and says why as one not read does. An amount over its capacity (the game holds more) shows as read,
+    "300 / 240".
+  - The readings are only shown: never written to the technical log or any file.
+  - The grey line "Stamina, sanity and the like are not read yet" the panel ended with is gone.
 
 Each application's card has a button of its own. While the application has no pause of its own it is **Pause
 This Application's Scheduling**: one `PauseScheduling` of that application alone, with the console's own reason

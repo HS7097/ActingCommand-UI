@@ -5489,10 +5489,20 @@ pub fn panel(ui: &Ui) {
 /// (with the last reading's time): amber is for that alone (the coordinator's ruling of 12-12).
 /// Then its goal, and when it was read.
 fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
+    // #524 509v: a pool's amount over its capacity, when that reads.
+    let of = |amount: i64| match row.capacity {
+        Some(capacity) => fill(labels.resource_of_capacity, &[&amount.to_string(), &capacity.to_string()]),
+        None => amount.to_string(),
+    };
     let (amount, tone, at) = match row.amount {
-        Amount::Read { amount, at_ms } => (amount.to_string(), Tone::Plain, Some(at_ms)),
+        // #524 509v: a regenerating pool's amount is the Runtime's projection from the reading of
+        // its time, which the time beside it is.
+        Amount::Read { amount, at_ms } if row.projected => {
+            (fill(labels.resource_projected, &[&of(amount)]), Tone::Plain, Some(at_ms))
+        }
+        Amount::Read { amount, at_ms } => (of(amount), Tone::Plain, Some(at_ms)),
         Amount::Expired { amount, at_ms } => {
-            (fill(labels.resource_expired, &[&amount.to_string()]), Tone::Faint, Some(at_ms))
+            (fill(labels.resource_expired, &[&of(amount)]), Tone::Faint, Some(at_ms))
         }
         Amount::Pending(Some(why)) => (pending_text(labels, why).to_owned(), Tone::Faint, None),
         Amount::Pending(None) => (labels.goals_pending_unstated.to_owned(), Tone::Faint, None),
