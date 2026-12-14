@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! #524 509z: where the emulator host program runs and where its next start belongs, as one status
 //! read reports it (status member `emulator_host`, Runtime 0.12.114 HOSTDESK-1; contract
-//! `runtime/emulator_host.rs` at 5a14adc3), read for the performance panel's foreground/background
-//! choice. The setting is `emulator_host.next_start` (`foreground` or `background`, default
-//! `foreground`), settable while the Runtime runs, and taken at the host program's next start
-//! (runtime-config `emulator_host.rs` 8-26 at 5a14adc3): until every emulator is fully closed the
-//! host program stays where it is. Nothing here is a person's words.
+//! `runtime/emulator_host.rs:12-31` at 5a14adc3), read for the performance panel's
+//! foreground/background choice. The setting is `emulator_host.next_start` (`foreground` or
+//! `background`, default `foreground`), settable while the Runtime runs (runtime-config
+//! `emulator_host.rs:8-10` at 5a14adc3), and taken at the next start decision that may place the
+//! host program: it is started there when it does not run and replaced while no emulator runs
+//! (`emulator_host.rs:19-22`; contract `runtime/emulator_host.rs:138-141`), so until every
+//! emulator is fully closed it stays where it is. Nothing here is a person's words.
 
 use actingcommand_contract::{
     EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostStatus, EmulatorHostTarget,
 };
 
-/// The desktop the system's own desktop is named by: the foreground (contract
-/// `runtime-config.md`'s `background_desktop` never names it).
+/// The window station's default desktop, where the person works: the foreground. Its name is
+/// `Default`, in any case, and `background_desktop` is never it (runtime-config
+/// `emulator_host.rs:11-14, 85` at 5a14adc3).
 const DEFAULT_DESKTOP: &str = "default";
 
 /// Where the host program belongs and where it runs, of one status read.
