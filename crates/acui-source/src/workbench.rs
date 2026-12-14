@@ -3443,7 +3443,8 @@ mod tests {
         // Another party held the admission guard: nothing read in the way.
         let record = Outcome::new(host("scheduling_pause_lifted_not_quiet"))
             .in_the_way(std::iter::empty::<PauseObstacle>())
-            .caused_by(Outcome::new(host("scheduling_pause_drain_incomplete")))
+            // Runtime 0.12.160 (HOLD-WAIT): the drain's failure names the runs still in flight.
+            .caused_by(Outcome::new(host("scheduling_pause_drain_incomplete")).count(1))
             .codes_only();
         assert_eq!(
             moment_of(&record),
