@@ -31,12 +31,13 @@ pub fn set_caption(
     Ok(crate::CaptionSet { dark_mode: none(), color: none() })
 }
 
-/// No file dialog here.
+/// No file dialog here: `done` is never called.
 pub fn pick_picture(
     _window: &impl HasWindowHandle,
     _title: &str,
     _kinds: &str,
-) -> Result<Option<std::path::PathBuf>, String> {
+    _done: impl FnOnce(Result<Option<std::path::PathBuf>, String>) + Send + 'static,
+) -> Result<(), String> {
     Err("no file dialog off Windows".to_owned())
 }
 

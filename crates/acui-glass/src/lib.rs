@@ -73,15 +73,20 @@ pub fn set_caption(
 }
 
 /// #524 509s: asks the person, in the system's dialog owned by `window` and titled `title`, for a
-/// picture file of the kinds the console decodes, offered under the name `kinds`. None when they
-/// close it without picking; an error in words for the log when it could not be shown. Only a path:
+/// picture file of the kinds the console decodes, offered under the name `kinds`. Only a path:
 /// nothing of the file is read here. Off Windows there is no dialog.
+///
+/// #524 509w: the dialog runs on a thread of its own and this returns at once; `done` gets, on that
+/// thread, None when the person closed it without picking, the path picked, or an error in words
+/// for the log when it could not be shown. The error here is one before any dialog: no window
+/// handle, or no thread; `done` is then never called.
 pub fn pick_picture(
     window: &impl HasWindowHandle,
     title: &str,
     kinds: &str,
-) -> Result<Option<std::path::PathBuf>, String> {
-    backend::pick_picture(window, title, kinds)
+    done: impl FnOnce(Result<Option<std::path::PathBuf>, String>) + Send + 'static,
+) -> Result<(), String> {
+    backend::pick_picture(window, title, kinds, done)
 }
 
 /// The frame's measurements, in logical px. The native layer turns them into
