@@ -68,6 +68,11 @@ impl PackTable {
         self.packs.is_empty()
     }
 
+    /// How many tasks the installation rows put to a package, for the log.
+    pub fn task_count(&self) -> usize {
+        self.tasks.len()
+    }
+
     /// The package `task` runs, when an installation row lists the task.
     pub fn package_of(&self, task: &str) -> Option<&str> {
         self.tasks.get(task).map(String::as_str)
