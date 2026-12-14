@@ -594,6 +594,10 @@ pub struct DeviceView {
     /// Members still scheduled whose own last pause did not take (refused, failed, never sent,
     /// never held): their cards say why.
     pub not_paused: Vec<String>,
+    /// #524 509x: members still under this console's own pause whose last press was a resume that
+    /// did not take (refused, unsupported, never sent, unconfirmed), with what it came to: the row
+    /// names each and says why, in red, as their cards do.
+    pub not_resumed: Vec<(String, AccountSaid)>,
     /// Members under a pause that is not this console's, with that pause as its card says it:
     /// "resume the whole device" leaves each.
     pub others: Vec<(String, Line)>,
@@ -685,6 +689,16 @@ pub fn device_view(
         })
         .map(|(instance, _)| instance.alias.clone())
         .collect();
+    let not_resumed = members
+        .iter()
+        .filter(|(instance, card)| {
+            instance.pause.is_some() && matches!(card.account.entry, AccountEntry::Resume { .. })
+        })
+        .filter_map(|(instance, card)| {
+            let said = card.account.said.as_ref().filter(|said| resume_did_not_take(said))?;
+            Some((instance.alias.clone(), said.clone()))
+        })
+        .collect();
     let others = members
         .iter()
         .filter(|(_, card)| card.account.entry == AccountEntry::Off)
@@ -705,9 +719,24 @@ pub fn device_view(
         pause,
         entry,
         not_paused,
+        not_resumed,
         others,
         band,
     }
+}
+
+/// #524 509x: whether a card's last press was a resume that did not take: refused, by a Runtime
+/// that does not know it, never sent, or sent and answered by nothing (a pause whose answer said
+/// nothing is watched instead, `AccountSaid::PauseWatching`, so this one was a resume).
+fn resume_did_not_take(said: &AccountSaid) -> bool {
+    matches!(
+        said,
+        AccountSaid::Refused { write: AccountWrite::Resume, .. }
+            | AccountSaid::Unsupported
+            | AccountSaid::Unconfirmed
+            | AccountSaid::NotSent { .. }
+            | AccountSaid::NoThread { .. }
+    )
 }
 
 /// Whether a card's last press was a pause that did not take: refused, failed, never sent, or

@@ -1967,7 +1967,8 @@ global pause of scheduling: no new task is scheduled, and a task already running
 Runtime v0.12.72 (#480 PG-1) the Runtime also starts no emulator by itself meanwhile (neither the configured
 start at its own start, nor the emulator watch's restart, nor an idle wake's). Only a resume lifts it, as it
 always has; a global pause has no stages and is answered at once, so the pause mode of #480 PG-2c (v0.12.73)
-changes nothing for it. Put All on Duty lifts that global pause; a global pause another tool set is lifted only
+changes nothing for it. Put All on Duty lifts that global pause, and its line then names the applications
+still under a pause of their own, which it leaves; a global pause another tool set is lifted only
 after the person confirms it, and a pause whose reason the settings file lists in `resume_elsewhere_reasons` (see
 "Settings file") is to be lifted by whoever set it, so it cannot be lifted there. The ledger window can
 resume, conditionally, a pause another tool set (below). The global pause the setup wizard sets after a
@@ -1997,6 +1998,14 @@ Scheduling Is Paused". Its own button:
 - **Resume the Whole Instance's Scheduling**, while every member is paused and some by the console itself.
   It lifts the console's own pauses only: a member under another's pause (another tool's, a placement's)
   stays paused, and the row says "… is under another's pause (…), which Resume the Whole Instance leaves".
+  The members are resumed one after another, each once the one before has answered, never at once: each
+  lift reconnects its application, and that reconnect waits for the instance in its one queue for 3 seconds
+  at most (Runtime `CONNECTION_PREPARATION_CLAIM_WAIT_MS`), so members sent together waited for each
+  other's and the last could be refused (`lease_queue_expired`). One refused stays paused and the others stay
+  resumed, nothing rolled back; the row names each that was not resumed, and why, in red ("… was not
+  resumed: …"; a turn that did not come within the 3 seconds says the instance is taken, the pause was not
+  lifted, and to press again once it is free, since a run holding it would have it refused again),
+  until its card's next press or a read that shows it resumed.
 
 This reference is written in the terms settled on 2026-12-12: one device (an emulator or a phone) is an
 **instance**, and each game on it an **application**, one entry of the Runtime configuration's

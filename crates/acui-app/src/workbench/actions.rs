@@ -134,6 +134,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use acui_rows::local_utc_offset_minutes;
+use acui_model::device_resume::ResumeChain;
 use acui_source::workbench::backends::{
     BackendChange, BackendRefusal, BackendRow, BackendTarget, BackendWhy, CaptureBackend,
     DeviceKind, FailedStep, InEffect, InstanceBackends, SwitchSeen, SwitchVersion, TouchBackend,
@@ -752,6 +753,9 @@ pub struct Actions {
     /// Each account card's own button, by alias: one press out per account, its tickets of the
     /// same count as the top bar's.
     accounts: BTreeMap<String, AccountSlot>,
+    /// #524 509x: a device row's "resume the whole device" under way, its members one after
+    /// another (`device_resume_pressed`; why, at `acui_model::device_resume`).
+    resume_chain: Option<ResumeChain>,
 }
 
 impl Actions {
@@ -1011,6 +1015,8 @@ impl Actions {
         for slot in self.accounts.values_mut() {
             *slot = AccountSlot { out: None, said: Some(AccountSaid::Restarted), watch: None };
         }
+        // A whole device's resume still to go is of the old epoch's pauses: none of it goes.
+        self.resume_chain = None;
     }
 
     /// Another account's picture shown, another page gone to, or the rules panel closed: the form
@@ -1476,9 +1482,10 @@ pub struct ActionsView {
     /// device's account: its alias, `None` when the newest `Status` does not list it.
     pub backends_said: Option<Said>,
     pub backends_account: Option<String>,
-    /// Accounts under a pause of their own, which lifting the global one leaves, and
-    /// whether any of those is one only whoever set it lifts (`Lifter::Setter`).
-    pub still_paused: usize,
+    /// Accounts under a pause of their own, which lifting the global one leaves, by alias (#524
+    /// 509x: named, not counted), and whether any of those is one only whoever set it lifts
+    /// (`Lifter::Setter`).
+    pub still_paused: Vec<String>,
     pub setter_holds: bool,
     /// How many accounts still finish a scheduled run. `None` when that cannot be told:
     /// no answer of `Status` carries a version to judge it by, but the activity that is
@@ -1537,7 +1544,11 @@ pub fn view(
                 .find(|instance| instance.instance_id == *id)
                 .map(|instance| instance.alias.clone())
         }),
-        still_paused: paused().count(),
+        still_paused: instances
+            .iter()
+            .filter(|instance| instance.pause.is_some())
+            .map(|instance| instance.alias.clone())
+            .collect(),
         setter_holds: paused().any(|pause| lifter(pause, elsewhere) == Lifter::Setter),
         finishing: config.is_some_and(|read| read.version.is_some()).then(|| {
             instances
@@ -2782,14 +2793,16 @@ pub fn account_pause_pressed(ui: &Ui, alias: &str) {
 /// A card's "resume this account": the conditional lift of exactly the pause the newest
 /// `Status` showed there, as "put all on duty" lifts the global one. At one press, with no
 /// confirmation: this console set that pause itself (`account_view`), so there is no other
-/// tool's pause to ask about, and the condition keeps it from lifting any other.
-pub fn account_resume_pressed(ui: &Ui, alias: &str) {
+/// tool's pause to ask about, and the condition keeps it from lifting any other. Whether it was
+/// offered, and so sent.
+pub fn account_resume_pressed(ui: &Ui, alias: &str) -> bool {
     let entry = ui.model.borrow().account_entry(alias);
-    if let Some(AccountEntry::Resume { target, offered: true }) = entry {
-        send_account(ui, alias, AccountWrite::Resume, move |root| {
-            AccountWritten::Resume(resume_paused(root, &target))
-        });
-    }
+    let Some(AccountEntry::Resume { target, offered: true }) = entry else {
+        return false;
+    };
+    send_account(ui, alias, AccountWrite::Resume, move |root| {
+        AccountWritten::Resume(resume_paused(root, &target))
+    })
 }
 
 /// A device row's "pause the whole device" (#524 509d): this console's own pause of each of its
@@ -2806,10 +2819,61 @@ pub fn device_pause_pressed(ui: &Ui, name: &str) {
 
 /// A device row's "resume the whole device": the lift of this console's own pause of each member,
 /// each as its card's press; a member under another's pause keeps it, which the row says.
+///
+/// #524 509x: one member after another, each once the one before has answered (`ResumeChain`),
+/// never at once: each lift's reconnect waits for the device for 3 s at most, and members sent
+/// together waited for each other's. A member its card no longer offers the resume when its turn
+/// comes is passed over. A member refused stays paused, the others stay resumed: nothing is rolled
+/// back, its card says why, and the device row names it and why (`DeviceView::not_resumed`).
+/// The device's pause is never sent this way: a pause waits for no claim of the device.
 pub fn device_resume_pressed(ui: &Ui, name: &str) {
+    if ui.model.borrow_mut().actions_mut().resume_chain.is_some() {
+        return;
+    }
     let members = ui.model.borrow().device_members(name);
-    for alias in members {
-        account_resume_pressed(ui, &alias);
+    resume_next(ui, ResumeChain::new(members));
+}
+
+/// The chain's next member its card offers the resume now, sent, the chain held while its answer
+/// is waited for; one whose send issued no ticket is passed over as not offered; none left, no
+/// chain.
+fn resume_next(ui: &Ui, mut chain: ResumeChain) {
+    loop {
+        let next = {
+            let model = ui.model.borrow();
+            chain.next(|alias| {
+                matches!(model.account_entry(alias), Some(AccountEntry::Resume { offered: true, .. }))
+            })
+        };
+        let Some(alias) = next else {
+            ui.model.borrow_mut().actions_mut().resume_chain = None;
+            return;
+        };
+        // Held before the send: a send that cannot start a thread answers at once, which takes
+        // the chain on from there (`resume_chain_on`).
+        ui.model.borrow_mut().actions_mut().resume_chain = Some(chain.clone());
+        if account_resume_pressed(ui, &alias) {
+            return;
+        }
+        chain.landed(&alias);
+    }
+}
+
+/// An answer of a card's resume landed for `alias`: when it is the one a whole device's resume
+/// waits for, that resume goes on with its next member.
+fn resume_chain_on(ui: &Ui, alias: &str) {
+    let chain = {
+        let mut model = ui.model.borrow_mut();
+        let actions = model.actions_mut();
+        let waited_for = actions.resume_chain.as_mut().is_some_and(|chain| chain.landed(alias));
+        if waited_for {
+            actions.resume_chain.take()
+        } else {
+            None
+        }
+    };
+    if let Some(chain) = chain {
+        resume_next(ui, chain);
     }
 }
 
@@ -2974,18 +3038,19 @@ impl AccountWritten {
 
 /// One press of an account card's own button, once, on a thread of its own, under a ticket of
 /// that account's, as `send` sends the top bar's: a thread the system refuses is the press's
-/// answer at once, in red, and a panic in the write is an answer as well.
+/// answer at once, in red, and a panic in the write is an answer as well. Whether a ticket was
+/// issued, and so an answer is to land (#524 509x: what a whole device's resume waits for).
 fn send_account(
     ui: &Ui,
     alias: &str,
     write: AccountWrite,
     work: impl FnOnce(&Path) -> AccountWritten + Send + 'static,
-) {
+) -> bool {
     let Ok(launcher) = &ui.launcher else {
-        return;
+        return false;
     };
     let Some(ticket) = ui.model.borrow_mut().actions_mut().account_begin(alias, write) else {
-        return;
+        return false;
     };
     let root = launcher.state_root.clone();
     let worker_alias = alias.to_owned();
@@ -3010,6 +3075,7 @@ fn send_account(
             account_landed(ui, alias, write, ticket, written);
         }
     }
+    true
 }
 
 /// An account's answer, on the event loop, as `landed` takes the top bar's: one whose ticket a
@@ -3026,6 +3092,9 @@ fn account_landed(
     if counted {
         super::wrote(ui);
         paint::cards(ui);
+        if write == AccountWrite::Resume {
+            resume_chain_on(ui, alias);
+        }
     } else {
         report::log_quiet(
             write.thread(),
@@ -3034,6 +3103,20 @@ fn account_landed(
                 ticket.0
             ),
         );
+        // #524 509x: a whole device's resume waiting for this account stops here, so that no
+        // press of it is held up for good. A restart has let it go already (`new_epoch`); this
+        // holds whatever else made the answer not count.
+        if write == AccountWrite::Resume {
+            let mut model = ui.model.borrow_mut();
+            let actions = model.actions_mut();
+            if actions.resume_chain.as_ref().and_then(ResumeChain::waits_for) == Some(alias) {
+                actions.resume_chain = None;
+                report::log_quiet(
+                    write.thread(),
+                    &format!("the whole device's resume waiting for {alias} stops"),
+                );
+            }
+        }
     }
     ui.paint_log_notes();
 }
