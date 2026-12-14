@@ -2599,11 +2599,21 @@ mod tests {
         assert_eq!(resume_cause(&completed(Some(unquiet))), Some(ResumeCause::WithoutReconnect));
         let ios = Outcome::new(host("scheduling_resume_without_backend"));
         assert_eq!(resume_cause(&completed(Some(ios))), Some(ResumeCause::WithoutBackend));
-        let deferred = Outcome::new(host("scheduling_resume_reconnect_deferred"));
-        assert_eq!(
-            resume_cause(&completed(Some(deferred))),
-            Some(ResumeCause::ReconnectDeferred)
-        );
+        // As the Runtime answers it (0.12.164), with its three values; a value this console does
+        // not read changes nothing.
+        let deferred: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "request_resume_scheduling_completed",
+            "category": "success",
+            "values": {},
+            "causes": [{
+                "code": "scheduling_resume_reconnect_deferred",
+                "category": "info",
+                "relation": "caused_by",
+                "values": {"holder_kind": "routine", "timeout_ms": 3000, "request_id": "request-a"},
+            }],
+        }))
+        .expect("a receipt outcome's form");
+        assert_eq!(resume_cause(&deferred), Some(ResumeCause::ReconnectDeferred));
         assert_eq!(ResumeCause::ReconnectDeferred.as_str(), "scheduling_resume_reconnect_deferred");
     }
 
