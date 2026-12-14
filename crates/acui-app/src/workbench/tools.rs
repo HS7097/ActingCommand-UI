@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Runtime's `actingctl`, run as a child on `acui-tools`: no window of its own,
+//! The root's Lab (`actinglab --json`, as `Lab-救急`; #524 509y, in place of the Runtime's old
+//! `actingctl`, which #434 retires), run as a child on `acui-tools`: no window of its own,
 //! its output captured, killed after `TOOL_TIMEOUT`, and no more of its answer kept
 //! than `MAX_STDOUT`. Two things are asked of it, each only when asked, one after the
 //! other.
@@ -30,17 +31,15 @@
 //! and whether it names a risk word, with each game's groups. It stands and falls with the names:
 //! with warnings none of it is used either.
 //!
-//! `watchdog status`, for the settings page: whether the scheduled task is there that
-//! starts a Runtime gone without a formal close again. It only reads: it writes nothing,
-//! takes no lock but a moment's shared probe of the installer's writer lock, and asks a
-//! Runtime it finds for its health, which records nothing. It runs as the settings page
-//! is gone to, and at no other time; `install`, `uninstall` and `run-once` are never run.
-//! It prints its report whatever it decided and exits by the decision's category, so a
-//! report is taken at any exit, and only a child that gave none failed. The page shows
-//! what the report says of the task; the rest of it goes in the log, so that the window
-//! shows where the log is when the rest says something is wrong.
+//! `alive`, with no `--wait`, for the settings page: the watchdog's report of the root
+//! (`watchdog status`' before), whether the scheduled task is there that starts a Runtime gone
+//! without a formal close again, and whether the Runtime is alive. It only reads: it writes
+//! nothing, and asks a Runtime it finds for its health, which records nothing. It runs as the
+//! settings page is gone to, and at no other time; the watchdog's `install` and `uninstall` are
+//! never run. A report is taken at any exit, and only a child that gave none failed. The page
+//! shows what the report says of the task; the rest of it goes in the log, so that the window
+//! shows where the log is when the rest says something is wrong (a Runtime not alive among it).
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Read};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -49,17 +48,23 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use acui_source::workbench::goals;
-use serde_json::Value;
+pub use acui_source::workbench::lab_answers::{
+    Displays, NameTable, PackTable, PackUi, TaskState, WatchdogReport,
+};
+use acui_source::workbench::lab_answers::{parse_packs, parse_watchdog};
 
 use super::read::panic_message;
 use crate::install::{ToolIssue, ToolPaths};
 use crate::launcher::spawn_worker;
 use crate::report;
-use crate::strings::Language;
 
 /// The thread's name, also what its lines in the technical log are under.
 pub const THREAD: &str = "acui-tools";
+
+/// The Lab's initiator variable, and the initiator the UI's own Lab processes run as (Runtime
+/// `contracts/lab-two-entries.md` §4.2; the same as `acui-host` `lab.rs`).
+const INITIATOR_VARIABLE: &str = "ACTINGCOMMAND_INITIATOR";
+const RESCUE_INITIATOR: &str = "Lab-救急";
 
 /// Windows `CREATE_NO_WINDOW`: the output is captured, so a child gets no console.
 #[cfg(windows)]
@@ -74,126 +79,6 @@ const MAX_STDOUT: u64 = 8 * 1024 * 1024;
 const MAX_STDERR: u64 = 64 * 1024;
 /// The most of a child's words one line of the log takes.
 const LOG_EXCERPT: usize = 2000;
-/// `watchdog`'s one stdout line, and the two attention outcomes of its `status` that say
-/// the task is not there, or not as `install` writes it.
-const WATCHDOG_REPORT: &str = "actingcommand.watchdog.report.v2";
-const TASK_MISSING: &str = "watchdog_task_missing";
-const TASK_MISMATCH: &str = "watchdog_task_mismatch";
-/// The categories of a decision that says nothing is wrong. `error` and `fatal` exit 1 and 2;
-/// `warning` exits 0, as an installer operation left unfinished does when it is the decision.
-const ROUTINE: [&str; 2] = ["info", "success"];
-
-/// The task names of one `packs` answer: by package id, each title per locale in the
-/// order the file wrote them. A package two games list keeps the first game's.
-pub struct NameTable(BTreeMap<String, Vec<(String, String)>>);
-
-impl NameTable {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// `package`'s title in `language`; `None` when the table has none for it.
-    pub fn title(&self, package: &str, language: Language) -> Option<&str> {
-        in_language(self.0.get(package)?, language)
-    }
-}
-
-/// The text of `texts`, each per locale in the order the file wrote them, in `language`: the
-/// console's one fallback, the goal page's too (`goals::in_language`): Chinese tries `zh-Hans`,
-/// `zh` and `zh-CN`, then `en`; English tries `en`; either then takes the first written.
-/// The display part of `pack-catalog.json` (`ui.json` before Runtime 0.12.68) treats locale names
-/// as opaque: these are the spellings expected.
-fn in_language(texts: &[(String, String)], language: Language) -> Option<&str> {
-    goals::in_language(texts, language.outcome_tongue())
-}
-
-/// What an account's daily task list shows of each package beside its name (UI-3f1), of one
-/// `packs` answer: the package each composed task runs, by task id, as the installation rows list
-/// their `task_ids` (a task of a shared rule by its composed id, as the scheduler has it); each
-/// package's facts; and each game's groups of the display part of its game root's
-/// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one `packs` answers under `ui`, per
-/// locale, in the file's order.
-#[derive(Default)]
-pub struct PackTable {
-    tasks: BTreeMap<String, String>,
-    packs: BTreeMap<String, PackFacts>,
-    groups: BTreeMap<String, Vec<(String, Vec<(String, String)>)>>,
-}
-
-impl PackTable {
-    fn len(&self) -> usize {
-        self.packs.len()
-    }
-
-    /// The package `task` runs, when an installation row lists the task.
-    pub fn package_of(&self, task: &str) -> Option<&str> {
-        self.tasks.get(task).map(String::as_str)
-    }
-
-    /// What the answer says of `package`, when it names it.
-    pub fn pack(&self, package: &str) -> Option<&PackFacts> {
-        self.packs.get(package)
-    }
-
-    /// Where `group` stands among `game`'s groups, when the display part of its game root's
-    /// `pack-catalog.json` (`ui.json` before Runtime 0.12.68) has it.
-    pub fn group_rank(&self, game: &str, group: &str) -> Option<usize> {
-        self.groups.get(game)?.iter().position(|(id, _)| id == group)
-    }
-
-    /// The title in `language` of `game`'s group `group`.
-    pub fn group_title(&self, game: &str, group: &str, language: Language) -> Option<&str> {
-        let (_, titles) = self.groups.get(game)?.iter().find(|(id, _)| id == group)?;
-        in_language(titles, language)
-    }
-}
-
-/// One package as the answer has it: whether the Runtime derives it irreversible, as an
-/// installation row of it says, and its entry of the display part of its game root's
-/// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one `packs` answers under `ui`, when
-/// that part lists it.
-#[derive(Default)]
-pub struct PackFacts {
-    pub irreversible: bool,
-    pub ui: Option<PackUi>,
-}
-
-/// A package's entry of the display part of its game root's `pack-catalog.json` (`ui.json` before
-/// Runtime 0.12.68), the one `packs` answers under `ui`: the game, its place among that part's
-/// packs, its summary per locale, its group's id, and whether it names any risk word. The words
-/// themselves are not kept: nothing has a name for them yet.
-pub struct PackUi {
-    pub game: String,
-    pub order: usize,
-    summary: Vec<(String, String)>,
-    pub group: Option<String>,
-    pub risky: bool,
-}
-
-impl PackUi {
-    /// Its summary in `language`.
-    pub fn summary(&self, language: Language) -> Option<&str> {
-        in_language(&self.summary, language)
-    }
-}
-
-/// The picture proportions of one `packs` answer: by game, each `<w>:<h>` the `display` of its game
-/// root's `pack-catalog.json` (`ui.json`'s before Runtime 0.12.68) declares, in the file's order,
-/// as `packs` answers it under `display`. A game without the file, or whose file declares no
-/// `display`, has none, and no hint is given for it.
-pub struct Displays(BTreeMap<String, Vec<(u32, u32)>>);
-
-impl Displays {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// The proportions `game` declares; `None` when it declares none.
-    pub fn ratios(&self, game: &str) -> Option<&[(u32, u32)]> {
-        self.0.get(game).map(Vec::as_slice)
-    }
-}
-
 /// What one run of `packs` came to.
 pub enum NamesRead {
     /// It answered. `warnings`: each as it wrote it, for the log; with any, the model
@@ -201,7 +86,7 @@ pub enum NamesRead {
     /// the same: one is there only from a `pack-catalog.json` (`ui.json` before Runtime 0.12.68)
     /// whose `display` keeps its rules, and a warning says nothing against it.
     Table { table: NameTable, packs: PackTable, displays: Displays, warnings: Vec<String> },
-    /// This run cannot tell where `actingctl` is.
+    /// This run cannot tell where the root's Lab is.
     NoTool(ToolIssue),
     Failed(ToolFailure),
 }
@@ -214,14 +99,14 @@ impl NamesRead {
                 "name table: {} entries; {} packages, {} tasks; displays of {} games",
                 table.len(),
                 packs.len(),
-                packs.tasks.len(),
+                packs.task_count(),
                 displays.len(),
             ),
             Self::Table { table, packs, displays, warnings } => format!(
                 "name table: {} entries; {} packages, {} tasks; displays of {} games; {} warnings: {}",
                 table.len(),
                 packs.len(),
-                packs.tasks.len(),
+                packs.task_count(),
                 displays.len(),
                 warnings.len(),
                 excerpt(warnings.join(" ").as_bytes()),
@@ -232,11 +117,11 @@ impl NamesRead {
     }
 }
 
-/// What one run of `watchdog status` came to.
+/// What one run of the Lab's `alive` (the watchdog's report) came to.
 pub enum WatchdogRead {
     /// It answered.
     Report(WatchdogReport),
-    /// This run cannot tell where `actingctl` is.
+    /// This run cannot tell where the root's Lab is.
     NoTool(ToolIssue),
     Failed(ToolFailure),
     /// Root mode: not run, since the Runtime the state root names is not the installation
@@ -282,59 +167,6 @@ impl WatchdogRead {
                 matches!(report.task, TaskState::Differs | TaskState::Unread) || report.says_wrong()
             }
             Self::NoTool(_) | Self::Failed(_) | Self::NotThisRoot => true,
-        }
-    }
-}
-
-/// What a report says of the task, and the rest of it, for the log.
-pub struct WatchdogReport {
-    pub task: TaskState,
-    /// The decision's code, its category, and the exit it made.
-    decision: String,
-    category: String,
-    exit: Option<i32>,
-    /// Each attention outcome's code.
-    attention: Vec<String>,
-    /// Of a task that differs, what differs; of one the report could not tell, what it
-    /// said of why.
-    detail: Option<String>,
-}
-
-impl WatchdogReport {
-    /// Whether the report says something is wrong besides what it says of the task: a
-    /// decision that exited other than 0 or is of another category than `ROUTINE` (a fatal
-    /// hold, say, which starts no Runtime until something outside fixes it), or an attention
-    /// outcome other than the task's own (a last start that failed, a shutdown's evidence
-    /// that cannot be read, …). The page says the task as it is, with an amber line under it.
-    pub fn says_wrong(&self) -> bool {
-        let of_the_task = |code: &String| [TASK_MISSING, TASK_MISMATCH].contains(&code.as_str());
-        self.exit != Some(0)
-            || !ROUTINE.contains(&self.category.as_str())
-            || !self.attention.iter().all(of_the_task)
-    }
-}
-
-/// The scheduled task that starts the Runtime again, as a report has it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskState {
-    /// Registered, as `install` writes it.
-    On,
-    /// Not registered.
-    Missing,
-    /// Registered, and turned off or not as `install` writes it.
-    Differs,
-    /// The report cannot tell: the task's query failed, or the report ended before the
-    /// task, the watchdog not being able to read the root.
-    Unread,
-}
-
-impl TaskState {
-    fn word(self) -> &'static str {
-        match self {
-            Self::On => "registered",
-            Self::Missing => "missing",
-            Self::Differs => "differs",
-            Self::Unread => "not read",
         }
     }
 }
@@ -386,7 +218,7 @@ impl fmt::Display for ToolFailure {
 pub enum Job {
     /// `packs`.
     Names,
-    /// `watchdog status`, under the number of its ask: an answer to an ask the event loop
+    /// `alive`, under the number of its ask: an answer to an ask the event loop
     /// has since let go of is told apart by it.
     Watchdog(u64),
 }
@@ -411,7 +243,7 @@ impl Round {
 /// The thread: each round runs what was asked since the last, `packs` first. The sender
 /// is what keeps it there. Nothing joins it: letting the sender go while a child runs
 /// leaves that child to end on its own. `state_root` is this run's: in root mode
-/// `watchdog status`, which asks a Runtime it finds for its health, is not run while the
+/// `alive`, which asks a Runtime it finds for its health, is not run while the
 /// Runtime there is not the installation folder's.
 pub fn spawn(paths: Result<ToolPaths, ToolIssue>, state_root: PathBuf) -> io::Result<Sender<Job>> {
     let (sender, commands) = mpsc::channel();
@@ -465,25 +297,37 @@ fn read_names(paths: &Result<ToolPaths, ToolIssue>) -> NamesRead {
     match packs_answer(paths).and_then(|stdout| {
         parse_packs(&stdout).map_err(ToolFailure::Malformed)
     }) {
-        Ok((table, packs, displays, warnings)) => {
-            NamesRead::Table { table, packs, displays, warnings }
-        }
+        Ok(answer) => NamesRead::Table {
+            table: answer.names,
+            packs: answer.packs,
+            displays: answer.displays,
+            warnings: answer.warnings,
+        },
         Err(failure) => NamesRead::Failed(failure),
     }
 }
 
-/// `packs`' stdout. An installed run hands the child its own selection and no
-/// `--root`; otherwise `--root` names the root that was checked (`install`).
-fn packs_answer(paths: &ToolPaths) -> Result<Vec<u8>, ToolFailure> {
-    let mut command = Command::new(&paths.actingctl);
+/// #524 509y: the root's Lab, `actinglab --json`, as `Lab-救急` (Runtime
+/// `contracts/lab-two-entries.md` §4.2: a Lab process the UI starts outside its workbench, the
+/// settings page among them), in the root it acts on with no `--root`; an installed run hands the
+/// child its own selection.
+fn lab_command(paths: &ToolPaths) -> Result<Command, ToolFailure> {
+    let mut command = Command::new(&paths.actinglab);
     if let Some(snapshot) = &paths.installation {
         snapshot.apply_to(&mut command).map_err(ToolFailure::NotPrepared)?;
     }
+    command.arg("--json").env(INITIATOR_VARIABLE, RESCUE_INITIATOR).current_dir(&paths.root);
+    Ok(command)
+}
+
+/// `packs`' stdout: the packages the selected configuration binds, read from disk without the
+/// Runtime, every role, in the same document the old `actingctl packs` printed (Runtime
+/// `contracts/lab-operations.json`, `packs`, at 5a14adc3; its answer is read past the members it
+/// adds, `outcome` and `source` among them).
+fn packs_answer(paths: &ToolPaths) -> Result<Vec<u8>, ToolFailure> {
+    let mut command = lab_command(paths)?;
     command.arg("packs");
-    if let Some(root) = &paths.root {
-        command.arg("--root").arg(root);
-    }
-    run_tool(command, &paths.actingctl)
+    run_tool(command, &paths.actinglab)
 }
 
 fn read_watchdog(paths: &Result<ToolPaths, ToolIssue>) -> WatchdogRead {
@@ -497,22 +341,14 @@ fn read_watchdog(paths: &Result<ToolPaths, ToolIssue>) -> WatchdogRead {
     }
 }
 
-/// `watchdog status --root <root>`, which the command requires. An installed run hands the
-/// child its own selection, as for `packs`, and names its installation's root, the one the
-/// selection is of; otherwise `--root` names the root that was checked (`install`). A report
-/// is taken at any exit; a child that exits with a failure and no report refused.
+/// `alive`, with no `--wait`: the watchdog's status of the root and whether its Runtime is alive,
+/// the same `actingcommand.watchdog.report.v2` `watchdog status` printed, its `outcome` the
+/// operation's (`watchdog_alive` while the Runtime is). A report is taken at any exit; a child
+/// that exits with a failure and no report refused.
 fn watchdog_answer(paths: &ToolPaths) -> Result<WatchdogReport, ToolFailure> {
-    let mut command = Command::new(&paths.actingctl);
-    let root = match (&paths.installation, &paths.root) {
-        (Some(snapshot), _) => {
-            snapshot.apply_to(&mut command).map_err(ToolFailure::NotPrepared)?;
-            snapshot.root.clone()
-        }
-        (None, Some(root)) => root.clone(),
-        (None, None) => return Err(ToolFailure::NotPrepared("no root to name".to_owned())),
-    };
-    command.arg("watchdog").arg("status").arg("--root").arg(root);
-    let ran = run_child(command, &paths.actingctl)?;
+    let mut command = lab_command(paths)?;
+    command.arg("alive");
+    let ran = run_child(command, &paths.actinglab)?;
     match parse_watchdog(&ran.stdout) {
         Ok(report) => Ok(WatchdogReport { exit: ran.status.code(), ..report }),
         Err(_) if !ran.status.success() => Err(ran.refused()),
@@ -644,209 +480,4 @@ fn reap(child: &mut Child) -> String {
 /// A child's words for the log: as text, and only so much of them.
 fn excerpt(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().chars().take(LOG_EXCERPT).collect()
-}
-
-/// `packs`' one line: `standard_packs.games[].ui.packs[]`, by `package_id`, with each game's
-/// `ui.groups[]`; `standard_packs.games[].display.aspect_ratios`, by `game`; each
-/// `installation[]` row's `package_id`, `task_ids` and `irreversible`; and its `warnings`. No
-/// `standard_packs` is a configuration without that root, and a game without `ui` or
-/// `display` one without the file, or whose file declares no proportions, as a `packs` from
-/// before they were listed answers; a row without `task_ids` is a configured binding (catalog
-/// mode), or of a `packs` from before them: all ordinary. Anything else not of this shape is
-/// not an answer this build understands.
-fn parse_packs(stdout: &[u8]) -> Result<(NameTable, PackTable, Displays, Vec<String>), String> {
-    let document: Value =
-        serde_json::from_slice(stdout).map_err(|error| format!("not JSON: {error}"))?;
-    if !document.is_object() {
-        return Err("not an object".to_owned());
-    }
-    let warnings = match document.get("warnings") {
-        None => Vec::new(),
-        Some(Value::Array(warnings)) => warnings.iter().map(|warning| warning.to_string()).collect(),
-        Some(_) => return Err("`warnings` is not a list".to_owned()),
-    };
-    let mut names = BTreeMap::new();
-    let mut table = PackTable::default();
-    let mut displays = BTreeMap::new();
-    if let Some(section) = document.get("standard_packs") {
-        let games = section
-            .get("games")
-            .and_then(Value::as_array)
-            .ok_or("`standard_packs.games` is not a list")?;
-        for game in games {
-            if let Some(display) = game.get("display") {
-                let name =
-                    game.get("game").and_then(Value::as_str).ok_or("a game has no `game`")?;
-                displays.entry(name.to_owned()).or_insert(display_ratios(display)?);
-            }
-            let Some(ui) = game.get("ui") else {
-                continue;
-            };
-            let name = game.get("game").and_then(Value::as_str).ok_or("a game has no `game`")?;
-            if let Some(groups) = ui.get("groups") {
-                let groups = groups.as_array().ok_or("a game's `ui.groups` is not a list")?;
-                let groups = groups.iter().map(group_titles).collect::<Result<Vec<_>, _>>()?;
-                table.groups.entry(name.to_owned()).or_insert(groups);
-            }
-            let packs =
-                ui.get("packs").and_then(Value::as_array).ok_or("a game's `ui.packs` is not a list")?;
-            for (order, pack) in packs.iter().enumerate() {
-                let (package, titles) = pack_titles(pack)?;
-                names.entry(package.to_owned()).or_insert(titles);
-                let entry = pack_ui(pack, name, order)?;
-                let facts = table.packs.entry(package.to_owned()).or_default();
-                if facts.ui.is_none() {
-                    facts.ui = Some(entry);
-                }
-            }
-        }
-    }
-    if let Some(rows) = document.get("installation") {
-        let rows = rows.as_array().ok_or("`installation` is not a list")?;
-        for row in rows {
-            installation_row(row, &mut table)?;
-        }
-    }
-    Ok((NameTable(names), table, Displays(displays), warnings))
-}
-
-/// One installation row: a composed one names the tasks that run its package and whether the
-/// package is irreversible; a configured binding names neither, and a row without a package
-/// names nothing. A task two rows list keeps the first one's package.
-fn installation_row(row: &Value, table: &mut PackTable) -> Result<(), String> {
-    let Some(package) = row.get("package_id") else {
-        return Ok(());
-    };
-    let package = package.as_str().ok_or("an installation row's `package_id` is not text")?;
-    if let Some(tasks) = row.get("task_ids") {
-        let tasks = tasks.as_array().ok_or("an installation row's `task_ids` is not a list")?;
-        for task in tasks {
-            let task = task.as_str().ok_or("a task id is not text")?;
-            table.tasks.entry(task.to_owned()).or_insert_with(|| package.to_owned());
-        }
-    }
-    let irreversible = match row.get("irreversible") {
-        None => false,
-        Some(flag) => flag.as_bool().ok_or("an installation row's `irreversible` is not a flag")?,
-    };
-    table.packs.entry(package.to_owned()).or_default().irreversible |= irreversible;
-    Ok(())
-}
-
-/// A pack's entry of the display part of its game root's `pack-catalog.json` (`ui.json` before
-/// Runtime 0.12.68), the one `packs` answers under `ui`, the `order`-th of that part's packs: its
-/// summary, its group and whether it names a risk word. The Runtime checked the file's shape; one
-/// member left out is taken as none.
-fn pack_ui(pack: &Value, game: &str, order: usize) -> Result<PackUi, String> {
-    let summary = match pack.get("summary") {
-        None => Vec::new(),
-        Some(summary) => locale_texts(summary).ok_or("a pack's `summary` is not text by locale")?,
-    };
-    let group = match pack.get("group") {
-        None => None,
-        Some(group) => Some(group.as_str().ok_or("a pack's `group` is not a word")?.to_owned()),
-    };
-    let risky = match pack.get("risk") {
-        None => false,
-        Some(risk) => !risk.as_array().ok_or("a pack's `risk` is not a list")?.is_empty(),
-    };
-    Ok(PackUi { game: game.to_owned(), order, summary, group, risky })
-}
-
-/// A group of the display part of a game root's `pack-catalog.json` (`ui.json` before Runtime
-/// 0.12.68), the one `packs` answers under `ui`: its id and its title per locale.
-fn group_titles(group: &Value) -> Result<(String, Vec<(String, String)>), String> {
-    let id = group.get("id").and_then(Value::as_str).ok_or("a group has no `id`")?;
-    let title =
-        group.get("title").and_then(locale_texts).ok_or("a group's `title` is not text by locale")?;
-    Ok((id.to_owned(), title))
-}
-
-/// A text per locale, in the order the file wrote them; `None` when it is no such map.
-fn locale_texts(texts: &Value) -> Option<Vec<(String, String)>> {
-    texts
-        .as_object()?
-        .iter()
-        .map(|(locale, text)| Some((locale.clone(), text.as_str()?.to_owned())))
-        .collect()
-}
-
-/// A game's `display.aspect_ratios`, each `<w>:<h>` as two whole numbers above zero, which is
-/// all the Runtime checks of them.
-fn display_ratios(display: &Value) -> Result<Vec<(u32, u32)>, String> {
-    let ratios = display
-        .get("aspect_ratios")
-        .and_then(Value::as_array)
-        .ok_or("a game's `display.aspect_ratios` is not a list")?;
-    ratios
-        .iter()
-        .map(|ratio| {
-            let sides = ratio.as_str().and_then(|text| text.split_once(':'));
-            let side = |text: &str| text.parse::<u32>().ok().filter(|side| *side > 0);
-            sides
-                .and_then(|(width, height)| Some((side(width)?, side(height)?)))
-                .ok_or_else(|| format!("an aspect ratio is not `<w>:<h>`: {ratio}"))
-        })
-        .collect()
-}
-
-fn pack_titles(pack: &Value) -> Result<(&str, Vec<(String, String)>), String> {
-    let package =
-        pack.get("package_id").and_then(Value::as_str).ok_or("a pack has no `package_id`")?;
-    let title = pack.get("title").and_then(Value::as_object).ok_or("a pack has no `title`")?;
-    let mut titles = Vec::with_capacity(title.len());
-    for (locale, text) in title {
-        let text = text.as_str().ok_or("a `title` holds something other than text")?;
-        titles.push((locale.clone(), text.to_owned()));
-    }
-    Ok((package, titles))
-}
-
-/// `watchdog status`' one line: the decision as `outcome`, with its category, the
-/// `attention` outcomes, and the `task` section. Its attention says a task that is missing
-/// or differs; a section with an `error` is a query that failed, one with `registered` true
-/// a task as `install` writes it. A report without the section ended before the task, at a
-/// root the watchdog could not read: its decision says why.
-fn parse_watchdog(stdout: &[u8]) -> Result<WatchdogReport, String> {
-    let document: Value =
-        serde_json::from_slice(stdout).map_err(|error| format!("not JSON: {error}"))?;
-    if document.get("schema_version").and_then(Value::as_str) != Some(WATCHDOG_REPORT) {
-        return Err("not a watchdog report".to_owned());
-    }
-    let decision = document
-        .pointer("/outcome/code")
-        .and_then(Value::as_str)
-        .ok_or("the report's `outcome` has no code")?
-        .to_owned();
-    let category = document
-        .pointer("/outcome/category")
-        .and_then(Value::as_str)
-        .ok_or("the report's `outcome` has no category")?
-        .to_owned();
-    let attention = document
-        .get("attention")
-        .and_then(Value::as_array)
-        .ok_or("`attention` is not a list")?
-        .iter()
-        .map(|outcome| {
-            let code = outcome.get("code").and_then(Value::as_str);
-            code.map(str::to_owned).ok_or("an `attention` outcome has no code")
-        })
-        .collect::<Result<Vec<String>, &str>>()?;
-    let named = |code: &str| attention.iter().any(|said| said == code);
-    let (task, detail) = match document.get("task") {
-        None => (TaskState::Unread, Some(excerpt(document["outcome"].to_string().as_bytes()))),
-        Some(_) if named(TASK_MISSING) => (TaskState::Missing, None),
-        Some(section) if named(TASK_MISMATCH) => {
-            (TaskState::Differs, section.get("mismatches").map(Value::to_string))
-        }
-        Some(section) => match (section.get("error"), section.get("registered")) {
-            (Some(error), _) => (TaskState::Unread, Some(excerpt(error.to_string().as_bytes()))),
-            (None, Some(Value::Bool(true))) => (TaskState::On, None),
-            (None, _) => {
-                return Err("`task` is neither registered nor named by an attention".to_owned())
-            }
-        },
-    };
-    Ok(WatchdogReport { task, decision, category, exit: None, attention, detail })
 }

@@ -31,7 +31,7 @@
 //!
 //! The rows keep one order, so that a read every 15 seconds moves none: by the groups and the
 //! order of the display part of the game root's `pack-catalog.json` (`ui.json` before Runtime
-//! 0.12.68), the one `actingctl packs` answers under `ui`, the rest after them under "other";
+//! 0.12.68), the one the Lab's `packs` answers under `ui`, the rest after them under "other";
 //! without the file, by name.
 
 use std::collections::BTreeMap;
@@ -122,7 +122,7 @@ pub struct PackGroup {
 }
 
 /// A group's title: none when no package has an entry of the display part of its game root's
-/// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one `actingctl packs` answers under
+/// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one the Lab's `packs` answers under
 /// `ui`, which groups nothing; one of that part's groups, by its game and its id; or the packages
 /// no group holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +146,7 @@ pub struct PackRow {
     /// The Runtime derives it irreversible.
     pub irreversible: bool,
     /// Its entry of the display part of its game root's `pack-catalog.json` (`ui.json` before
-    /// Runtime 0.12.68), the one `actingctl packs` answers under `ui`, names a risk word.
+    /// Runtime 0.12.68), the one the Lab's `packs` answers under `ui`, names a risk word.
     pub risky: bool,
     pub switch: SwitchSlot,
 }
@@ -233,7 +233,7 @@ pub enum SwitchesNow<'a> {
 /// it, its state above the rows (`held`), its read, the names and the packages' table of the
 /// newest `packs` answer while it gave them, whether its line of tasks without a package is open,
 /// the language whose names order the rows that no display part orders (of a game root's
-/// `pack-catalog.json`, `ui.json` before Runtime 0.12.68: the one `actingctl packs` answers under
+/// `pack-catalog.json`, `ui.json` before Runtime 0.12.68: the one the Lab's `packs` answers under
 /// `ui`), and its switches.
 pub struct Listing<'a> {
     pub instance: &'a InstanceLive,
@@ -489,7 +489,7 @@ fn reasons(tasks: &[&TaskRow]) -> (TaskSaid, Vec<TaskSaid>, bool) {
 }
 
 /// The rows in their groups. With no package of an entry of the display part of a game root's
-/// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one `actingctl packs` answers under
+/// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one the Lab's `packs` answers under
 /// `ui`, one group without a title, by name; else by that part's groups and order, and after them
 /// under "other" the packages no group holds, those of no entry last, by name.
 fn grouped(
@@ -501,7 +501,7 @@ fn grouped(
     let mut rows = rows;
     let listed = |row: &PackRow| entry_of(packs, &row.package_id).is_some();
     let name = |row: &PackRow| {
-        let title = names.and_then(|names| names.title(&row.package_id, language));
+        let title = names.and_then(|names| names.title(&row.package_id, language.outcome_tongue()));
         title.unwrap_or(row.package_id.as_str()).to_owned()
     };
     if !rows.iter().any(listed) {
@@ -531,7 +531,7 @@ fn grouped(
 }
 
 /// `package`'s entry of the display part of its game root's `pack-catalog.json` (`ui.json` before
-/// Runtime 0.12.68), the one `actingctl packs` answers under `ui`, when the table has one.
+/// Runtime 0.12.68), the one the Lab's `packs` answers under `ui`, when the table has one.
 fn entry_of<'a>(packs: Option<&'a PackTable>, package: &str) -> Option<&'a PackUi> {
     packs?.pack(package)?.ui.as_ref()
 }

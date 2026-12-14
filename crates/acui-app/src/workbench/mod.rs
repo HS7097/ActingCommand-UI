@@ -36,7 +36,7 @@
 //!    a person's write of one goal of an account on its Goals tab (`goals`, Workflow #455 G2),
 //!    one of them out for an account at a time, which holds nothing else back either.
 //!
-//! Another thread runs the Runtime's `actingctl` (`tools`), only when asked: `packs` for the
+//! Another thread runs the root's Lab (`tools`), only when asked: `packs` for the
 //! task names and the picture proportions each game's standard pack declares, and `watchdog
 //! status` as the settings page is gone to, for whether the Runtime is started again when it
 //! is gone. Neither is a read of the running Runtime's state.
@@ -142,7 +142,7 @@ pub struct Reading {
     panel: Option<Sender<Poke>>,
     panel_for: PanelFor,
     panel_anew: u64,
-    /// The thread that runs `actingctl`, or why there is none.
+    /// The thread that runs the root's Lab, or why there is none.
     tools: Result<Sender<Job>, String>,
     /// The picture's thread, or why there is none; and what it read.
     preview: Result<Sender<Order>, String>,
@@ -176,7 +176,7 @@ impl Reading {
         gone
     }
 
-    /// A run of `actingctl packs`, now or once the window is back; the error says
+    /// A run of the Lab's `packs`, now or once the window is back; the error says
     /// why no thread can do it.
     fn ask_names(&mut self) -> Result<(), String> {
         if !self.shown.load(Ordering::SeqCst) {
@@ -187,7 +187,7 @@ impl Reading {
         self.send_tools(Job::Names)
     }
 
-    /// `job` to the thread that runs `actingctl`; the error says why no thread can run it.
+    /// `job` to the thread that runs the root's Lab; the error says why no thread can run it.
     fn send_tools(&mut self, job: Job) -> Result<(), String> {
         let sender = self.tools.as_ref().map_err(String::clone)?;
         if sender.send(job).is_err() {
@@ -502,7 +502,7 @@ fn ask(ui: &Ui, lane: Lane, poke: Poke) {
     }
 }
 
-/// A run of `actingctl packs`; with no thread to do it, that is its answer.
+/// A run of the Lab's `packs`; with no thread to do it, that is its answer.
 fn ask_names(ui: &Ui) {
     let asked = ui.reading.borrow_mut().as_mut().map_or(Ok(()), |reading| reading.ask_names());
     if let Err(why) = asked {
@@ -511,7 +511,7 @@ fn ask_names(ui: &Ui) {
     }
 }
 
-/// A run of `actingctl watchdog status`, the settings page being gone to: not while one is
+/// A run of the Lab's `alive`, the settings page being gone to: not while one is
 /// out, whose answer is on its way; not before there is a thread, when `start` asks; and not
 /// while the workbench is minimized, when it is owed until the window is back. With no thread
 /// to run it, that is its answer.
@@ -1179,7 +1179,7 @@ fn panicked(ui: &Ui, read: Read, message: String) {
     }
 }
 
-/// A run of `actingctl packs` is over, on the event loop.
+/// A run of the Lab's `packs` is over, on the event loop.
 fn names_read(read: NamesRead, took: Duration) {
     if let Some(ui) = crate::ui::current() {
         names_landed(&ui, read, took);
@@ -1198,7 +1198,7 @@ fn names_landed(ui: &Ui, read: NamesRead, took: Duration) {
     ui.paint_log_notes();
 }
 
-/// A run of `actingctl watchdog status` is over, on the event loop.
+/// A run of the Lab's `alive` is over, on the event loop.
 fn watchdog_read(ask: u64, read: WatchdogRead, took: Duration) {
     if let Some(ui) = crate::ui::current() {
         autostart_landed(&ui, ask, read, took);

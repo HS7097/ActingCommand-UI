@@ -154,7 +154,7 @@ impl Launcher {
         }
     }
 
-    /// How to run the Runtime's `actingctl` for this run.
+    /// How to run the root's Lab for this run.
     pub fn tool_paths(&self) -> Result<ToolPaths, ToolIssue> {
         install::tool_paths(
             self.installation.as_ref(),

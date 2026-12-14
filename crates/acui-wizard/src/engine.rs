@@ -240,14 +240,15 @@ pub struct Left {
 /// there; then delete the folder. Only what the install did is named.
 pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
     let root = strip_verbatim(&root.to_string_lossy()).trim_end_matches(['\\', '/']).to_owned();
-    let actingctl = format!("\"{root}\\runtime\\actingctl.exe\"");
+    // #524 509y: the root's Lab, which acts on its own root with no `--root`.
+    let actinglab = format!("\"{root}\\tools\\actinglab.exe\"");
     let mut steps = Vec::new();
     if left.running {
         let zh = format!(
-            "打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actingctl} request-shutdown --state-root \"{root}\\state\""
+            "打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actinglab} shutdown --wait 60s"
         );
         let en = format!(
-            "open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actingctl} request-shutdown --state-root \"{root}\\state\""
+            "open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actinglab} shutdown --wait 60s"
         );
         steps.push(match left.pause {
             Pause::Held => Said::new(
@@ -289,8 +290,8 @@ pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
     }
     if left.watchdog {
         steps.push(Said::new(
-            format!("关掉开机自动运行（看门狗）：运行 {actingctl} watchdog uninstall --root \"{root}\"。"),
-            format!("Turn the automatic start (the watchdog) off: run {actingctl} watchdog uninstall --root \"{root}\"."),
+            format!("关掉开机自动运行（看门狗）：运行 {actinglab} watchdog uninstall。"),
+            format!("Turn the automatic start (the watchdog) off: run {actinglab} watchdog uninstall."),
         ));
     }
     if !left.shortcuts.is_empty() {
@@ -789,7 +790,7 @@ impl Run<'_> {
         ));
         let root = self.root.clone();
         let closed = runtime::request_shutdown(&root).and_then(|closed| {
-            if let Err(error) = self.answered(Said::new("request-shutdown 答复", "request-shutdown answered"), &closed) {
+            if let Err(error) = self.answered(Said::new("shutdown 答复", "shutdown answered"), &closed) {
                 (self.report)(Event::Line(error));
             }
             runtime::judge_shutdown(closed.code, closed.line.as_ref()).map(|_| ()).map_err(|problem| problem.with(closed.reason()))
@@ -1759,7 +1760,7 @@ fn bind(run: &mut Run<'_>, full: &Path, count: usize) -> Result<Said, Said> {
 
     run.plain(Said::new("正在停下 ActingCommand……", "Stopping ActingCommand…"));
     let closed = runtime::request_shutdown(&root)?;
-    run.answered(Said::new("request-shutdown 答复", "request-shutdown answered"), &closed)?;
+    run.answered(Said::new("shutdown 答复", "shutdown answered"), &closed)?;
     runtime::judge_shutdown(closed.code, closed.line.as_ref()).map_err(|problem| {
         Said::new("没能先停下 Runtime", "the Runtime could not be closed first")
             .with_said(&problem)
@@ -1927,9 +1928,10 @@ mod tests {
         );
         assert_eq!(all.len(), 4);
         assert!(all[0].zh.contains("挂着首次暂停"));
-        assert!(all[0].en.contains(r#""X:\Root\runtime\actingctl.exe" request-shutdown --state-root "X:\Root\state""#), "{}", all[0]);
+        assert!(all[0].en.contains(r#""X:\Root\tools\actinglab.exe" shutdown --wait 60s"#), "{}", all[0]);
         assert!(all[0].zh.contains(r"X:\Root\ui\acui.exe 长按「请求关闭」"));
-        assert!(all[1].en.contains(r#""X:\Root\runtime\actingctl.exe" watchdog uninstall --root "X:\Root""#), "{}", all[1]);
+        assert!(all[1].en.contains(r#""X:\Root\tools\actinglab.exe" watchdog uninstall."#), "{}", all[1]);
+        assert!(!all.iter().any(|said| said.en.contains("actingctl") || said.zh.contains("actingctl")));
         assert!(all[2].zh.contains(r"X:\Desk\a.lnk、X:\Menu\b.lnk"));
         assert!(all[2].en.contains(r"X:\Desk\a.lnk, X:\Menu\b.lnk"));
         assert!(all[3].en.starts_with("Then delete the whole"));
@@ -1966,17 +1968,17 @@ mod tests {
         assert_eq!(closed.len(), 2);
         assert!(closed[0].zh.contains("不用再停") && closed[0].en.contains("nothing to stop"), "{}", closed[0]);
         assert!(closed[0].zh.contains("首次暂停记在"));
-        assert!(!closed[0].en.contains("request-shutdown"));
+        assert!(!closed[0].en.contains("shutdown --wait"));
         assert!(closed[1].en.starts_with("Then delete the whole"));
         // Started again after the close: the start counts, the close no longer does.
         let again = cleanup(root, &Left { running: true, closed: true, pause: Pause::Held, ..Left::default() });
-        assert!(again[0].en.contains("request-shutdown") && again[0].en.contains("may still be running"), "{}", again[0]);
+        assert!(again[0].en.contains("shutdown --wait") && again[0].en.contains("may still be running"), "{}", again[0]);
         // The pause not confirmed, and the Runtime not closed: it may be playing; never
         // "under the first-start pause".
         let unconfirmed = cleanup(root, &Left { running: true, pause: Pause::Unconfirmed, ..Left::default() });
         assert!(unconfirmed[0].zh.contains("首次暂停没有确认") && unconfirmed[0].en.contains("may be playing"), "{}", unconfirmed[0]);
         assert!(!unconfirmed[0].zh.contains("挂着首次暂停"));
-        assert!(unconfirmed[0].en.contains("request-shutdown"));
+        assert!(unconfirmed[0].en.contains("shutdown --wait"));
         // Closed by the wizard after the failure: nothing to stop, and the pause still not
         // confirmed for the next start.
         let stopped = cleanup(
@@ -1984,11 +1986,11 @@ mod tests {
             &Left { closed: true, stopped_on_failure: true, pause: Pause::Unconfirmed, ..Left::default() },
         );
         assert!(stopped[0].zh.contains("安装没有通过") && stopped[0].en.contains("nothing to stop"), "{}", stopped[0]);
-        assert!(stopped[0].zh.contains("首次暂停没有确认") && !stopped[0].en.contains("request-shutdown"));
+        assert!(stopped[0].zh.contains("首次暂停没有确认") && !stopped[0].en.contains("shutdown --wait"));
         // Shortcuts alone.
         let shortcuts = cleanup(root, &Left { shortcuts: vec![PathBuf::from(r"X:\Desk\a.lnk")], ..Left::default() });
         assert_eq!(shortcuts.len(), 2);
-        assert!(!shortcuts.iter().any(|said| said.en.contains("actingctl")));
+        assert!(!shortcuts.iter().any(|said| said.en.contains("actinglab")));
     }
 
     #[test]

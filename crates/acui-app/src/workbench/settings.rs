@@ -416,7 +416,7 @@ pub fn start_view(
 /// Whether the Runtime is started again when it is gone, as the settings page says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutostartView {
-    /// This run has no state root, so nothing runs `actingctl` (`paint`'s to tell).
+    /// This run has no state root, so nothing runs the root's Lab (`paint`'s to tell).
     Unreachable,
     /// A run is out, or about to be.
     Reading,
@@ -431,7 +431,7 @@ pub enum AutostartView {
     Differs,
     /// It cannot be told: the run failed, or the watchdog could not read the task or the root.
     Unreadable,
-    /// This run cannot tell where `actingctl` is: the settings file names no Runtime, or
+    /// This run cannot tell where the root's Lab is: the settings file names no Runtime, or
     /// names one not laid out as an installation is.
     NoPaths,
     NotInstalledLayout,

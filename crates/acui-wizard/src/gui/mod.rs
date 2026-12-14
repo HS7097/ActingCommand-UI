@@ -2562,7 +2562,7 @@ fn paint_finish(state: &State, wiz: &Wiz<'_>) {
                 note.push('\n');
             }
             note.push_str(&if done.watchdog {
-                fill(l.uninstall_note_watchdog, &[&root, &root, &root])
+                fill(l.uninstall_note_watchdog, &[&root, &root])
             } else {
                 fill(l.uninstall_note, &[&root])
             });

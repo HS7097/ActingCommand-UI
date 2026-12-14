@@ -29,8 +29,8 @@
 //!
 //! None of it is a silent default: with no state root the workbench says so in plain
 //! words, and the technical log gets the usage. One place, so that what replaces this
-//! derivation replaces it whole. So too for where the Runtime's `actingctl` is, and how
-//! it is pointed at this run's configuration (`tool_paths`).
+//! derivation replaces it whole. So too for where the root's Lab is, and how it is pointed
+//! at this run's configuration (`tool_paths`).
 
 use std::fmt;
 use std::fs::File;
@@ -48,9 +48,13 @@ use crate::settings::Settings;
 use crate::strings::{fill, Labels};
 use crate::Args;
 
-const ACTINGCTL: &str = "actingctl.exe";
+/// #524 509y: the root's own Lab, `<root>\tools\actinglab.exe`, which the console runs for its
+/// task names and the watchdog's status in place of the Runtime's old `actingctl` (#434: the two
+/// command lines made one), as the wizard and the add panel run it (`acui-host` `lab.rs`).
+const ACTINGLAB: &str = "actinglab.exe";
+const TOOLS: &str = "tools";
 const ACTINGD: &str = "actingcommand-actingd.exe";
-/// The configuration of a root without an installation selection, as `actingctl` finds it.
+/// The configuration of a root without an installation selection, as the Lab finds it.
 pub const ROOT_CONFIG: &str = "actingd.config.json";
 /// The folder of a root that holds the Runtime's programs, and the manifest in it that
 /// marks a single-location root (Runtime contracts/install-cli.md, Layout).
@@ -228,17 +232,17 @@ impl RootProblem {
     }
 }
 
-/// How to run the Runtime's `actingctl` for this run.
+/// How to run the root's Lab for this run.
 pub struct ToolPaths {
-    pub actingctl: PathBuf,
-    /// `--root`, for a run without an installation selection.
-    pub root: Option<PathBuf>,
-    /// Handed to the child, which then finds the same selection: `packs` takes no `--root`,
-    /// and `watchdog`, which requires one, takes this installation's root.
+    pub actinglab: PathBuf,
+    /// The root the Lab runs in: without `--root` a Lab acts on the root of the `actinglab.exe`
+    /// that runs it (Runtime `contracts/lab-two-entries.md` 495-496 at 5a14adc3).
+    pub root: PathBuf,
+    /// Handed to the child, which then finds the same selection.
     pub installation: Option<Snapshot>,
 }
 
-/// Why this run cannot tell how to run `actingctl`; for the log.
+/// Why this run cannot tell how to run the Lab; for the log.
 #[derive(Clone)]
 pub enum ToolIssue {
     NoActingdExe,
@@ -264,10 +268,10 @@ impl fmt::Display for ToolIssue {
     }
 }
 
-/// An installed run uses its own slot's `actingctl`, with its own selection. Any
-/// other run goes by where its actingd is: `<root>\runtime\`, `actingctl` beside it,
-/// and only when the configuration set is the one `--root <root>` reads, so that the
-/// answer is about the configuration this run starts the Runtime with.
+/// An installed run uses its own slot's Lab, with its own selection, in its installation's root.
+/// Any other run goes by where its actingd is: `<root>\runtime\`, the Lab in `<root>\tools\`,
+/// and only when the configuration set is the one that root reads, so that the answer is about
+/// the configuration this run starts the Runtime with.
 pub fn tool_paths(
     installation: Option<&Snapshot>,
     actingd_config: Option<&Path>,
@@ -275,8 +279,8 @@ pub fn tool_paths(
 ) -> Result<ToolPaths, ToolIssue> {
     if let Some(snapshot) = installation {
         return Ok(ToolPaths {
-            actingctl: snapshot.slot_root().join("runtime").join(ACTINGCTL),
-            root: None,
+            actinglab: snapshot.slot_root().join(TOOLS).join(ACTINGLAB),
+            root: snapshot.root.clone(),
             installation: Some(snapshot.clone()),
         });
     }
@@ -294,8 +298,8 @@ pub fn tool_paths(
         return Err(ToolIssue::OtherConfig { config: config.to_path_buf(), expected });
     }
     Ok(ToolPaths {
-        actingctl: exe.with_file_name(ACTINGCTL),
-        root: Some(root.to_path_buf()),
+        actinglab: root.join(TOOLS).join(ACTINGLAB),
+        root: root.to_path_buf(),
         installation: None,
     })
 }

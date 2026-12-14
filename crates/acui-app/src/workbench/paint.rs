@@ -5906,8 +5906,12 @@ fn line_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
         Line::LadderHold => labels.card_ladder_hold.to_owned(),
         Line::ScheduleUnreadable => labels.card_schedule_unreadable.to_owned(),
         Line::Preparing => labels.card_preparing.to_owned(),
-        Line::Reason { class, why, wake, task } => {
-            let words = reason_words(ui, labels, *class, why);
+        Line::Reason { class, why, wake, task, held } => {
+            // #524 509y: a task a failure holds paused says why, and that its package is to change.
+            let words = match held {
+                Some(cause) => fill(labels.card_why_task_held, &[labels.pause_cause(cause)]),
+                None => reason_words(ui, labels, *class, why),
+            };
             // The task the reason is of, by its title, else its package's id, else its own id.
             let words = match task {
                 Some(task) => {

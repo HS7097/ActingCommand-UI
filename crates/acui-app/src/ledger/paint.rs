@@ -951,6 +951,9 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::RuleOutcomeUndeclared => labels.notice_rule_outcome_undeclared,
         RuntimeNotice::RuleMaximumNotOptedIn => labels.notice_rule_maximum_not_opted_in,
         RuntimeNotice::PlacementHeld { .. } => labels.notice_placement_held,
+        RuntimeNotice::PauseHeld { .. } => labels.notice_pause_held,
+        RuntimeNotice::ReadingUnresolved { .. } => labels.notice_reading_unresolved,
+        RuntimeNotice::ReadingRecovered { .. } => labels.notice_reading_recovered,
     }
 }
 
@@ -1046,6 +1049,11 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
             (labels.notice_rule_maximum_not_opted_in_detail, None)
         }
         RuntimeNotice::PlacementHeld { .. } => (labels.notice_placement_held_detail, None),
+        RuntimeNotice::PauseHeld { failure, .. } => {
+            (labels.notice_pause_held_detail, failure.as_deref())
+        }
+        RuntimeNotice::ReadingUnresolved { .. } => (labels.notice_reading_unresolved_detail, None),
+        RuntimeNotice::ReadingRecovered { .. } => (labels.notice_reading_recovered_detail, None),
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
     // A switch that keeps failing (Runtime 0.12.147) names the step its latest failure was at.
@@ -1056,6 +1064,18 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
     if let RuntimeNotice::PlacementHeld { hold: Some(hold) } = notice {
         let words = labels.placement_hold(hold).to_owned();
         lines.push(field(labels, "placement_hold", words, hold.clone()));
+    }
+    // #524 509y: why a task is held paused (Runtime 0.12.163), and what a reading's last miss was
+    // (0.12.161).
+    if let RuntimeNotice::PauseHeld { cause: Some(cause), .. } = notice {
+        let words = labels.pause_cause(cause).to_owned();
+        lines.push(field(labels, "pause_cause", words, cause.clone()));
+    }
+    if let RuntimeNotice::ReadingUnresolved { problem: Some(problem) }
+    | RuntimeNotice::ReadingRecovered { problem: Some(problem) } = notice
+    {
+        let words = labels.reading_problem(problem).to_owned();
+        lines.push(field(labels, "reading_problem", words, problem.clone()));
     }
     if let Some(code) = cause {
         let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());

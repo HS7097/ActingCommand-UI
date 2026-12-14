@@ -305,11 +305,10 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
                 println!("  没有先暂停：ActingCommand 一启动，应用就开始执勤 / no first-start pause: the applications go on duty as soon as ActingCommand runs");
             }
             if done.watchdog {
-                let actingctl = done.root.join("runtime").join("actingctl.exe");
+                let actinglab = done.root.join("tools").join("actinglab.exe");
                 println!(
-                    "  看门狗已装；删除这个文件夹前先运行 / the watchdog is installed; before deleting this folder, run: \"{}\" watchdog uninstall --root \"{}\"",
-                    actingctl.display(),
-                    done.root.display()
+                    "  看门狗已装；删除这个文件夹前先运行 / the watchdog is installed; before deleting this folder, run: \"{}\" watchdog uninstall",
+                    actinglab.display()
                 );
             }
             ExitCode::SUCCESS
