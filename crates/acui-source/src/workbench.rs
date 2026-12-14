@@ -236,6 +236,11 @@ const ROW_KEY: &str = "key";
 /// `benefit_unknown` candidate's benefit is unknown, and why a `pool_line_held` one is held.
 const BENEFIT_GAP: &str = "benefit_gap";
 const POOL_LINE_HOLD: &str = "pool_line_hold";
+/// #524 509y: the reason of a task a failure holds paused, and its value saying why (Workflow #469
+/// V0, Runtime 0.12.62; `contracts/policy-suspension.md` 1248-1256 at 5a14adc3, whose `ac_schedule`
+/// rows show the outcome with its values).
+const POLICY_TASK_PAUSED: &str = "policy_task_paused";
+const PAUSE_CAUSE: &str = "pause_cause";
 
 /// MAINT-HOLD (Runtime 0.12.153; `contracts/scheduling-blackout.md`, "The maintenance deferral"):
 /// the reason every candidate of an instance waits with while runs on it met a maintenance page
@@ -1140,6 +1145,16 @@ const RULE_MAXIMUM_NOT_OPTED_IN: &str = "standard_pack_rule_maximum_not_opted_in
 /// the public projection keeps); the projection drops the alias, both desktops and the images.
 const PLACEMENT_HELD: &str = "emulator_host_placement_held";
 const PLACEMENT_HOLD: &str = "placement_hold";
+/// #524 509y: the records the Runtime writes of a task a settlement holds paused (0.12.163,
+/// PAUSE-LOUD), and of a reading a successful run left unresolved or read again (0.12.161,
+/// MARK-LOUD), each a `runtime.failed` record (`contracts/outcome-codes/runtime-host.json` at
+/// 5a14adc3). Of their values the public projection keeps the vocabulary tokens and the codes:
+/// `pause_cause` and `failure_code`, `reading_problem`; the task, the instance, the decision, the
+/// reading's id and key, and `reading_misses` it drops (contract `outcome.rs` 933-939).
+const PAUSE_HELD: &str = "policy_task_pause_held";
+const READING_UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
+const READING_RECOVERED: &str = "contained_task_resource_reading_recovered";
+const READING_PROBLEM: &str = "reading_problem";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -1294,6 +1309,17 @@ pub enum RuntimeNotice {
     /// `service_twice`, `host_ambiguous` or `changed_meanwhile`). Which desktops, and which
     /// programs ran, the projection drops.
     PlacementHeld { hold: Option<String> },
+    /// `policy_task_pause_held` (warning, Runtime 0.12.163, PAUSE-LOUD): a settlement held a task
+    /// of the instance paused, so it waits for a person; once per paused dispatch, also across
+    /// restarts. `cause`: why, its `pause_cause`; `failure`: the failure, its `failure_code`.
+    /// Which task, the projection drops: the card's line says it, from the schedule.
+    PauseHeld { cause: Option<String>, failure: Option<String> },
+    /// `contained_task_resource_reading_unresolved` (warning, Runtime 0.12.161, MARK-LOUD): a
+    /// successful run left a reading it declares unresolved; the rest of the run stands.
+    /// `problem`: the first such reading's `reading_problem`.
+    ReadingUnresolved { problem: Option<String> },
+    /// `contained_task_resource_reading_recovered` (info): a later successful run read it again.
+    ReadingRecovered { problem: Option<String> },
 }
 
 impl RuntimeNotice {
@@ -1322,6 +1348,9 @@ impl RuntimeNotice {
             Self::RuleOutcomeUndeclared => RULE_OUTCOME_UNDECLARED,
             Self::RuleMaximumNotOptedIn => RULE_MAXIMUM_NOT_OPTED_IN,
             Self::PlacementHeld { .. } => PLACEMENT_HELD,
+            Self::PauseHeld { .. } => PAUSE_HELD,
+            Self::ReadingUnresolved { .. } => READING_UNRESOLVED,
+            Self::ReadingRecovered { .. } => READING_RECOVERED,
         }
     }
 }
@@ -1335,7 +1364,7 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the twenty-two codes on top. Any other
+/// family whose public projection's outcome has one of the twenty-five codes on top. Any other
 /// record is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1394,6 +1423,19 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
         PLACEMENT_HELD => {
             let hold = outcome.value(PLACEMENT_HOLD).and_then(|value| value.as_str());
             RuntimeNotice::PlacementHeld { hold: hold.map(str::to_owned) }
+        }
+        PAUSE_HELD => {
+            let why = outcome.value(PAUSE_CAUSE).and_then(|value| value.as_str());
+            RuntimeNotice::PauseHeld { cause: why.map(str::to_owned), failure: cause }
+        }
+        READING_UNRESOLVED | READING_RECOVERED => {
+            let problem =
+                outcome.value(READING_PROBLEM).and_then(|value| value.as_str()).map(str::to_owned);
+            if outcome.code().as_str() == READING_UNRESOLVED {
+                RuntimeNotice::ReadingUnresolved { problem }
+            } else {
+                RuntimeNotice::ReadingRecovered { problem }
+            }
         }
         _ => return None,
     })
@@ -2054,6 +2096,10 @@ pub struct InstanceExplain {
     pub why: String,
     pub gap: Option<String>,
     pub hold: Option<String>,
+    /// #524 509y: of a task a failure holds paused (`policy_task_paused`), why it holds it, its
+    /// `pause_cause`, when the reason gives one (a pause from before its failure was recorded gives
+    /// none).
+    pub pause: Option<String>,
     /// The task of the row, its first due candidate's; none with no due row
     /// (`due_task_missing`), which names the instance (contract `runtime/schedule_explanation.rs`
     /// 97-109 at 3285143f).
@@ -3065,6 +3111,9 @@ fn instance_explain(entry: &ScheduleExplanationInstance) -> InstanceExplain {
         why: why.code().as_str().to_owned(),
         gap: reason_value(why, BENEFIT_GAP),
         hold: reason_value(why, POOL_LINE_HOLD),
+        pause: (why.code().as_str() == POLICY_TASK_PAUSED)
+            .then(|| reason_value(why, PAUSE_CAUSE))
+            .flatten(),
         task_id: entry.not_running.task_id.clone(),
         next_wake: entry
             .not_running
@@ -3768,6 +3817,39 @@ mod tests {
         }))
         .expect("a record outcome's form");
         assert_eq!(notice_of(&bare), Some(RuntimeNotice::PlacementHeld { hold: None }));
+        // #524 509y: a task held paused, with why and the failure; a reading left unresolved and
+        // read again, with its problem; as projected, the task and the reading's id dropped.
+        let held: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "policy_task_pause_held",
+            "category": "warning",
+            "values": {"pause_cause": "unrecorded_screen", "failure_code": "contained_task_linear_unrecorded_screen"},
+        }))
+        .expect("a record outcome's form");
+        let notice = RuntimeNotice::PauseHeld {
+            cause: Some("unrecorded_screen".to_owned()),
+            failure: Some("contained_task_linear_unrecorded_screen".to_owned()),
+        };
+        assert_eq!(notice.code(), "policy_task_pause_held");
+        assert_eq!(notice_of(&held), Some(notice));
+        for (code, unresolved) in [
+            ("contained_task_resource_reading_unresolved", true),
+            ("contained_task_resource_reading_recovered", false),
+        ] {
+            let reading: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": if unresolved { "warning" } else { "info" },
+                "values": {"reading_problem": "low_confidence"},
+            }))
+            .expect("a record outcome's form");
+            let problem = Some("low_confidence".to_owned());
+            let notice = if unresolved {
+                RuntimeNotice::ReadingUnresolved { problem }
+            } else {
+                RuntimeNotice::ReadingRecovered { problem }
+            };
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&reading), Some(notice), "{code}");
+        }
         // Another `runtime.failed` record: the scheduler driver's after a stopped run.
         let stopped = Outcome::new(host("contained_task_cancelled")).codes_only();
         assert_eq!(notice_of(&stopped), None);

@@ -552,8 +552,15 @@ pub enum Line {
     /// A not-running row: `why` is its code, with the value that chose its words
     /// (`reason_logged`), for the log of an `Unlisted` one, and `wake` that row's own time;
     /// `task` the row's task when its reason is the task's own ([`ReasonClass::names_task`]),
-    /// which the card names before the reason.
-    Reason { class: ReasonClass, why: String, wake: Option<u64>, task: Option<String> },
+    /// which the card names before the reason. `held`: of a task a failure holds paused, why it
+    /// holds it, its `pause_cause` (#524 509y), which the card says.
+    Reason {
+        class: ReasonClass,
+        why: String,
+        wake: Option<u64>,
+        task: Option<String>,
+        held: Option<String>,
+    },
     /// Nothing runs, and the first row says only that its task has nothing to do now
     /// ([`ReasonClass::nothing_due`]): no task is due, until that row's `wake`.
     Idle { wake: Option<u64> },
@@ -883,7 +890,7 @@ fn reason_line(row: &InstanceExplain) -> Line {
     let wake = if class == ReasonClass::ControlGate { None } else { row.next_wake };
     let why = reason_logged(&row.why, row.gap.as_deref(), row.hold.as_deref());
     let task = row.task_id.clone().filter(|_| class.names_task());
-    Line::Reason { class, why, wake, task }
+    Line::Reason { class, why, wake, task, held: row.pause.clone() }
 }
 
 fn fence_line(fence: &FenceFact) -> Line {

@@ -205,7 +205,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 58],
+    pub fields: [(&'static str, &'static str); 60],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -219,6 +219,10 @@ pub struct Labels {
     /// `contracts/outcome-codes/runtime-host.json` at 1f15b562): what held a placement of the
     /// emulator host program on the desktop its setting names, as the Runtime says it, no more.
     pub placement_holds: [(&'static str, &'static str); 5],
+    /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
+    /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
+    pub pause_causes: [(&'static str, &'static str); 7],
+    pub reading_problems: [(&'static str, &'static str); 10],
     pub artifact_kinds: [(&'static str, &'static str); 6],
     pub media_types: [(&'static str, &'static str); 4],
     pub checksum: &'static str,
@@ -1024,6 +1028,14 @@ pub struct Labels {
     /// as the Runtime says it; nothing of what may come of it.
     pub notice_placement_held: &'static str,
     pub notice_placement_held_detail: &'static str,
+    /// #524 509y: a task held paused (Runtime 0.12.163), and a reading a successful run left
+    /// unresolved or read again (0.12.161), each short and in detail.
+    pub notice_pause_held: &'static str,
+    pub notice_pause_held_detail: &'static str,
+    pub notice_reading_unresolved: &'static str,
+    pub notice_reading_unresolved_detail: &'static str,
+    pub notice_reading_recovered: &'static str,
+    pub notice_reading_recovered_detail: &'static str,
     /// The same of "pause this account": watched, confirmed late, did not hold, held and was
     /// lifted later by a resume; and still on its way, its runs finishing up or its device being
     /// handed back, once it has been watched for its longest, which is neither confirmed nor
@@ -1440,6 +1452,8 @@ pub struct Labels {
     pub card_why_remedy_wait: &'static str,
     pub card_why_needs_choice: &'static str,
     pub card_why_suspended: &'static str,
+    /// #524 509y: a task a failure holds paused, with why (its `pause_cause`'s words).
+    pub card_why_task_held: &'static str,
     pub card_why_benefit_unknown: &'static str,
     pub card_why_benefit_nonpositive: &'static str,
     pub card_why_no_progress: &'static str,
@@ -2712,6 +2726,8 @@ pub const ZH: Labels = Labels {
         ("cause_code", "原因码"),
         ("switch_step", "卡在哪一步"),
         ("placement_hold", "挡着的原因"),
+        ("pause_cause", "挂住的原因"),
+        ("reading_problem", "读数的问题"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -2800,6 +2816,27 @@ pub const ZH: Labels = Labels {
         ("service_twice", "模拟器的服务起了两份"),
         ("host_ambiguous", "主程序不止一个，分不清是哪个"),
         ("changed_meanwhile", "读的时候和动手前情况变了"),
+    ],
+    pause_causes: [
+        ("severe_failure", "严重失败"),
+        ("unrecorded_screen", "遇到了任务包没录过的画面"),
+        ("runtime_budget_exceeded", "超出了运行时间的预算"),
+        ("interrupted_again", "结算接连被打断了两次"),
+        ("sensitive_task", "敏感任务，一失败就挂住"),
+        ("repeated_failure", "同样的失败连续到了上限"),
+        ("retries_exhausted", "重试用完了"),
+    ],
+    reading_problems: [
+        ("empty", "读出来是空的"),
+        ("invalid_integer", "读出来不是规定格式的整数"),
+        ("overflow", "数太大，装不下"),
+        ("out_of_range", "数不在规定的范围里"),
+        ("region_unresolved", "在画面上找不到要读的那一块"),
+        ("provider_failed", "文字识别出错，或者没有答复"),
+        ("confidence_missing", "文字识别没给出把握"),
+        ("low_confidence", "文字识别的把握不够"),
+        ("join_timeout", "到时间文字识别还没回来"),
+        ("no_agreement", "几帧读出来的不一样"),
     ],
     artifact_kinds: [
         ("capture.frame", "截图帧"),
@@ -3310,6 +3347,12 @@ pub const ZH: Labels = Labels {
     notice_rule_maximum_not_opted_in: "有条规则由调度派永远跑不了",
     notice_rule_maximum_not_opted_in_detail: "Runtime 读这个游戏的标准包时发现，有一条规则的任务包会按弹窗里的「最大」，而这条规则没写 dispatch_parameters，所以调度派它的每一次都会在碰实例之前结束：没有碰实例，什么都没买。这个包要由调度跑，就在规则里写 dispatch_parameters；只打算手动跑，就不用管。是哪条规则，用 Lab 的 standard-pack check 查",
     notice_placement_held: "模拟器主程序没搬到设定的桌面",
+    notice_pause_held: "任务被挂住了，改了任务包才会再跑",
+    notice_pause_held_detail: "这个应用有一个任务失败以后被挂住了：它不会再被安排，要等人处理。改好它的任务包放上去，下一次轮到它的时候就会解开。是哪个任务，看这个应用卡片上那一行或它的任务列表；挂住的原因见下一行，带失败码时是那次失败的码。同一次挂住只记一次，Runtime 重启也不会重记",
+    notice_reading_unresolved: "任务跑成了，有读数没读出来",
+    notice_reading_unresolved_detail: "这个应用有一个任务成功跑完了，但它声明要读的读数有的没读出来；这次读到的照常发布，任务本身不算失败。第一个没读出来的读数的问题见下一行",
+    notice_reading_recovered: "之前没读出来的读数又读到了",
+    notice_reading_recovered_detail: "之前那次成功的运行没读出来的读数，这一次成功的运行又读到了，不用处理。下一行是它上次没读出来时的问题",
     notice_placement_held_detail: "这个应用的模拟器要启动前，本该把模拟器的主程序搬到设置里定的桌面（后台或前台），这次有东西挡着，没搬，也没有因此启动或关掉任何程序；启动照常进行，主程序在厂商的命令行把它拉起的地方。挡着的原因见下一行。同一个原因在一段间隔里只记一次（emulator_host.placement_spacing_ms）",
     account_pause_watching: "还没收到确认，正在看它立住没有…",
     account_pause_late: "确认得晚：这个应用已暂停调度",
@@ -3608,6 +3651,7 @@ pub const ZH: Labels = Labels {
     card_why_remedy_wait: "等任务重试",
     card_why_needs_choice: "这个任务要你选处理方式",
     card_why_suspended: "这个任务暂停安排",
+    card_why_task_held: "这个任务被挂住了（{}），改了任务包才会再跑",
     card_why_benefit_unknown: "收益未定",
     card_why_benefit_nonpositive: "现在不划算",
     card_why_no_progress: "最近没有进展，先放一放",
@@ -4521,6 +4565,8 @@ pub const EN: Labels = Labels {
         ("cause_code", "Cause Code"),
         ("switch_step", "Step That Failed"),
         ("placement_hold", "What Held It"),
+        ("pause_cause", "Why It Is Held"),
+        ("reading_problem", "Reading Problem"),
     ],
     provenances: [
         ("physical_device", "Real Machine"),
@@ -4609,6 +4655,27 @@ pub const EN: Labels = Labels {
         ("service_twice", "The emulator's service was running twice"),
         ("host_ambiguous", "More than one host program ran, and which one could not be told"),
         ("changed_meanwhile", "What was read changed before anything was done"),
+    ],
+    pause_causes: [
+        ("severe_failure", "a severe failure"),
+        ("unrecorded_screen", "a screen the package never recorded"),
+        ("runtime_budget_exceeded", "a run past its runtime budget"),
+        ("interrupted_again", "its settlement interrupted twice in a row"),
+        ("sensitive_task", "a sensitive task, held at its first failure"),
+        ("repeated_failure", "the same failure repeated up to its threshold"),
+        ("retries_exhausted", "its retries used up"),
+    ],
+    reading_problems: [
+        ("empty", "the text read is empty"),
+        ("invalid_integer", "the text is not an integer of the declared format"),
+        ("overflow", "the number is too large to hold"),
+        ("out_of_range", "the number is outside the declared range"),
+        ("region_unresolved", "the region to read could not be placed on the frame"),
+        ("provider_failed", "the text recognition failed or gave no answer"),
+        ("confidence_missing", "the text recognition gave no confidence"),
+        ("low_confidence", "the text recognition was not confident enough"),
+        ("join_timeout", "the text recognition had not returned in time"),
+        ("no_agreement", "the frames did not read the same"),
     ],
     artifact_kinds: [
         ("capture.frame", "Capture Frame"),
@@ -5119,6 +5186,12 @@ pub const EN: Labels = Labels {
     notice_rule_maximum_not_opted_in: "A Rule Can Never Run under the Scheduler",
     notice_rule_maximum_not_opted_in_detail: "Reading this game's standard pack, the Runtime found a rule whose package presses a dialog's maximum while the rule does not write dispatch_parameters, so every scheduled run of it ends before it touches the instance: nothing touched, nothing bought. If the package is to run under the scheduler, write dispatch_parameters in the rule; if it is only for direct runs, nothing is needed. Find the rule with the Lab's standard-pack check",
     notice_placement_held: "The Emulator Host Was Not Moved to Its Desktop",
+    notice_pause_held: "A Task Is Held; It Runs Again Once Its Package Is Changed",
+    notice_pause_held_detail: "A task of this application failed and is held: it is not scheduled again until a person sees to it. Placing its mended package lifts the hold at its next turn. Which task, this application's card line or its task list says; why it is held is on the next line, and a failure code, when given, is the failure's. One hold is told once, a Runtime restart included",
+    notice_reading_unresolved: "A Run Succeeded, a Reading Not Read",
+    notice_reading_unresolved_detail: "A task of this application ran to success, but a reading it declares was not read; what was read is published as usual, and the run is no failure. The first such reading's problem is on the next line",
+    notice_reading_recovered: "A Reading Not Read Before Is Read Again",
+    notice_reading_recovered_detail: "A reading an earlier successful run did not read was read by this successful run; nothing to do. The next line is its problem when it was missed",
     notice_placement_held_detail: "Before this application's emulator started, the emulator host program was to be put on the desktop the settings name (background or foreground), and something held it: it was not moved, and nothing was started or ended for it. The start went on, the host program where the vendor's command line brings it up. What held it is on the next line. One reason is told once within a spacing (emulator_host.placement_spacing_ms)",
     account_pause_watching: "Not confirmed yet: watching whether the pause took hold…",
     account_pause_late: "Confirmed late: this application's scheduling is paused",
@@ -5423,6 +5496,7 @@ pub const EN: Labels = Labels {
     card_why_remedy_wait: "Waiting to retry the task",
     card_why_needs_choice: "This task needs you to choose what to do",
     card_why_suspended: "This task is not being scheduled for now",
+    card_why_task_held: "This task is held ({}); it runs again once its package is changed",
     card_why_benefit_unknown: "Its benefit is not known yet",
     card_why_benefit_nonpositive: "Not worth running right now",
     card_why_no_progress: "No progress lately; set aside for now",
@@ -6178,6 +6252,16 @@ impl Labels {
     /// itself.
     pub fn placement_hold<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.placement_holds, wire).unwrap_or(wire)
+    }
+
+    /// #524 509y: the words of why a task is held paused, or the wire token itself.
+    pub fn pause_cause<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.pause_causes, wire).unwrap_or(wire)
+    }
+
+    /// #524 509y: the words of why a reading gave none, or the wire token itself.
+    pub fn reading_problem<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.reading_problems, wire).unwrap_or(wire)
     }
 
     /// A reason's short phrase by its class's key, if the table has it.
