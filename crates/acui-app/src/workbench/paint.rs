@@ -18,6 +18,7 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::device_resume::{miss_lines, MissWords, ResumeLanded};
+use acui_source::host_desk::{HostDesk, HostMismatch, HostNow};
 use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
@@ -2014,6 +2015,33 @@ pub fn preset(ui: &Ui) {
         window.set_concurrency_ready(writable && lines.ready);
         window.set_concurrency_back_offered(lines.back_to_file);
     }
+    // #524 509z: where the emulator host program's next start belongs, while the status names it,
+    // and where it runs now.
+    let host = ui.model.borrow().host_desk().cloned();
+    window.set_host_shown(host.is_some());
+    if let Some(host) = host {
+        window.set_host_next_background(host.next_background);
+        window.set_host_note(host_note(labels, &host).into());
+    }
+}
+
+/// #524 509z: under the emulator row: that the setting takes effect at the next full close, where
+/// the host program runs now, and, while that is not where the setting says, why.
+fn host_note(labels: &Labels, host: &HostDesk) -> String {
+    let now = match &host.now {
+        HostNow::NotRunning => labels.host_now_off.to_owned(),
+        HostNow::Foreground => labels.host_now_foreground.to_owned(),
+        HostNow::Background => labels.host_now_background.to_owned(),
+        HostNow::Other(desktop) => fill(labels.host_now_other, &[desktop]),
+        HostNow::Unreadable(cause) => fill(labels.host_now_unreadable, &[cause]),
+    };
+    let mut note = fill(labels.host_note, &[&now]);
+    match host.mismatch {
+        Some(HostMismatch::HostOnOtherDesktop) => note.push_str(labels.host_waits),
+        Some(HostMismatch::EmulatorsOnOtherDesktop) => note.push_str(labels.host_emulators_elsewhere),
+        None => {}
+    }
+    note
 }
 
 /// What the stepper shows.

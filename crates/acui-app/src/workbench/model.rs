@@ -28,6 +28,7 @@ use acui_source::workbench::{
     PresetProblem, RunKey, StartRead, TasksRead,
 };
 use acui_source::add_instance::SeenPause;
+use acui_source::host_desk::HostDesk;
 use acui_source::{ClientFailure, PauseFact};
 
 use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, RulesView};
@@ -356,6 +357,9 @@ pub struct Model {
     /// nothing of an earlier answer poses as the present.
     instances: Vec<InstanceLive>,
     global_pause: Option<PauseFact>,
+    /// #524 509z: where the emulator host program runs and where its next start belongs, as the
+    /// newest `Status` said it; none while `link` is not `Online`, or when it said none.
+    host: Option<HostDesk>,
     /// Every alias this run has seen, first seen first. Kept across restarts: an
     /// account seen stays on the workbench, in grey, while no Runtime answers.
     seen_aliases: Vec<String>,
@@ -567,6 +571,7 @@ impl Model {
             link: Link::Unknown,
             instances: Vec::new(),
             global_pause: None,
+            host: None,
             seen_aliases: Vec::new(),
             explain: Slice::empty(),
             explain_asked_at: None,
@@ -659,6 +664,12 @@ impl Model {
     }
 
     /// The top bar's performance preset.
+    /// #524 509z: where the emulator host program runs and where its next start belongs, of the
+    /// newest `Status`; none while no Runtime answers, or when it says none.
+    pub fn host_desk(&self) -> Option<&HostDesk> {
+        self.host.as_ref()
+    }
+
     pub fn preset_view(&self) -> PresetView {
         actions::preset_view(
             &self.link,
@@ -2451,7 +2462,7 @@ impl Model {
     }
 
     fn online(&mut self, snapshot: LiveSnapshot, fault_cleared: bool) -> LiveLanded {
-        let LiveSnapshot { pid, epoch, global_pause, instances, ledger_head } = snapshot;
+        let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head } = snapshot;
         self.ledger_head = ledger_head;
         let epoch_changed = self.epoch.as_deref() != Some(epoch.as_str());
         if epoch_changed {
@@ -2483,6 +2494,7 @@ impl Model {
             self.instances.iter().map(|instance| instance.alias.as_str()).collect();
         let unknown_account = self.pictures.settle(&aliases);
         self.global_pause = global_pause;
+        self.host = host;
         let switch_over =
             self.actions.status_read(self.global_pause.as_ref(), &self.instances, Instant::now());
         let previous = mem::replace(&mut self.link, Link::Online { pid, epoch });
@@ -2623,6 +2635,7 @@ impl Model {
     fn leave_online(&mut self) {
         self.instances.clear();
         self.global_pause = None;
+        self.host = None;
         self.ledger_head = None;
         self.explain.error = None;
         self.config.error = None;

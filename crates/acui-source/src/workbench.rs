@@ -113,6 +113,7 @@ use actingcommand_contract::{
 use actingcommand_runtime_client::{
     RuntimeChannel, RuntimeClient, RuntimeClientConfig, RuntimeClientError,
 };
+use actingcommand_runtime_config::emulator_host::NEXT_START as HOST_NEXT_START;
 use actingcommand_runtime_config::frame_retention::EVIDENCE_MAX_AGE_DAYS;
 use actingcommand_runtime_config::host::{PROCESS_IO_PRIORITY, PROCESS_MEMORY_PRIORITY};
 use actingcommand_runtime_config::lab_module::{AUTHORING, DEBUGGING};
@@ -1726,6 +1727,16 @@ impl ConfigEdit {
         }])
     }
 
+    /// #524 509z: where the emulator host program's next start belongs, the foreground or the
+    /// background (`emulator_host.next_start`, settable while the Runtime runs, taken at the host
+    /// program's next start), as an online value.
+    pub fn host_next_start(background: bool) -> Self {
+        Self(vec![ConfigSettingChange {
+            key: HOST_NEXT_START.to_owned(),
+            value: Some(crate::host_desk::next_start_word(background).into()),
+        }])
+    }
+
     /// How many days an evidence frame nobody confirmed reading is kept, as an online value.
     /// The Runtime alone knows the range, and says it when it refuses one.
     pub fn evidence_days(days: i64) -> Self {
@@ -1956,6 +1967,9 @@ pub struct LiveSnapshot {
     pub pid: u32,
     pub epoch: String,
     pub global_pause: Option<PauseFact>,
+    /// #524 509z: where the emulator host program runs and where its next start belongs; `None`
+    /// when the status reports no `emulator_host`.
+    pub host: Option<crate::host_desk::HostDesk>,
     pub instances: Vec<InstanceLive>,
     /// The ledger's committed head when the Runtime sampled the status
     /// (`ledger_committed_head`, 0 for an empty ledger): where the picture's lookup
@@ -3023,6 +3037,7 @@ fn live_snapshot(pid: u32, epoch: String, status: &RuntimeControlPlaneStatus) ->
         pid,
         epoch,
         global_pause: status.scheduling_pause().map(|pause| global_pause_fact(pause, owner_epoch)),
+        host: status.emulator_host().map(crate::host_desk::host_desk),
         instances: status
             .instances()
             .iter()

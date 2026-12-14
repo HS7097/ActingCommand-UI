@@ -1236,6 +1236,12 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::back_to_file_pressed(&ui);
         }
     });
+    // #524 509z: where the emulators run.
+    window.on_host_picked(|background| {
+        if let Some(ui) = current() {
+            workbench::actions::host_picked(&ui, background);
+        }
+    });
     window.on_concurrency_edited(|text| {
         if let Some(ui) = current() {
             workbench::actions::concurrency_edited(&ui, &text);
@@ -1534,6 +1540,9 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_back_to_file(labels.back_to_file.into());
     global.set_preset_confirm(labels.preset_confirm.into());
     global.set_concurrent_runs(labels.setting_concurrent_runs.into());
+    global.set_host_desk(labels.host_desk.into());
+    global.set_host_foreground(labels.host_foreground.into());
+    global.set_host_background(labels.host_background.into());
     global.set_apply(labels.apply.into());
     global.set_request_shutdown(labels.request_shutdown.into());
     global.set_request_shutdown_hold(labels.request_shutdown_hold.into());

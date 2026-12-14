@@ -1957,6 +1957,16 @@ two buttons below, a button over the performance preset, then the ledger window 
 performance button says the preset in effect ("Custom" when none is, "Not Read" when it does not read)
 and how many tasks run at once, then Show or Hide; a press opens the presets, what is in effect and the stepper under it,
 and a second press closes them; it starts closed, and a preset that does not read says so closed too.
+Under the stepper, while the Runtime's status names it (Runtime v0.12.114 on), **Emulators run in the
+Foreground / Background** (#524 509z) sets `emulator_host.next_start`, where the emulator host program's
+next start belongs, as any of the panel's settings: the one in effect cannot be picked again, and neither
+segment while a write is out, so a quick back and forth sends one write at a time and queues nothing.
+Under it: "Takes effect once every emulator is fully closed", where the host program runs now (no
+emulator open, foreground, background, another desktop by name, or why it cannot be read), and, while
+that is not where the setting says, that it stays there until every emulator is fully closed once, or
+that an emulator's window is on the other side. That the Runtime then stops giving the emulators new
+tasks, waits for theirs to finish and closes them to make the switch itself is a Runtime change still to
+come; until then the setting waits for the next full close.
 Pause All and Put All on Duty act only when **held**: the buttons read **Hold to Pause All** and **Hold
 to Put All on Duty**, a bar along a button's foot fills while it is held, and it acts after 0.8 s; let
 go sooner and nothing is sent. Return or Space held on a focused one does the same; a screen reader's

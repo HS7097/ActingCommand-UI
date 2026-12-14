@@ -3156,6 +3156,21 @@ pub fn back_to_file_pressed(ui: &Ui) {
     }
 }
 
+/// #524 509z: the performance panel's "emulators run in the foreground / background": the
+/// setting `emulator_host.next_start`, taken at the host program's next start, written as any of
+/// the panel's settings, so at most one write is out at a time and none while one is
+/// (`PresetView::can_write`). A pick of the setting in effect sends nothing; nothing is queued.
+pub fn host_picked(ui: &Ui, background: bool) {
+    let (writable, now) = {
+        let model = ui.model.borrow();
+        let writable = matches!(model.preset_view(), PresetView::Read { can_write: true, .. });
+        (writable, model.host_desk().map(|host| host.next_background))
+    };
+    if writable && now.is_some_and(|now| now != background) {
+        send_config(ui, ConfigEdit::host_next_start(background), Field::TopBar);
+    }
+}
+
 /// The stepper's field as the person typed it: the draft, whatever it says.
 pub fn concurrency_edited(ui: &Ui, text: &str) {
     ui.model.borrow_mut().actions_mut().draft =

@@ -78,6 +78,8 @@ use anyhow::{anyhow, bail, Result};
 use crate::workbench::Obstacle;
 
 pub mod add_instance;
+/// #524 509z: where the emulator host program runs and where its next start belongs.
+pub mod host_desk;
 pub mod place;
 pub mod workbench;
 
