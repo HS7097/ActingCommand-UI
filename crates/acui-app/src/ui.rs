@@ -121,6 +121,8 @@ struct BackdropState {
     timer: Option<Timer>,
     picture: Option<Image>,
     trouble: Option<Trouble>,
+    /// #524 509w: the dialog is open, on its own thread, and has not answered yet.
+    picking: bool,
 }
 
 /// The settings file's problems: what it held at the start that this run could
@@ -586,13 +588,41 @@ impl Ui {
     /// #524 509s: "choose a background picture" on the choice card: the system's dialog, owned by
     /// the workbench; a file picked is saved as the setting (a save that fails still shows it, and
     /// says so, as any box does) and read. Closing the dialog changes nothing.
+    ///
+    /// #524 509w: the dialog runs on a thread of its own (`acui_glass::pick_picture`), so this
+    /// window's thread goes on drawing and reading while it is open; its answer comes back here
+    /// (`picked_backdrop`). One dialog at a time: a second ask while one is open does nothing.
     pub fn pick_backdrop(&self) {
         let Some(window) = self.workbench() else {
             return;
         };
+        if std::mem::replace(&mut self.backdrop.borrow_mut().picking, true) {
+            return;
+        }
         let labels = self.labels();
         let handle = window.window().window_handle();
-        match acui_glass::pick_picture(&handle, labels.backdrop_dialog_title, labels.backdrop_kinds) {
+        let asked = acui_glass::pick_picture(
+            &handle,
+            labels.backdrop_dialog_title,
+            labels.backdrop_kinds,
+            |picked| {
+                report::post(backdrop::THREAD, move || {
+                    if let Some(ui) = current() {
+                        ui.picked_backdrop(picked);
+                    }
+                });
+            },
+        );
+        if let Err(error) = asked {
+            self.backdrop.borrow_mut().picking = false;
+            self.backdrop_failed(Trouble::Dialog(error));
+        }
+    }
+
+    /// #524 509w: the dialog's answer, on this window's thread.
+    fn picked_backdrop(&self, picked: Result<Option<std::path::PathBuf>, String>) {
+        self.backdrop.borrow_mut().picking = false;
+        match picked {
             Ok(None) => {}
             Ok(Some(path)) => {
                 let saved = self.settings.save_backdrop_image(Some(&path));

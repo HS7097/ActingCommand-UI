@@ -1694,7 +1694,8 @@ dark:
   one picks it and closes the card. Under them, past a rule, are the background picture's two rows
   (#524 509s):
   - **Choose a Background Picture…** opens the system's file dialog for a PNG, JPEG, WebP, BMP or GIF.
-    Once picked, light and dark draw it in the gradient's place, filling the page and cut at its
+    While it is open the console goes on drawing and reading (the dialog runs on a thread of its own)
+    but takes no clicks, and only one such dialog opens at a time. Once picked, light and dark draw it in the gradient's place, filling the page and cut at its
     edges, dimmed by the look as the gradient is; the cards stay see-through. Black and Win7 Aero draw
     no background, so no picture either; in black both rows are off, with "Black takes no background
     picture" under them.
