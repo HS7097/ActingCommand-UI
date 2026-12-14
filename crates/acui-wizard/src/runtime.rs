@@ -2,9 +2,9 @@
 //! The Runtime's own programs, run from the new root, each through the face the Runtime's route
 //! leads to (Runtime `contracts/lab-two-entries.md`: `actingctl` leaves with LAB-7, the Lab's
 //! rows take its place): a row of `tools\actinglab.exe` wherever one serves the step, the
-//! Runtime's own `runtime\actingcommand-actingd.exe check-config` where none can yet, and
-//! `runtime\actingctl.exe request-shutdown` for step 14's close, the form tried on a test machine
-//! (the Lab's formal stop, `down`, keeps a hold the console does not lift). Every Lab
+//! Runtime's own `runtime\actingcommand-actingd.exe check-config` where none can yet, and the
+//! Lab's `shutdown --wait` for step 14's close (#524 509y: in place of `actingctl request-shutdown`,
+//! which #434 retires; the Lab's formal stop, `down`, keeps a hold the console does not lift). Every Lab
 //! process the wizard starts is `ACTINGCOMMAND_INITIATOR=Lab-救急` (the same contract, §4.2: the
 //! word for "a Lab process the UI starts outside its workbench: the launcher, acsetup, the
 //! settings page"). Each answers one JSON line on stdout, read past members it does not know
@@ -20,7 +20,7 @@
 //! | adopt | `actinglab --json adopt` (rescue row; `rescue.rs` `installer` → `install adopt --root`) | served row; journals the initiator |
 //! | start | `actinglab --json up` (rescue row; on a single-location root `install start`: `rescue.rs` `up`; `crates/lab-rescue/src/install/deploy.rs` `start_command`) | served row; the installer's start with its post-start checks, which a start reports and never refuses on (`deploy.rs`: a `Start` operation ends done whatever `failed` holds), so the wizard reads them ([`judge_up`]) |
 //! | first pause | `actinglab --json pause --reason first-start` (core row, global without an instance: `crates/lab-ops/src/scheduling.rs`) | served row; Lab envelopes are taken since 0.12.58 (LAB-6S1b) |
-//! | the instances, 1: close | `runtime\actingctl.exe request-shutdown --state-root <root>\state --wait 60` (`apps/actingctl/src/main.rs` `Command::RequestShutdown`; `crates/lab-ops/src/shutdown.rs` `wait`) | the formal close, answered `runtime_shutdown_completed` once the owner closed and its process exited ([`judge_shutdown`]); not `actinglab down`, whose installer stop keeps a hold of its own (`lab-down-<ms>`, `rescue.rs` `down`) that the console does not lift |
+//! | the instances, 1: close | `actinglab --json shutdown --wait 60s` (core row: `crates/lab-ops/src/core_ops.rs` `shutdown_line`, 236-260 at 5a14adc3; `crates/lab-ops/src/shutdown.rs` `wait`) | the formal close, answered `runtime_shutdown_completed` once the owner closed and its process exited ([`judge_shutdown`]); not `actinglab down`, whose installer stop keeps a hold of its own (`lab-down-<ms>`, `rescue.rs` `down`) that the console does not lift |
 //! | the instances, 2: swap | `actinglab --json config replace <full configuration> --sha <its SHA-256>` (rescue row: `rescue.rs` `config_swap` and `commit`; `crates/lab-rescue/src/install/config_swap.rs`) | served row: with no Runtime running, the live build's check-config of the file and the swap alone, the replaced file kept as `actingd.config.json.prev-<ms>`; the answer says `runtime_running` false ([`judge_replace`]) |
 //! | the instances, 3: start | `actinglab --json up`, as above | the start reads the new file, restores the pause first, and checks itself |
 //! | status | `actinglab --json status` (core row: `crates/lab-ops/src/overview.rs`, `daemon.online`) | served row |
@@ -59,7 +59,6 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::child::{outcome_of, OnTimeout, Spec};
-use crate::config::STATE_DIR;
 use crate::text::Said;
 use crate::winpath::strip_verbatim;
 
@@ -69,11 +68,10 @@ pub use acui_host::lab::{actinglab, lab, lab_salted, Answer, ACTINGLAB_EXE, INIT
 use acui_host::lab::{answer, words};
 
 pub const ACTINGD_EXE: &str = "actingcommand-actingd.exe";
-pub const ACTINGCTL_EXE: &str = "actingctl.exe";
-/// `request-shutdown --wait`'s seconds: as long as `actingctl restart` waits for its close
+/// `shutdown --wait`'s seconds: as long as the old `actingctl restart` waited for its close
 /// (Runtime `crates/lab-rescue/src/runtime_start.rs` `SHUTDOWN_WAIT`).
 pub const SHUTDOWN_WAIT_SECONDS: u64 = 60;
-/// What `request-shutdown --wait` answers once the Runtime closed and its process exited.
+/// What `shutdown --wait` answers once the Runtime closed and its process exited.
 pub const SHUTDOWN_COMPLETED: &str = "runtime_shutdown_completed";
 pub const CHECK_CONFIG_SCHEMA: &str = "actingcommand.actingd.check-config.v2";
 /// The first start's pause reason: a name the Runtime takes (`[a-z0-9_.-]{1,64}`,
@@ -108,10 +106,6 @@ pub const RUN_ACTIVITIES: [&str; 3] = ["policy_run", "direct_run", "host_run"];
 
 pub fn actingd(root: &Path) -> PathBuf {
     root.join("runtime").join(ACTINGD_EXE)
-}
-
-pub fn actingctl(root: &Path) -> PathBuf {
-    root.join("runtime").join(ACTINGCTL_EXE)
 }
 
 /// `check-config`'s answer, with the MuMu install root it reports.
@@ -175,20 +169,14 @@ pub fn pause_all(root: &Path, reason: &str) -> Result<Answer, Said> {
     lab(root, &words(&["pause", "--reason", reason]), PAUSE_TIMEOUT, OnTimeout::Leave)
 }
 
-/// `<root>\runtime\actingctl.exe request-shutdown --state-root <root>\state --wait 60`: the
-/// Runtime of the root asked to close, and the wait for its owner to close and its process to
-/// exit. actingctl is no Lab process: it takes no initiator, and prints its one line without
-/// `--json`. The state root is written as the configuration writes it.
+/// `actinglab --json shutdown --wait 60s`: the root's Runtime asked to close in order, and the
+/// wait for its owner to close and its process to exit, answered with the receipt and, once seen,
+/// `shutdown` `{state: "completed", …}` under `runtime_shutdown_completed`, as
+/// `actingctl request-shutdown --wait` answered (#524 509y; Runtime `crates/lab-ops/src/core_ops.rs`
+/// `shutdown_line`, 236-260 at 5a14adc3). The Lab acts on its own root with no `--root`.
 pub fn request_shutdown(root: &Path) -> Result<Answer, Said> {
-    let state_root = strip_verbatim(&root.join(STATE_DIR).to_string_lossy());
-    let spec = Spec::new(&actingctl(root))
-        .arg("request-shutdown")
-        .arg("--state-root")
-        .arg(state_root)
-        .arg("--wait")
-        .arg(SHUTDOWN_WAIT_SECONDS.to_string())
-        .cwd(root);
-    answer(&spec, SHUTDOWN_TIMEOUT, OnTimeout::Leave)
+    let wait = format!("{SHUTDOWN_WAIT_SECONDS}s");
+    lab(root, &words(&["shutdown", "--wait", &wait]), SHUTDOWN_TIMEOUT, OnTimeout::Leave)
 }
 
 /// `actinglab --json config replace <file> --sha <sha256>`: the root's configuration replaced by

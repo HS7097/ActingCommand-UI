@@ -136,6 +136,8 @@ pub mod goal_records;
 pub mod goals;
 pub mod groups;
 pub mod inventory;
+/// #524 509y: the answers of the root's Lab the console asks for task names and the watchdog.
+pub mod lab_answers;
 pub mod matrix;
 pub mod pack;
 pub mod preview;

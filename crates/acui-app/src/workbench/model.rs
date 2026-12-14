@@ -327,7 +327,7 @@ struct StartSlice {
     acknowledged: bool,
 }
 
-/// The task names, as the newest run of `actingctl packs` left them, and what the daily task
+/// The task names, as the newest run of the Lab's `packs` left them, and what the daily task
 /// list shows of the packages beside them. Why one gave none is in the log.
 enum Names {
     NotAsked,
@@ -1336,7 +1336,7 @@ impl Model {
     /// reads leave it at `now`: no row of an answer that is not of this account and epoch, or not
     /// new, or after a failure. Above its rows the account's pause or fence as its card says it.
     /// Rows that no display part orders (of a game root's `pack-catalog.json`, `ui.json` before
-    /// Runtime 0.12.68: the one `actingctl packs` answers under `ui`) go by their names in
+    /// Runtime 0.12.68: the one the Lab's `packs` answers under `ui`) go by their names in
     /// `language`. Each package's switch as the switches' read leaves it (`switches_now`, UI-3f2),
     /// which the rows do not wait for.
     pub fn tasks_view(&self, now: Instant, language: Language) -> TasksView {
@@ -1515,7 +1515,7 @@ impl Model {
     /// or not new, or after a failure, which is said with its codes. A Runtime that has no such
     /// read is said so, and no clock makes that late: nothing reads the goals then. The page's
     /// lines are made here, in `language`, each group of variables no entry places titled by its
-    /// package's task name as `actingctl packs` last gave it.
+    /// package's task name as the Lab's `packs` last gave it.
     pub fn goals_view(&self, now: Instant, language: Language) -> GoalsView {
         if let Some(down) = Down::of(&self.link) {
             return GoalsView::Down(down);
@@ -2382,29 +2382,29 @@ impl Model {
     /// `package`'s task name in `language`, when the names have one.
     pub fn task_title(&self, package: &str, language: Language) -> Option<&str> {
         match &self.names {
-            Names::Ready { names, .. } => names.title(package, language),
+            Names::Ready { names, .. } => names.title(package, language.outcome_tongue()),
             Names::NotAsked | Names::Unreadable => None,
         }
     }
 
     /// `package`'s summary in `language`, when the display part of its game root's
-    /// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one `actingctl packs` answers
+    /// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one the Lab's `packs` answers
     /// under `ui`, gives one (UI-3f1).
     pub fn pack_summary(&self, package: &str, language: Language) -> Option<&str> {
         let Names::Ready { packs, .. } = &self.names else {
             return None;
         };
-        packs.pack(package)?.ui.as_ref()?.summary(language)
+        packs.pack(package)?.ui.as_ref()?.summary(language.outcome_tongue())
     }
 
     /// The title in `language` of `game`'s group `group` of the display part of its game root's
-    /// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one `actingctl packs` answers
+    /// `pack-catalog.json` (`ui.json` before Runtime 0.12.68), the one the Lab's `packs` answers
     /// under `ui` (UI-3f1).
     pub fn group_title(&self, game: &str, group: &str, language: Language) -> Option<&str> {
         let Names::Ready { packs, .. } = &self.names else {
             return None;
         };
-        packs.group_title(game, group, language)
+        packs.group_title(game, group, language.outcome_tongue())
     }
 
     /// Whether names are missing for a reason other than the file not having them.
@@ -2412,7 +2412,7 @@ impl Model {
         matches!(self.names, Names::Unreadable)
     }
 
-    /// One run of `actingctl packs`: the names, with the packages' table of the daily task list,
+    /// One run of the Lab's `packs`: the names, with the packages' table of the daily task list,
     /// and the picture proportions, which its warnings do not take away (`NamesRead::Table`).
     pub fn apply_names(&mut self, read: NamesRead) {
         let (names, displays) = match read {

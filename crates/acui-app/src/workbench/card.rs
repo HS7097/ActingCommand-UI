@@ -563,7 +563,7 @@ pub enum Line {
 }
 
 /// Who asked for a run the status names (`InstanceActivityKind`): the scheduler, or a client
-/// directly (a task run of `actingctl`, the Lab's or another tool's).
+/// directly (a task run of the Lab's or another tool's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Runner {
     Scheduler,

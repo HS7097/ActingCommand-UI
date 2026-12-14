@@ -81,13 +81,14 @@ impl Program {
         }
     }
 
-    /// The files the wizard and the Runtime's installer need from it: actingd and actingctl
-    /// (`install adopt`); the Lab, the watchdog's launcher and the official adb
+    /// The files the wizard and the Runtime's installer need from it: actingd (`install adopt`;
+    /// #524 509y: the old `actingctl`, which #434 retires, is no longer one, and a set that still
+    /// holds it is taken all the same); the Lab, the watchdog's launcher and the official adb
     /// (`contracts/runtime-watchdog.md`, `install`; `actingd-check-config.md`, the install root's
     /// adb); the console.
     pub const fn required(self) -> &'static [&'static str] {
         match self {
-            Self::Runtime => &["actingcommand-actingd.exe", "actingctl.exe"],
+            Self::Runtime => &["actingcommand-actingd.exe"],
             Self::Tools => &[
                 "actinglab.exe",
                 "actingwatch.exe",
@@ -308,8 +309,12 @@ mod tests {
         let mut no_layout = good.clone();
         no_layout["runtime_payload_layout"] = Value::Null;
         assert!(check_identity(Program::Runtime, &manifest(no_layout), COMMIT).is_err());
+        // #524 509y: a set without the old command line is whole; one without actingd is not.
+        let mut without_actingctl = good.clone();
+        without_actingctl["files"] = json!([file("actingcommand-actingd.exe"), file("INSTALL.md")]);
+        assert_eq!(check_identity(Program::Runtime, &manifest(without_actingctl), COMMIT), Ok(()));
         let mut missing = good.clone();
-        missing["files"] = json!([file("actingcommand-actingd.exe")]);
+        missing["files"] = json!([file("actingctl.exe"), file("INSTALL.md")]);
         assert!(check_identity(Program::Runtime, &manifest(missing), COMMIT).is_err());
         let mut escaping = good;
         escaping["files"] = json!([
