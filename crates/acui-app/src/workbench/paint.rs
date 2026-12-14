@@ -242,6 +242,13 @@ fn device_card(ui: &Ui, labels: &Labels, device: &DeviceView) -> AccountCard {
     for (member, line) in &device.others {
         notes.push(fill(labels.device_other_pause, &[member, &line_text(ui, labels, line)]));
     }
+    // #524 509x: each member a whole device's resume did not lift, by name and why, in red: a
+    // press that leaves any paused never reads as done.
+    let not_resumed: Vec<String> = device
+        .not_resumed
+        .iter()
+        .map(|(member, said)| fill(labels.device_not_resumed, &[member, &resume_miss_text(labels, said)]))
+        .collect();
     let (pause_shown, resume_shown, entry_offered) = match device.entry {
         DeviceEntry::Off => (false, false, false),
         DeviceEntry::Pause { offered } => (true, false, offered),
@@ -257,6 +264,8 @@ fn device_card(ui: &Ui, labels: &Labels, device: &DeviceView) -> AccountCard {
         },
         main: main.into(),
         note: notes.join(" · ").into(),
+        said: not_resumed.join("\n").into(),
+        said_failed: !not_resumed.is_empty(),
         pause_shown,
         resume_shown,
         entry_offered,
@@ -2931,10 +2940,12 @@ fn said_text(labels: &Labels, view: &ActionsView, said: &Said) -> (String, bool)
             (fill(labels.pause_failed, &[code.as_str(), words.as_str()]), true)
         }
         Said::AlreadyPaused => (labels.pause_all_already.to_owned(), false),
-        Said::Resumed if view.still_paused == 0 => (labels.resume_all_done.to_owned(), false),
+        Said::Resumed if view.still_paused.is_empty() => {
+            (labels.resume_all_done.to_owned(), false)
+        }
         Said::Resumed => {
             let mut text =
-                fill(labels.resume_all_still_paused, &[&view.still_paused.to_string()]);
+                fill(labels.resume_all_still_paused, &[&view.still_paused.join(labels.name_list)]);
             if view.setter_holds {
                 text.push_str(labels.resume_all_setter_lifts);
             }
@@ -5749,6 +5760,25 @@ fn account_said_text(
             (fill(labels.write_no_thread, &[why.as_str()]), true)
         }
         AccountSaid::Restarted => (labels.write_restarted.to_owned(), false),
+    }
+}
+
+/// #524 509x: why a member's resume did not take, on the device row: a lift whose reconnect waited
+/// for the device in vain says so and to press again; another refusal, its code's words and the
+/// code; anything else as its card says it.
+fn resume_miss_text(labels: &Labels, said: &AccountSaid) -> String {
+    match said {
+        AccountSaid::Refused { write: AccountWrite::Resume, code }
+            if code.as_str() == LEASE_QUEUE_EXPIRED =>
+        {
+            labels.device_resume_busy.to_owned()
+        }
+        AccountSaid::Refused { write: AccountWrite::Resume, code } => {
+            let words = outcome_short(labels, code)
+                .unwrap_or_else(|| labels.outcome_unknown_short.to_owned());
+            fill(labels.device_resume_refused_why, &[words.as_str(), code.as_str()])
+        }
+        other => account_said_text(labels, other, false, true).0,
     }
 }
 
