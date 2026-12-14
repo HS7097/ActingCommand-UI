@@ -134,6 +134,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use acui_rows::local_utc_offset_minutes;
+use acui_model::device_resume::ResumeChain;
 use acui_source::workbench::backends::{
     BackendChange, BackendRefusal, BackendRow, BackendTarget, BackendWhy, CaptureBackend,
     DeviceKind, FailedStep, InEffect, InstanceBackends, SwitchSeen, SwitchVersion, TouchBackend,
@@ -753,19 +754,8 @@ pub struct Actions {
     /// same count as the top bar's.
     accounts: BTreeMap<String, AccountSlot>,
     /// #524 509x: a device row's "resume the whole device" under way, its members one after
-    /// another (`device_resume_pressed`).
+    /// another (`device_resume_pressed`; why, at `acui_model::device_resume`).
     resume_chain: Option<ResumeChain>,
-}
-
-/// #524 509x: the members of one "resume the whole device" press: the one out now, and those
-/// still to send, each once its turn comes. An instance resume's reconnect waits for the device
-/// in its one queue for at most `CONNECTION_PREPARATION_CLAIM_WAIT_MS` (3 s; contract
-/// `runtime.rs` 213, runtime-host `host/resource_close.rs` 2227-2258 at cc428e68) and is refused
-/// `lease_queue_expired` past it, its pause kept: three sent at once on one device, the third
-/// waited behind two reconnects and was refused (12-14 13:06).
-struct ResumeChain {
-    current: String,
-    rest: std::collections::VecDeque<String>,
 }
 
 impl Actions {
@@ -2840,41 +2830,50 @@ pub fn device_resume_pressed(ui: &Ui, name: &str) {
     if ui.model.borrow_mut().actions_mut().resume_chain.is_some() {
         return;
     }
-    let rest: std::collections::VecDeque<String> =
-        ui.model.borrow().device_members(name).into_iter().collect();
-    resume_next(ui, rest);
+    let members = ui.model.borrow().device_members(name);
+    resume_next(ui, ResumeChain::new(members));
 }
 
-/// The first of `rest` its card offers the resume now, sent, and the chain holding it and what
-/// follows it; none offered, no chain.
-fn resume_next(ui: &Ui, mut rest: std::collections::VecDeque<String>) {
-    while let Some(alias) = rest.pop_front() {
+/// The chain's next member its card offers the resume now, sent, the chain held while its answer
+/// is waited for; one whose send issued no ticket is passed over as not offered; none left, no
+/// chain.
+fn resume_next(ui: &Ui, mut chain: ResumeChain) {
+    loop {
+        let next = {
+            let model = ui.model.borrow();
+            chain.next(|alias| {
+                matches!(model.account_entry(alias), Some(AccountEntry::Resume { offered: true, .. }))
+            })
+        };
+        let Some(alias) = next else {
+            ui.model.borrow_mut().actions_mut().resume_chain = None;
+            return;
+        };
         // Held before the send: a send that cannot start a thread answers at once, which takes
-        // the chain on from here.
-        ui.model.borrow_mut().actions_mut().resume_chain =
-            Some(ResumeChain { current: alias.clone(), rest: rest.clone() });
+        // the chain on from there (`resume_chain_on`).
+        ui.model.borrow_mut().actions_mut().resume_chain = Some(chain.clone());
         if account_resume_pressed(ui, &alias) {
             return;
         }
+        chain.landed(&alias);
     }
-    ui.model.borrow_mut().actions_mut().resume_chain = None;
 }
 
 /// An answer of a card's resume landed for `alias`: when it is the one a whole device's resume
 /// waits for, that resume goes on with its next member.
 fn resume_chain_on(ui: &Ui, alias: &str) {
-    let rest = {
+    let chain = {
         let mut model = ui.model.borrow_mut();
         let actions = model.actions_mut();
-        let waited_for = actions.resume_chain.as_ref().is_some_and(|chain| chain.current == alias);
+        let waited_for = actions.resume_chain.as_mut().is_some_and(|chain| chain.landed(alias));
         if waited_for {
-            actions.resume_chain.take().map(|chain| chain.rest)
+            actions.resume_chain.take()
         } else {
             None
         }
     };
-    if let Some(rest) = rest {
-        resume_next(ui, rest);
+    if let Some(chain) = chain {
+        resume_next(ui, chain);
     }
 }
 
@@ -3104,6 +3103,20 @@ fn account_landed(
                 ticket.0
             ),
         );
+        // #524 509x: a whole device's resume waiting for this account stops here, so that no
+        // press of it is held up for good. A restart has let it go already (`new_epoch`); this
+        // holds whatever else made the answer not count.
+        if write == AccountWrite::Resume {
+            let mut model = ui.model.borrow_mut();
+            let actions = model.actions_mut();
+            if actions.resume_chain.as_ref().and_then(ResumeChain::waits_for) == Some(alias) {
+                actions.resume_chain = None;
+                report::log_quiet(
+                    write.thread(),
+                    &format!("the whole device's resume waiting for {alias} stops"),
+                );
+            }
+        }
     }
     ui.paint_log_notes();
 }

@@ -17,6 +17,7 @@
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use acui_model::device_resume::{miss_lines, MissWords, ResumeLanded};
 use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
@@ -244,11 +245,19 @@ fn device_card(ui: &Ui, labels: &Labels, device: &DeviceView) -> AccountCard {
     }
     // #524 509x: each member a whole device's resume did not lift, by name and why, in red: a
     // press that leaves any paused never reads as done.
-    let not_resumed: Vec<String> = device
+    let landed: Vec<(String, ResumeLanded)> = device
         .not_resumed
         .iter()
-        .map(|(member, said)| fill(labels.device_not_resumed, &[member, &resume_miss_text(labels, said)]))
+        .map(|(member, said)| (member.clone(), resume_landed(labels, said)))
         .collect();
+    let words = MissWords {
+        line: labels.device_not_resumed,
+        refused: labels.device_resume_refused_why,
+        busy: labels.device_resume_busy,
+    };
+    let not_resumed = miss_lines(&landed, &words, |code| {
+        outcome_short(labels, code).unwrap_or_else(|| labels.outcome_unknown_short.to_owned())
+    });
     let (pause_shown, resume_shown, entry_offered) = match device.entry {
         DeviceEntry::Off => (false, false, false),
         DeviceEntry::Pause { offered } => (true, false, offered),
@@ -5763,22 +5772,15 @@ fn account_said_text(
     }
 }
 
-/// #524 509x: why a member's resume did not take, on the device row: a lift whose reconnect waited
-/// for the device in vain says so and to press again; another refusal, its code's words and the
-/// code; anything else as its card says it.
-fn resume_miss_text(labels: &Labels, said: &AccountSaid) -> String {
+/// #524 509x: what a member's resume that did not take came to, as the device row's lines take it
+/// (`acui_model::device_resume::miss_lines`): a refusal by its code, anything else in its card's
+/// words.
+fn resume_landed(labels: &Labels, said: &AccountSaid) -> ResumeLanded {
     match said {
-        AccountSaid::Refused { write: AccountWrite::Resume, code }
-            if code.as_str() == LEASE_QUEUE_EXPIRED =>
-        {
-            labels.device_resume_busy.to_owned()
-        }
         AccountSaid::Refused { write: AccountWrite::Resume, code } => {
-            let words = outcome_short(labels, code)
-                .unwrap_or_else(|| labels.outcome_unknown_short.to_owned());
-            fill(labels.device_resume_refused_why, &[words.as_str(), code.as_str()])
+            ResumeLanded::Refused(code.clone())
         }
-        other => account_said_text(labels, other, false, true).0,
+        other => ResumeLanded::NotLifted(account_said_text(labels, other, false, true).0),
     }
 }
 

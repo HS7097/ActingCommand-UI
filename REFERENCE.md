@@ -2003,7 +2003,8 @@ Scheduling Is Paused". Its own button:
   at most (Runtime `CONNECTION_PREPARATION_CLAIM_WAIT_MS`), so members sent together waited for each
   other's and the last could be refused (`lease_queue_expired`). One refused stays paused and the others stay
   resumed, nothing rolled back; the row names each that was not resumed, and why, in red ("… was not
-  resumed: …"; a turn that did not come within the 3 seconds says the instance was busy and to press again),
+  resumed: …"; a turn that did not come within the 3 seconds says the instance is taken, the pause was not
+  lifted, and to press again once it is free, since a run holding it would have it refused again),
   until its card's next press or a read that shows it resumed.
 
 This reference is written in the terms settled on 2026-12-12: one device (an emulator or a phone) is an

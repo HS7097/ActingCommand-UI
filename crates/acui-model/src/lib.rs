@@ -11,6 +11,9 @@
 //! `MAX_WIDTH`; a wider one may take more than one page, read by following the
 //! cursor, as the reply's byte limit may split any window.
 
+/// A device row's "resume the whole instance" (#524 509x): its members one after another, and the
+/// lines of those it did not resume, with no words of its own.
+pub mod device_resume;
 mod effect_points;
 mod frame_group;
 mod overlay;
