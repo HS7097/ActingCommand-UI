@@ -62,7 +62,7 @@ pack declares and guesses nothing.
   before it, every console must speak 14, as this one does. From v0.12.68 a game root carries
   `pack-catalog.json` in place of `ui.json` (see "Data source"): the setup wizard lays `pack-catalog.json` and
   refuses an older bundle that carries `ui.json`. The exception is a game root laid before, by an earlier
-  setup wizard or a Runtime before v0.12.68, that still holds `ui.json`: `actingctl packs` warns on it, so the
+  setup wizard or a Runtime before v0.12.68, that still holds `ui.json`: the Lab's `packs` warns on it, so the
   Daily Tasks fall back to package and task ids, without the Irreversible and Risky markers, and the Goals tab
   puts every package's variables under "Other settings". The ledger of v0.12.55 and later
   (revision 8) is one way: once such a Runtime has run on a state root, no Runtime before v0.12.55 opens it, and a console whose `ledger` range ends at 7 may fail to
@@ -493,7 +493,7 @@ once v0.12.71 or a later Runtime has run on a state root, going back to one that
 (v0.12.70 or earlier) is refused, so switch the console first, then the Runtime. Revision 11 (#463 S3-8) adds the optional
 `variables` of a contained run's request, values for variables its package declares; a request without
 values serializes byte for byte as under revision 10, and the console sends no run request. `package` 16
-(#477 PC-1) lets a game root carry `pack-catalog.json` in place of `ui.json`: from v0.12.68 `actingctl packs`
+(#477 PC-1) lets a game root carry `pack-catalog.json` in place of `ui.json`: from v0.12.68 `packs`
 builds a game's `ui` from it in the same shape, reads `ui.json` no more and warns `standard_pack_ui_retired`
 for a root that still holds it. The console takes its task names and the Daily Tasks' package table from
 that answer and, with any warning, uses neither: package rows show their package ids, without the
@@ -550,7 +550,8 @@ revision 1 (the installer transition, `actingctl install-transition` and actingd
 with the request kinds `DeclareGovernanceIdentity`, `RecordApprovalDecision`, `InstallTransition`,
 `UpgradeState` and `UpgradeStateStatus`, their results and the client methods of the three that had one, without moving
 `runtime-client`; this console sends none of them and starts actingd with `--config` only, and acsetup
-closes the Runtime with `actingctl request-shutdown --wait`, which stays. At ledger revision 8 still, the
+closes the Runtime with the Lab's `shutdown --wait` (UI v0.12.74 on; `actingctl request-shutdown --wait`
+before). At ledger revision 8 still, the
 decision-memory record `policy.control_state_recorded` gains the optional `break_in` (`content_hash`,
 `runs`, `first_settled_at_unix_ms`), written once a scheduled `linear_steps` run whose content was measured
 settles as a success or a failure; a console built on v0.12.62 or earlier cannot read it offline (the ledger page that
@@ -1127,8 +1128,8 @@ or a rollback reset settings changed online, the line under the top bar and the 
 small print on the settings page only. A report that cannot be read is tried at most 3 times for a start,
 then the settings page says so in red. While the Runtime does not answer, no older value is shown.
 "Start the Runtime again automatically" is only shown: each time the settings page is opened,
-`actingctl watchdog status` runs once in the background (read-only; `install`, `uninstall` and
-`run-once` are never run), and the page says "On", "Off", "May not work" or "Cannot be read" of the
+the root's Lab runs `alive` once in the background (read-only; the watchdog's `install` and
+`uninstall` are never run), and the page says "On", "Off", "May not work" or "Cannot be read" of the
 watchdog's scheduled task as it reports it, the last two with the reason in the technical log. After
 the Runtime started again it is read again the next time the page is opened. The setup wizard's "Run
 ActingCommand automatically after sign-in" (page 9) installs this very watchdog (see "Setup wizard acsetup"). Both pages are always there and only one shows at a
@@ -1161,7 +1162,7 @@ short of resources, an entry block, the game's maintenance), the task's name bef
 package the task runs as named here, else the task's id. No reason code, count or scheduler number shows on a row or a card (only a list row's hover box names the code): a code
 the console has no words for says "Not scheduled right now", and the technical log hears of it once.
 An application card's main line says the state of the whole application (#524). While it runs:
-"Scheduler · <task>" or "Manual · <task>" (a client's direct run, such as `actingctl` or the Lab), and
+"Scheduler · <task>" or "Manual · <task>" (a client's direct run, such as the Lab's), and
 "Running" at its right, or "Finishing Up" for a run that ends under a global pause. While a pause is in
 full effect: "Scheduling Paused" ("Scheduling Paused for All Applications" for the global one), and whose
 pause it is and what lifts it first in the small print. With nothing running and the first candidate row
@@ -1171,7 +1172,7 @@ and the like): "Nothing to Run Now", and "Next hh:mm" at its right, that row's w
 person must act on, one of the whole application, a missing read and a code the console has no words for keep
 their sentence on the card; every task's own reason is on the Daily Tasks tab.
 With that file the rows go by its groups and its order, the rest under "Other"; without one, by name.
-Which package a task runs comes from the `task_ids` of the same `actingctl packs` run the names come from:
+Which package a task runs comes from the `task_ids` of the same run of the Lab's `packs` the names come from:
 a task no row of it lists, and every task when that run failed or had warnings, is listed by its task id
 under "This application: some plans do not match a task pack", which opens. That run is made when the console
 starts, when another Runtime comes up, and when the applications a status read lists change without one: from
@@ -1577,7 +1578,7 @@ handshake, no read, no request. The workbench's lamp turns red with "The Running
 Installation Folder's", the red words at the top name the process, its program file (or why it cannot be
 told) and the installation folder, the ledger windows show the same as the Runtime's status, and nothing
 read online is shown; Start launches nothing and records nothing, and the settings page's
-`actingctl watchdog status`, which asks a Runtime it finds for its health, is not run either (the page says
+the Lab's `alive`, which asks a Runtime it finds for its health, is not run either (the page says
 whether the Runtime is started again automatically cannot be read, and the technical log says why). A
 button pressed meanwhile says under it that nothing was sent because the running Runtime is not this
 installation folder's; the code
@@ -2116,7 +2117,7 @@ old as the pause's latest check: up to ten seconds after a check that failed, an
 (for a run it drains again, or for the application's admission guard another party holds). While the runs
 drain, the one thing the drain reads, a task still running, is not said again: "Finishing up" with its task
 says it already, and that the task was asked to stop at its next checkpoint holds only past the pause's
-drain timeout, which another party's pause may set to a minute (`actingctl pause`) or five (the Lab's
+drain timeout, which another party's pause may set to a minute (the old `actingctl pause`) or five (the Lab's
 `pause` row). A task the hand-back finds running is said as "a task is still running" alone, for the
 same reason: the hand-back drains it again under that same drain timeout before it asks it to stop. With no word the line says the stage alone, never that nothing is in the way: the status
 answers none before the hand-back's first check, which may wait for the admission guard as long as the
@@ -2173,7 +2174,7 @@ in red, its code verbatim and the code's words (a fixture application, for one, 
 `resume_elsewhere_reasons` cannot be used the card still lifts this pause, as the top bar still lifts its
 own Pause All; a settings file that lists `console_pause_account` leaves it to "whoever set it", like
 any reason listed. The card resumes only the console's own application pause: any other pause of the
-application, another tool's or one set with `actingctl pause --instance`, is said on the card by who lifts it
+application, another tool's or one set with the Lab's `pause` of an instance, is said on the card by who lifts it
 as before, and the ledger window resumes those it may (below). A newly added application's pause (reason
 `instance.added`: the Runtime holds an `instances[]` entry that declares `start_paused` with it at the first
 start that sees it, or, when another pause already held the entry then, at that pause's release; and the
@@ -2182,16 +2183,16 @@ own while the ledger window resumes it: the card says "Newly added application: 
 you resume it in Troubleshooting and Ledger", and the line above the Daily Tasks list says it too, in
 place of "Paused by another tool" and the raw reason; when only whoever set it lifts it (the settings file
 lists that reason, or `resume_elsewhere_reasons` cannot be used), the card says so, as for any reason
-listed. From the command line, `actingctl pause
---state-root <state root> --instance <alias>` and `actingctl resume` with the same flags, or the MCP tools
-`ac_pause` / `ac_resume` (see "MCP for agents"), still pause and resume one application (the Runtime's `--instance`).
+listed. From the command line, the Lab's `pause` and `resume` of an instance
+(`<root>\tools\actinglab.exe`), or the MCP tools `ac_pause` / `ac_resume` (see "MCP for agents"), still
+pause and resume one application (the Runtime's instance).
 
 Over the live view, the rescue bar has one more row while the application does something: **Stop This Run**
 for a run another tool started (#429 UI-3e2, R-6's first slice, Runtime v0.12.53 or later), and **Close
 This Task** for a run the scheduler dispatched (UI-3e2b, R-8 and R-6b, Runtime v0.12.55 or later); a
 scheduled run has no button that only stops it. It can be pressed while the application's activity in the
 last status read names its `request_id`: a run another tool started (`direct_run`: a run of the Lab's
-`run start`, `actingctl task-run` or the MCP tool `ac_run_pack`, say), and a scheduled run that names its
+`run start` or the MCP tool `ac_run_start`, say), and a scheduled run that names its
 `package_id` too (`policy_run`, one finishing under the global pause included). The Runtime's own steps
 (starting, recovering or winding down when idle) send nothing: the button stays off and says why. One
 press sends it, with no second question, and no pause, quiet time or fence holds it back. Stop This Run
@@ -2316,7 +2317,7 @@ through or was stopped.
   why, no button. Any other application pause still draining or handing its instance back says what it is
   still doing and what its latest check read in its way, as the application card says it (above), and gets the
   button by the mode the status answers, the one the Runtime judges a resume by: a person's pause
-  (`stand`: the console's own, `actingctl pause`'s, MCP's, the Lab's `pause` row's) in every stage, since
+  (`stand`: the console's own, MCP's, the Lab's `pause` row's) in every stage, since
   it stands until a person lifts it and may stay on its way with no bound (a close that could not be
   confirmed keeps it handing its instance back until a person's resume); a tool's hold (`quiet_or_lift`, a
   Lab recording's) only once its instance is handed back, since the Runtime refuses it before. The mode decides only whether the Runtime takes a resume now. Who lifts a pause is
@@ -2452,6 +2453,25 @@ through or was stopped.
   anything was done (`changed_meanwhile`). Only what is and why, as the Runtime says it. One reason is
   told once within `emulator_host.placement_spacing_ms`. The public projection drops the desktops and
   the programs that ran.
+- **A task held paused (ledger window and card)**: from Runtime v0.12.163, `policy_task_pause_held`, a
+  `runtime.failed` warning under the application, "A Task Is Held; It Runs Again Once Its Package Is
+  Changed" (#524 509y): a task of the application failed and its settlement holds it paused, so it waits
+  for a person; placing its mended package lifts it at its next turn. A line under it says why, the
+  record's `pause_cause` (a severe failure, a screen the package never recorded, a run past its runtime
+  budget, its settlement interrupted twice in a row, a sensitive task held at its first failure, the same
+  failure repeated up to its threshold, its retries used up), and the cause line the failure's code. One
+  hold is told once, across restarts too. Which task, the public projection drops: the application card
+  says it, from the schedule, as "This task is held (why); it runs again once its package is changed"
+  when the not-running reason is `policy_task_paused` with its `pause_cause`, and "This task is not
+  being scheduled for now" without one.
+- **A reading not read (ledger window)**: from Runtime v0.12.161,
+  `contained_task_resource_reading_unresolved` (warning), "A Run Succeeded, a Reading Not Read": a task
+  ran to success, and a reading it declares was not read; what was read is published, and the run is no
+  failure. `contained_task_resource_reading_recovered` (info), "A Reading Not Read Before Is Read
+  Again": a later successful run read it. A line under either says the first such reading's problem
+  (`reading_problem`: an empty or unformatted text, a number out of range, a region not found, the text
+  recognition failing, unsure or late, frames that disagree; any other word as it is). Which reading and
+  which package, the public projection drops.
 
 ## Application configuration
 
@@ -2689,9 +2709,9 @@ but that bridge, which the question then names (closing is held off while it is 
     closed formally before the failure is shown, and the list says it is stopped; a Runtime that may still
     run is listed with whether it is under the first pause, or that the pause is not confirmed and it may be
     playing, and how to stop it (open `<root>\ui\acui.exe` and hold "Request Shutdown", or run
-    `"<root>\runtime\actingctl.exe" request-shutdown --state-root "<root>\state"`); when step 14 failed
+    `"<root>\tools\actinglab.exe" shutdown --wait 60s`); when step 14 failed
     after its close, the Runtime is already stopped and keeps the first pause for its next start. Then a
-    watchdog it installed (`"<root>\runtime\actingctl.exe" watchdog uninstall --root "<root>"`), the
+    watchdog it installed (`"<root>\tools\actinglab.exe" watchdog uninstall`), the
     shortcuts it created (their paths), the Tools page 7 laid (an adb they hold may still run in the
     background and keep a file in use until the computer restarts), and what the phones' binds left in
     `<root>\state\private`: every file found there after each bind, whatever it answered (the binding
@@ -2765,7 +2785,8 @@ configuration without the applications (the same salt, state root and MuMu folde
 too); once the Runtime runs it and the pause is set, step 14 connects the applications in three parts, each
 answer checked:
 
-1. the formal close, `"<root>\runtime\actingctl.exe" request-shutdown --state-root "<root>\state" --wait 60`,
+1. the formal close, `actinglab --json shutdown --wait 60s` (the root's own Lab; UI v0.12.73 and earlier
+   ran `actingctl request-shutdown`),
    which must answer `runtime_shutdown_completed` (not `actinglab down`: its stop keeps a hold of its own
    that the console does not lift);
 2. `actinglab config replace install-wizard.config.json --sha <its SHA-256>` with no Runtime running: it
@@ -2818,8 +2839,7 @@ reads its tasks), reads that root's `actingd.config.json` and nothing else, and 
 emulators it binds.
 
 **Uninstalling:** there is no uninstaller. Stop the Runtime by holding "Request Shutdown" in this installation's
-console; if automatic start is on, then run `"<root>\runtime\actingctl.exe" watchdog uninstall --root
-"<root>"` (the console's settings page only shows the watchdog); then delete the whole `<root>` folder and
+console; if automatic start is on, then run `"<root>\tools\actinglab.exe" watchdog uninstall` (the console's settings page only shows the watchdog); then delete the whole `<root>` folder and
 the shortcuts the wizard made (the finish page lists them).
 
 **Command line:** with a command no window opens, and the output goes to the calling console (the release
@@ -2886,27 +2906,30 @@ and its Direct2D interop), `windows-core` (which the `#[implement]` macro names)
 
 ## MCP for agents
 
-The console has no MCP server of its own. The Runtime's command line serves one: `actingctl mcp-serve`
-(Runtime v0.11.0 and later) is a local MCP server over stdio, tools only, for agents such as Claude Code
-and Codex. `actingctl mcp-config` prints the registration for a client and writes no client file:
+The console has no MCP server of its own. The Runtime's Lab serves one: `actinglab-mcp.exe`, in
+`<install root>\tools\`, a local MCP server over stdio, tools only, for agents such as Claude Code and
+Codex, one tool per operation of the Lab's operation table (`ac_<the operation's words>`, `ac_status`
+first). A client starts it through the MCP entry's second generation, which follows the installed build
+and starts the server of the build in place:
+`<install root>\mcp-entry\g2\actingcommand-mcp-entry-g2.exe --root <install root> [--client <name>] --`
+(Runtime `contracts/install-cli.md`, "The MCP entry"). The Lab prints the registration for a client and
+writes no client file:
 
 ```powershell
-& '<install root>\runtime\actingctl.exe' mcp-config --client claude --tier observer
-& '<install root>\runtime\actingctl.exe' mcp-config --client codex --tier observer,operator
+& '<install root>\tools\actinglab.exe' mcp config --client claude
+& '<install root>\tools\actinglab.exe' mcp config --client codex
 ```
 
-- **Claude Code**: it prints one command,
-  `claude mcp add --scope user actingcommand -- "<install root>\runtime\actingctl.exe" mcp-serve --tier …`;
-  run it once.
-- **Codex**: it prints a `[mcp_servers.actingcommand]` section (the command, its arguments, two timeouts
-  and a commented `enabled_tools` example) to put into Codex's `config.toml`.
-- **Tiers** (0.11 series): `observer` (reading; always on, and the default), `operator` (devices and
-  scheduling), `author` (Lab recording). A tool of a tier that is not enabled answers
-  `tier_not_enabled`. `actingctl mcp-serve --list-tools [--format json|markdown]` lists all 22 tools.
+- `actinglab mcp entries` lists the MCP entries installed and their status.
+- The server has no tiers: what a tool may do is what its Lab operation may do, and what changes the
+  Runtime goes through the Runtime as the Lab's does, under the initiator `Lab-MCP`.
 - Approvals, edits of the actingd configuration and Runtime restarts stay with the person.
 
-What each tool takes and answers: `actingctl mcp-serve --list-tools --format markdown`. The manual for
-agents is `skills/actingcommand/` in the
+The Runtime's old command line `actingctl`, its `mcp-serve` and the first entry generation (`g1`) are
+retired (#434); this console and its setup wizard run none of them from UI v0.12.74 on. What each
+operation takes and answers: `actinglab help <words>`, and the operation table
+(`contracts/lab-operations.json` in the Runtime repository). The manual for agents is
+`skills/actingcommand/` in the
 [umbrella repository](https://github.com/HS7097/ActingCommand/tree/main/skills/actingcommand).
 
 ## Four layers, four crates

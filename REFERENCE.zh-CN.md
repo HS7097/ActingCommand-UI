@@ -46,7 +46,7 @@
   钉在 v0.12.75 的监控台配 v0.12.76 不用换钉，钉在 v0.12.76 的配 v0.12.77 到 v0.12.83 也不用（这几版没动监控台涉及的区间）。第一次答 `unavailable` 的那一版 Runtime 会把 `runtime-client` 的下限升到 14：
   在它之前，每个监控台都要讲 14，这个就讲。游戏根从 v0.12.68 起用 `pack-catalog.json`
   取代 `ui.json`（见「数据来源」一节）：安装向导铺 `pack-catalog.json`，拒收带 `ui.json` 的旧包。例外是以前的安装向导
-  或 v0.12.68 以前的 Runtime 铺好、根里还留着 `ui.json` 的游戏根：`actingctl packs` 见到它就发警告，
+  或 v0.12.68 以前的 Runtime 铺好、根里还留着 `ui.json` 的游戏根：Lab 的 `packs` 见到它就发警告，
   于是日常任务退回到包编号和任务编号，也没有「不可撤回」「有风险」徽章，「目标」页的包变量也全部并进「其他设置」。
   v0.12.55 起的账本（修订 8）是单向的：
   v0.12.55 或更新的 Runtime 在一个状态根上跑过之后，v0.12.55 之前的 Runtime 就打不开它，`ledger` 只到 7 的监控台也可能读不了，
@@ -321,7 +321,7 @@ v0.12.70、v0.12.71 加了 12 个码（`selection_scan_early_stop_unreached`、`
 （这种记录在最新的那几条里时打开就失败，含它的账本页整页失败），在线读不受影响；这个控制台离线也读得了。修订 9 是单向的：
 v0.12.71 或更新的 Runtime 在一个状态根上跑过之后，就不能退回只声明到 8 的 Runtime（v0.12.70 及更早），所以要先换控制台，再上 Runtime。
 修订 11（#463 S3-8）给直接运行的请求加了可选的 `variables`，给包声明的变量传值；不带值的请求逐字节和修订 10 一样，这个控制台不发运行请求。
-`package` 16（#477 PC-1）让游戏根可以带 `pack-catalog.json`，取代 `ui.json`：v0.12.68 起 `actingctl packs` 从它生成一个游戏的 `ui`，
+`package` 16（#477 PC-1）让游戏根可以带 `pack-catalog.json`，取代 `ui.json`：v0.12.68 起 `packs` 从它生成一个游戏的 `ui`，
 形状不变，不再读 `ui.json`，根里还留着它时发警告 `standard_pack_ui_retired`。控制台的任务名称和日常任务的包表都取自这份回答，
 有任何警告就都不用：包行显示包编号，没有「不可撤回」「有风险」徽章，全部任务按任务编号列在「本应用：有些安排对不上任务包」下面。
 根里还留着 `ui.json` 就足以这样。安装向导铺包的规矩和 `package` 16 起 Runtime 自己的 `place` 一样：铺 `pack-catalog.json`，
@@ -355,7 +355,7 @@ Runtime 加载配置时一律拒绝一台实例放几个应用（`several_member
 控制台两个都不改，所以它认的 `actingd-config` 仍是 [5, 32]。#434 LAB-6S4a 删了 `install-control` 修订 1（安装切换、`actingctl install-transition`
 和 actingd 带 `--install-held` 的启动），连同请求种类 `DeclareGovernanceIdentity`、`RecordApprovalDecision`、`InstallTransition`、
 `UpgradeState`、`UpgradeStateStatus`，以及它们的结果和其中三种有的客户端方法，`runtime-client` 不升；这个控制台这几种都不发，起 actingd 只带 `--config`，
-acsetup 关 Runtime 用的 `actingctl request-shutdown --wait` 照旧在。账本仍是修订 8，决策记忆记录 `policy.control_state_recorded`
+acsetup 关 Runtime 用的是 Lab 的 `shutdown --wait`（UI v0.12.74 起；之前是 `actingctl request-shutdown --wait`）。账本仍是修订 8，决策记忆记录 `policy.control_state_recorded`
 多了可选的 `break_in`（`content_hash`、`runs`、`first_settled_at_unix_ms`），从第一次量到内容、并以成功或失败结算的调度 `linear_steps` 运行起写下；
 建在 v0.12.62 或更早版本上的控制台离线读不了它（含这种记录的账本页整页失败），在线读不受影响（在线账本页的公开投影不带这种记录的内容）；
 建在 v0.12.63 或更新版本上的控制台（这个就是）离线也读得了，所以要先换控制台，再上 Runtime。契约库的运行摘要给运行的结局加了可选的 `outcome_key`（运行结束时所在的业务结局，#463 S3-3），这个控制台不读它；
@@ -726,8 +726,8 @@ MuMu 原生（Nemu IPC）；截图：ADB 截图，模拟器还有 DroidCast 和 
 Runtime 没有这两项，后端那一格就写「—」。Runtime 每次启动后读一次它的启动报告：有在线设置因更新或回退被重置时，
 顶栏下面和设置页都写出是哪几项，顶栏下面那条按「知道了」收起（只管这一次启动）；保留了、但覆盖的默认值已变的
 在线设置只在设置页用小字写；报告读不到时同一次启动最多试 3 次，之后设置页写红字。Runtime 不在线时不显示旧值。
-「自动拉起 Runtime」只能看：每次进设置页时在后台跑一次 `actingctl watchdog status`（只读；从不跑 `install`、
-`uninstall`、`run-once`），照它说的看门狗计划任务写「已开启」「未开启」「可能不起作用」或「读不到」，后两种的原因进技术日志；
+「自动拉起 Runtime」只能看：每次进设置页时在后台让这个根的 Lab 跑一次 `alive`（只读；从不跑看门狗的 `install`、
+`uninstall`），照它说的看门狗计划任务写「已开启」「未开启」「可能不起作用」或「读不到」，后两种的原因进技术日志；
 Runtime 重启过就等下次进设置页再读。安装向导第 9 页的「开机后自动运行」装的就是这个看门狗（见「安装向导 acsetup」一节）。两页都一直在，只是一次显示一页，所以切过去再切回来，框里的选择不变。账本窗口「高级排障与历史账本」只在
 需要时打开：在工作台按「排障与账本」，或开台时带了 `--tab` 或 `--source`；每种来源（默认 `auto` /
 `online` / `offline`）最多开一个，再按入口只是把已开的那个还原出来（Slint 1.17 没有把窗口提到最前的
@@ -745,12 +745,12 @@ Runtime 重启过就等下次进设置页再读。安装向导第 9 页的「开
 句子在下面列一次；清单上原因显示成短语（没有短语的显示整句），整句和原始码在鼠标悬停时看。应用卡说原因用整句；原因是这个任务自己的、不是整个应用或整个 Runtime 把所有任务一起挡住的
 （应用暂停、实例、免打扰、电脑资源不够、进不了入口、游戏维护这类）时，句子前面加上任务名，例如「邮件：这个任务已关闭」，任务名照这里给它所跑的包起的名字，没有就写任务 ID。原因码、次数和调度的数字都不直接上屏（只有清单行悬停的小框里写原因码）：监控台没有句子的码写「现在不安排」，
 同时记进技术日志一次。应用卡的主行只说整个应用的状态（#524）：在跑时写「自动调度 · <任务>」或「手动 · <任务>」（客户端直接跑的，如
-`actingctl`、Lab），右边写「执行中」，全局暂停下收尾的写「收尾中」；暂停已生效时主行只写「调度已暂停」（全局的写「全部应用调度已暂停」），
+Lab 的），右边写「执行中」，全局暂停下收尾的写「收尾中」；暂停已生效时主行只写「调度已暂停」（全局的写「全部应用调度已暂停」），
 谁暂停的、怎么恢复，放到下面的小字里头一条；什么都没在跑、第一条候选行只说明眼下没什么可做（一个到期的任务都没有，或者这个任务冷却、
 没到时间、已经够了、没触发、时段关着、不值得跑、这个应用没有这功能、被关掉这类）时，主行写「暂无要跑的任务」，右边写「下次 hh:mm」（取那条行的唤醒时间）。
 任务排着队等轮到、要人处理、整个应用的原因、读不到数、监控台没有句子的码，主行照旧写那条原因；每个任务各自的原因在「日常任务」页签里看。有这份文件时按它的分组和顺序排，其余放在「其他」；没有时按名称排。任务归哪个包，取自给出名称的
-同一次 `actingctl packs` 里的 `task_ids`：哪一行都没列的任务，以及那次运行失败或带警告时的全部任务，按任务编号列在
-「本应用：有些安排对不上任务包」下面，点开才显示。这次 `actingctl packs` 在监控台启动时、另一个 Runtime 起来时，以及读状态
+同一次 Lab 的 `packs` 里的 `task_ids`：哪一行都没列的任务，以及那次运行失败或带警告时的全部任务，按任务编号列在
+「本应用：有些安排对不上任务包」下面，点开才显示。这次 `packs` 在监控台启动时、另一个 Runtime 起来时，以及读状态
 时发现应用变了而 Runtime 没重启时各跑一次：Runtime v0.12.132 起 Lab 能往运行中的 Runtime 里加应用，一个游戏有了第二个应用，
 它每份的任务编号都会改成 `编号@别名`；新一次答回来之前，沿用上次读到的名称。行上方写这个应用的暂停或围栏（用应用卡的说法，其他工具挂的暂停不写它的理由）、这些行是哪一轮评估的
 （「按 hh:mm 那一轮评估」），以及名称读不到、任务没列全的提示。清单只读这一个应用带候选行的一次 `ScheduleExplanation`，
@@ -975,7 +975,7 @@ JSON、没写 `state_root` 或不是绝对路径，或者只有 `actingd.config.
 `<安装文件夹>\runtime\` 下，或在保留的构建 `<安装文件夹>\install\builds\<提交>\runtime\` 下。不在，或者核对不了（程序文件
 取不到或解析不了），监控台就一条连接也不建：不握手、不读、不发任何请求。工作台状态灯变红，写「在运行的 Runtime 不是这个
 安装文件夹的」；上方红字写明进程号、程序文件（或核对不了的原因）和安装文件夹；账本窗口的 Runtime 状态也写这一句；在线读到的
-东西一概不显示；「启动」什么也不拉、什么也不记；设置页的 `actingctl watchdog status` 会向它找到的 Runtime 问健康，这时也不跑
+东西一概不显示；「启动」什么也不拉、什么也不记；设置页的 `alive` 会向它找到的 Runtime 问健康，这时也不跑
 （设置页写读不到 Runtime 会不会被自动拉起，技术日志写明原因）。这时按的按钮，下面写「没有发出去：在运行的 Runtime
 不是这个安装文件夹的，见上方红字」，不带码；码 `console_runtime_not_this_root` 只在技术日志里，每按一次记一行。核对结果按进程号和 owner epoch 记住，
 Runtime 换了才重查，每个新结果在技术日志里记一次。`runtime-info.json` 写的进程已经不在了（Runtime 退出时没删掉它）的，
@@ -1337,7 +1337,7 @@ Runtime 自己出错都不会撤回它。和全局暂停不同，应用暂停要
 「交还实例中」。v0.12.75 起状态还说这份暂停最近一次检查读到什么挡着，主行把它作为那次检查的读数接在后面：「收尾中：<任务>；上次检查时
 还挡着：……」「交还实例中，上次检查时挡着：……」。状态自己不跑检查，所以这些词和这份暂停最近一次检查一样旧：检查失败后最多旧 10 秒，
 检查自己在等（再排空一个运行、等别人手里的准入锁）时更旧。排空时，排空唯一读的那件事「任务还在跑」不再重复：「收尾中」带着任务名已经说了；
-而「已请它在下一个检查点停下」要过了这份暂停的排空时限才成立，别的一方的暂停可能把它设成一分钟（`actingctl pause`）或五分钟
+而「已请它在下一个检查点停下」要过了这份暂停的排空时限才成立，别的一方的暂停可能把它设成一分钟（以前的 `actingctl pause`）或五分钟
 （Lab 的 `pause` 行）。交还时发现还有任务在跑，同样只说「有任务还在跑」，原因相同：交还会先按同一个排空时限再排空一遍，过了时限才请它停下。没有词时主行只说阶段，从不说「没有挡着的东西」：交还的头一次检查之前状态不答它，而那次检查可能要等准入锁，最长到
 调用方的时限，Lab 默认的排空下是 330 秒。暂停静没静只看阶段：实例交还了才算，这时卡片改说由谁解除。模式不跨 Runtime 重启：启动时恢复
 出来的暂停一律答 `stand`，工具的按住也是，是谁加的照旧看理由。关闭实例会话没能确认时，应用被隔离，不会再试：监控台自己的暂停，卡片会写出来，
@@ -1367,20 +1367,19 @@ Runtime 自己出错都不会撤回它。和全局暂停不同，应用暂停要
 （比如夹具（fixture）应用会被 `fixture_execution_scope_forbidden` 拒绝）；结果未确认，不重发。
 `resume_elsewhere_reasons` 用不了的时候，这份暂停照样能在卡片上恢复，和顶栏照样能解除自己的「全部暂停」
 一样；设置文件里列了 `console_pause_account`，就和列了的其他理由一样留给「设下它的一方」。卡片只恢复监控台
-自己的这份应用暂停：这个应用别的暂停（别的工具加的，包括用 `actingctl pause --instance` 加的），卡片上照旧只写
+自己的这份应用暂停：这个应用别的暂停（别的工具加的，包括用 Lab 的 `pause` 对一个应用加的），卡片上照旧只写
 由谁解除，能恢复的到账本窗口里恢复（见下）。新加应用的暂停（理由 `instance.added`：Runtime 第一次启动时见到声明了
 `start_paused` 的 `instances[]` 条目就用它暂停那个应用，那时条目已被别的暂停按着的，就在那个暂停解除时改挂它；Lab 的
 `instance add` 也给刚加进来的应用挂它）在账本窗口能恢复它时有
 自己的说法：卡片写「新加的应用，调度先暂停着；看过没问题后，可在「排障与账本」里恢复」，任务列表上方那行也这样说，不再写
 「已被其他工具暂停」和原始理由；只能由设下它的一方解除时（设置文件列了这个理由，或 `resume_elsewhere_reasons` 用不了），
-卡片和列了的其他理由一样照那样写。命令行上照旧可以用 `actingctl pause --state-root <状态根>
---instance <别名>` 暂停一个应用、用带同样参数的 `actingctl resume` 恢复，或用 MCP 工具 `ac_pause` /
+卡片和列了的其他理由一样照那样写。命令行上照旧可以用 Lab（`<根>\tools\actinglab.exe`）的 `pause` 暂停一个应用、用 `resume` 恢复，或用 MCP 工具 `ac_pause` /
 `ac_resume`（见「智能体用的 MCP」一节）。
 
 实时画面上方的救援条在这个应用有活动时多一行：别的工具直接发起的运行是「停下这次运行」（#429 UI-3e2，R-6 第一片，
 Runtime v0.12.53 起），调度器派的运行是「关闭这个任务」（UI-3e2b，R-8 和 R-6b，Runtime v0.12.55 起）；调度运行没有
 只停不关的按钮。最近一次状态读取里这个应用的活动带着它的 `request_id` 时能按：别的工具直接发起的运行（`direct_run`，
-比如 Lab 的 `run start`、`actingctl task-run`、MCP 的 `ac_run_pack` 起的运行），和带着 `request_id`、`package_id`
+比如 Lab 的 `run start`、MCP 的 `ac_run_start` 起的运行），和带着 `request_id`、`package_id`
 的调度运行（`policy_run`，全局暂停下「正在收尾」的也算）。Runtime 自己的步骤（启动、恢复、空闲时的收尾）不发请求，
 按钮灰着并写明原因。按一下就发，不问第二遍；暂停、免打扰、围栏都不挡它。「停下这次运行」在后台线程用一条新的「人」
 连接发一次 `StopInstanceRun`，`wait_ms` 5 秒；Runtime 让这次运行停在下一个检查点，再用这次运行自己的租约复位实例，
@@ -1454,7 +1453,7 @@ Runtime v0.12.53 起），调度器派的运行是「关闭这个任务」（UI-
   一样发一次带条件的 `ResumeScheduling`。这样恢复以后，录制结束时找不到自己的暂停，回答 `already_gone`，不算失败。
   `resume_elsewhere_reasons` 列了这个理由，或者这一行用不了的时候，它按第一类处理，只写说明、不给按钮。
   别的还在排空或交还实例的应用暂停，那一行说它现在在做什么，再照应用卡片的说法接上它最近一次检查读到什么挡着（见上），给不给按钮按状态答的
-  模式，也就是 Runtime 判断收不收恢复的那个模式：人按的暂停（`stand`：监控台自己的、`actingctl pause` 的、MCP 的、Lab `pause` 行的）
+  模式，也就是 Runtime 判断收不收恢复的那个模式：人按的暂停（`stand`：监控台自己的、MCP 的、Lab `pause` 行的）
   在任何阶段都给，因为它要等人来解除，可能一直停在收尾中（关闭实例会话没能确认时，会一直停在交还实例，直到人来恢复）；工具的按住
   （`quiet_or_lift`，Lab 录制按住的就是）要等实例交还以后才给，之前 Runtime 会拒绝。模式只决定 Runtime 现在收不收恢复。由谁解除照旧看理由，
   所以只能由设下它的一方解除的、部署暂停、Lab 救急暂停在哪个阶段都不给按钮；模式也说不出暂停是谁的，因为它不跨重启：启动时恢复出来的暂停
@@ -1524,6 +1523,16 @@ Runtime v0.12.53 起），调度器派的运行是「关闭这个任务」（UI-
   `placement_hold`：还有模拟器开着（`emulator_running`）、厂商的命令行正在跑、等了一会儿没等到它结束（`busy_process`）、模拟器的服务
   起了两份（`service_twice`）、主程序不止一个分不清（`host_ambiguous`）、读的时候和动手前情况变了（`changed_meanwhile`）。只说现状和原因，
   照 Runtime 给的写。同一个原因在 `emulator_host.placement_spacing_ms` 里只记一次。公开投影丢掉了两个桌面和当时在跑的程序名。
+- **任务被挂住了（账本窗口和卡片）**：Runtime v0.12.163 起，`policy_task_pause_held` 是记在应用下的 `runtime.failed` 警告，
+  监控台叫它「任务被挂住了，改了任务包才会再跑」（#524 509y）：这个应用有一个任务失败以后被挂住，要等人处理；改好它的任务包放上去，
+  下次轮到它时就会解开。下面一行写挂住的原因，即记录的 `pause_cause`（严重失败、遇到任务包没录过的画面、超出运行时间预算、结算接连被打断
+  两次、敏感任务一失败就挂住、同样的失败连续到了上限、重试用完），原因码那一行是那次失败的码。同一次挂住只记一次，重启也不重记。公开投影
+  丢掉了是哪个任务：应用卡片按调度说明写，不跑的原因是带 `pause_cause` 的 `policy_task_paused` 时写「这个任务被挂住了（原因），改了任务包
+  才会再跑」，不带时照旧写「这个任务暂停安排」。
+- **读数没读出来（账本窗口）**：Runtime v0.12.161 起，`contained_task_resource_reading_unresolved`（警告）叫「任务跑成了，有读数没读
+  出来」：任务成功跑完，但它声明要读的读数有的没读出来；读到的照常发布，任务不算失败。`contained_task_resource_reading_recovered`（信息）
+  叫「之前没读出来的读数又读到了」。两条下面都有一行写第一个没读出来的读数的问题（`reading_problem`：读出来是空的或格式不对、数不在范围里、
+  在画面上找不到那一块、文字识别出错或把握不够或超时、几帧读出来的不一样；别的词照原样写）。是哪个读数、哪个任务包，公开投影丢掉了。
 
 ## 应用配置
 
@@ -1701,9 +1710,9 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
     几样逐项写怎么收拾。向导启动过、可能开着却没有已确认的暂停的 Runtime（没要暂停、还没挂上暂停，或者接上应用的
     那次启动、最后一次读状态没能确认暂停），在显示失败之前先由向导正式关闭，清单上写它已经停下；还可能开着的，写它
     是挂着首次暂停，还是暂停没有确认、可能已经在操作游戏，以及怎么停（打开 `<根>\ui\acui.exe` 长按「请求关闭」，或运行
-    `"<根>\runtime\actingctl.exe" request-shutdown --state-root "<根>\state"`）；第 14 步在停下 Runtime 之后失败的，
-    写明它已经停下、不用再停，首次暂停留到下次启动。装过看门狗的，写 `"<根>\runtime\actingctl.exe" watchdog
-    uninstall --root "<根>"`；建过快捷方式的，列出路径；第 7 页铺下的 Tools（里面的 adb 可能还在后台开着，在重启电脑
+    `"<根>\tools\actinglab.exe" shutdown --wait 60s`）；第 14 步在停下 Runtime 之后失败的，
+    写明它已经停下、不用再停，首次暂停留到下次启动。装过看门狗的，写 `"<根>\tools\actinglab.exe" watchdog
+    uninstall`；建过快捷方式的，列出路径；第 7 页铺下的 Tools（里面的 adb 可能还在后台开着，在重启电脑
     之前占着某个文件）；绑定手机在 `<根>\state\private` 里留下的东西：每次绑定之后，不管它答了什么，在那里找到的每个
     文件（绑定文件，或者写失败时留下的 `.tmp`），可能存着手机的序列号，不要发给别人；还有超时后留着在跑的绑定，它之后
     可能还会往那里写；这些都随整个文件夹一起删。最后才是删除整个文件夹。
@@ -1756,7 +1765,8 @@ install`）。没勾的步骤显示「跳过」。所有子程序都不开窗口
 同一份配置去掉应用（盐、状态根、MuMu 位置都不变，也过一遍 `check-config`）；Runtime 带着它启动、挂上暂停之后，
 第 14 步分三段接上应用，每段都核答复：
 
-1. 正式关闭：`"<根>\runtime\actingctl.exe" request-shutdown --state-root "<根>\state" --wait 60`，要答
+1. 正式关闭：`actinglab --json shutdown --wait 60s`（这个根自己的 Lab；UI v0.12.73 及更早用的是
+   `actingctl request-shutdown`），要答
    `runtime_shutdown_completed`（不用 `actinglab down`：它的关闭会挂一个自己的保持，监控台解不开）；
 2. Runtime 停着时运行 `actinglab config replace install-wizard.config.json --sha <它的 SHA-256>`：只用这一版的
    `check-config` 校验并换文件，被换下的留成 `actingd.config.json.prev-<毫秒>`；答复里要有 `runtime_running` 为
@@ -1794,7 +1804,7 @@ install`）。没勾的步骤显示「跳过」。所有子程序都不开窗口
 `actingd.config.json`，看它绑了哪些模拟器，好在第 6 页标出来。
 
 **卸载**：没有卸载程序。先在这一套的监控台长按「请求关闭」停下 Runtime；开了「开机后自动运行」的，再运行
-`"<根>\runtime\actingctl.exe" watchdog uninstall --root "<根>"` 把看门狗关掉（监控台的设置页只能查看它）；
+`"<根>\tools\actinglab.exe" watchdog uninstall` 把看门狗关掉（监控台的设置页只能查看它）；
 然后删除整个 `<根>` 文件夹和向导建的快捷方式（完成页列出了它们）即可。
 
 **命令行**：带子命令时不开窗口，输出写到调用它的控制台（Release 版是窗口程序，命令行模式会挂到父控制台上）。
@@ -1850,24 +1860,25 @@ python tools/make_install_set.py --out <新文件夹> --label <安装集的名�
 
 ## 智能体用的 MCP
 
-监控台自己没有 MCP 服务。MCP 服务由 Runtime 的命令行提供：`actingctl mcp-serve`（Runtime v0.11.0 起）是 stdio 上的
-本地 MCP 服务，只有工具，供 Claude Code、Codex 等智能体使用。`actingctl mcp-config` 打印给某个客户端的注册内容，
-不写任何客户端文件：
+监控台自己没有 MCP 服务。MCP 服务由 Runtime 的 Lab 提供：`<安装根>\tools\` 里的 `actinglab-mcp.exe` 是 stdio 上的
+本地 MCP 服务，只有工具，供 Claude Code、Codex 等智能体使用；Lab 操作表里的每个操作对应一个工具（`ac_<操作的词>`，
+先用 `ac_status`）。客户端经 MCP 入口的第二代启动它，入口跟着装好的版本走，起的是就位那一版的服务：
+`<安装根>\mcp-entry\g2\actingcommand-mcp-entry-g2.exe --root <安装根> [--client <名字>] --`
+（Runtime `contracts/install-cli.md` 的「The MCP entry」）。Lab 打印给某个客户端的注册内容，不写任何客户端文件：
 
 ```powershell
-& '<安装根>\runtime\actingctl.exe' mcp-config --client claude --tier observer
-& '<安装根>\runtime\actingctl.exe' mcp-config --client codex --tier observer,operator
+& '<安装根>\tools\actinglab.exe' mcp config --client claude
+& '<安装根>\tools\actinglab.exe' mcp config --client codex
 ```
 
-- **Claude Code**：打印一条命令
-  `claude mcp add --scope user actingcommand -- "<安装根>\runtime\actingctl.exe" mcp-serve --tier …`，运行一次即可。
-- **Codex**：打印一段 `[mcp_servers.actingcommand]`（命令、参数、两个超时，以及注释掉的 `enabled_tools` 示例），
-  放进 Codex 的 `config.toml`。
-- **档位**（0.11 系列）：`observer`（只读；总是开着，也是默认）、`operator`（实例与调度）、`author`（Lab 录制）。
-  未开档位的工具答 `tier_not_enabled`。`actingctl mcp-serve --list-tools [--format json|markdown]` 列出全部 22 个工具。
+- `actinglab mcp entries` 列出装好的 MCP 入口和它们的状态。
+- 服务不分档位：一个工具能做什么，就是它那个 Lab 操作能做什么；改 Runtime 的事和 Lab 一样经 Runtime 做，
+  发起者记为 `Lab-MCP`。
 - 批准、actingd 配置的改动与 Runtime 的重启归人。
 
-每个工具接收什么、回答什么：`actingctl mcp-serve --list-tools --format markdown`。给智能体的操作手册是
+Runtime 的旧命令行 `actingctl`、它的 `mcp-serve` 和入口的第一代（`g1`）已经退役（#434）；UI v0.12.74 起，监控台和
+安装向导都不再调用它们。每个操作接收什么、回答什么：`actinglab help <词>`，以及 Runtime 仓的操作表
+`contracts/lab-operations.json`。给智能体的操作手册是
 [伞仓](https://github.com/HS7097/ActingCommand/tree/main/skills/actingcommand)里的 `skills/actingcommand/`。
 
 ## 四层四 crate
