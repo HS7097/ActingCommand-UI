@@ -494,6 +494,8 @@ fn outcome_text(labels: &Labels, scope: &str, outcome: &ResumeOutcome) -> (Strin
             let why = match device {
                 ResumedDevice::WithoutReconnect => Some(labels.resume_without_reconnect),
                 ResumedDevice::WithoutBackend => Some(labels.resume_without_backend),
+                // Another application of the device held it: it connects once it is free.
+                ResumedDevice::ReconnectDeferred => Some(labels.resume_reconnect_deferred),
                 // The emulator was off: nothing to connect yet, no failure.
                 ResumedDevice::EmulatorNotRunning => Some(labels.resume_emulator_off),
                 _ => None,
@@ -515,6 +517,7 @@ fn outcome_text(labels: &Labels, scope: &str, outcome: &ResumeOutcome) -> (Strin
                 ResumedDevice::Fine
                 | ResumedDevice::WithoutReconnect
                 | ResumedDevice::WithoutBackend
+                | ResumedDevice::ReconnectDeferred
                 | ResumedDevice::EmulatorNotRunning
                 | ResumedDevice::ReconnectFailed(_) => (labels.resume_device_failed, true),
             };
@@ -646,6 +649,11 @@ fn log_text(id: u64, target: &PauseTarget, outcome: &ResumeOutcome) -> String {
                 ResumedDevice::WithoutBackend => {
                     "nothing connected, an iOS handset this Runtime has no backend for, \
                      scheduling_resume_without_backend"
+                        .to_owned()
+                }
+                ResumedDevice::ReconnectDeferred => {
+                    "another application of the device held it, so its reconnect follows once \
+                     the device is free, scheduling_resume_reconnect_deferred"
                         .to_owned()
                 }
                 ResumedDevice::HeldAgain => {

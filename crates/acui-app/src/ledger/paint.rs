@@ -852,6 +852,7 @@ fn pause_life_short(labels: &Labels, moment: &PauseMoment) -> &'static str {
         PauseMoment::KeptAtShutdown { .. } => labels.pause_life_kept_at_shutdown,
         PauseMoment::LiftedNotQuiet { .. } => labels.pause_life_lifted_not_quiet,
         PauseMoment::ResumedWithoutBackend => labels.pause_life_resumed_without_backend,
+        PauseMoment::ResumedReconnectDeferred => labels.pause_life_resumed_reconnect_deferred,
     }
 }
 
@@ -883,6 +884,9 @@ fn pause_life_lines(labels: &Labels, moment: &PauseMoment) -> Vec<FieldLine> {
         ),
         PauseMoment::ResumedWithoutBackend => {
             (labels.pause_life_resumed_without_backend_detail, None, None, None)
+        }
+        PauseMoment::ResumedReconnectDeferred => {
+            (labels.pause_life_resumed_reconnect_deferred_detail, None, None, None)
         }
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), moment.code())];

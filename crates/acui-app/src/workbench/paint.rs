@@ -18,7 +18,7 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::device_resume::{miss_lines, MissWords, ResumeLanded};
-use acui_source::host_desk::{HostDesk, HostMismatch, HostNow};
+use acui_source::host_desk::{HeldBy, HostDesk, HostMismatch, HostNow};
 use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
@@ -2041,7 +2041,33 @@ fn host_note(labels: &Labels, host: &HostDesk) -> String {
         Some(HostMismatch::EmulatorsOnOtherDesktop) => note.push_str(labels.host_emulators_elsewhere),
         None => {}
     }
+    // What the move waits for, when the Runtime was asked it (Runtime 0.12.165).
+    if let Some(pending) = &host.pending {
+        if !pending.running.is_empty() {
+            let each: Vec<String> = pending
+                .running
+                .iter()
+                .map(|one| fill(labels.host_holding, &[&one.alias, held_by(labels, one.held_by)]))
+                .collect();
+            note.push_str(&fill(labels.host_waiting_for, &[&each.join(labels.host_holding_separator)]));
+        }
+        if pending.unmanaged > 0 {
+            note.push_str(&fill(labels.host_unmanaged, &[&pending.unmanaged.to_string()]));
+        }
+    }
     note
+}
+
+/// #524 509z: what holds an application whose emulator still runs, in words.
+fn held_by(labels: &Labels, held_by: HeldBy) -> &'static str {
+    match held_by {
+        HeldBy::Person => labels.host_held_person,
+        HeldBy::Tool => labels.host_held_tool,
+        HeldBy::Operator => labels.host_held_operator,
+        HeldBy::NotAutostarted => labels.host_held_not_autostarted,
+        HeldBy::Run => labels.host_held_run,
+        HeldBy::Free => labels.host_held_free,
+    }
 }
 
 /// What the stepper shows.
@@ -5757,6 +5783,10 @@ fn account_said_text(
                 }
                 ResumedDevice::WithoutBackend => {
                     (labels.account_resumed_without_backend.to_owned(), false)
+                }
+                // Another application of the device held it: it connects once it is free.
+                ResumedDevice::ReconnectDeferred => {
+                    (labels.account_resumed_reconnect_deferred.to_owned(), false)
                 }
                 ResumedDevice::HeldAgain => (labels.account_resumed_held_again.to_owned(), !informs),
                 ResumedDevice::PlayerHolds => {

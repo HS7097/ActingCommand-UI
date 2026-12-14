@@ -127,8 +127,8 @@ use actingcommand_runtime_config::{
 
 use super::{
     global_pause_fact, instance_pause_fact, pause_stage, runtime_connection, ClientFailure,
-    NoConnection, OnlineSource, PauseFact, PauseStage, RESUME_WITHOUT_BACKEND,
-    RESUME_WITHOUT_RECONNECT, RUNTIME_RESULT_UNEXPECTED,
+    NoConnection, OnlineSource, PauseFact, PauseStage, RESUME_RECONNECT_DEFERRED,
+    RESUME_WITHOUT_BACKEND, RESUME_WITHOUT_RECONNECT, RUNTIME_RESULT_UNEXPECTED,
 };
 
 pub mod backends;
@@ -297,6 +297,10 @@ pub struct ReadLane {
     pools_unsupported: Option<String>,
     pools_asked: BTreeMap<String, std::time::Instant>,
     pools_last: Option<std::time::Instant>,
+    /// #524 509z: whether `Status` asks `emulator_host.pending_move` (FGBG-1), judged once per
+    /// owner epoch: the manifest beside the Runtime's programs declares `runtime-client` 25 or
+    /// later, and the Runtime of that epoch did not say it has no such member.
+    pending_move: Option<(String, bool)>,
 }
 
 /// The part `items` as read for the evaluation of one account's needs in one owner epoch:
@@ -341,6 +345,7 @@ impl ReadLane {
             pools_unsupported: None,
             pools_asked: BTreeMap::new(),
             pools_last: None,
+            pending_move: None,
         }
     }
 
@@ -352,10 +357,36 @@ impl ReadLane {
         };
         let info = client.runtime_info();
         let (pid, epoch) = (info.pid(), code(&info.owner_epoch()));
-        match client.status() {
+        let asks = self.asks_pending_move(&epoch);
+        let read = if asks { client.status_with_pending_move() } else { client.status() };
+        match read {
             Ok(status) => LiveRead::Read(Box::new(live_snapshot(pid, epoch, &status))),
+            // A Runtime that has no such member after all (runtime-client `client.rs` 1193-1206
+            // at 04b2c8ce): not asked again in its epoch, and read now without, on a new
+            // connection when it ended this one.
+            Err(error) if asks && pack::view_unsupported(&error).is_some() => {
+                self.settled(error);
+                self.pending_move = Some((epoch, false));
+                self.read_live()
+            }
             Err(error) => live_failure(NoConnection::Failed(self.settled(error))),
         }
+    }
+
+    /// #524 509z: whether `Status` asks `pending_move` of the Runtime of `epoch`: judged at its
+    /// first read, by the manifest beside its programs (`runtime_client_revision`; a manifest
+    /// that does not read is no), and kept for the epoch, so a Runtime started again, perhaps
+    /// another build, is judged anew.
+    fn asks_pending_move(&mut self, epoch: &str) -> bool {
+        if let Some((judged, asks)) = &self.pending_move {
+            if judged == epoch {
+                return *asks;
+            }
+        }
+        let asks = crate::runtime_client_revision()
+            .is_ok_and(|revision| revision >= crate::host_desk::PENDING_MOVE_REVISION);
+        self.pending_move = Some((epoch.to_owned(), asks));
+        asks
     }
 
     /// One `ScheduleExplanation` of every instance, without candidate rows.
@@ -999,6 +1030,10 @@ pub enum PauseMoment {
     /// Runtime having no backend for its device system (5407-5420;
     /// `contracts/device-binding.md` 535-543).
     ResumedWithoutBackend,
+    /// `scheduling_resume_reconnect_deferred` (info, RESUME-DEFER, Runtime 0.12.164): the pause was
+    /// lifted while another application of the same device held it, and the reconnect follows
+    /// once the device is free (runtime-host `host/policy_dispatch.rs` 6235-6243 at 04b2c8ce).
+    ResumedReconnectDeferred,
 }
 
 impl PauseMoment {
@@ -1011,6 +1046,7 @@ impl PauseMoment {
             Self::KeptAtShutdown { .. } => PAUSE_KEPT_AT_SHUTDOWN,
             Self::LiftedNotQuiet { .. } => PAUSE_LIFTED_NOT_QUIET,
             Self::ResumedWithoutBackend => RESUME_WITHOUT_BACKEND,
+            Self::ResumedReconnectDeferred => RESUME_RECONNECT_DEFERRED,
         }
     }
 }
@@ -1022,7 +1058,7 @@ const PAUSE_LIFTED_NOT_QUIET: &str = "scheduling_pause_lifted_not_quiet";
 
 /// The moment of a pause's life `event` records ([`PauseMoment`]), read as `stop_marked` reads a
 /// record's outcome: a `runtime.lifecycle_observed` record of the Runtime's family whose public
-/// projection's outcome has one of the six codes on top. Any other record is none, another code of
+/// projection's outcome has one of the seven codes on top. Any other record is none, another code of
 /// `device_state_observed` among them (the emulator watch's `emulator_autostart_skipped`, the idle
 /// check's `instance_idle_action`), and shows as before.
 pub fn pause_moment(event: &ProjectedEvent) -> Option<PauseMoment> {
@@ -1055,6 +1091,7 @@ fn moment_of(outcome: &Outcome) -> Option<PauseMoment> {
             PauseMoment::LiftedNotQuiet { in_the_way: in_the_way_value(outcome), cause: cause() }
         }
         RESUME_WITHOUT_BACKEND => PauseMoment::ResumedWithoutBackend,
+        RESUME_RECONNECT_DEFERRED => PauseMoment::ResumedReconnectDeferred,
         _ => return None,
     })
 }
@@ -3421,6 +3458,7 @@ mod tests {
             ("scheduling_pause_settled", PauseMoment::Settled),
             ("scheduling_resume_without_reconnect", PauseMoment::ResumedWithoutReconnect),
             ("scheduling_resume_without_backend", PauseMoment::ResumedWithoutBackend),
+            ("scheduling_resume_reconnect_deferred", PauseMoment::ResumedReconnectDeferred),
         ] {
             let record = Outcome::new(host(code)).codes_only();
             assert_eq!(moment.code(), code);

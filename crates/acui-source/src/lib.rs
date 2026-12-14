@@ -2242,6 +2242,12 @@ pub enum ResumeCause {
     /// nothing, a person's resume or a tool's, fenced or not; a fenced one stays fenced (5124-5137,
     /// 5353-5431; `contracts/device-binding.md` 528-549, `contracts/scheduling-pause.md` 567-571).
     WithoutBackend,
+    /// `scheduling_resume_reconnect_deferred` (RESUME-DEFER, Runtime 0.12.164): another
+    /// application of the same device held it when the resume came, so the pause was lifted and
+    /// the reconnect waits on a claim of the Runtime's own until the device is free, before the
+    /// application's startup package and dispatch (runtime-host `host/policy_dispatch.rs`
+    /// 6215-6243 at 04b2c8ce). No failure: its self-check has both sides `ok: false` with no code.
+    ReconnectDeferred,
     /// A cause of another code, which this console does not read: kept for the log, and read as
     /// no cause.
     Other(String),
@@ -2253,6 +2259,7 @@ impl ResumeCause {
         match self {
             Self::WithoutReconnect => RESUME_WITHOUT_RECONNECT,
             Self::WithoutBackend => RESUME_WITHOUT_BACKEND,
+            Self::ReconnectDeferred => RESUME_RECONNECT_DEFERRED,
             Self::Other(code) => code,
         }
     }
@@ -2262,6 +2269,8 @@ impl ResumeCause {
 /// not use (runtime-host `codes.rs` 1722 and 1681 at 1067dfaf).
 const RESUME_WITHOUT_RECONNECT: &str = "scheduling_resume_without_reconnect";
 const RESUME_WITHOUT_BACKEND: &str = "scheduling_resume_without_backend";
+/// RESUME-DEFER's cause (runtime-host `codes.rs` 2168 at 04b2c8ce).
+const RESUME_RECONNECT_DEFERRED: &str = "scheduling_resume_reconnect_deferred";
 
 /// What a completed resume's receipt `outcome` says of it, read as a pause's is
 /// (`workbench::pause_answer`): its first cause under the success code, by its code's spelling
@@ -2273,6 +2282,7 @@ fn resume_cause(outcome: &Outcome) -> Option<ResumeCause> {
     Some(match cause.code().as_str() {
         RESUME_WITHOUT_RECONNECT => ResumeCause::WithoutReconnect,
         RESUME_WITHOUT_BACKEND => ResumeCause::WithoutBackend,
+        RESUME_RECONNECT_DEFERRED => ResumeCause::ReconnectDeferred,
         other => ResumeCause::Other(other.to_owned()),
     })
 }
@@ -2304,6 +2314,9 @@ pub enum ResumedDevice<'a> {
     /// `scheduling_resume_without_backend`: an iOS handset, which this Runtime has no backend for:
     /// nothing connected, its self-check of the same shape (5416-5430). No failure.
     WithoutBackend,
+    /// `scheduling_resume_reconnect_deferred` (Runtime 0.12.164): another application of the same
+    /// device held it, so the reconnect follows once it is free. No failure.
+    ReconnectDeferred,
     /// `dispatch_paused_instance` (Workflow #453 S2): the instance was added while the Runtime
     /// was stopped and the pause it starts with (`start_paused`) was not applied yet, so the
     /// lift held it again with `instance.added` instead, at the revision the resume answers,
@@ -2330,6 +2343,7 @@ pub fn resumed_device<'a>(
     match (cause, device_failure) {
         (Some(ResumeCause::WithoutReconnect), _) => ResumedDevice::WithoutReconnect,
         (Some(ResumeCause::WithoutBackend), _) => ResumedDevice::WithoutBackend,
+        (Some(ResumeCause::ReconnectDeferred), _) => ResumedDevice::ReconnectDeferred,
         (_, None) => ResumedDevice::Fine,
         (_, Some(DISPATCH_PAUSED_INSTANCE)) => ResumedDevice::HeldAgain,
         (_, Some(PLAYER_HOLD_ACTIVE)) => ResumedDevice::PlayerHolds,
@@ -2585,6 +2599,12 @@ mod tests {
         assert_eq!(resume_cause(&completed(Some(unquiet))), Some(ResumeCause::WithoutReconnect));
         let ios = Outcome::new(host("scheduling_resume_without_backend"));
         assert_eq!(resume_cause(&completed(Some(ios))), Some(ResumeCause::WithoutBackend));
+        let deferred = Outcome::new(host("scheduling_resume_reconnect_deferred"));
+        assert_eq!(
+            resume_cause(&completed(Some(deferred))),
+            Some(ResumeCause::ReconnectDeferred)
+        );
+        assert_eq!(ResumeCause::ReconnectDeferred.as_str(), "scheduling_resume_reconnect_deferred");
     }
 
     #[test]
@@ -2623,6 +2643,8 @@ mod tests {
             resumed_device(Some(&ios), Some("input_backend_open_failed")),
             ResumedDevice::WithoutBackend
         );
+        let deferred = ResumeCause::ReconnectDeferred;
+        assert_eq!(resumed_device(Some(&deferred), None), ResumedDevice::ReconnectDeferred);
     }
 
     #[test]

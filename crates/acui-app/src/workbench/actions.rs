@@ -1362,6 +1362,9 @@ impl Actions {
                         // Its emulator was off: over once the instance does anything, its
                         // emulator's start or the startup run among them.
                         ResumedDevice::EmulatorNotRunning => paused || doing.is_some(),
+                        // Its reconnect waits for the device: over once the instance does
+                        // anything, its startup run after the reconnect among them.
+                        ResumedDevice::ReconnectDeferred => paused || doing.is_some(),
                         // Its reconnect failed: over once a run is on the device, which connected
                         // it after all.
                         ResumedDevice::ReconnectFailed(_) => paused || doing.is_some_and(runs),
@@ -2973,6 +2976,14 @@ impl AccountWritten {
                             "{prefix}: resumed at revision {revision}; an iOS handset, which \
                              this Runtime has no backend for, so nothing connected: \
                              scheduling_resume_without_backend"
+                        ),
+                    ),
+                    ResumedDevice::ReconnectDeferred => report::log_quiet(
+                        thread,
+                        &format!(
+                            "{prefix}: resumed at revision {revision}; another application \
+                             of the device held it, so its reconnect follows once the device \
+                             is free: scheduling_resume_reconnect_deferred"
                         ),
                     ),
                     ResumedDevice::HeldAgain => report::log_quiet(

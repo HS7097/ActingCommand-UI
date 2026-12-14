@@ -38,8 +38,8 @@ use crate::layout::{
     BUNDLE_FILE, INTERFACES_FILE, RETIRED_UI_FILE, SCHEDULE_FILE,
 };
 use crate::manifest::{
-    check_identity, console_problems, package_edge, parse_manifest, speaks, BuildManifest, Program,
-    MANIFEST_FILE,
+    check_identity, console_problems, package_edge, parse_manifest, speaks, unknown_interfaces,
+    BuildManifest, Program, MANIFEST_FILE,
 };
 use crate::text::Said;
 
@@ -689,6 +689,16 @@ pub fn verify_set(dir: &Path, report: &mut dyn FnMut(Event)) -> Result<VerifiedS
         "监控台与 Runtime 的接口配套",
         "the console's interfaces match the Runtime's",
     )));
+    // An interface this wizard does not know is logged and ignored ("Parse rules").
+    for (side, manifest) in [("Runtime", runtime_manifest), ("console", console_manifest)] {
+        let unknown = manifest.interfaces.as_ref().map(unknown_interfaces).unwrap_or_default();
+        if !unknown.is_empty() {
+            report(Event::Line(
+                Said::new("接口声明里有向导不认识的接口，已略过", "interfaces this wizard does not know, ignored")
+                    .with(format!("{side}: {}", unknown.join(", "))),
+            ));
+        }
+    }
     let package_range = runtime_manifest
         .interfaces
         .as_ref()

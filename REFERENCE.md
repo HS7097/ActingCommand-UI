@@ -1957,16 +1957,21 @@ two buttons below, a button over the performance preset, then the ledger window 
 performance button says the preset in effect ("Custom" when none is, "Not Read" when it does not read)
 and how many tasks run at once, then Show or Hide; a press opens the presets, what is in effect and the stepper under it,
 and a second press closes them; it starts closed, and a preset that does not read says so closed too.
-Under the stepper, while the Runtime's status names it (Runtime v0.12.114 on), **Emulators run in the
+Under the stepper, while the Runtime's status names it (Runtime v0.12.165 on), **Emulators run in the
 Foreground / Background** (#524 509z) sets `emulator_host.next_start`, where the emulator host program's
 next start belongs, as any of the panel's settings: the one in effect cannot be picked again, and neither
 segment while a write is out, so a quick back and forth sends one write at a time and queues nothing.
 Under it: "Takes effect once every emulator is fully closed", where the host program runs now (no
 emulator open, foreground, background, another desktop by name, or why it cannot be read), and, while
 that is not where the setting says, that it stays there until every emulator is fully closed once, or
-that an emulator's window is on the other side. That the Runtime then stops giving the emulators new
-tasks, waits for theirs to finish and closes them to make the switch itself is a Runtime change still to
-come; until then the setting waits for the next full close.
+that an emulator's window is on the other side. While the host program runs on the other side, the note
+goes on with what the move waits for, when the Runtime declares `runtime-client` 25 or later in the
+manifest beside its programs (judged once per Runtime start): "waiting for these to close", each
+application whose emulator still runs with what holds it (paused; held by a tool; claimed, until let go;
+not started by the Runtime, so close it yourself; running, which ends by itself; or free), and how many
+emulator windows are no application's. That the Runtime then stops giving the emulators new tasks,
+waits for theirs to finish and closes them to make the switch itself is a Runtime change still to come;
+until then the setting waits for the next full close.
 Pause All and Put All on Duty act only when **held**: the buttons read **Hold to Pause All** and **Hold
 to Put All on Duty**, a bar along a button's foot fills while it is held, and it acts after 0.8 s; let
 go sooner and nothing is sent. Return or Space held on a focused one does the same; a screen reader's
@@ -2167,7 +2172,9 @@ system has no input backend in this Runtime (v0.12.75 gives it a read-only captu
 is the exception to every reconnect: its resume lifts the pause in any stage and connects nothing, a fenced
 one's too, whose fence stays (nothing can certify it again until the Runtime can operate it), and with
 `scheduling_resume_without_backend` the card says that the application's scheduling is resumed and that, an
-iOS phone this Runtime version cannot operate yet, no instance was connected. Neither is red. Two codes of the
+iOS phone this Runtime version cannot operate yet, no instance was connected; from Runtime v0.12.164, with
+`scheduling_resume_reconnect_deferred` it says that another application on the same instance holds it, so it
+connects once the instance is free. None is red. Two codes of the
 resume's self-check name no failed reconnect, and the card says what they mean, in red only when the code's
 category is not informing: `dispatch_paused_instance`, an application added while the Runtime was stopped whose
 first-start pause was not applied yet, so the Runtime holds it again with that pause (`instance.added`) and
@@ -2344,7 +2351,10 @@ through or was stopped.
   one stays fenced. The result line says either by the cause the Runtime's answer carries: "the pause
   had not finished up, so the instance was not connected again" (`scheduling_resume_without_reconnect`),
   or "it is on an iOS phone, which this Runtime version cannot operate yet, so no instance was connected"
-  (`scheduling_resume_without_backend`), neither in red. A resume whose self-check names
+  (`scheduling_resume_without_backend`), or, from Runtime v0.12.164, "another application on the same
+  instance holds it; it connects once the instance is free" (`scheduling_resume_reconnect_deferred`: the
+  pause is lifted and the reconnect follows before the application's startup run), none in red. A resume
+  whose self-check names
   `dispatch_paused_instance` says that the application, added while the Runtime was stopped, is held again by its
   first-start pause, and one naming `player_hold_active` that a player holds the instance, so it was not
   connected again; each with the code and its words, in red only when the code's category is not
@@ -2369,7 +2379,9 @@ through or was stopped.
   `scheduling_pause_lifted_not_quiet`, a warning and so in the Errors tab too: a tool's pause lifted before
   the application was quiet, so it paused nothing, with what was in its way and the code of the failure that
   ended it, but not which tool's it was, which the projection leaves out; and
-  `scheduling_resume_without_backend`, an iOS phone's pause lifted with nothing connected. Any other
+  `scheduling_resume_without_backend`, an iOS phone's pause lifted with nothing connected; and, from
+  Runtime v0.12.164, `scheduling_resume_reconnect_deferred`, a pause lifted while another application of
+  the same instance held it, which connects once the instance is free. Any other
   `device_state_observed` record (the emulator watch's, the idle check's) shows as before. From v0.12.75
   the idle check's wake record (`instance_idle_action`, operation `queue_idle_wake`) also carries why it
   woke, `idle_wake_cause` (`task_due`, `action_changed`, `owed_at_start` or `planned_time_reached`), which

@@ -8,9 +8,17 @@
 //! host program: it is started there when it does not run and replaced while no emulator runs
 //! (`emulator_host.rs:19-22`; contract `runtime/emulator_host.rs:138-141`), so until every
 //! emulator is fully closed it stays where it is. Nothing here is a person's words.
+//!
+//! FGBG-1 (Runtime 0.12.165, `runtime-client` [18, 25]; contract `runtime/emulator_host.rs:10-17`
+//! at 04b2c8ce): the Runtime answers `emulator_host` on the console's connection too, from its
+//! latest read, and `pending_move`, what the move waits for, only to a `Status` that asks it
+//! (`with_pending_move`), which a console sends only to a Runtime whose manifest declares
+//! `runtime-client` 25 or later (contract `runtime.rs:4287-4295`). `emulator_host.next_start` is
+//! a daily key there (runtime-config `ui_tier.rs:80-81`).
 
 use actingcommand_contract::{
-    EmulatorHostMismatch, EmulatorHostPlace, EmulatorHostStatus, EmulatorHostTarget,
+    EmulatorHostHeldBy, EmulatorHostMismatch, EmulatorHostMovePhase, EmulatorHostPendingMove,
+    EmulatorHostPlace, EmulatorHostStatus, EmulatorHostTarget,
 };
 
 /// The window station's default desktop, where the person works: the foreground. Its name is
@@ -27,6 +35,45 @@ pub struct HostDesk {
     pub now: HostNow,
     /// Why where it runs differs from the setting, when it does.
     pub mismatch: Option<HostMismatch>,
+    /// What the move to the setting's desktop waits for, while the host program runs on the
+    /// other one, when the read was asked it (`pending_move`).
+    pub pending: Option<PendingMove>,
+}
+
+/// FGBG-1: what a move of the host program to the setting's desktop waits for (contract
+/// `runtime/emulator_host.rs:48-65` at 04b2c8ce). It only shows: nothing holds or stops for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingMove {
+    /// The applications whose emulator still runs, each with what holds it, as the read lists
+    /// them.
+    pub running: Vec<Holding>,
+    /// Emulator windows that are no application's.
+    pub unmanaged: u32,
+}
+
+/// One application whose emulator still runs, and what holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holding {
+    pub alias: String,
+    pub held_by: HeldBy,
+}
+
+/// What holds an application whose emulator runs (contract `runtime/emulator_host.rs:75-96` at
+/// 04b2c8ce): the first that applies, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldBy {
+    /// A person's or an agent's pause, the global pause, or a person's wait.
+    Person,
+    /// A tool's hold.
+    Tool,
+    /// An operator's, the Lab's or a client's claim, until its holder lets go.
+    Operator,
+    /// Its emulator is not started by the Runtime (`start_emulator` off).
+    NotAutostarted,
+    /// A run or the Runtime's own work, which ends by itself.
+    Run,
+    /// Nothing.
+    Free,
 }
 
 /// Where the host program runs now.
@@ -74,8 +121,38 @@ pub fn host_desk(status: &EmulatorHostStatus) -> HostDesk {
             EmulatorHostMismatch::HostOnOtherDesktop => HostMismatch::HostOnOtherDesktop,
             EmulatorHostMismatch::EmulatorsOnOtherDesktop => HostMismatch::EmulatorsOnOtherDesktop,
         }),
+        pending: status.pending_move.as_ref().map(pending_move),
     }
 }
+
+/// What `pending` says the move waits for.
+fn pending_move(pending: &EmulatorHostPendingMove) -> PendingMove {
+    // Every phase there is: a phase a later Runtime adds is said here when the pin takes it.
+    match pending.phase {
+        EmulatorHostMovePhase::Waiting => {}
+    }
+    PendingMove {
+        running: pending
+            .running
+            .iter()
+            .map(|running| Holding {
+                alias: running.alias.clone(),
+                held_by: match running.held_by {
+                    EmulatorHostHeldBy::Person => HeldBy::Person,
+                    EmulatorHostHeldBy::Tool => HeldBy::Tool,
+                    EmulatorHostHeldBy::Operator => HeldBy::Operator,
+                    EmulatorHostHeldBy::NotAutostarted => HeldBy::NotAutostarted,
+                    EmulatorHostHeldBy::Run => HeldBy::Run,
+                    EmulatorHostHeldBy::Free => HeldBy::Free,
+                },
+            })
+            .collect(),
+        unmanaged: pending.unmanaged,
+    }
+}
+
+/// The lowest `runtime-client` revision whose `Status` takes `with_pending_move` (FGBG-1).
+pub const PENDING_MOVE_REVISION: u64 = 25;
 
 /// The setting's value for `background`, as the configuration spells it.
 pub fn next_start_word(background: bool) -> &'static str {
@@ -120,6 +197,34 @@ mod tests {
             host_desk(&status(unread, "foreground", None)).now,
             HostNow::Unreadable("host_without_window".to_owned())
         );
+    }
+
+    #[test]
+    fn what_the_move_waits_for_is_kept_in_the_order_read() {
+        let on = serde_json::json!({"kind": "on_desktop", "desktop": "Default"});
+        let mut value = serde_json::to_value(status(on, "background", Some("host_on_other_desktop")))
+            .expect("a status member");
+        value["pending_move"] = serde_json::json!({
+            "to": "background",
+            "running": [
+                {"alias": "app-b", "held_by": "run"},
+                {"alias": "app-a", "held_by": "none"},
+                {"alias": "app-c", "held_by": "not_autostarted"},
+            ],
+            "unmanaged": 2,
+            "phase": "waiting",
+        });
+        let read: EmulatorHostStatus = serde_json::from_value(value).expect("a member with its move");
+        let pending = host_desk(&read).pending.expect("the move");
+        let held: Vec<(&str, HeldBy)> =
+            pending.running.iter().map(|one| (one.alias.as_str(), one.held_by)).collect();
+        assert_eq!(
+            held,
+            [("app-b", HeldBy::Run), ("app-a", HeldBy::Free), ("app-c", HeldBy::NotAutostarted)]
+        );
+        assert_eq!(pending.unmanaged, 2);
+        let off = serde_json::json!({"kind": "not_running"});
+        assert_eq!(host_desk(&status(off, "foreground", None)).pending, None);
     }
 
     #[test]
