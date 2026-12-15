@@ -1416,6 +1416,10 @@ pub struct Labels {
     /// The task is as shown, and the watchdog reported something else wrong.
     pub autostart_reported_note: &'static str,
     pub autostart_unreadable_note: &'static str,
+    /// #524 510c: the watchdog not read, an installer operation being under way: at work, or
+    /// left unfinished.
+    pub autostart_install_working: &'static str,
+    pub autostart_install_unfinished: &'static str,
     pub autostart_no_paths: &'static str,
     pub autostart_not_installed: &'static str,
     /// What an account's card says it does or waits for. Draining: the task, or
@@ -3711,6 +3715,8 @@ pub const ZH: Labels = Labels {
     autostart_differs_note: "系统里登记的这项计划任务被停用了，或和设定时不一样，Runtime 不在了时可能不会被拉起；详情在技术日志里",
     autostart_reported_note: "负责拉起 Runtime 的看门狗报告了问题，Runtime 不在了时可能不会被拉起；详情在技术日志里",
     autostart_unreadable_note: "读不到 Runtime 会不会被自动拉起；详情在技术日志里",
+    autostart_install_working: "安装器正在干活，这时先不跑 Runtime 目录里的程序；装完再读",
+    autostart_install_unfinished: "有一个没做完的安装操作，这时先不跑 Runtime 目录里的程序",
     autostart_no_paths: "设置文件没有写 Runtime 的程序或配置文件在哪，看不到这一项；详情在技术日志里",
     autostart_not_installed: "这个 Runtime 不是按安装时的布局放的，看不到这一项；详情在技术日志里",
     card_draining: "收尾中：{}",
@@ -5619,6 +5625,8 @@ pub const EN: Labels = Labels {
     autostart_differs_note: "The scheduled task for this is turned off, or is not as it was set up, so a Runtime that is gone may not be started again; the technical log has the details",
     autostart_reported_note: "The watchdog that starts the Runtime again reported a problem, so a Runtime that is gone may not be started again; the technical log has the details",
     autostart_unreadable_note: "Whether the Runtime is started again automatically cannot be read; the technical log has the details",
+    autostart_install_working: "The installer is at work, so no program under the Runtime's folder runs now; it is read once that is done",
+    autostart_install_unfinished: "An install operation was left unfinished, so no program under the Runtime's folder runs now",
     autostart_no_paths: "The settings file does not say where the Runtime's program or configuration file is, so this cannot be seen; the technical log has the details",
     autostart_not_installed: "This Runtime is not laid out as an installation is, so this cannot be seen; the technical log has the details",
     card_draining: "Finishing up: {}",
