@@ -59,7 +59,7 @@ use acui_source::workbench::{
 
 use super::actions::{self, Actions, BackendEdit, EvidenceView, HostQuiet};
 use super::model::{DeviceBusy, Link};
-use super::tools::{LastShutdown, TaskState, WatchdogRead};
+use super::tools::{LastShutdown, TaskState, ToolFailure, WatchdogRead};
 use crate::install::ToolIssue;
 use crate::strings::{fill, Labels};
 
@@ -431,6 +431,9 @@ pub enum AutostartView {
     Differs,
     /// It cannot be told: the run failed, or the watchdog could not read the task or the root.
     Unreadable,
+    /// #524 510c: not read, an installer operation being under way at the root: at work, or
+    /// left `unfinished`.
+    InstallUnderWay { unfinished: bool },
     /// This run cannot tell where the root's Lab is: the settings file names no Runtime, or
     /// names one not laid out as an installation is.
     NoPaths,
@@ -451,6 +454,9 @@ pub fn autostart_of(read: &WatchdogRead) -> AutostartView {
         }
         WatchdogRead::NoTool(ToolIssue::NotUnderRuntime(_) | ToolIssue::OtherConfig { .. }) => {
             AutostartView::NotInstalledLayout
+        }
+        WatchdogRead::Failed(ToolFailure::InstallUnderWay { unfinished, .. }) => {
+            AutostartView::InstallUnderWay { unfinished: *unfinished }
         }
         // Root mode: not run, the Runtime up not being the installation folder's.
         WatchdogRead::Failed(_) | WatchdogRead::NotThisRoot => AutostartView::Unreadable,

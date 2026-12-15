@@ -80,6 +80,8 @@ use crate::workbench::Obstacle;
 pub mod add_instance;
 /// #524 509z: where the emulator host program runs and where its next start belongs.
 pub mod host_desk;
+/// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).
+pub mod install_guard;
 pub mod place;
 pub mod workbench;
 

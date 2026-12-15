@@ -51,6 +51,7 @@ use std::time::{Duration, Instant};
 pub use acui_source::workbench::lab_answers::{
     Displays, LastShutdown, NameTable, PackTable, PackUi, TaskState, WatchdogReport,
 };
+use acui_source::install_guard::{self, InstallState};
 use acui_source::workbench::lab_answers::{parse_packs, parse_watchdog};
 
 use super::read::panic_message;
@@ -187,6 +188,10 @@ impl WatchdogRead {
 
 /// Why a child gave no answer to use.
 pub enum ToolFailure {
+    /// #524 510c: not run, an installer operation being under way at the root
+    /// ([`install_guard`]) for as long as this run waited: `unfinished` when it was left
+    /// unfinished rather than at work; what the markers said, for the log.
+    InstallUnderWay { unfinished: bool, said: String },
     /// The command could not be put together.
     NotPrepared(String),
     NotStarted { program: PathBuf, error: String },
@@ -207,6 +212,9 @@ pub enum ToolFailure {
 impl fmt::Display for ToolFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InstallUnderWay { said, .. } => {
+                write!(formatter, "not run, an install operation under way: {said}")
+            }
             Self::NotPrepared(error) => write!(formatter, "command not prepared: {error}"),
             Self::NotStarted { program, error } => {
                 write!(formatter, "{} did not start: {error}", program.display())
@@ -276,11 +284,21 @@ fn run(paths: &Result<ToolPaths, ToolIssue>, state_root: &Path, commands: &Recei
                 Err(TryRecvError::Disconnected) => return,
             }
         }
+        // #524 510c: no program under the root's tools while an install operation is under way.
+        let held = match paths {
+            Ok(paths) => wait_for_install(&paths.root, commands, &mut round),
+            Err(_) => None,
+        };
         if round.names {
             let started = Instant::now();
-            let read = match catch_unwind(AssertUnwindSafe(|| read_names(paths))) {
-                Ok(read) => read,
-                Err(panic) => NamesRead::Failed(ToolFailure::Panicked(panic_message(&*panic))),
+            let read = match &held {
+                Some(state) => NamesRead::Failed(install_under_way(state)),
+                None => match catch_unwind(AssertUnwindSafe(|| read_names(paths))) {
+                    Ok(read) => read,
+                    Err(panic) => {
+                        NamesRead::Failed(ToolFailure::Panicked(panic_message(&*panic)))
+                    }
+                },
             };
             let took = started.elapsed();
             report::post(THREAD, move || super::names_read(read, took));
@@ -289,6 +307,8 @@ fn run(paths: &Result<ToolPaths, ToolIssue>, state_root: &Path, commands: &Recei
             let started = Instant::now();
             let read = if !acui_source::tool_may_connect(state_root) {
                 WatchdogRead::NotThisRoot
+            } else if let Some(state) = &held {
+                WatchdogRead::Failed(install_under_way(state))
             } else {
                 match catch_unwind(AssertUnwindSafe(|| read_watchdog(paths))) {
                     Ok(read) => read,
@@ -300,6 +320,76 @@ fn run(paths: &Result<ToolPaths, ToolIssue>, state_root: &Path, commands: &Recei
             let took = started.elapsed();
             report::post(THREAD, move || super::watchdog_read(ask, read, took));
         }
+    }
+}
+
+/// #524 510c: how long a round waits for the installer at work to be done, how many looks in a
+/// row it gives an operation left unfinished or a lock that cannot be tried (which may stay so
+/// for good), how often it looks again, and how far apart the two looks of one are
+/// ([`install_guard::clear_to_run`]).
+const INSTALL_WAIT: Duration = Duration::from_secs(180);
+const INSTALL_STILL_LOOKS: u32 = 3;
+const INSTALL_LOOK_AGAIN: Duration = Duration::from_secs(5);
+const INSTALL_LOOKS_APART: Duration = Duration::from_millis(500);
+
+/// #524 510c: waits while an installer operation is under way at `root`, looking again every
+/// [`INSTALL_LOOK_AGAIN`] until two looks in a row find none, for at most [`INSTALL_WAIT`], or
+/// [`INSTALL_STILL_LOOKS`] looks in a row of an operation left unfinished or of a lock that
+/// cannot be tried; asks that come meanwhile join `round`. `None` when the round may run, else
+/// the state it last found. The log says when it began to wait and when it stopped.
+fn wait_for_install(
+    root: &Path,
+    commands: &Receiver<Job>,
+    round: &mut Round,
+) -> Option<InstallState> {
+    let started = Instant::now();
+    let mut waited = false;
+    let mut still = 0;
+    loop {
+        let state = install_guard::clear_to_run(root, INSTALL_LOOKS_APART);
+        if state == InstallState::Idle {
+            if waited {
+                let waited = started.elapsed().as_secs();
+                let line = format!("no install operation now: the Lab runs (waited {waited} s)");
+                report::log_quiet(THREAD, &line);
+            }
+            return None;
+        }
+        if !waited {
+            report::log(
+                THREAD,
+                &format!(
+                    "{}: {}; the Lab is not run while it lasts",
+                    root.display(),
+                    state.describe()
+                ),
+            );
+            waited = true;
+        }
+        still = if state == InstallState::Working { 0 } else { still + 1 };
+        if still >= INSTALL_STILL_LOOKS || started.elapsed() >= INSTALL_WAIT {
+            return Some(state);
+        }
+        std::thread::sleep(INSTALL_LOOK_AGAIN);
+        loop {
+            match commands.try_recv() {
+                Ok(job) => round.add(job),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Some(state),
+            }
+        }
+    }
+}
+
+/// #524 510c: what a round not run for `state` answers: a lock that cannot be tried is a read
+/// that failed, not the installer at work.
+fn install_under_way(state: &InstallState) -> ToolFailure {
+    match state {
+        InstallState::Unreadable(_) => ToolFailure::NotPrepared(state.describe()),
+        _ => ToolFailure::InstallUnderWay {
+            unfinished: matches!(state, InstallState::Unfinished { .. }),
+            said: state.describe(),
+        },
     }
 }
 

@@ -2765,6 +2765,13 @@ pub fn autostart(ui: &Ui) {
         AutostartView::Unreadable => {
             (labels.autostart_unreadable, labels.autostart_unreadable_note, true, false)
         }
+        // #524 510c: amber, not red: nothing failed, the read waits for the installer.
+        AutostartView::InstallUnderWay { unfinished: false } => {
+            (labels.autostart_unreadable, labels.autostart_install_working, false, true)
+        }
+        AutostartView::InstallUnderWay { unfinished: true } => {
+            (labels.autostart_unreadable, labels.autostart_install_unfinished, false, true)
+        }
         AutostartView::NoPaths => {
             (labels.autostart_unreadable, labels.autostart_no_paths, false, true)
         }

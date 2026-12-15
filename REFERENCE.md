@@ -1958,6 +1958,18 @@ finished only says so. Of probes in flight, only the newest one's answer is show
   does the settings page's watchdog row. It goes as soon as the link changes, so a report of one stop
   never speaks for a later one; a crash, a killed process or an earlier Runtime says nothing. The
   technical log's watchdog line names the request's time, source, actor and id.
+- **Not while the installer works** (#524 510c): before it runs any program under the root's
+  `tools\` (the Lab's `packs` for the task names, its `alive` on the settings page and when the
+  Runtime stops), the console looks at two markers, which runs nothing: `install\current.json`
+  (there, empty, cut short or unreadable: an operation under way) and `install\writer.lock`, tried
+  shared without waiting and let go at once (held: the installer is at work). While either says
+  so it runs nothing, looks again every 5 s, and runs once two looks half a second apart find
+  none. It gives the round up after 3 minutes of the installer at work, or after three looks in a
+  row of an operation left unfinished, and the settings page's watchdog row then says, in amber,
+  that the installer is at work or that an install operation was left unfinished; a lock that
+  cannot be tried is a read that failed (red, the log has why). A program
+  running there while a deploy plans would make the deploy refuse itself, and while a rollback
+  passes its gate would end the rollback. The technical log says when the wait began and ended.
 - **A client action's row** in the ledger window says which control it was after its name: the
   console's own presses as "Request Shutdown", "Start the Runtime" and "Start (the Runtime Was
   Running)", any other client's control by its id as recorded. The shutdown request's own record follows
