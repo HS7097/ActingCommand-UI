@@ -107,7 +107,8 @@ use actingcommand_contract::{
     RuntimeInstanceStatus, RuntimeReceipt, RuntimeReceiptState, RuntimeResult,
     RuntimeScheduleExplanation, RuntimeStartReport, ScheduleCandidateEligibility,
     ScheduleDispatchState, ScheduleExplanationInstance, SchedulingPauseMode,
-    SchedulingPauseReason, SchedulingPauseScope, CONFIG_PARAMETERS_FACT_PREFIX,
+    SchedulingPauseReason, SchedulingPauseScope, CONFIG_OVERRIDES_FACT_KEY,
+    CONFIG_PARAMETERS_FACT_PREFIX,
     LEDGER_WRITER_REPLY_WAIT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
 };
 use actingcommand_runtime_client::{
@@ -297,6 +298,10 @@ pub struct ReadLane {
     pools_unsupported: Option<String>,
     pools_asked: BTreeMap<String, std::time::Instant>,
     pools_last: Option<std::time::Instant>,
+    /// #524 510b: whether the configuration's facts are read by their keys (FACT-PREFIX), judged
+    /// once per owner epoch by the manifest beside the Runtime's programs (`runtime-client` 27 or
+    /// later); else the whole store, kept here.
+    fact_prefixes: Option<(String, bool)>,
     /// #524 509z: whether `Status` asks `emulator_host.pending_move` (FGBG-1), judged once per
     /// owner epoch: the manifest beside the Runtime's programs declares `runtime-client` 25 or
     /// later, and the Runtime of that epoch did not say it has no such member.
@@ -345,6 +350,7 @@ impl ReadLane {
             pools_unsupported: None,
             pools_asked: BTreeMap::new(),
             pools_last: None,
+            fact_prefixes: None,
             pending_move: None,
         }
     }
@@ -371,6 +377,20 @@ impl ReadLane {
             }
             Err(error) => live_failure(NoConnection::Failed(self.settled(error))),
         }
+    }
+
+    /// #524 510b: whether the facts are read by key prefixes of the Runtime of `epoch`: judged at
+    /// its first read, by the manifest beside its programs (a manifest that does not read is no),
+    /// and kept for the epoch.
+    fn asks_fact_prefixes(&mut self, epoch: &str) -> bool {
+        if let Some((judged, asks)) = &self.fact_prefixes {
+            if judged == epoch {
+                return *asks;
+            }
+        }
+        let asks = crate::asks_fact_prefixes().unwrap_or(false);
+        self.fact_prefixes = Some((epoch.to_owned(), asks));
+        asks
     }
 
     /// #524 509z: whether `Status` asks `pending_move` of the Runtime of `epoch`: judged at its
@@ -611,11 +631,15 @@ impl ReadLane {
     fn ask_config(&mut self) -> Result<ConfigRead, NoConnection> {
         let client = self.connection()?;
         let epoch = code(&client.runtime_info().owner_epoch());
-        match client.runtime_fact_snapshot_versioned() {
-            Ok((snapshot, version)) => {
+        // #524 510b: only the facts the configuration's read looks at, so a store over a frame
+        // still answers them, from a Runtime that declares it; else the whole store, kept here.
+        let by_prefixes = self.asks_fact_prefixes(&epoch);
+        match client.runtime_fact_snapshot_kept(&CONFIG_FACT_PREFIXES, by_prefixes) {
+            Ok(read) => {
+                let version = read.config_version;
                 // #524 509k: beside it, on the same connection, the servers not read yet.
                 let servers = self.ask_servers(&client, &epoch, version);
-                Ok(config_read(epoch, &snapshot, version, servers))
+                Ok(config_read(epoch, &read.snapshot, version, servers))
             }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }
@@ -3004,6 +3028,12 @@ impl PresetProblem {
         }
     }
 }
+
+/// #524 510b: the facts the configuration's read looks at (`config_read`): every
+/// `config.parameters.*` row (the preset, the settings, the device groups, the idle action and the
+/// backends), the host's online overrides, and each instance's backend self-check facts.
+const CONFIG_FACT_PREFIXES: [&str; 3] =
+    [CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_OVERRIDES_FACT_KEY, backends::SELFCHECK_PREFIX];
 
 fn config_read(
     epoch: String,

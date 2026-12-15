@@ -67,7 +67,7 @@ const NEMU_IPC: &str = "nemu_ipc";
 /// The self-check facts of an instance (runtime-host `host/runtime_facts.rs`, Workflow #317 sc1):
 /// `backend.selfcheck.<entry>.<suffix>`, the entry `input`, `capture` or `nemu`. Spelled by a
 /// crate the console does not link.
-const SELFCHECK_PREFIX: &str = "backend.selfcheck.";
+pub(crate) const SELFCHECK_PREFIX: &str = "backend.selfcheck.";
 const SELFCHECK_STATUS: &str = "status";
 const SELFCHECK_CHECKED_AT: &str = "checked_at_unix_ms";
 const SELFCHECK_SELECTED: &str = "selected";

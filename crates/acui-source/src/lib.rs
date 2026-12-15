@@ -435,6 +435,10 @@ pub struct OnlineSource {
     /// Runtime's build manifest as the session opened (`asks_sampling`); why not, when that
     /// manifest could not be read, and then no page asks.
     sampling: Result<bool, String>,
+    /// #524 510b: whether the task facts are read by their keys (FACT-PREFIX), by the Runtime's
+    /// build manifest as the session opened (`asks_fact_prefixes`); a manifest that does not
+    /// read is no, and the whole store is read and kept here.
+    fact_prefixes: bool,
     /// #524 510b: whether every page asks for its lifecycle records' phases, by the Runtime's
     /// build manifest as the session opened (`asks_lifecycle_phase`); a manifest that does not
     /// read is no.
@@ -1027,7 +1031,8 @@ impl OnlineSource {
         let main = Rebuilding::new(Self::connect, client, owner_epoch);
         let pages = LedgerPages::open(&root, owner_epoch)?;
         let material = Self::open_material(&root, owner_epoch)?;
-        let read = read_instances(&main, &root);
+        let fact_prefixes = asks_fact_prefixes().unwrap_or(false);
+        let read = read_instances(&main, &root, fact_prefixes);
         let snapshot = read.head.map_err(|unstated| {
             unstated.into_error("在线读面不可用 / online source unavailable: ")
         })?;
@@ -1042,6 +1047,7 @@ impl OnlineSource {
             read_complete: Cell::new(None),
             instances: RefCell::new(read.instances),
             sampling,
+            fact_prefixes,
             lifecycle,
         })
     }
@@ -1074,7 +1080,7 @@ impl OnlineSource {
     /// stated a head the pin stays, and the error carries both reasons. Neither
     /// read appends a ledger record, and no page is asked.
     pub fn repin(&self) -> Result<bool> {
-        let read = read_instances(&self.main, &self.root);
+        let read = read_instances(&self.main, &self.root, self.fact_prefixes);
         *self.instances.borrow_mut() = read.instances;
         let snapshot = read.head.map_err(|unstated| unstated.into_error(""))?;
         let moved = snapshot != self.snapshot.get();
@@ -1096,10 +1102,13 @@ impl OnlineSource {
             .main
             .client(&self.root)
             .map_err(|reason| reason.into_error("Runtime 事实快照读取失败："))?;
-        let snapshot = client.runtime_fact_snapshot().map_err(|error| {
-            self.main.note(&error);
-            anyhow!("Runtime 事实快照读取失败：{error}")
-        })?;
+        let snapshot = client
+            .runtime_fact_snapshot_kept(&TASK_FACT_KEYS, self.fact_prefixes)
+            .map(|read| read.snapshot)
+            .map_err(|error| {
+                self.main.note(&error);
+                anyhow!("Runtime 事实快照读取失败：{error}")
+            })?;
         let moved = snapshot.ledger_position > self.snapshot.get();
         if moved {
             self.snapshot.set(snapshot.ledger_position);
@@ -1152,7 +1161,7 @@ impl OnlineSource {
             Ok(Rebuilding::new(Self::connect, client, owner_epoch))
         });
         let reread = match fresh {
-            Ok(connection) => read_instances(&connection, &self.root).instances,
+            Ok(connection) => read_instances(&connection, &self.root, self.fact_prefixes).instances,
             Err(reason) => Err(reason.into_failure()),
         };
         *self.instances.borrow_mut() = reread;
@@ -1590,6 +1599,23 @@ pub fn asks_lifecycle_phase() -> Result<bool, String> {
     runtime_client_revision().map(|revision| revision >= LIFECYCLE_PHASE_REVISION)
 }
 
+/// #524 510b (FACT-PREFIX): the first `runtime-client` revision whose runtime fact read keeps the
+/// records of the key prefixes asked before it measures its answer, so a store whose whole image
+/// is over one frame answers them. A Runtime that declares less passes over the member and
+/// answers the whole store, which the client refuses as an unexpected answer (Runtime 5db455cd
+/// `crates/runtime-client/src/client.rs:1261-1295`).
+pub const FACT_PREFIX_REVISION: u64 = 27;
+
+/// Whether the Runtime's facts may be read by key prefixes: its build manifest declares
+/// `FACT_PREFIX_REVISION` or later. Why not, when the manifest cannot be read.
+pub fn asks_fact_prefixes() -> Result<bool, String> {
+    runtime_client_revision().map(|revision| revision >= FACT_PREFIX_REVISION)
+}
+
+/// #524 510b: the facts the ledger window reads of each instance (`fold_task_facts`): the game,
+/// server and page its last task named, and nothing else of a store that may be over a frame.
+const TASK_FACT_KEYS: [&str; 3] = ["task.game", "task.server", "task.page"];
+
 /// The folder of the Runtime's programs this run starts and asks, the one its `actingd.exe` sits
 /// in as the console resolved it at the start (`name_runtime_programs`), where the installer lays
 /// the Runtime's build manifest beside the programs: a single-location root's `runtime\`, or, with
@@ -1836,7 +1862,7 @@ type MainFailed = (ClientFailure, String);
 /// source is the console's own `CONSOLE_STATUS_SOURCE_MISSING`, since the card
 /// would otherwise state a position the Runtime did not give. Only the three
 /// `task.` keys are taken.
-fn read_instances(main: &Rebuilding, root: &Path) -> InstancesRead {
+fn read_instances(main: &Rebuilding, root: &Path, fact_prefixes: bool) -> InstancesRead {
     let rebuild = |reason: RebuildFailed| -> MainFailed {
         let text = reason.to_string();
         (reason.into_failure(), text)
@@ -1867,7 +1893,12 @@ fn read_instances(main: &Rebuilding, root: &Path) -> InstancesRead {
     let snapshot = main
         .client(root)
         .map_err(rebuild)
-        .and_then(|client| client.runtime_fact_snapshot().map_err(failed));
+        .and_then(|client| {
+            client
+                .runtime_fact_snapshot_kept(&TASK_FACT_KEYS, fact_prefixes)
+                .map(|read| read.snapshot)
+                .map_err(failed)
+        });
     let owner_changed = |failure: &ClientFailure| failure.code == CONSOLE_RUNTIME_OWNER_CHANGED;
     let head = match (&status, &snapshot) {
         (Ok((_, head)), _) => Ok(*head),
