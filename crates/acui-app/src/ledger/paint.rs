@@ -21,7 +21,8 @@ use acui_rows::{
     WriterFacts,
 };
 use acui_source::workbench::{
-    client_control, pause_moment, runtime_notice, PauseMoment, RuntimeNotice,
+    client_control, lifecycle_phase, pause_moment, runtime_notice, LifecyclePhase, PauseMoment,
+    RuntimeNotice,
 };
 use acui_source::{
     MaterialOutcome, OfflineFacts, OfflineReason, PauseStage, RuntimeInstance, SourceMode,
@@ -843,6 +844,20 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
     lines
 }
 
+/// #524 510b: a lifecycle record's phase in words: its name (a word without one as it is), a
+/// shutdown request's decision after it, and that it is a drill's.
+fn phase_words(labels: &Labels, phase: &LifecyclePhase<'_>) -> String {
+    let mut words = labels.lifecycle_phase(phase.kind).to_owned();
+    if let Some(decision) = phase.decision {
+        words.push_str(" · ");
+        words.push_str(labels.shutdown_decision(decision));
+    }
+    if phase.drill {
+        words.push_str(labels.lifecycle_drill);
+    }
+    words
+}
+
 /// #524 510a: a client action's control in words: the console's own launcher presses by name,
 /// any other by its id as recorded.
 fn control_words(labels: &Labels, control: &str) -> String {
@@ -1327,7 +1342,9 @@ fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold
         .map(|moment| pause_life_short(labels, &moment).to_owned())
         .or_else(|| runtime_notice(event).map(|notice| notice_short(labels, &notice).to_owned()))
         // #524 510a: a client action says which control it was.
-        .or_else(|| client_control(event).map(|control| control_words(labels, control)));
+        .or_else(|| client_control(event).map(|control| control_words(labels, control)))
+        // #524 510b: a lifecycle record says its phase, on a page that asked for it.
+        .or_else(|| lifecycle_phase(event).map(|phase| phase_words(labels, &phase)));
     let event_name = match short {
         Some(short) => format!("{} · {}", event_text(labels, &raw_type), short),
         None => event_text(labels, &raw_type),

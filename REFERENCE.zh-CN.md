@@ -1242,8 +1242,17 @@ PID 与 owner epoch（或客户端错误码），下面是上一次请求的技�
   那一行也写这一句。在线状态一变就不再写，所以上一次停机的报告不会替下一次说话；崩溃、进程被杀、更早的 Runtime 都不写。
   技术日志的看门狗那一行写请求的时刻、来源、发起者和请求号。
 - **账本窗口里客户端操作那一行**在名字后面写是哪个控件：这台监控台自己的按法写「请求关闭」「启动 Runtime」「启动（Runtime
-  已在运行）」，别的客户端记的控件照它的 id 原样写。关闭请求自己的那条记录紧跟在它后面、同一个 `correlation_id`；它的公开
-  投影不带阶段，所以那一行仍写「运行时生命周期已观察」，详情里的来源写「界面 · Runtime · user」。
+  已在运行）」，别的客户端记的控件照它的 id 原样写。关闭请求自己的那条记录紧跟在它后面、同一个 `correlation_id`，详情里的
+  来源写「界面 · Runtime · user」。
+- **生命周期记录写阶段**（#524 510b）：Runtime 清单声明 `runtime-client` 26 及以上时（账本会话打开时判一次），每一页都要
+  生命周期记录的阶段（`with_lifecycle_phase`），离线的页一直要。`runtime.lifecycle_observed` 那一行就在名字后面写阶段——
+  「关闭请求」「开始关闭」「恢复流程开始」之类，没有中文名的词原样写——关闭请求再写裁决（「已接受」「忙，没接受」
+  「不是这台 Runtime」「已经在关」），演练的记录接「（演练）」。更早的 Runtime 那一行仍写「运行时生命周期已观察」。
+- **按键前缀读 Runtime 的事实**（#524 510b）：清单声明 `runtime-client` 27 及以上时（工作台每个 owner epoch 判一次，账本
+  窗口在会话打开时判），监控台只要自己显示的那些事实——工作台的配置（`config.parameters.*`、`host.config_overrides`、各实例的
+  `backend.selfcheck.*`）和账本窗口的任务事实（`task.game`、`task.server`、`task.page`）——所以整份超过一帧的事实库
+  （`runtime_fact_snapshot_too_large_for_frame`）照样答得出这些。更早的 Runtime 照旧整份读，用不上的在这边丢掉。技术日志
+  的看门狗那一行也写关闭请求的通道（channel）和转交方（via）。
 - **永不杀**：`Child` 句柄只用来 `try_wait()` 看有没有早退，不 `kill`、不阻塞 `wait`、不挂
   job object；就绪判定结束就丢掉句柄，守护进程活得比监控台久。
 

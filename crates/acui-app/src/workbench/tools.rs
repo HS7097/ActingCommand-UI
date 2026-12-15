@@ -150,10 +150,13 @@ impl WatchdogRead {
                 // #524 510a: who asked the last formal close, when the report says.
                 if let Some(by) = &report.last_shutdown {
                     line.push_str(&format!(
-                        "; shutdown asked at {} by {}/{} ({}), closed at {}",
+                        "; shutdown asked at {} by {}/{} through {} via {} ({}), closed at {}",
                         by.requested_at_unix_ms,
                         by.source,
                         by.actor,
+                        // #524 510b: which door it came through, and what forwarded it.
+                        by.channel.as_deref().unwrap_or("-"),
+                        by.via.as_deref().unwrap_or("-"),
                         by.request_id,
                         by.completed_at_unix_ms.map_or_else(|| "-".to_owned(), |at| at.to_string()),
                     ));

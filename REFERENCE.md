@@ -1961,8 +1961,22 @@ finished only says so. Of probes in flight, only the newest one's answer is show
 - **A client action's row** in the ledger window says which control it was after its name: the
   console's own presses as "Request Shutdown", "Start the Runtime" and "Start (the Runtime Was
   Running)", any other client's control by its id as recorded. The shutdown request's own record follows
-  it under the same `correlation_id`; its public projection carries no phase, so its row stays
-  "Runtime Lifecycle Observed", and its detail's origin says "UI · Runtime · user".
+  it under the same `correlation_id`; its detail's origin says "UI · Runtime · user".
+- **A lifecycle record's phase** (#524 510b): when the Runtime's manifest declares `runtime-client`
+  26 or later (judged as the ledger session opens), every page asks for its lifecycle records'
+  phases (`with_lifecycle_phase`), and an offline page always does. A `runtime.lifecycle_observed`
+  row then says its phase after its name — "Shutdown Request", "Shutting Down", "Recovery
+  Started" and the like, a word without a name as it is — and a shutdown request its decision
+  ("Accepted", "Busy, Not Accepted", "Not This Runtime", "Already Stopping"); a drill's record
+  adds "(Drill)". With an earlier Runtime the row stays "Runtime Lifecycle Observed".
+- **The Runtime's facts by key prefix** (#524 510b): when its manifest declares `runtime-client` 27
+  or later (judged once per owner epoch for the workbench, as the session opens for the ledger
+  window), the console asks only for the facts it shows — the workbench's configuration
+  (`config.parameters.*`, `host.config_overrides`, each instance's `backend.selfcheck.*`) and the
+  ledger window's task facts (`task.game`, `task.server`, `task.page`) — so a store whose whole
+  image is over one frame (`runtime_fact_snapshot_too_large_for_frame`) still answers them. An
+  earlier Runtime is read whole, as before, and what is not needed is dropped here. The technical
+  log's watchdog line also names a shutdown request's channel and via.
 - **Never kill**: the `Child` handle is used only for `try_wait()`, to see whether it exited early — no
   `kill`, no blocking `wait`, no job object attached; the handle is dropped once the readiness decision
   ends, and the daemon outlives the console.

@@ -201,6 +201,11 @@ pub struct Labels {
     pub sensitivities: [&'static str; 4],
     /// `EventSource`, in the contract's declaration order.
     pub sources: [(&'static str, &'static str); 8],
+    /// #524 510b: a runtime lifecycle record's phase words (`lifecycle_phase.kind`) with names, a
+    /// shutdown request's decisions, and what a drill's record says after them.
+    pub lifecycle_phases: [(&'static str, &'static str); 13],
+    pub shutdown_decisions: [(&'static str, &'static str); 4],
+    pub lifecycle_drill: &'static str,
     /// #524 510a: `EventActor`, in the contract's declaration order: who a request came from.
     pub actors: [(&'static str, &'static str); 8],
     /// #524 510a: who asked the Runtime to shut down, and when, while it is not running and the
@@ -2718,6 +2723,28 @@ pub const ZH: Labels = Labels {
         ("system", "系统"),
         ("adapter", "适配器"),
     ],
+    lifecycle_phases: [
+        ("shutdown_request", "关闭请求"),
+        ("shutdown_requested", "开始关闭"),
+        ("startup_package_scheduled", "排上启动任务"),
+        ("recovery_ladder_started", "恢复流程开始"),
+        ("recovery_rung_finished", "恢复的一步结束"),
+        ("recovery_ladder_finished", "恢复流程结束"),
+        ("recovery_ladder_suppressed", "恢复流程没有起"),
+        ("instance_preparation_finished", "实例准备结束"),
+        ("resource_fence_lifted", "隔离解除"),
+        ("backend_open_observed", "后端打开"),
+        ("standard_pack_read", "读标准包"),
+        ("device_link_observed", "设备连接"),
+        ("device_state_observed", "设备状态"),
+    ],
+    shutdown_decisions: [
+        ("accepted", "已接受"),
+        ("busy", "忙，没接受"),
+        ("owner_mismatch", "不是这台 Runtime"),
+        ("already_stopping", "已经在关"),
+    ],
+    lifecycle_drill: "（演练）",
     actors: [
         ("user", "本人"),
         ("runtime", "运行时"),
@@ -4598,6 +4625,28 @@ pub const EN: Labels = Labels {
         ("system", "System"),
         ("adapter", "Adapter"),
     ],
+    lifecycle_phases: [
+        ("shutdown_request", "Shutdown Request"),
+        ("shutdown_requested", "Shutting Down"),
+        ("startup_package_scheduled", "Startup Package Scheduled"),
+        ("recovery_ladder_started", "Recovery Started"),
+        ("recovery_rung_finished", "Recovery Step Finished"),
+        ("recovery_ladder_finished", "Recovery Finished"),
+        ("recovery_ladder_suppressed", "Recovery Not Started"),
+        ("instance_preparation_finished", "Instance Prepared"),
+        ("resource_fence_lifted", "Fence Lifted"),
+        ("backend_open_observed", "Backend Opened"),
+        ("standard_pack_read", "Standard Pack Read"),
+        ("device_link_observed", "Device Link"),
+        ("device_state_observed", "Device State"),
+    ],
+    shutdown_decisions: [
+        ("accepted", "Accepted"),
+        ("busy", "Busy, Not Accepted"),
+        ("owner_mismatch", "Not This Runtime"),
+        ("already_stopping", "Already Stopping"),
+    ],
+    lifecycle_drill: " (Drill)",
     actors: [
         ("user", "a person"),
         ("runtime", "the Runtime"),
@@ -6413,6 +6462,16 @@ impl Labels {
 
     pub fn source<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.sources, wire).unwrap_or(wire)
+    }
+
+    /// #524 510b: a lifecycle phase word's name, or the word itself.
+    pub fn lifecycle_phase<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.lifecycle_phases, wire).unwrap_or(wire)
+    }
+
+    /// #524 510b: a shutdown request's decision word's name, or the word itself.
+    pub fn shutdown_decision<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.shutdown_decisions, wire).unwrap_or(wire)
     }
 
     /// #524 510a: an `EventActor` word's name, or the word itself.

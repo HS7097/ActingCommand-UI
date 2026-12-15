@@ -39,12 +39,12 @@ serde_json = "1"
 # through. The display adapter is the product's own conversion an effect intent's points are
 # put on the device frame by, for the picture and the ledger window alike; the console converts
 # nothing itself.
-actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "fac44cca9c5fa2e01dc2ddc60c97eef433b24e6c" }
-actingcommand-display-adapter = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "fac44cca9c5fa2e01dc2ddc60c97eef433b24e6c" }
-actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "fac44cca9c5fa2e01dc2ddc60c97eef433b24e6c" }
-actingcommand-ledger-forensics = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "fac44cca9c5fa2e01dc2ddc60c97eef433b24e6c" }
-actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "fac44cca9c5fa2e01dc2ddc60c97eef433b24e6c" }
-actingcommand-runtime-config = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "fac44cca9c5fa2e01dc2ddc60c97eef433b24e6c" }
+actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "396c62e671fc59d1d9c138afcdc7eeaf3b819634" }
+actingcommand-display-adapter = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "396c62e671fc59d1d9c138afcdc7eeaf3b819634" }
+actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "396c62e671fc59d1d9c138afcdc7eeaf3b819634" }
+actingcommand-ledger-forensics = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "396c62e671fc59d1d9c138afcdc7eeaf3b819634" }
+actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "396c62e671fc59d1d9c138afcdc7eeaf3b819634" }
+actingcommand-runtime-config = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "396c62e671fc59d1d9c138afcdc7eeaf3b819634" }
 # Only what the console needs: the trim drops the renderers and backends this
 # program never uses (software renderer, testing backend, Linux system tray).
 # It does not drop image decoding, and the console does decode: the capture
