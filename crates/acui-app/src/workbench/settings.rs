@@ -59,7 +59,7 @@ use acui_source::workbench::{
 
 use super::actions::{self, Actions, BackendEdit, EvidenceView, HostQuiet};
 use super::model::{DeviceBusy, Link};
-use super::tools::{TaskState, WatchdogRead};
+use super::tools::{LastShutdown, TaskState, WatchdogRead};
 use crate::install::ToolIssue;
 use crate::strings::{fill, Labels};
 
@@ -486,6 +486,22 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::CaptureBackend => labels.backend_capture,
         SettingName::HostNextStart => labels.setting_host_next_start,
         SettingName::Unnamed(_) => labels.setting_unnamed,
+    }
+}
+
+/// #524 510a: who asked the Runtime to shut down, and when, in words: the source's name and the
+/// actor's (a word without one as it is), the time asked, and the time it was closed when the
+/// report read it.
+pub fn stopped_by_words(labels: &Labels, by: &LastShutdown) -> String {
+    let source = labels.source(&by.source);
+    let actor = labels.actor(&by.actor);
+    let asked = acui_rows::format_minute(by.requested_at_unix_ms);
+    match by.completed_at_unix_ms {
+        Some(done) => fill(
+            labels.shutdown_by_done,
+            &[source, actor, &asked, &acui_rows::format_minute(done)],
+        ),
+        None => fill(labels.shutdown_by, &[source, actor, &asked]),
     }
 }
 

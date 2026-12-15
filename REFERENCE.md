@@ -1948,6 +1948,21 @@ finished only says so. Of probes in flight, only the newest one's answer is show
   operation when the refusal names one); any other refusal or error
   stops at once. The final line also states how many attempts were sent. Afterwards it probes the state
   once more — the Runtime stops at its own pace, so this glance may still say running.
+- **Who stopped it** (#524 510a): when the status read finds no Runtime running, having found one up,
+  waiting for an answer, or nothing yet, the console runs the root's Lab's `alive` once for that stop
+  (as the settings page runs it; not while one is out, and owed while the workbench is minimized). From
+  Runtime v0.12.166 its report carries `last_shutdown` when the watchdog judges the stop a formal close
+  the daemon's log names: the line under the top bar then adds "The Runtime was asked to shut down by
+  <source> (<actor>) at <time>", with "and was closed at <time>" when the report read it (a person at
+  this console reads "the UI (a person)"; a source or actor word without a name shows as it is), and so
+  does the settings page's watchdog row. It goes as soon as the link changes, so a report of one stop
+  never speaks for a later one; a crash, a killed process or an earlier Runtime says nothing. The
+  technical log's watchdog line names the request's time, source, actor and id.
+- **A client action's row** in the ledger window says which control it was after its name: the
+  console's own presses as "Request Shutdown", "Start the Runtime" and "Start (the Runtime Was
+  Running)", any other client's control by its id as recorded. The shutdown request's own record follows
+  it under the same `correlation_id`; its public projection carries no phase, so its row stays
+  "Runtime Lifecycle Observed", and its detail's origin says "UI · Runtime · user".
 - **Never kill**: the `Child` handle is used only for `try_wait()`, to see whether it exited early — no
   `kill`, no blocking `wait`, no job object attached; the handle is dropped once the readiness decision
   ends, and the daemon outlives the console.

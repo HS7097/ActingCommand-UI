@@ -20,7 +20,9 @@ use acui_rows::{
     OriginModule, ProjectedEvent, RuntimeMaterialReadLimit, RuntimeMaterialReadState, Sensitivity,
     WriterFacts,
 };
-use acui_source::workbench::{pause_moment, runtime_notice, PauseMoment, RuntimeNotice};
+use acui_source::workbench::{
+    client_control, pause_moment, runtime_notice, PauseMoment, RuntimeNotice,
+};
 use acui_source::{
     MaterialOutcome, OfflineFacts, OfflineReason, PauseStage, RuntimeInstance, SourceMode,
     MAX_FRAME_BYTES, UNANSWERED_PAGE_CODES, WRITER_RESPONSE_TIMEOUT,
@@ -841,6 +843,17 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
     lines
 }
 
+/// #524 510a: a client action's control in words: the console's own launcher presses by name,
+/// any other by its id as recorded.
+fn control_words(labels: &Labels, control: &str) -> String {
+    match control {
+        "request_shutdown" => labels.control_request_shutdown.to_owned(),
+        "launcher.start" => labels.control_launcher_start.to_owned(),
+        "launcher.start.skipped_running" => labels.control_launcher_start_running.to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 /// A record of a pause's life (`pause_moment`; Runtime 0.12.74, #480 PG-2d), in a few words after
 /// its row's event name. Its level is the record's own, its outcome's category, as every row's:
 /// a tool's pause lifted before its instance was quiet is a warning, and so in the Errors tab.
@@ -1311,8 +1324,10 @@ fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold
     // unavailable instance's probes or of its facts nearing their bound (Runtime 0.12.76), or of
     // an entry block (0.12.77), which notice; its name and level stay the Runtime's.
     let short = pause_moment(event)
-        .map(|moment| pause_life_short(labels, &moment))
-        .or_else(|| runtime_notice(event).map(|notice| notice_short(labels, &notice)));
+        .map(|moment| pause_life_short(labels, &moment).to_owned())
+        .or_else(|| runtime_notice(event).map(|notice| notice_short(labels, &notice).to_owned()))
+        // #524 510a: a client action says which control it was.
+        .or_else(|| client_control(event).map(|control| control_words(labels, control)));
     let event_name = match short {
         Some(short) => format!("{} · {}", event_text(labels, &raw_type), short),
         None => event_text(labels, &raw_type),

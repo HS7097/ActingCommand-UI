@@ -90,7 +90,7 @@ impl InstallLog {
 
 /// `text` with each mention of the folder `profile` written [`PROFILE_MARK`]: as it is and as
 /// JSON writes it (each `\` doubled), its ASCII letters in any case, as Windows compares names,
-/// and only where the folder's name ends (`C:\Users\Al` is not masked inside `C:\Users\Alice`).
+/// and only where the folder's name ends (`C:\Users\An` is not masked inside `C:\Users\Anna`).
 pub fn masked(text: &str, profile: &str) -> String {
     let profile = profile.trim_end_matches(['\\', '/']);
     let mut out = text.to_owned();

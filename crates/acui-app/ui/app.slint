@@ -557,7 +557,7 @@ export struct RulesData {
 }
 
 // Which of the idle action's two choices was pressed on the rules panel: stopping the emulator
-// is not one (Alice's ruling 157).
+// is not one (the owner's ruling 157).
 export enum IdlePick { do-nothing, close-game }
 
 // One choice on the panel "add an instance" (Workflow #492 C2): an emulator, a game or a server,
@@ -2029,7 +2029,7 @@ component FrameCanvas inherits Rectangle {
     property <length> frame-width: root.extent-width * root.fit * 1px;
     property <length> frame-height: root.extent-height * root.fit * 1px;
     // #524 509r (the owner's word of 12-12): a frame sits at the left, as what is under it does,
-    // and nothing is drawn beside it. 509z (her word of 12-15): no box is filled while there is no
+    // and nothing is drawn beside it. 509z (the owner's word of 12-15): no box is filled while there is no
     // frame yet either; only its words show, where the frame will be, so nothing under it moves.
     property <length> frame-x: root.ready ? 0px : (root.width - root.frame-width) / 2;
     property <length> frame-y: (root.height - root.frame-height) / 2;

@@ -662,8 +662,19 @@ fn live_landed(ui: &Ui, read: LiveRead) {
         let landed = model.apply_live(read);
         log_link(&landed.previous, model.link());
         let link_changed = landed.previous != *model.link();
+        if link_changed {
+            model.forget_stopped_by();
+        }
         (landed, link_changed, model.accounts_note() != note)
     };
+    // #524 510a: the Runtime is gone (from up, from no answer, or at the start): the watchdog's
+    // report says whether it was asked to shut down, by whom and when; once a stop.
+    let gone = link_changed
+        && matches!(ui.model.borrow().link(), Link::Absent(_))
+        && !matches!(landed.previous, Link::Absent(_));
+    if gone {
+        ask_autostart(ui);
+    }
     // Painting the launcher goes through every ledger window: only for news. So do the
     // notices, which say, in root mode, whether a Runtime up is the installation folder's.
     let status_changed = ui.launcher_view.borrow_mut().live(probe);
@@ -1222,6 +1233,8 @@ fn autostart_landed(ui: &Ui, ask: u64, read: WatchdogRead, took: Duration) {
         report::log_quiet(tools::THREAD, &line);
     }
     paint::autostart(ui);
+    // #524 510a: the line under the top bar says who stopped the Runtime, when it says.
+    launcher::paint(ui);
     ui.paint_log_notes();
 }
 

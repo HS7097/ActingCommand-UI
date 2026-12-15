@@ -2521,7 +2521,7 @@ wrote it (the Runtime's `standard-pack-schedule` reads both; only Provenance rea
 - **The word.** `schedule.json`'s `requires` must hold `benefit_fixed_value` (`requires_word_missing`, at `/requires`, or
   at the document without one). The tool never adds it.
 - **The limited mark** (#466 W3; the Runtime's `standard-pack-schedule`, "The limited mark": whether a limit counts a
-  rule's runs is the model's to say). Fix2 (the coordinator's reading of 11-22, from Alice's ruling 138 behind the
+  rule's runs is the model's to say). Fix2 (the coordinator's reading of 11-22, from the owner's ruling 138 behind the
   Runtime's capped order): limited is a task that, done once in the period, brings nothing more if done again; a task
   whose income has a weekly or monthly cap that one run is far from filling is repeatable. So a value is **limited** when
   one run of its rule uses up a `limit` rule of the model: the run's executions of the activities the limit counts (the

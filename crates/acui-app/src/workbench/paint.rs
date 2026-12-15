@@ -2772,10 +2772,16 @@ pub fn autostart(ui: &Ui) {
             (labels.autostart_unreadable, labels.autostart_not_installed, false, true)
         }
     };
+    // #524 510a: and, while the Runtime is not running, who asked it to shut down and when.
+    let mut note = [labels.setting_view_only, labels.autostart_note].join(" · ");
+    if let Some(by) = ui.model.borrow().stopped_by() {
+        note.push_str(" · ");
+        note.push_str(&settings::stopped_by_words(labels, by));
+    }
     window.set_autostart(SettingItem {
         name: labels.autostart.into(),
         value: value.into(),
-        note: [labels.setting_view_only, labels.autostart_note].join(" · ").into(),
+        note: note.into(),
     });
     window.set_autostart_problem(problem.into());
     window.set_autostart_failed(failed);
