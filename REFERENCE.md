@@ -1964,8 +1964,10 @@ finished only says so. Of probes in flight, only the newest one's answer is show
   (there, empty, cut short or unreadable: an operation under way) and `install\writer.lock`, tried
   shared without waiting and let go at once (held: the installer is at work). While either says
   so it runs nothing, looks again every 5 s, and runs once two looks half a second apart find
-  none; after 3 minutes it gives up for that round, and the settings page's watchdog row says, in
-  amber, that the installer is at work or that an install operation was left unfinished. A program
+  none. It gives the round up after 3 minutes of the installer at work, or after three looks in a
+  row of an operation left unfinished, and the settings page's watchdog row then says, in amber,
+  that the installer is at work or that an install operation was left unfinished; a lock that
+  cannot be tried is a read that failed (red, the log has why). A program
   running there while a deploy plans would make the deploy refuse itself, and while a rollback
   passes its gate would end the rollback. The technical log says when the wait began and ended.
 - **A client action's row** in the ledger window says which control it was after its name: the

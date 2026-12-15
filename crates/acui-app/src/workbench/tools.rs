@@ -323,16 +323,20 @@ fn run(paths: &Result<ToolPaths, ToolIssue>, state_root: &Path, commands: &Recei
     }
 }
 
-/// #524 510c: how long a round waits for an install operation to be over, and how often it
-/// looks again; the two looks of one are this far apart ([`install_guard::clear_to_run`]).
+/// #524 510c: how long a round waits for the installer at work to be done, how many looks in a
+/// row it gives an operation left unfinished or a lock that cannot be tried (which may stay so
+/// for good), how often it looks again, and how far apart the two looks of one are
+/// ([`install_guard::clear_to_run`]).
 const INSTALL_WAIT: Duration = Duration::from_secs(180);
+const INSTALL_STILL_LOOKS: u32 = 3;
 const INSTALL_LOOK_AGAIN: Duration = Duration::from_secs(5);
 const INSTALL_LOOKS_APART: Duration = Duration::from_millis(500);
 
 /// #524 510c: waits while an installer operation is under way at `root`, looking again every
-/// [`INSTALL_LOOK_AGAIN`] until two looks in a row find none, for at most [`INSTALL_WAIT`]; asks
-/// that come meanwhile join `round`. `None` when the round may run, else the state it last
-/// found. The log says when it began to wait and when it stopped.
+/// [`INSTALL_LOOK_AGAIN`] until two looks in a row find none, for at most [`INSTALL_WAIT`], or
+/// [`INSTALL_STILL_LOOKS`] looks in a row of an operation left unfinished or of a lock that
+/// cannot be tried; asks that come meanwhile join `round`. `None` when the round may run, else
+/// the state it last found. The log says when it began to wait and when it stopped.
 fn wait_for_install(
     root: &Path,
     commands: &Receiver<Job>,
@@ -340,12 +344,14 @@ fn wait_for_install(
 ) -> Option<InstallState> {
     let started = Instant::now();
     let mut waited = false;
+    let mut still = 0;
     loop {
         let state = install_guard::clear_to_run(root, INSTALL_LOOKS_APART);
         if state == InstallState::Idle {
             if waited {
                 let waited = started.elapsed().as_secs();
-                report::log(THREAD, &format!("no install operation now: the Lab runs (waited {waited} s)"));
+                let line = format!("no install operation now: the Lab runs (waited {waited} s)");
+                report::log_quiet(THREAD, &line);
             }
             return None;
         }
@@ -360,7 +366,8 @@ fn wait_for_install(
             );
             waited = true;
         }
-        if started.elapsed() >= INSTALL_WAIT {
+        still = if state == InstallState::Working { 0 } else { still + 1 };
+        if still >= INSTALL_STILL_LOOKS || started.elapsed() >= INSTALL_WAIT {
             return Some(state);
         }
         std::thread::sleep(INSTALL_LOOK_AGAIN);
@@ -374,11 +381,15 @@ fn wait_for_install(
     }
 }
 
-/// #524 510c: what a round not run for `state` answers.
+/// #524 510c: what a round not run for `state` answers: a lock that cannot be tried is a read
+/// that failed, not the installer at work.
 fn install_under_way(state: &InstallState) -> ToolFailure {
-    ToolFailure::InstallUnderWay {
-        unfinished: matches!(state, InstallState::Unfinished { .. }),
-        said: state.describe(),
+    match state {
+        InstallState::Unreadable(_) => ToolFailure::NotPrepared(state.describe()),
+        _ => ToolFailure::InstallUnderWay {
+            unfinished: matches!(state, InstallState::Unfinished { .. }),
+            said: state.describe(),
+        },
     }
 }
 
