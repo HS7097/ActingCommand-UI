@@ -32,7 +32,7 @@
 //! included, and nothing of the entry's shape is spelled here. Before it goes, the list is read
 //! back by the same parser, and its size is held against the contract's bound on one value, which
 //! the client would otherwise refuse to send at all. The idle action is set only to nothing or to
-//! closing the game ([`IdleChoice`]): stopping the emulator cannot be spelled here (Alice's ruling
+//! closing the game ([`IdleChoice`]): stopping the emulator cannot be spelled here (the owner's ruling
 //! 157), and an instance set to it in the file is shown so until a person picks one of the two.
 //! Each goes once, whatever comes back.
 
@@ -290,7 +290,7 @@ fn base36(mut number: u64) -> String {
 }
 
 /// What an instance does when it has no task soon, as a person may set it here: never stopping
-/// its emulator, which this console does not offer (Alice's ruling 157).
+/// its emulator, which this console does not offer (the owner's ruling 157).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdleChoice {
     /// `none`.

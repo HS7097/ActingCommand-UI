@@ -108,7 +108,7 @@
 //! day ticked (UI-3e1-c), and its two times are not read then. That check is the form's alone: a
 //! whole day already in a list goes back as it is with every other change of it. A delete that
 //! leaves a list still too long for one value is said on the quiet times' line, and not sent.
-//! Stopping the emulator when idle cannot be picked here (Alice's ruling 157), and the emulator's
+//! Stopping the emulator when idle cannot be picked here (the owner's ruling 157), and the emulator's
 //! start is not turned off, nor gone back to the file's value, while the idle action in effect
 //! stops the emulator, which the Runtime takes only with it on: the person changes the idle action
 //! first.

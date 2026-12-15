@@ -102,7 +102,7 @@ const FACTS_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// open's checks, `1..=head` contiguous, the newest records authenticated and
 /// the eviction proof set read, no other history; each later read is one page
 /// of at most `MAX_RUNTIME_EVENT_QUERY_EVENTS` records or 768 KiB with a cursor
-/// to the rest (Alice, decision 115). So the opening takes a deadline only, no
+/// to the rest (the owner, decision 115). So the opening takes a deadline only, no
 /// byte or event limit, which would refuse a ledger for how much it holds.
 /// 60 s, not the ledger's 600 s default: the session opens before the window
 /// shows. Past it, `ledger_read_budget_exceeded` (detail `phase=open|proofs`)
