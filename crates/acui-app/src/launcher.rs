@@ -487,6 +487,18 @@ pub fn paint(ui: &Ui) {
     let view = ui.launcher_view.borrow();
     let lamp = view.lamp(labels, ui.model.borrow().link());
     let (line, line_failed) = view.line_plain(labels);
+    // #524 510a: while the Runtime is not running, who asked it to shut down and when, as the
+    // watchdog's report says, after the launcher's own line.
+    let stopped = ui
+        .model
+        .borrow()
+        .stopped_by()
+        .map(|by| workbench::settings::stopped_by_words(labels, by));
+    let line = match stopped {
+        Some(said) if line.is_empty() => said,
+        Some(said) => format!("{line} · {said}"),
+        None => line,
+    };
     let start_log = view.start_log();
     let technical_status = view.status_text(labels);
     let (technical, technical_failed) = view.line_technical(labels);

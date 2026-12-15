@@ -49,7 +49,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 pub use acui_source::workbench::lab_answers::{
-    Displays, NameTable, PackTable, PackUi, TaskState, WatchdogReport,
+    Displays, LastShutdown, NameTable, PackTable, PackUi, TaskState, WatchdogReport,
 };
 use acui_source::workbench::lab_answers::{parse_packs, parse_watchdog};
 
@@ -146,6 +146,17 @@ impl WatchdogRead {
                 if let Some(detail) = &report.detail {
                     line.push_str(": ");
                     line.push_str(detail);
+                }
+                // #524 510a: who asked the last formal close, when the report says.
+                if let Some(by) = &report.last_shutdown {
+                    line.push_str(&format!(
+                        "; shutdown asked at {} by {}/{} ({}), closed at {}",
+                        by.requested_at_unix_ms,
+                        by.source,
+                        by.actor,
+                        by.request_id,
+                        by.completed_at_unix_ms.map_or_else(|| "-".to_owned(), |at| at.to_string()),
+                    ));
                 }
                 line
             }

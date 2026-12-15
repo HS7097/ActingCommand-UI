@@ -49,7 +49,7 @@ use super::settings::{self, AutostartView, SettingsView, StartView};
 use super::stop::{Review, StopTarget, Stops};
 use super::switch::{Request, SwitchTarget, Switches};
 use super::tasks::{self, Listing, SwitchesNow, TasksNow, TasksView};
-use super::tools::{Displays, NameTable, NamesRead, PackTable, WatchdogRead};
+use super::tools::{Displays, LastShutdown, NameTable, NamesRead, PackTable, WatchdogRead};
 use crate::ledger::resume::ResumeElsewhere;
 use crate::strings::{fill, Labels, Language};
 
@@ -420,6 +420,10 @@ pub struct Model {
     autostart: Autostart,
     /// How many runs of `watchdog status` were asked for.
     autostart_asks: u64,
+    /// #524 510a: who asked the Runtime to shut down, and when, as a watchdog report that came
+    /// while it was not running says (`last_shutdown`); none once the link changes, so a report
+    /// of an earlier stop never speaks for a later one.
+    stopped_by: Option<LastShutdown>,
     /// Which account's picture the right column shows, and what the picture thread found.
     pictures: Pictures,
     /// Each account's operations of its device, and the confirmation asked (UI-3e1-a).
@@ -603,6 +607,7 @@ impl Model {
             page: Page::Main,
             autostart: Autostart::NotAsked,
             autostart_asks: 0,
+            stopped_by: None,
             pictures: Pictures::default(),
             rescue: Rescue::default(),
             stops: Stops::default(),
@@ -742,6 +747,20 @@ impl Model {
         }
     }
 
+    /// #524 510a: who asked the Runtime to shut down, and when, while it is not running and a
+    /// report read since it went says so.
+    pub fn stopped_by(&self) -> Option<&LastShutdown> {
+        match self.link {
+            Link::Absent(_) => self.stopped_by.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// #524 510a: the link changed: what a report said of an earlier stop goes.
+    pub fn forget_stopped_by(&mut self) {
+        self.stopped_by = None;
+    }
+
     /// Whether a run of `watchdog status` may be asked for, the settings page being gone to:
     /// not while one is out, whose answer is on its way.
     pub fn autostart_due(&self) -> bool {
@@ -760,6 +779,10 @@ impl Model {
     pub fn apply_autostart(&mut self, ask: u64, read: WatchdogRead) -> bool {
         if !matches!(self.autostart, Autostart::Asked(out) if out == ask) {
             return false;
+        }
+        // #524 510a: what it says of who stopped the Runtime counts only while it is down.
+        if let (WatchdogRead::Report(report), Link::Absent(_)) = (&read, &self.link) {
+            self.stopped_by = report.last_shutdown.clone();
         }
         self.autostart = Autostart::Read(read);
         true

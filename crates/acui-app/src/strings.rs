@@ -201,6 +201,13 @@ pub struct Labels {
     pub sensitivities: [&'static str; 4],
     /// `EventSource`, in the contract's declaration order.
     pub sources: [(&'static str, &'static str); 8],
+    /// #524 510a: `EventActor`, in the contract's declaration order: who a request came from.
+    pub actors: [(&'static str, &'static str); 8],
+    /// #524 510a: who asked the Runtime to shut down, and when, while it is not running and the
+    /// watchdog's report says so (`last_shutdown`, Runtime 0.12.166): the source's name, the
+    /// actor's, the time asked, and the time it was closed when that was read.
+    pub shutdown_by: &'static str,
+    pub shutdown_by_done: &'static str,
     /// Field key to label, for the instance card and the detail pane; the four before the last are
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
@@ -928,6 +935,11 @@ pub struct Labels {
     /// Runtime 0.12.164: a pause lifted while another application of the same instance held it,
     /// its reconnect following once the instance is free (`scheduling_resume_reconnect_deferred`).
     pub pause_life_resumed_reconnect_deferred: &'static str,
+    /// #524 510a: a client action's control after the row's name: the console's own launcher
+    /// presses (`request_shutdown`, `launcher.start`, `launcher.start.skipped_running`).
+    pub control_request_shutdown: &'static str,
+    pub control_launcher_start: &'static str,
+    pub control_launcher_start_running: &'static str,
     pub pause_life_resumed_reconnect_deferred_detail: &'static str,
     pub pause_life_unread: &'static str,
     pub pause_life_nothing_in_the_way: &'static str,
@@ -2706,6 +2718,18 @@ pub const ZH: Labels = Labels {
         ("system", "系统"),
         ("adapter", "适配器"),
     ],
+    actors: [
+        ("user", "本人"),
+        ("runtime", "运行时"),
+        ("scheduler", "调度器"),
+        ("cli", "命令行"),
+        ("ui", "界面"),
+        ("lab", "实验台"),
+        ("agent", "智能体"),
+        ("system", "系统"),
+    ],
+    shutdown_by: "Runtime 由{}（{}）在 {} 请求关闭",
+    shutdown_by_done: "Runtime 由{}（{}）在 {} 请求关闭，{} 关完",
     fields: [
         ("source", "读面"),
         ("latest_sequence", "账本最新序号"),
@@ -3332,6 +3356,9 @@ pub const ZH: Labels = Labels {
     pause_life_resumed_without_backend: "iOS 手机已解除暂停，没有连接",
     pause_life_resumed_without_backend_detail: "iOS 手机的暂停已解除；这一版 Runtime 还不能操控它，没有连接实例",
     pause_life_resumed_reconnect_deferred: "已解除暂停，等实例空下来再连接",
+    control_request_shutdown: "请求关闭",
+    control_launcher_start: "启动 Runtime",
+    control_launcher_start_running: "启动（Runtime 已在运行）",
     pause_life_resumed_reconnect_deferred_detail: "暂停已解除；当时同一台实例上的另一个应用正占着它，等它空下来就会连接，再跑这个应用的启动任务",
     pause_life_unread: "这一版控制台不认识，原样见载荷",
     pause_life_nothing_in_the_way: "当时没读到挡着的东西",
@@ -4571,6 +4598,18 @@ pub const EN: Labels = Labels {
         ("system", "System"),
         ("adapter", "Adapter"),
     ],
+    actors: [
+        ("user", "a person"),
+        ("runtime", "the Runtime"),
+        ("scheduler", "the scheduler"),
+        ("cli", "the CLI"),
+        ("ui", "the UI"),
+        ("lab", "the Lab"),
+        ("agent", "an agent"),
+        ("system", "the system"),
+    ],
+    shutdown_by: "The Runtime was asked to shut down by {} ({}) at {}",
+    shutdown_by_done: "The Runtime was asked to shut down by {} ({}) at {}, and was closed at {}",
     fields: [
         ("source", "Read Face"),
         ("latest_sequence", "Latest Sequence"),
@@ -5197,6 +5236,9 @@ pub const EN: Labels = Labels {
     pause_life_resumed_without_backend: "iOS Phone's Pause Lifted, Nothing Connected",
     pause_life_resumed_without_backend_detail: "The iOS phone's pause was lifted; this Runtime version cannot operate it yet, so no instance was connected",
     pause_life_resumed_reconnect_deferred: "Pause Lifted, Connecting Once the Instance Is Free",
+    control_request_shutdown: "Request Shutdown",
+    control_launcher_start: "Start the Runtime",
+    control_launcher_start_running: "Start (the Runtime Was Running)",
     pause_life_resumed_reconnect_deferred_detail: "The pause was lifted; another application on the same instance held it then, so it connects once the instance is free, before this application's startup run",
     pause_life_unread: "Not known to this console version; see the payload as it is",
     pause_life_nothing_in_the_way: "Nothing was read in the way then",
@@ -6371,6 +6413,11 @@ impl Labels {
 
     pub fn source<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.sources, wire).unwrap_or(wire)
+    }
+
+    /// #524 510a: an `EventActor` word's name, or the word itself.
+    pub fn actor<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.actors, wire).unwrap_or(wire)
     }
 
     pub fn recovery_gap<'a>(&self, wire: &'a str) -> &'a str {

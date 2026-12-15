@@ -1061,6 +1061,24 @@ const PAUSE_LIFTED_NOT_QUIET: &str = "scheduling_pause_lifted_not_quiet";
 /// projection's outcome has one of the seven codes on top. Any other record is none, another code of
 /// `device_state_observed` among them (the emulator watch's `emulator_autostart_skipped`, the idle
 /// check's `instance_idle_action`), and shows as before.
+/// #524 510a: the control a `client.action` record names (`client_control_id`, which its
+/// public projection keeps: contract `event/payload.rs` 14475, 14766-14768 at fac44cca), as the
+/// client recorded it; `None` for any other record and for one that names none. The console's
+/// own are its launcher's presses (`record_press`): `request_shutdown`, `launcher.start` and
+/// `launcher.start.skipped_running`.
+pub fn client_control(event: &ProjectedEvent) -> Option<&str> {
+    if event.event_type != EventType::ClientAction {
+        return None;
+    }
+    let ProjectionPayload::Public(payload) = &event.payload else {
+        return None;
+    };
+    let PublicEventPayload::Client(payload) = payload.as_ref() else {
+        return None;
+    };
+    payload.client_control_id()
+}
+
 pub fn pause_moment(event: &ProjectedEvent) -> Option<PauseMoment> {
     if event.event_type != EventType::RuntimeLifecycleObserved {
         return None;

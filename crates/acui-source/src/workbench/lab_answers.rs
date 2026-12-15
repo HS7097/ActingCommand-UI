@@ -327,6 +327,40 @@ pub struct WatchdogReport {
     /// Of a task that differs, what differs; of one the report could not tell, what it
     /// said of why.
     pub detail: Option<String>,
+    /// #524 510a: who asked the Runtime to shut down, and when, while the report judges its last
+    /// stop a formal close the daemon's log names (`last_shutdown`, Runtime 0.12.166); `None`
+    /// otherwise, and for a member not of its shape.
+    pub last_shutdown: Option<LastShutdown>,
+}
+
+/// #524 510a: `last_shutdown` of a watchdog report (Runtime watchdog `gate_sd_watch.rs` 233-262 at
+/// a5fa519f): the accepted shutdown request's time and id, its `source` and `actor` words, its
+/// `channel` and `via` when it came through a door, and when the Runtime finished closing when
+/// that was read. The words are kept as written: one this console has no name for shows as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastShutdown {
+    pub requested_at_unix_ms: u64,
+    pub request_id: String,
+    pub source: String,
+    pub actor: String,
+    pub channel: Option<String>,
+    pub via: Option<String>,
+    pub completed_at_unix_ms: Option<u64>,
+}
+
+/// `last_shutdown` of `document`, when it is of its shape.
+fn last_shutdown(document: &Value) -> Option<LastShutdown> {
+    let member = document.get("last_shutdown")?;
+    let word = |name: &str| member.get(name).and_then(Value::as_str).map(str::to_owned);
+    Some(LastShutdown {
+        requested_at_unix_ms: member.get("requested_at_unix_ms")?.as_u64()?,
+        request_id: word("request_id")?,
+        source: word("source")?,
+        actor: word("actor")?,
+        channel: word("channel"),
+        via: word("via"),
+        completed_at_unix_ms: member.get("completed_at_unix_ms").and_then(Value::as_u64),
+    })
 }
 
 impl WatchdogReport {
@@ -415,7 +449,8 @@ pub fn parse_watchdog(stdout: &[u8]) -> Result<WatchdogReport, String> {
             }
         },
     };
-    Ok(WatchdogReport { task, decision, category, exit: None, attention, detail })
+    let last_shutdown = last_shutdown(&document);
+    Ok(WatchdogReport { task, decision, category, exit: None, attention, detail, last_shutdown })
 }
 
 /// The report's own words for the log: only so much of them.
@@ -524,6 +559,39 @@ mod tests {
         let mut report = parse_watchdog(alive("", registered, down).as_bytes()).expect("a report");
         report.exit = Some(0);
         assert!(report.says_wrong());
+    }
+
+    #[test]
+    fn who_asked_for_a_formal_close_is_read_and_a_member_of_another_shape_is_none() {
+        let registered = r#"{"registered": true}"#;
+        let down = r#"{"code": "watchdog_runtime_not_alive", "category": "warning"}"#;
+        let plain = parse_watchdog(alive("", registered, down).as_bytes()).expect("a report");
+        assert_eq!(plain.last_shutdown, None);
+        let with = |member: &str| {
+            let report = alive("", registered, down);
+            let report = report.replacen("\"alive\": true", &format!("\"last_shutdown\": {member}"), 1);
+            parse_watchdog(report.as_bytes()).expect("a report with the member")
+        };
+        let asked = with(
+            r#"{"requested_at_unix_ms": 1000, "request_id": "request-a", "source": "ui",
+                "actor": "user", "channel": "ui", "completed_at_unix_ms": 3000}"#,
+        );
+        assert_eq!(
+            asked.last_shutdown,
+            Some(LastShutdown {
+                requested_at_unix_ms: 1000,
+                request_id: "request-a".to_owned(),
+                source: "ui".to_owned(),
+                actor: "user".to_owned(),
+                channel: Some("ui".to_owned()),
+                via: None,
+                completed_at_unix_ms: Some(3000),
+            })
+        );
+        // A member without its time is of no shape this console reads: none, the report stands.
+        let broken = with(r#"{"request_id": "request-a", "source": "ui", "actor": "user"}"#);
+        assert_eq!(broken.last_shutdown, None);
+        assert_eq!(broken.decision, "watchdog_runtime_not_alive");
     }
 
     #[test]
