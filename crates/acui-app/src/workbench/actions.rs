@@ -1362,6 +1362,9 @@ impl Actions {
                         // Its emulator was off: over once the instance does anything, its
                         // emulator's start or the startup run among them.
                         ResumedDevice::EmulatorNotRunning => paused || doing.is_some(),
+                        // Its reconnect waits for the device: over once the instance does
+                        // anything, its startup run after the reconnect among them.
+                        ResumedDevice::ReconnectDeferred => paused || doing.is_some(),
                         // Its reconnect failed: over once a run is on the device, which connected
                         // it after all.
                         ResumedDevice::ReconnectFailed(_) => paused || doing.is_some_and(runs),
@@ -2975,6 +2978,14 @@ impl AccountWritten {
                              scheduling_resume_without_backend"
                         ),
                     ),
+                    ResumedDevice::ReconnectDeferred => report::log_quiet(
+                        thread,
+                        &format!(
+                            "{prefix}: resumed at revision {revision}; another application \
+                             of the device held it, so its reconnect follows once the device \
+                             is free: scheduling_resume_reconnect_deferred"
+                        ),
+                    ),
                     ResumedDevice::HeldAgain => report::log_quiet(
                         thread,
                         &format!(
@@ -3153,6 +3164,21 @@ pub fn back_to_file_pressed(ui: &Ui) {
     let view = ui.model.borrow().preset_view();
     if matches!(view, PresetView::Read { can_write: true, back_to_file: true, .. }) {
         send_config(ui, ConfigEdit::preset_back_to_file(), Field::TopBar);
+    }
+}
+
+/// #524 509z: the performance panel's "emulators run in the foreground / background": the
+/// setting `emulator_host.next_start`, taken at the host program's next start, written as any of
+/// the panel's settings, so at most one write is out at a time and none while one is
+/// (`PresetView::can_write`). A pick of the setting in effect sends nothing; nothing is queued.
+pub fn host_picked(ui: &Ui, background: bool) {
+    let (writable, now) = {
+        let model = ui.model.borrow();
+        let writable = matches!(model.preset_view(), PresetView::Read { can_write: true, .. });
+        (writable, model.host_desk().map(|host| host.next_background))
+    };
+    if writable && now.is_some_and(|now| now != background) {
+        send_config(ui, ConfigEdit::host_next_start(background), Field::TopBar);
     }
 }
 

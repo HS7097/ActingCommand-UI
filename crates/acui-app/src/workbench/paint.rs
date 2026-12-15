@@ -18,6 +18,7 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::device_resume::{miss_lines, MissWords, ResumeLanded};
+use acui_source::host_desk::{HeldBy, HostDesk, HostMismatch, HostNow};
 use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
@@ -2013,6 +2014,59 @@ pub fn preset(ui: &Ui) {
         window.set_concurrency_note(lines.note.into());
         window.set_concurrency_ready(writable && lines.ready);
         window.set_concurrency_back_offered(lines.back_to_file);
+    }
+    // #524 509z: where the emulator host program's next start belongs, while the status names it,
+    // and where it runs now.
+    let host = ui.model.borrow().host_desk().cloned();
+    window.set_host_shown(host.is_some());
+    if let Some(host) = host {
+        window.set_host_next_background(host.next_background);
+        window.set_host_note(host_note(labels, &host).into());
+    }
+}
+
+/// #524 509z: under the emulator row: that the setting takes effect at the next full close, where
+/// the host program runs now, and, while that is not where the setting says, why.
+fn host_note(labels: &Labels, host: &HostDesk) -> String {
+    let now = match &host.now {
+        HostNow::NotRunning => labels.host_now_off.to_owned(),
+        HostNow::Foreground => labels.host_now_foreground.to_owned(),
+        HostNow::Background => labels.host_now_background.to_owned(),
+        HostNow::Other(desktop) => fill(labels.host_now_other, &[desktop]),
+        HostNow::Unreadable(cause) => fill(labels.host_now_unreadable, &[cause]),
+    };
+    let mut note = fill(labels.host_note, &[&now]);
+    match host.mismatch {
+        Some(HostMismatch::HostOnOtherDesktop) => note.push_str(labels.host_waits),
+        Some(HostMismatch::EmulatorsOnOtherDesktop) => note.push_str(labels.host_emulators_elsewhere),
+        None => {}
+    }
+    // What the move waits for, when the Runtime was asked it (Runtime 0.12.165).
+    if let Some(pending) = &host.pending {
+        if !pending.running.is_empty() {
+            let each: Vec<String> = pending
+                .running
+                .iter()
+                .map(|one| fill(labels.host_holding, &[&one.alias, held_by(labels, one.held_by)]))
+                .collect();
+            note.push_str(&fill(labels.host_waiting_for, &[&each.join(labels.host_holding_separator)]));
+        }
+        if pending.unmanaged > 0 {
+            note.push_str(&fill(labels.host_unmanaged, &[&pending.unmanaged.to_string()]));
+        }
+    }
+    note
+}
+
+/// #524 509z: what holds an application whose emulator still runs, in words.
+fn held_by(labels: &Labels, held_by: HeldBy) -> &'static str {
+    match held_by {
+        HeldBy::Person => labels.host_held_person,
+        HeldBy::Tool => labels.host_held_tool,
+        HeldBy::Operator => labels.host_held_operator,
+        HeldBy::NotAutostarted => labels.host_held_not_autostarted,
+        HeldBy::Run => labels.host_held_run,
+        HeldBy::Free => labels.host_held_free,
     }
 }
 
@@ -5729,6 +5783,10 @@ fn account_said_text(
                 }
                 ResumedDevice::WithoutBackend => {
                     (labels.account_resumed_without_backend.to_owned(), false)
+                }
+                // Another application of the device held it: it connects once it is free.
+                ResumedDevice::ReconnectDeferred => {
+                    (labels.account_resumed_reconnect_deferred.to_owned(), false)
                 }
                 ResumedDevice::HeldAgain => (labels.account_resumed_held_again.to_owned(), !informs),
                 ResumedDevice::PlayerHolds => {

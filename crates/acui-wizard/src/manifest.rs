@@ -181,6 +181,31 @@ pub fn speaks(declaration: &Value, interface: &str) -> Option<[u64; 2]> {
     (min <= max).then_some([min, max])
 }
 
+/// Every interface name this wizard knows: the six of v1 and `runtime-outcomes`, the first added
+/// after it (Runtime `contracts/component-interfaces.md` "Vocabulary (v1)" and "Parse rules").
+pub const KNOWN_INTERFACES: [&str; 7] = [
+    "actingd-config",
+    "install-selection",
+    "install-control",
+    "ledger",
+    "runtime-client",
+    "package",
+    "runtime-outcomes",
+];
+
+/// The interface names `declaration` gives that this wizard does not know, in its order: a
+/// reader logs them and checks only the edges it knows (Runtime
+/// `contracts/component-interfaces.md` 610-611 at 04b2c8ce). None when it is no declaration.
+pub fn unknown_interfaces(declaration: &Value) -> Vec<String> {
+    if declaration.get("schema_version").and_then(Value::as_str) != Some(INTERFACES_SCHEMA) {
+        return Vec::new();
+    }
+    let Some(speaks) = declaration.get("speaks").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    speaks.keys().filter(|name| !KNOWN_INTERFACES.contains(&name.as_str())).cloned().collect()
+}
+
 /// The `package` edge a standard package must pass to be installed beside a Runtime: the
 /// highest revision the bundle declares lies within the Runtime's range (Runtime
 /// `crates/lab-rescue/src/install/place.rs` `plan`, `own[0] <= declared[1] && declared[1] <=
@@ -332,6 +357,14 @@ mod tests {
         });
         assert_eq!(speaks(&declaration, "package"), Some([3, 3]));
         assert_eq!(speaks(&declaration, "ledger"), None);
+        assert!(unknown_interfaces(&declaration).is_empty());
+        let newer = json!({
+            "schema_version": INTERFACES_SCHEMA,
+            "speaks": {"ledger": [3, 14], "external-proxy": [1, 1], "package": [3, 47]},
+        });
+        assert_eq!(unknown_interfaces(&newer), vec!["external-proxy".to_owned()]);
+        assert_eq!(speaks(&newer, "ledger"), Some([3, 14]));
+        assert!(unknown_interfaces(&json!({"speaks": {"external-proxy": [1, 1]}})).is_empty());
         assert_eq!(speaks(&json!({"speaks": {"package": [3, 3]}}), "package"), None);
         assert_eq!(
             speaks(&json!({"schema_version": INTERFACES_SCHEMA, "speaks": {"package": [4, 3]}}), "package"),
