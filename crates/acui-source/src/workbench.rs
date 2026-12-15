@@ -2714,6 +2714,10 @@ pub enum SettingName {
     /// instance's device backends group, never as rows (`backends`): a start report names them.
     TouchBackend,
     CaptureBackend,
+    /// #524 509z: where the emulator host program's next start belongs (`emulator_host.next_start`,
+    /// a daily key since Runtime 0.12.165): the performance panel's own row, never a row of the
+    /// settings page; named for a start report that names it.
+    HostNextStart,
     /// A key of the tiers this file has no name for: its key-table name (a per-instance
     /// one's member), for the log only. A start report's key the key table does not have is
     /// one too, by the key itself.
@@ -2741,9 +2745,10 @@ pub enum ShownValue {
 }
 
 /// The page's tier of `key`: the Runtime's own, but none for the settings of the
-/// performance preset, which are all exact keys.
+/// performance panel, which are all exact keys: the preset's members, and where the emulators
+/// run (#524 509z, the panel's own row).
 fn shown_tier(key: &str) -> Option<SettingTier> {
-    if presets::MEMBERS.iter().any(|member| member.key == key) {
+    if presets::MEMBERS.iter().any(|member| member.key == key) || key == HOST_NEXT_START {
         return None;
     }
     match ui_tier(key) {
@@ -2767,6 +2772,7 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::Exact(DEBUGGING) => SettingName::LabDebugging,
         KeyName::PerInstance(TOUCH_BACKEND) => SettingName::TouchBackend,
         KeyName::PerInstance(CAPTURE_BACKEND) => SettingName::CaptureBackend,
+        KeyName::Exact(HOST_NEXT_START) => SettingName::HostNextStart,
         KeyName::Exact(other) | KeyName::PerInstance(other) => {
             SettingName::Unnamed(other.to_owned())
         }

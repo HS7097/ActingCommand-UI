@@ -484,6 +484,7 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::LabDebugging => labels.setting_lab_debugging,
         SettingName::TouchBackend => labels.backend_touch,
         SettingName::CaptureBackend => labels.backend_capture,
+        SettingName::HostNextStart => labels.setting_host_next_start,
         SettingName::Unnamed(_) => labels.setting_unnamed,
     }
 }
@@ -580,7 +581,7 @@ pub fn effect_words(labels: &Labels, name: &SettingName, settable: bool) -> Opti
         SettingName::QuietTimesHost | SettingName::QuietTimes => Some(labels.setting_effect_round),
         SettingName::IdleAction => Some(labels.setting_effect_idle),
         SettingName::EvidenceMaxAgeDays => Some(labels.setting_effect_frames),
-        SettingName::TouchBackend | SettingName::CaptureBackend => None,
+        SettingName::TouchBackend | SettingName::CaptureBackend | SettingName::HostNextStart => None,
         SettingName::StartEmulator if settable => Some(labels.setting_effect_autostart),
         SettingName::StartEmulator
         | SettingName::MumuRoot
