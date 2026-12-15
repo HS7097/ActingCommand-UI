@@ -4,8 +4,8 @@
     "actingd-config": [5, 32],
     "install-selection": [1, 1],
     "install-control": [0, 0],
-    "ledger": [3, 14],
-    "runtime-client": [12, 25],
+    "ledger": [3, 15],
+    "runtime-client": [12, 26],
     "package": [1, 2],
     "runtime-outcomes": [1, 1]
   }

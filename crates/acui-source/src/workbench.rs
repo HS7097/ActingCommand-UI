@@ -1079,6 +1079,37 @@ pub fn client_control(event: &ProjectedEvent) -> Option<&str> {
     payload.client_control_id()
 }
 
+/// #524 510b (LIFECYCLE-PHASE, Runtime runtime-client 26): a runtime lifecycle record's phase as
+/// a page asked `with_lifecycle_phase` carries it (`PublicPayload::lifecycle_phase`, contract
+/// `event/payload.rs` 14499-14532, 14695-14714 at 890141d9): its word, a shutdown request's
+/// decision, and whether it is a drill's. The words are open: one this console has no name for
+/// shows as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LifecyclePhase<'a> {
+    pub kind: &'a str,
+    pub decision: Option<&'a str>,
+    pub drill: bool,
+}
+
+/// The phase `event` carries, when it is a runtime lifecycle record of a page that asked for it.
+pub fn lifecycle_phase(event: &ProjectedEvent) -> Option<LifecyclePhase<'_>> {
+    if event.event_type != EventType::RuntimeLifecycleObserved {
+        return None;
+    }
+    let ProjectionPayload::Public(payload) = &event.payload else {
+        return None;
+    };
+    let PublicEventPayload::Runtime(payload) = payload.as_ref() else {
+        return None;
+    };
+    let phase = payload.lifecycle_phase()?;
+    Some(LifecyclePhase {
+        kind: phase.kind().as_str(),
+        decision: phase.decision().map(|word| word.as_str()),
+        drill: phase.drill(),
+    })
+}
+
 pub fn pause_moment(event: &ProjectedEvent) -> Option<PauseMoment> {
     if event.event_type != EventType::RuntimeLifecycleObserved {
         return None;

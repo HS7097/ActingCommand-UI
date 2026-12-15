@@ -267,7 +267,9 @@ impl EvidenceSource {
         cursor: Option<RuntimeEventQueryCursor>,
         recovery: RunRecovery,
     ) -> Result<RuntimeEventQueryPage> {
-        let request = page_request(limit, cursor, self.snapshot_position(), recovery, true)?;
+        // The pinned reader projects both, whatever Runtime wrote the ledger.
+        let request =
+            page_request(limit, cursor, self.snapshot_position(), recovery, true, true)?;
         actingcommand_ledger_forensics::query_view_page(
             &self.snapshot_for_read(),
             query,
@@ -433,6 +435,10 @@ pub struct OnlineSource {
     /// Runtime's build manifest as the session opened (`asks_sampling`); why not, when that
     /// manifest could not be read, and then no page asks.
     sampling: Result<bool, String>,
+    /// #524 510b: whether every page asks for its lifecycle records' phases, by the Runtime's
+    /// build manifest as the session opened (`asks_lifecycle_phase`); a manifest that does not
+    /// read is no.
+    lifecycle: bool,
 }
 
 /// How a kept connection is made again: `OnlineSource::connect` for the main
@@ -1026,6 +1032,7 @@ impl OnlineSource {
             unstated.into_error("在线读面不可用 / online source unavailable: ")
         })?;
         let sampling = asks_sampling();
+        let lifecycle = asks_lifecycle_phase().unwrap_or(false);
         Ok(Self {
             root,
             main,
@@ -1035,6 +1042,7 @@ impl OnlineSource {
             read_complete: Cell::new(None),
             instances: RefCell::new(read.instances),
             sampling,
+            lifecycle,
         })
     }
 
@@ -1171,7 +1179,8 @@ impl OnlineSource {
     ) -> Result<RuntimeEventQueryPage> {
         let pin = self.snapshot.get();
         check_online_page(query, pin)?;
-        let request = page_request(limit, cursor, pin, recovery, matches!(self.sampling, Ok(true)))?;
+        let sampling = matches!(self.sampling, Ok(true));
+        let request = page_request(limit, cursor, pin, recovery, sampling, self.lifecycle)?;
         let page = self.pages.exchange(&self.root, |client| {
             client.query_event_page(query.clone(), ProjectionProfile::Ui, request.clone())
         })?;
@@ -1242,6 +1251,7 @@ fn page_request(
     snapshot: u64,
     recovery: RunRecovery,
     sampling: bool,
+    lifecycle: bool,
 ) -> Result<RuntimeEventQueryPageRequest> {
     let request = RuntimeEventQueryPageRequest::new(limit, cursor)
         .map_err(|error| anyhow!("页请求无效：{}", error.code()))?
@@ -1253,7 +1263,9 @@ fn page_request(
     };
     // Workflow #392: each effect intent with the boxes its points were drawn in; unasked, the
     // request serializes as before.
-    Ok(if sampling { request.with_sampling() } else { request })
+    let request = if sampling { request.with_sampling() } else { request };
+    // #524 510b: each lifecycle record with its phase; unasked, as before.
+    Ok(if lifecycle { request.with_lifecycle_phase() } else { request })
 }
 
 /// Which read face `--source` asks for.
@@ -1563,6 +1575,19 @@ pub const SAMPLING_REVISION: u64 = 22;
 /// (`runtime_client_revision`).
 pub fn asks_sampling() -> Result<bool, String> {
     runtime_client_revision().map(|revision| revision >= SAMPLING_REVISION)
+}
+
+/// #524 510b (LIFECYCLE-PHASE): the first `runtime-client` revision whose event page carries each
+/// runtime lifecycle record's phase when asked (`RuntimeEventQueryPageRequest::with_lifecycle_phase`).
+/// A Runtime that declares less cannot decode a page request that names it and ends the
+/// connection (Runtime 890141d9 `crates/actingcommand-contract/src/runtime.rs:3813-3820`).
+pub const LIFECYCLE_PHASE_REVISION: u64 = 26;
+
+/// Whether the pages asked of the Runtime may ask for the lifecycle records' phases: its build
+/// manifest declares `LIFECYCLE_PHASE_REVISION` or later. Why not, when the manifest cannot be
+/// read (`runtime_client_revision`).
+pub fn asks_lifecycle_phase() -> Result<bool, String> {
+    runtime_client_revision().map(|revision| revision >= LIFECYCLE_PHASE_REVISION)
 }
 
 /// The folder of the Runtime's programs this run starts and asks, the one its `actingd.exe` sits
