@@ -2029,10 +2029,11 @@ component FrameCanvas inherits Rectangle {
     property <length> frame-width: root.extent-width * root.fit * 1px;
     property <length> frame-height: root.extent-height * root.fit * 1px;
     // #524 509r (the owner's word of 12-12): a frame sits at the left, as what is under it does,
-    // and nothing is drawn beside it; only the box that says why there is no frame yet is filled.
+    // and nothing is drawn beside it. 509z (her word of 12-15): no box is filled while there is no
+    // frame yet either; only its words show, where the frame will be, so nothing under it moves.
     property <length> frame-x: root.ready ? 0px : (root.width - root.frame-width) / 2;
     property <length> frame-y: (root.height - root.frame-height) / 2;
-    background: root.ready ? transparent : #1c1c1c;
+    background: transparent;
     border-radius: 3px;
     clip: true;
     accessible-role: image;
@@ -2134,7 +2135,8 @@ component FrameCanvas inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: Scale.body-font;
-        color: root.empty-failed ? Severity.error : #d0d0d0;
+        // On the card itself now, no box under it: the skin's grey, as every caption's.
+        color: root.empty-failed ? Severity.error : Look.text-caption;
         accessible-role: none;
     }
 }
