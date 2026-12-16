@@ -1,32 +1,40 @@
 <p align="right">🌐 <a href="./README.md">English</a> · <b>简体中文</b></p>
 
-# ActingCommand 监控台
+# ActingCommand UI
 
-在 Windows 上看每台设备的画面、今天的任务和资源余量，也可以暂停调度、调整目标、查找失败原因。**监控台是操作窗口，任务由后台的 [Runtime](https://github.com/HS7097/ActingCommand-Runtime) 执行。** 关掉窗口，后台任务仍可能继续。
+Windows 原生监控台（Rust / Slint）与离线安装向导。`acui` 通过 [Runtime](https://github.com/HS7097/ActingCommand-Runtime) 控制调度，按应用展示画面、资源池、任务与目标；在线和离线账本视图均为只读。退出监控台不终止 `actingd`。
 
-**第一次来？** 先看[项目主页与成员](https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md)。目前没有公开的新版游戏任务包和完整安装集。`acsetup.exe` 是离线向导，不会下载这些文件。
+<div align="center">
 
-## 已经装好 Runtime
+**首席执行官 兼 董事长** — HS7097<br/>
+**首席技术官 兼 首席架构师** — Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5<br/>
+**董事会秘书 兼 首席审计官** — Claude Opus 5.5 · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini Neon · Astra 6.3<br/>
+**首席技术工程师** — GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5<br/>
+**运维总监** — GPT‑6 Astra<br/>
+**运维主管** — GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017<br/>
+**业务运营组长** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini Neon · Gemini Hydrogen
 
-从 [Releases](https://github.com/HS7097/ActingCommand-UI/releases) 取最新预发布的 `acui-windows-*.zip`，对照同版 `SHA256SUMS` 校验。假设解压到 `.\ui\`，现有安装在旁边的 `.\AC\`，从上一级目录运行：
+</div>
+
+[项目总览](https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md) · [UI Releases](https://github.com/HS7097/ActingCommand-UI/releases) · [Runtime Releases](https://github.com/HS7097/ActingCommand-Runtime/releases)
+
+## 启动
+
+`.\ui\` 为经 `SHA256SUMS` 校验的 `acui-windows-<sha>.zip` 展开目录，`.\AC\` 为现有单根安装。
 
 ```powershell
 .\ui\acui.exe --root "$PWD\AC" --lang zh
 ```
 
-`--root` 指向含 `actingd.config.json` 的安装目录，不是其中的 `state` 文件夹。
-
-- **看进度：** 左侧选应用，右侧看「实时画面」「日常任务」和「目标」。
-- **接手操作：** 选「暂停这个应用的调度」；要停全部，长按「全部暂停」。等界面确认生效再操作。
-- **查原因：** 打开「排障与账本」，按应用和任务筛选。
+`--root` 指定含 `actingd.config.json` 的安装根。独立运行时可用 `--state-root <状态根副本> --source offline` 离线读取账本。`acsetup` 所需的离线安装集不随 UI 分发。
 
 <details>
-<summary>版本搭配与已知限制</summary>
+<summary>接口与兼容性</summary>
 
 写于 2026-12-16，对应最新的 **UI v0.12.78**。
 
 - **搭配。** v0.12.78 基于 Runtime v0.12.167（提交 396c62e6）构建，声明 `actingd-config` [5, 32]、`ledger` [3, 15]、`runtime-client` [12, 27] 和 `runtime-outcomes` [1, 1]。兼容性取决于接口，不要求两个版本号相同。
-- 「添加应用」暂时不能提交。请用安装目录里的 `tools\actinglab.exe help instance add` 查看参数。设置表格目前只可切换后端，其他调度选项在各应用的自动规则里改。
+- 应用注册走 Lab 的 `instance add`；设置矩阵仅支持后端切换，其他调度参数由各应用的自动规则管理。
 
 </details>
 
