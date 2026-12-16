@@ -420,9 +420,13 @@ impl ExecutionBackendProvider for FixtureProvider {
         instance_alias: &str,
     ) -> DeviceResult<ForegroundApplicationObservation> {
         self.instance(instance_alias)?;
+        // A fake device is no Android handset, so it carries no Android user on either side
+        // (Workflow #515 T3, Runtime ed6d713b `crates/execution-kernel/src/provider.rs:1855-1868`).
         Ok(ForegroundApplicationObservation {
             foreground: Some(APPLICATION_ID.to_owned()),
+            foreground_user: None,
             assigned: APPLICATION_ID.to_owned(),
+            assigned_user: None,
         })
     }
 }

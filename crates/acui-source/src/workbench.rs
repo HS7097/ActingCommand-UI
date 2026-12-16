@@ -1552,6 +1552,87 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
     })
 }
 
+/// Workflow #515 ACIPB-WIRE fix round 1 (Runtime ed6d713b `contracts/device-binding.md:251-263`):
+/// the two codes an Android handset whose touch is ACIPB refuses an input with, nothing sent, of
+/// no ladder class (runtime-host `codes.rs:2074-2092`), and the value that says why
+/// (`acipb_problem`, contract `outcome/keys.rs:607`, a vocabulary token, which the public
+/// projection keeps, contract `outcome.rs:931-940, 1278-1309`).
+const ACIPB_FRAME_REQUIRED: &str = "input_acipb_frame_required";
+const ACIPB_UNSUPPORTED: &str = "input_acipb_unsupported";
+const ACIPB_PROBLEM: &str = "acipb_problem";
+
+/// An input an Android handset's ACIPB touch refused before anything was pressed (Workflow #515
+/// ACIPB-WIRE fix round 1, Runtime ed6d713b): denied at the input's admission, before its intent,
+/// on the request's `command.rejected` (runtime-host `host/input.rs:187-201`), or refused the same
+/// way by the touch's session after the admission, on its `input.failed` whose effect is not
+/// performed (`host/input.rs:512-551`), both through `acipb_input_refusal` (`host/input.rs:
+/// 61-82`). A run that holds such a press ends there each time, and no recovery ladder starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcipbRefusal {
+    /// `input_acipb_frame_required`: a coordinate input that rests on no frame the Runtime
+    /// committed (`acipb_problem` `frame_missing`); else `input_acipb_unsupported`, an input this
+    /// touch does not perform.
+    pub frame_required: bool,
+    /// The record's `acipb_problem` (device `codes.rs:530-540`): `frame_missing`, or
+    /// `point_outside` (a point outside the frame the input rests on), `plan_unusable` (a press
+    /// held as long as the session's idle time less a second, or longer), `key_unsupported` (a
+    /// key other than back) or `text_unsupported` (a text); a word this console has no name for
+    /// as it is. `None` when the record names none.
+    pub problem: Option<String>,
+}
+
+impl AcipbRefusal {
+    /// The refusal's code, as the wire spells it.
+    pub fn code(&self) -> &'static str {
+        if self.frame_required {
+            ACIPB_FRAME_REQUIRED
+        } else {
+            ACIPB_UNSUPPORTED
+        }
+    }
+
+    /// The refusal `code` is, without its problem: for a record that names one as the failure it
+    /// tells of (a notice's `failure_code`). `None` for any other code.
+    pub fn of_code(code: &str) -> Option<Self> {
+        let frame_required = match code {
+            ACIPB_FRAME_REQUIRED => true,
+            ACIPB_UNSUPPORTED => false,
+            _ => return None,
+        };
+        Some(Self { frame_required, problem: None })
+    }
+}
+
+/// The ACIPB refusal `event` records ([`AcipbRefusal`]): a `command.rejected` or `input.failed`
+/// record whose public projection's outcome has one of the two codes, on top or under it. Any
+/// other record is none.
+pub fn acipb_refusal(event: &ProjectedEvent) -> Option<AcipbRefusal> {
+    if event.event_type != EventType::CommandRejected && event.event_type != EventType::InputFailed
+    {
+        return None;
+    }
+    let ProjectionPayload::Public(payload) = &event.payload else {
+        return None;
+    };
+    let (PublicEventPayload::Command(payload) | PublicEventPayload::Input(payload)) =
+        payload.as_ref()
+    else {
+        return None;
+    };
+    acipb_of(payload.outcome()?)
+}
+
+/// The first node of `outcome`, it or one it links, depth first, with one of the two codes.
+fn acipb_of(outcome: &Outcome) -> Option<AcipbRefusal> {
+    let frame_required = match outcome.code().as_str() {
+        ACIPB_FRAME_REQUIRED => true,
+        ACIPB_UNSUPPORTED => false,
+        _ => return outcome.causes().iter().find_map(|link| acipb_of(link.outcome())),
+    };
+    let problem = outcome.value(ACIPB_PROBLEM).and_then(|value| value.as_str()).map(str::to_owned);
+    Some(AcipbRefusal { frame_required, problem })
+}
+
 /// What a pause's failure says of it, by the Runtime's own receipt of it the client kept
 /// ([`RuntimeClientError::received_receipt`]), as the Lab tells its own apart (Runtime
 /// `crates/lab-ops/src/scheduling.rs` 207-234, `failed_pause`, at 1067dfaf).
@@ -3620,6 +3701,60 @@ mod tests {
             moment_of(&record),
             Some(PauseMoment::Standing { stage: None, in_the_way: None, cause: None })
         );
+    }
+
+    #[test]
+    fn an_acipb_refusal_says_its_code_and_why_after_the_projection() {
+        // As the admission writes it (Runtime ed6d713b runtime-host `host/input.rs:61-82`): the
+        // code on top, its `acipb_problem`, and a value the projection drops.
+        let refused = |code: &str, problem: &str| -> Outcome {
+            serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": "error",
+                "values": {"acipb_problem": problem, "raw_text": "dropped"},
+            }))
+            .expect("a record outcome's form")
+        };
+        for (code, problem, frame_required) in [
+            ("input_acipb_frame_required", "frame_missing", true),
+            ("input_acipb_unsupported", "point_outside", false),
+            ("input_acipb_unsupported", "plan_unusable", false),
+            ("input_acipb_unsupported", "key_unsupported", false),
+            ("input_acipb_unsupported", "text_unsupported", false),
+        ] {
+            let refusal = acipb_of(&refused(code, problem).codes_only());
+            assert_eq!(
+                refusal,
+                Some(AcipbRefusal { frame_required, problem: Some(problem.to_owned()) }),
+                "{code} {problem}"
+            );
+            assert_eq!(refusal.map(|refusal| refusal.code()), Some(code));
+        }
+        // Under another code, as a cause: found there.
+        let under: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "contained_task_page_unknown",
+            "category": "error",
+            "values": {},
+            "causes": [{
+                "code": "input_acipb_unsupported",
+                "category": "error",
+                "relation": "caused_by",
+                "values": {"acipb_problem": "key_unsupported"},
+            }],
+        }))
+        .expect("a record outcome's form");
+        assert_eq!(
+            acipb_of(&under.codes_only()),
+            Some(AcipbRefusal { frame_required: false, problem: Some("key_unsupported".to_owned()) })
+        );
+        // Another code anywhere: none.
+        let other: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "application_not_foreground",
+            "category": "error",
+            "values": {},
+        }))
+        .expect("a record outcome's form");
+        assert_eq!(acipb_of(&other), None);
     }
 
     /// A `runtime.failed` record's outcome as the Runtime 0.12.76 writes it, with values the
