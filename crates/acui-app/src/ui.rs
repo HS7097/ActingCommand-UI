@@ -1375,6 +1375,12 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::add::capture_picked(&ui, index);
         }
     });
+    // Slice D2: "add", sent at one press.
+    window.on_add_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::add::add_pressed(&ui);
+        }
+    });
     window.on_text_size_changed(|index| {
         if let Some(ui) = current() {
             ui.set_text_size(TextSize::from_index(index));
@@ -1560,8 +1566,10 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_add_advanced_hide(labels.add_advanced_hide.into());
     global.set_add_backends_note(labels.add_backends_note.into());
     global.set_add_confirm(labels.add_confirm.into());
-    global.set_add_later(labels.add_later.into());
     global.set_add_left_title(labels.add_left_title.into());
+    global.set_add_running_title(labels.add_running_title.into());
+    global.set_add_result_title(labels.add_result_title.into());
+    global.set_add_reread_operation(labels.add_reread_operation.into());
     global.set_config_file(labels.config_file.into());
     global.set_start_log(labels.start_log.into());
     global.set_open_settings(labels.open_settings.into());

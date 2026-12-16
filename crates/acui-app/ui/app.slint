@@ -580,7 +580,11 @@ export struct AddChoice {
 // phone is not added here; the same of the games; whether the game picked offers servers; what is
 // wrong with the name, in red, and in grey what it waits for or the name offered; whether
 // "advanced" is open, its two boxes' choices and what is wrong with the pair; an earlier add left
-// unfinished, whether it shows, its lines, red when that cannot be told.
+// unfinished, whether it shows, its lines, red when that cannot be told. The add itself (slice D2):
+// whether its button can be pressed, beside it what one press does, under it why it is off; while
+// an add runs, that it does and its lines (what, since when, its steps, how long); what the last
+// add came to, red when not added or not known, amber when added and not checked, the Lab's own
+// words under it, and whether "read again" is offered there (an interrupted add).
 export struct AddPanelData {
     open: bool,
     reading: bool,
@@ -605,6 +609,16 @@ export struct AddPanelData {
     left-shown: bool,
     left: string,
     left-failed: bool,
+    add-enabled: bool,
+    add-after: string,
+    add-off: string,
+    adding: bool,
+    progress: string,
+    result: string,
+    result-failed: bool,
+    result-warning: bool,
+    result-lab: string,
+    result-reread: bool,
 }
 
 // #524 509r2: one resource's reading under the live view: its name, how much (or why there is
@@ -782,8 +796,9 @@ export global Strings {
     in property <string> add-instance-note;
     // The panel "add an instance" (Workflow #492 C2): its title, "read again" and "close"; the
     // captions of its lists and of the name; "advanced" opened and closed, and in grey what the
-    // backends offered are; the add's own button, off, and beside it when it comes; the title of an
-    // earlier add left unfinished.
+    // backends offered are; the add's own button (slice D2); the title of an earlier add left
+    // unfinished; the titles of the add running and of what it came to; "read again" under an
+    // interrupted add.
     in property <string> add-title;
     in property <string> add-reread;
     in property <string> add-close;
@@ -795,8 +810,10 @@ export global Strings {
     in property <string> add-advanced-hide;
     in property <string> add-backends-note;
     in property <string> add-confirm;
-    in property <string> add-later;
     in property <string> add-left-title;
+    in property <string> add-running-title;
+    in property <string> add-result-title;
+    in property <string> add-reread-operation;
     in property <string> config-file;
     in property <string> start-log;
     // The top bar's way to the settings page and back; the settings page's groups.
@@ -4478,13 +4495,15 @@ component AddChoiceView inherits Rectangle {
     }
 }
 
-// The panel "add an instance" (Workflow #492 C2): it only shows. At its top its title, "read again"
-// while no read is out, and "close"; under them what the reads say, which way an add would go, and
-// the first prerequisite not met with which operation it names and where to look. Then the
+// The panel "add an instance" (Workflow #492 C2, D2). At its top its title, "read again" while no
+// read and no add is out, and "close"; under them what the reads say, which way an add would go,
+// and the first prerequisite not met with which operation it names and where to look. Then the
 // emulators to pick from, that a phone is not added here; the games, and the game picked's
 // servers; the name, as typed or offered, with what is wrong with it; "advanced", with the touch
 // and capture backends; in amber what could not be read but stops nothing; an earlier add left
-// unfinished; and last the add's own button, off, with when it comes.
+// unfinished. Last the add's own button, which sends at one press, with beside it what that press
+// does and under it why it is off; while an add runs, what it adds, its steps and how long; and
+// what the last add came to, with the Lab's own words, and under an interrupted add "read again".
 component AddInstancePanel {
     in property <AddPanelData> data;
     in property <[AddChoice]> emulators;
@@ -4503,6 +4522,7 @@ component AddInstancePanel {
     callback advanced-toggled();
     callback touch-picked(int);
     callback capture-picked(int);
+    callback add-pressed();
     vertical-stretch: 0;
     VerticalLayout {
         spacing: 8px;
@@ -4518,7 +4538,7 @@ component AddInstancePanel {
             }
             SkinButton {
                 text: Strings.add-reread;
-                enabled: !root.data.reading;
+                enabled: !root.data.reading && !root.data.adding;
                 clicked => {
                     root.reread();
                 }
@@ -4699,19 +4719,56 @@ component AddInstancePanel {
             text: root.data.left;
             failed: root.data.left-failed;
         }
-        // The add itself: the next slice's.
+        // The add itself (slice D2): one press sends it, with no confirmation; beside the button
+        // what that press does, under it why it is off.
         HorizontalLayout {
             spacing: 12px;
             vertical-stretch: 0;
             SkinButton {
                 text: Strings.add-confirm;
-                enabled: false;
+                enabled: root.data.add-enabled;
+                clicked => {
+                    root.add-pressed();
+                }
             }
             Notice {
-                text: Strings.add-later;
+                text: root.data.add-after;
                 vertical-alignment: center;
                 min-width: 40px * Scale.factor;
                 horizontal-stretch: 1;
+            }
+        }
+        if root.data.add-off != "": Notice {
+            text: root.data.add-off;
+        }
+        // While an add runs: what it adds and since when, its steps and how long it may take.
+        if root.data.adding: AddHeading {
+            text: Strings.add-running-title;
+        }
+        if root.data.adding: Notice {
+            text: root.data.progress;
+        }
+        // What the last add came to, and the Lab's own words.
+        if root.data.result != "": AddHeading {
+            text: Strings.add-result-title;
+        }
+        if root.data.result != "": Notice {
+            text: root.data.result;
+            failed: root.data.result-failed;
+            warning: root.data.result-warning;
+        }
+        if root.data.result-lab != "": Notice {
+            text: root.data.result-lab;
+        }
+        if root.data.result-reread: HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            SkinButton {
+                text: Strings.add-reread-operation;
+                enabled: !root.data.reading && !root.data.adding;
+                clicked => {
+                    root.reread();
+                }
             }
         }
     }
@@ -4727,7 +4784,8 @@ component AddInstancePanel {
 // added for now; on the right the settings file's problems, what falls short of the theme
 // and where the technical log is, then the live view of the account picked, with its rescue bar,
 // and while that bar says so the account's rules panel in its picture's place. While it is open,
-// the panel "add an instance" shows in the main page's place, and only shows (Workflow #492 C2).
+// the panel "add an instance" shows in the main page's place (Workflow #492 C2), and adds an
+// application on an emulator (D2).
 // The settings page has those same lines, then the Runtime's
 // settings as it reads them, with what its start report says of them, the editor of every
 // account's quiet times heading them and a field for the evidence days, and each device's
@@ -5326,7 +5384,7 @@ export component WorkbenchWindow inherits Window {
     callback open-ledger();
     // "+ Add Instance"; on the panel it opens, "read again" and "close", an emulator, a game or a
     // server picked (by its key), the name as typed, "advanced" opened or closed, a backend picked
-    // (its index among the box's choices).
+    // (its index among the box's choices), and "add" (slice D2).
     callback add-opened();
     callback add-reread();
     callback add-closed();
@@ -5337,6 +5395,7 @@ export component WorkbenchWindow inherits Window {
     callback add-advanced-toggled();
     callback add-touch-picked(int);
     callback add-capture-picked(int);
+    callback add-pressed();
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
@@ -5777,10 +5836,8 @@ export component WorkbenchWindow inherits Window {
                                         HorizontalLayout {
                                             alignment: start;
                                             // Opens the panel "add an instance" (Workflow #492
-                                            // C2), which only shows: until the add of the next
-                                            // slice, an emulator instance is added with the Lab's
-                                            // `instance add` (Runtime 5afab469
-                                            // `contracts/install-cli.md:820-827`).
+                                            // C2), whose "add" runs the root's Lab's
+                                            // `instance add` for an emulator (D2).
                                             SkinButton {
                                                 text: Strings.add-instance;
                                                 enabled: root.add-offered;
@@ -6471,6 +6528,9 @@ export component WorkbenchWindow inherits Window {
                                     }
                                     capture-picked(index) => {
                                         root.add-capture-picked(index);
+                                    }
+                                    add-pressed => {
+                                        root.add-pressed();
                                     }
                                 }
                             }
