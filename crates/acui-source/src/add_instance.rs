@@ -1190,9 +1190,35 @@ fn config_gate(config: &Result<RootConfig, Said>) -> Gate {
         Err(why) => Gate::Unknown(why.clone()),
         Ok(config) => match &config.unfit {
             Some(why) => Gate::Unmet(why.clone()),
-            None => Gate::Met,
+            None => match instance_count(&config.document) {
+                count if count >= INSTANCE_CAP => Gate::Unmet(cap_said(count)),
+                _ => Gate::Met,
+            },
         },
     }
+}
+
+/// #492 E1, temporary: how many applications the panel adds up to. The Runtime of 12-16 does not
+/// start with a tenth: a runtime fact it writes at start goes past 256 rows and is refused
+/// (`runtime_fact_record_list_too_large`, found adding a tenth on the production root that day).
+/// Remove this, and [`cap_said`], once a Runtime that starts with more is installed.
+pub const INSTANCE_CAP: usize = 9;
+
+/// The entries of the configuration's `instances`, of every kind.
+fn instance_count(document: &Value) -> usize {
+    document.get("instances").and_then(Value::as_array).map_or(0, Vec::len)
+}
+
+/// Why the panel adds nothing to a configuration of `count` applications ([`INSTANCE_CAP`]).
+pub fn cap_said(count: usize) -> Said {
+    Said::new(
+        format!(
+            "这个安装已经有 {count} 个应用。现在的 Runtime 带不了第 10 个：加上以后，它启动时写的一条运行态事实超过 256 行被拒，Runtime 起不来。等能带更多应用的 Runtime 装上以后，这里才能再加。"
+        ),
+        format!(
+            "This installation has {count} applications already. The present Runtime cannot take a tenth: once one is added, a runtime fact it writes at start goes past 256 rows and is refused, so the Runtime does not start. Nothing more is added here until a Runtime that takes more is installed."
+        ),
+    )
 }
 
 /// An operation that may still go on inside a rescue host under the root.
@@ -3051,6 +3077,23 @@ mod tests {
 
     fn taken(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_configuration_of_nine_applications_takes_no_tenth_while_the_runtime_cannot() {
+        let with = |count: usize| {
+            let entries: Vec<Value> = (0..count).map(|index| json!({"alias": format!("a{index}"), "instance_index": index})).collect();
+            root_config(json!({"instances": entries}), Ok("none"))
+        };
+        assert_eq!(config_gate(&with(0)), Gate::Met);
+        assert_eq!(config_gate(&with(INSTANCE_CAP - 1)), Gate::Met);
+        let Gate::Unmet(said) = config_gate(&with(INSTANCE_CAP)) else { panic!("nine are held") };
+        assert!(said.zh.contains("已经有 9 个应用") && said.zh.contains("第 10 个"), "{}", said.zh);
+        assert!(matches!(config_gate(&with(INSTANCE_CAP + 3)), Gate::Unmet(_)));
+        // A configuration that does not fit says so first.
+        let mut unfit = with(INSTANCE_CAP).expect("config");
+        unfit.unfit = Some(Said::new("不合适", "unfit"));
+        assert_eq!(config_gate(&Ok(unfit)), Gate::Unmet(Said::new("不合适", "unfit")));
     }
 
     fn lab_seen(pid: u32, path: Option<&str>) -> ProcessSeen {
