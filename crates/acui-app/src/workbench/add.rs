@@ -423,7 +423,8 @@ fn named_operations(panel: &Panel) -> Vec<Named<'_>> {
     match &panel.left {
         Ok(Some(
             LeftAdd::Interrupted { operation_id, journal }
-            | LeftAdd::FailedStopped { operation_id, journal },
+            | LeftAdd::FailedStopped { operation_id, journal }
+            | LeftAdd::HotLeft { operation_id, journal, .. },
         )) => named.push(Named {
             id: operation_id.as_str(),
             kind: Some(ADD_KIND),
@@ -511,9 +512,9 @@ fn left_text(left: &LeftAdd, panel: &Panel, blocker: &str, labels: &Labels, lang
         }
     }
     let operation = match left {
-        LeftAdd::Interrupted { operation_id, .. } | LeftAdd::FailedStopped { operation_id, .. } => {
-            Some(operation_id.as_str())
-        }
+        LeftAdd::Interrupted { operation_id, .. }
+        | LeftAdd::FailedStopped { operation_id, .. }
+        | LeftAdd::HotLeft { operation_id, .. } => Some(operation_id.as_str()),
         LeftAdd::HoldLeft { add, .. } => add.as_ref().map(|(id, _)| id.as_str()),
         LeftAdd::Running { operation_id } | LeftAdd::Unsure { operation_id, .. } => {
             operation_id.as_deref()
