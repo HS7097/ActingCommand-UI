@@ -3421,10 +3421,10 @@ mod tests {
     };
 
     use super::{
-        carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
+        acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
         lab_record_started, moment_of, notice_of, pause_answer, pause_verdict,
         ConfigParameterSource, EventType, FactScalar, FactValue, FailedPause, Obstacle,
-        PauseMoment, PauseOutcome, PauseSeen, PauseStage, PauseVerdict, RuntimeFactRecord,
+        AcipbRefusal, PauseMoment, PauseOutcome, PauseSeen, PauseStage, PauseVerdict, RuntimeFactRecord,
         RuntimeFactScope, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
         PAUSE_WATCH_LIMIT, PAUSE_WATCH_READS,
     };
