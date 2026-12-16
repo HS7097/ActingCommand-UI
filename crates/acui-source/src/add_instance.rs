@@ -62,7 +62,7 @@
 //!   the bundle names and for which `applications.json` declares an application id the
 //!   configuration takes.
 //! - **This machine**: the emulators the other installations bind (`acui_host::occupancy::scan`,
-//!   this root left out); the `actinglab.exe`, `actinglab-mcp.exe`, `actingctl.exe` and
+//!   this root left out); the `actinglab.exe`, `actinglab-mcp.exe` and
 //!   `actingcommand-actingd.exe` processes with their paths and command lines (a hidden CIM query
 //!   of the kind the Lab's own probe runs, `crates/lab-rescue/src/install/host.rs:236-250`);
 //!   whether this console runs elevated; and whether another console, in any session, holds the
@@ -72,9 +72,9 @@
 //! command line is not an MCP server's child (`serve --stdio --front mcp`) is at work. The root's
 //! `actinglab-mcp.exe` serves the rescue module's rows in its own process
 //! (`apps/actinglab-mcp/src/tools.rs:69, 371-389`; `contracts/lab-two-entries.md:571-577`), and
-//! before LAB-7 `actingctl.exe install …` runs them too (`contracts/install-cli.md:1128-1131`):
-//! no command line shows what either does. So while an operation is unfinished, or an add's hold
-//! is on, and one of them runs under the root, the operation may still be going on: not known
+//! no command line shows what it does (Runtime 0.12.168 ships no `actingctl.exe`, which ran them
+//! too before LAB-7, so it is not looked for). So while an operation is unfinished, or an add's
+//! hold is on, and it runs under the root, the operation may still be going on: not known
 //! ([`Pending::MaybeRunning`], [`LeftAdd::Unsure`]). An operation counts as stopped half-way only
 //! when two reads of `op status`, one before the process query and one after it, name the same
 //! unfinished operation, nothing ran under the root in between, and its journal has not ended
@@ -110,6 +110,7 @@ use serde_json::Value;
 use crate::install_guard::{self, InstallState};
 
 pub use acui_host::backends::{backend_problem, CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS};
+pub use acui_host::platform::HeldMutex;
 pub use acui_host::{Lang, Said};
 
 // The bounds at which a read-only Lab is ended. Each is well past the Lab's own bound on any program
@@ -155,9 +156,9 @@ pub const START_PAUSED_CONFIG_REVISION: u64 = 31;
 /// out on purpose: the Lab takes the one the game declares (`instance_add.rs:441-449`).
 pub const ADD_PARAMS: [&str; 7] = ["alias", "game", "server", "mumu_index", "touch_backend", "capture_backend", "like"];
 /// The programs that may serve the rescue module's rows in their own process, out of sight of any
-/// command line: the Lab's MCP server, and `actingctl install` until LAB-7 (from Runtime 0.12.168
-/// on the release ships no `actingctl.exe`; looking for it then finds none).
-pub const RESCUE_HOSTS: [&str; 2] = ["actinglab-mcp.exe", "actingctl.exe"];
+/// command line: the Lab's MCP server. `actingctl install` ran them too until LAB-7; from Runtime
+/// 0.12.168 on the release ships no `actingctl.exe`, so it is not looked for.
+pub const RESCUE_HOSTS: [&str; 1] = ["actinglab-mcp.exe"];
 /// The start of the reason of the hold an add on the restart path takes on the other instances,
 /// `lab-instance-<ms>` (Runtime 396c62e6 `crates/lab-rescue/src/rescue.rs:706-711, 2148`); the hot
 /// path takes none.
@@ -407,8 +408,8 @@ pub struct InstallStatus {
 pub struct Activity {
     /// The root's `actinglab.exe` processes at work: every one but an MCP server's child.
     pub labs: Vec<u32>,
-    /// The root's `actinglab-mcp.exe` and `actingctl.exe` processes ([`RESCUE_HOSTS`]), either of
-    /// which may run a rescue row in its own process.
+    /// The root's `actinglab-mcp.exe` processes ([`RESCUE_HOSTS`]), any of which may run a rescue
+    /// row in its own process.
     pub hosts: Vec<u32>,
 }
 
@@ -1046,7 +1047,7 @@ pub fn existing_alias_trouble(aliases: &[String], limit: usize) -> Option<Said> 
 /// console looks up (#492 design §3 item 5): the root's path as Windows compares it, hashed, in
 /// the `Global\` namespace, so that a console in another session sees it too. Looking it up only
 /// opens it, never creates it ([`platform::mutex_exists`]: one another user's console holds and
-/// this one may not open counts as there); only the console that adds creates it.
+/// this one may not open counts as there); only the console that adds creates it ([`hold_add_mutex`]).
 pub fn add_mutex_name(root: &Path) -> String {
     let mut hasher = Hasher::new();
     hasher
@@ -1054,6 +1055,13 @@ pub fn add_mutex_name(root: &Path) -> String {
         .expect("a hash in memory takes every byte");
     let (digest, _) = hasher.finish();
     format!("Global\\ActingCommand-UI-add-instance-{}", &digest[..32])
+}
+
+/// The root's add mutex ([`add_mutex_name`]) created and kept by the console that adds, for as long
+/// as it keeps what this answers (slice D2); `Ok(None)` when it exists already: another console
+/// adds to the root, and nothing is kept.
+pub fn hold_add_mutex(root: &Path) -> Result<Option<HeldMutex>, Said> {
+    platform::hold_mutex(&add_mutex_name(root))
 }
 
 /// The words for a phone: the panel adds an emulator only. The console's own choice: the Lab's
@@ -1165,10 +1173,10 @@ fn maybe_running(operation_id: Option<&str>, hosts: &[u32]) -> Said {
     };
     Said::new(
         format!(
-            "这个安装的 actinglab-mcp.exe 或 actingctl.exe 正在运行（进程 {pids}），一次 Lab 操作{zh}可能还在它里面进行，看不出有没有做完。等它停下，或稍后点「重读」。"
+            "这个安装的 actinglab-mcp.exe 正在运行（进程 {pids}），一次 Lab 操作{zh}可能还在它里面进行，看不出有没有做完。等它停下，或稍后点「重读」。"
         ),
         format!(
-            "This installation's actinglab-mcp.exe or actingctl.exe is running (pid {pids}), and a Lab operation{en} may still be going on inside it; whether it is done cannot be told. Wait for it to stop, or press \"Read Again\" later."
+            "This installation's actinglab-mcp.exe is running (pid {pids}), and a Lab operation{en} may still be going on inside it; whether it is done cannot be told. Wait for it to stop, or press \"Read Again\" later."
         ),
     )
 }
@@ -2088,9 +2096,9 @@ fn read_game(path: &Path, folder: &str, config: &Value) -> Result<GameChoice, Sa
 // ---------------------------------------------------------------------------------------------
 // This machine's processes.
 
-/// One `actinglab.exe`, `actinglab-mcp.exe`, `actingctl.exe` or `actingcommand-actingd.exe`
-/// process: its path and its command line, each `None` when this user cannot read it (another
-/// user's, or an elevated one).
+/// One `actinglab.exe`, `actinglab-mcp.exe` or `actingcommand-actingd.exe` process: its path and
+/// its command line, each `None` when this user cannot read it (another user's, or an elevated
+/// one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessSeen {
     pub pid: u32,
@@ -2103,7 +2111,7 @@ pub struct ProcessSeen {
 /// on stdout in UTF-8, `[]` when no such process runs.
 const PROCESS_QUERY: &str = "$ErrorActionPreference = 'Stop'; \
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; \
-    $names = @('actinglab.exe', 'actinglab-mcp.exe', 'actingctl.exe', 'actingcommand-actingd.exe'); \
+    $names = @('actinglab.exe', 'actinglab-mcp.exe', 'actingcommand-actingd.exe'); \
     $rows = @(Get-CimInstance -ClassName Win32_Process | \
     Where-Object { $names -contains $_.Name } | \
     ForEach-Object { [pscustomobject]@{ pid = [uint32]$_.ProcessId; name = [string]$_.Name; path = $_.ExecutablePath; command_line = $_.CommandLine } }); \

@@ -2545,7 +2545,7 @@ adds (`instance.added`) until a person resumes it; any other change to the `inst
 configuration (`actingd_config`) is made by hand as the Runtime's installation notes describe, then the
 Runtime is restarted. The workbench's "Add Application" button opens the panel "Add an Application" in the
 main page's place (Workflow #492, slice C2), when the console was opened from an installation folder;
-the note under the button says that the panel only shows for now, and the path of that configuration
+the note under the button says what the panel does, and the path of that configuration
 file is below it, selectable to copy. The panel reads, once as it opens and once more at each "Read
 Again", on a thread of its own and never on a clock, what `acui_source::add_instance::read_panel` reads
 of the installation folder and its Lab, told what the console last read of the Runtime (its pid and
@@ -2557,9 +2557,25 @@ and where to look (its journal, copied into the technical log, and its file unde
 installation uses greyed with why; the games of the standard-pack root and their servers, each
 picked beforehand when it is the only one; a name, offered from the game and the emulator and checked
 as it is typed; under "Show Advanced Settings" the touch and capture backends, checked as they are
-picked; in amber what could not be read but stops nothing; and an earlier add left unfinished. Its
-"Add" button stays off, saying that adding from here comes in the next version. Finding instances
-comes back with the console's own page for adding applications in a later version.
+picked; in amber what could not be read but stops nothing; and an earlier add left unfinished.
+
+Its "Add" button (slice D2) sends at one press, with no confirmation, and beside it says what that
+press does by the way the panel foretells: with the Runtime running and its manifest declaring
+`runtime-client` 21 or later, no restart and the other applications running on (should the Runtime
+not take the change, the Lab holds them and restarts it instead); with an earlier Runtime, the others
+held and the Runtime restarted; with none running, the file alone, the new application written to
+start paused. It can be pressed only on a read made since the last press, with every prerequisite
+met, the idle action passing for the game and server picked, and the name and the backends right.
+The console then holds the installation's add mutex, so that no other console adds meanwhile, and
+runs the root's Lab's `instance add` (with `--like` an application of the same game and server, when
+there is one) as `Lab-救急` on a thread of its own, waiting up to an hour and never ending it. While it
+runs the panel shows its steps and how long they may take, and reads nothing; afterwards one sentence
+says what came of it, with the Lab's own outcome, message and next steps under every end but an add
+(those words alone, in amber, for an add whose checks after it did not pass), and under an
+interrupted add a "Read Again" whose read runs `op status` and names the operation and its journal.
+The press, the Lab's command line and whole answer, and what came of it are in the technical log. An
+application on a phone is still added with `actinglab instance add`. Finding instances comes back
+with the console's own page for adding applications in a later version.
 
 ## Setup wizard acsetup
 

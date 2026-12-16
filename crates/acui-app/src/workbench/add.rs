@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The console's panel "add an instance" (Workflow #492 slice C2), in the main page's place while
-//! it is open: "+ Add Instance" opens it, and it only shows. What it shows is
+//! The console's panel "add an instance" (Workflow #492 slices C2 and D2), in the main page's place
+//! while it is open: "+ Add Instance" opens it. What it shows is
 //! `acui_source::add_instance::read_panel`'s, read on a thread of its own as the panel opens and as
 //! "read again" is pressed, never on a clock, and one read at a time: the window's thread never
 //! waits for it, and a panel opened again while a read is out shows that read when it comes. What
@@ -14,8 +14,25 @@
 //! game and its server, the game and the server picked before a person does when each is the only
 //! one; the name, the one offered (`offered_alias`) until a person types one, checked as it is
 //! typed (`alias_trouble`); and under "advanced" the touch and capture backends, the game's own
-//! pair until a person picks one, checked as they are picked (`backend_problem`). The add itself is
-//! the next slice's: its button is off, and says so.
+//! pair until a person picks one, checked as they are picked (`backend_problem`).
+//!
+//! **The add** (slice D2): its button sends at one press, with no confirmation (#492, the owner's
+//! "one press does it"), and beside it is what that press does, by the way the read foretold
+//! (`Route`): no restart and the other applications running on; the others held and the Runtime
+//! restarted; or the file alone, the new application written to start paused. It can be pressed
+//! only on the newest read, with no read out and none since an add was pressed, every prerequisite
+//! met (`Panel::blocker`), the idle action passing for the game and server picked
+//! (`Panel::idle_gate_for`), and the name and the backends right; and it is sent only while the
+//! Runtime's state is still the one the read found, and once this console holds the root's add
+//! mutex (`hold_add_mutex`), which another console's read sees, until the add is over. It runs on a
+//! thread of its own (`ADD_THREAD`, `acui_source::add_instance::run_add`), with `--like` the
+//! sibling `Panel::like_for` names; meanwhile the panel says what it adds, since when, its steps and
+//! how long it may take, and reads nothing. What it came to stays until the next press: one plain
+//! sentence (`AddResult::said`); for an add not checked (`post_check_failed`) the Lab's own words
+//! alone, and under every other result but an add the Lab's outcome, message and next steps as it
+//! wrote them; under an interrupted add, "read again", whose read runs `op status` and names the
+//! operation and its journal. The press, the Lab's command line and whole answer, and what it came
+//! to are in the technical log.
 
 use std::any::Any;
 use std::collections::BTreeSet;
@@ -24,15 +41,17 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use acui_source::add_instance::{
-    alias_trouble, backend_problem, offered_alias, phones_not_here, read_panel, AddPath, Ask,
-    EmulatorRow, GameChoice, Gate, Item, Lang, LeftAdd, Online, Panel, Pending, RuntimeNow, Said,
-    Take, CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS,
+    alias_trouble, backend_problem, hold_add_mutex, offered_alias, phones_not_here, read_panel,
+    run_add, starts_emulator_said, AddPath, AddRequest, AddResult, AddRun, Ask, EmulatorRow,
+    GameChoice, Gate, Item, LabWords, Lang, LeftAdd, Online, Panel, Pending, Route, RuntimeNow,
+    Said, Take, ADD_TIMEOUT, CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS,
 };
+use acui_source::install_guard::InstallState;
 use serde_json::Value;
 use slint::SharedString;
 
 use super::model::{Link, Model};
-use super::paint::{put_text, sync};
+use super::paint::{now_ms, put_text, sync};
 use crate::launcher::spawn_worker;
 use crate::report;
 use crate::strings::{fill, outcome_short, Labels, Language};
@@ -42,12 +61,16 @@ use crate::{AddChoice, AddPanelData};
 /// The thread a read runs on, and what the technical log's lines of the panel are under.
 pub const THREAD: &str = "acui-add-instance";
 
+/// The thread an add runs on (slice D2), and what the technical log's lines of the add are under.
+pub const ADD_THREAD: &str = "acui-add-instance-run";
+
 /// The kind of an add's own operation, the one that writes the configuration: the only kind
 /// `acui_source::add_instance` takes for an add's.
 const ADD_KIND: &str = "config_replace";
 
 /// The panel: whether it shows, the read out and the newest that came, and what a person picked on
-/// it. In the workbench's `Model`, beside the rest of what the workbench shows.
+/// it; the add out, and what the last one came to. In the workbench's `Model`, beside the rest of
+/// what the workbench shows.
 #[derive(Default)]
 pub struct AddPanel {
     open: bool,
@@ -58,6 +81,41 @@ pub struct AddPanel {
     /// The newest read that came, or why none did: no thread to read on, or it panicked.
     read: Option<Result<Panel, String>>,
     picks: Picks,
+    /// How many times "add" was pressed this run: each add is told by its number.
+    pressed: u64,
+    /// The add out: at most one. No read is asked while it is.
+    adding: Option<Adding>,
+    /// What the last add came to, kept until the next press.
+    added: Option<Added>,
+    /// "Add" was pressed since the newest read came: it cannot be pressed again before another.
+    stale: bool,
+}
+
+/// An add out: its number, what it adds (the name, the emulator, the game's name), the way it was
+/// foretold to go, whether the sibling it copies starts its emulator, and since when.
+struct Adding {
+    seq: u64,
+    alias: String,
+    index: u16,
+    game: String,
+    route: Route,
+    starts_emulator: bool,
+    since_ms: u64,
+}
+
+/// What the last add came to, and whether the sibling it copied starts its emulator.
+struct Added {
+    starts_emulator: bool,
+    came: Came,
+}
+
+enum Came {
+    /// Not sent: why, in both languages.
+    NotSent(Said),
+    /// Sent: what `run_add` came to.
+    Run(AddRun),
+    /// The thread that ran it panicked: whether it was added is not known.
+    Panicked(String),
 }
 
 impl AddPanel {
@@ -237,9 +295,9 @@ pub fn capture_picked(ui: &Ui, index: i32) {
     paint(ui);
 }
 
-/// A read, on a thread of its own, unless one is out: of the installation folder, with what the
-/// console knows of the Runtime now. A thread that does not start is the read's answer, and in the
-/// log.
+/// A read, on a thread of its own, unless one is out or an add is: of the installation folder, with
+/// what the console knows of the Runtime now. A thread that does not start is the read's answer,
+/// and in the log.
 fn ask(ui: &Ui) {
     let Some(root) = install_root(ui) else {
         return;
@@ -248,7 +306,7 @@ fn ask(ui: &Ui) {
     let seq = {
         let mut model = ui.model.borrow_mut();
         let state = model.add_panel_mut();
-        if state.out.is_some() {
+        if state.out.is_some() || state.adding.is_some() {
             return;
         }
         state.asked += 1;
@@ -277,7 +335,8 @@ fn ask(ui: &Ui) {
 }
 
 /// A read is over, on the event loop: the log gets which prerequisite it found first and the
-/// journal of each installer operation it names; what was picked and can no longer be goes.
+/// journal of each installer operation it names; what was picked and can no longer be goes; "add"
+/// may be pressed again on it.
 fn landed(seq: u64, read: Result<Panel, String>, took: Duration) {
     let Some(ui) = crate::ui::current() else {
         return;
@@ -319,6 +378,7 @@ fn landed(seq: u64, read: Result<Panel, String>, took: Duration) {
             state.picks.settle(panel);
         }
         state.read = Some(read);
+        state.stale = false;
     }
     paint(&ui);
     ui.paint_log_notes();
@@ -393,6 +453,327 @@ fn panic_text(panic: &(dyn Any + Send)) -> String {
     } else {
         "a panic with no message".to_owned()
     }
+}
+
+/// What a press sends: the request, the way foretold, the root's Lab, the game's name, whether the
+/// sibling it copies (`--like`) starts its emulator, and the way the read found the Runtime in.
+struct Ready {
+    request: AddRequest,
+    route: Route,
+    program: PathBuf,
+    game: String,
+    starts_emulator: bool,
+    path: Option<AddPath>,
+}
+
+/// Why "add" cannot be pressed.
+enum Off {
+    /// An add is out: the panel says what it does.
+    Adding,
+    /// No read came, or the newest failed.
+    Unread,
+    Reading,
+    /// "Add" was pressed since the newest read came.
+    Stale,
+    /// A prerequisite is not met: the panel names it.
+    Blocked,
+    /// An emulator, a game or its server is not picked.
+    Choose,
+    /// The name or the backends are wrong: the panel says so in red.
+    Fix,
+    /// The idle action, judged by the game and the server picked: its sentence.
+    Idle(Said),
+}
+
+/// What a person picked, with the name and the backends that show for it.
+struct Chosen<'a> {
+    panel: Option<&'a Panel>,
+    game: Option<&'a GameChoice>,
+    /// The names in use; none when the configuration did not read.
+    taken: BTreeSet<String>,
+    /// The name offered for the emulator and the game picked.
+    offered: Option<String>,
+    /// As typed, else the one offered, else empty.
+    alias: String,
+    /// As picked, else the game's own pair, else Nemu's.
+    touch: String,
+    capture: String,
+}
+
+fn chosen(state: &AddPanel) -> Chosen<'_> {
+    let picks = &state.picks;
+    let panel = state.panel();
+    let game = panel.and_then(|panel| game_of(panel, picks.game.as_deref()?));
+    let taken = panel.map(Panel::taken).unwrap_or_default();
+    let offered = game.zip(picks.emulator).map(|(game, index)| {
+        offered_alias(&game.label, &game.game, index, game.alias_limit, &taken)
+    });
+    let alias = picks.alias.clone().or_else(|| offered.clone()).unwrap_or_default();
+    let (touch, capture) = game.map_or_else(
+        || (DEFAULT_BACKEND.to_owned(), DEFAULT_BACKEND.to_owned()),
+        |game| game.backends.clone(),
+    );
+    Chosen {
+        panel,
+        game,
+        taken,
+        offered,
+        alias,
+        touch: picks.touch.clone().unwrap_or(touch),
+        capture: picks.capture.clone().unwrap_or(capture),
+    }
+}
+
+/// Whether "add" can be pressed now, and what it would send: on the newest read, with no read and
+/// no add out and none pressed since that read; every prerequisite met; an emulator that is free, a
+/// game and its server picked; the name and the backends right; the idle action passing for that
+/// game and server; the way foretold and the root's Lab known.
+fn readiness(state: &AddPanel, chosen: &Chosen<'_>) -> Result<Ready, Off> {
+    if state.adding.is_some() {
+        return Err(Off::Adding);
+    }
+    if state.out.is_some() {
+        return Err(Off::Reading);
+    }
+    let Some(panel) = chosen.panel else {
+        return Err(Off::Unread);
+    };
+    if state.stale {
+        return Err(Off::Stale);
+    }
+    if panel.blocker().is_some() {
+        return Err(Off::Blocked);
+    }
+    let picks = &state.picks;
+    let (Some(game), Some(server), Some(index)) = (chosen.game, picks.server.as_deref(), picks.emulator)
+    else {
+        return Err(Off::Choose);
+    };
+    if !emulator_free(panel, index) || !game.servers.iter().any(|choice| choice.server == server) {
+        return Err(Off::Choose);
+    }
+    let alias_wrong = alias_trouble(&chosen.alias, game.alias_limit, &chosen.taken).is_some();
+    if alias_wrong || backend_problem(&chosen.touch, &chosen.capture).is_some() {
+        return Err(Off::Fix);
+    }
+    let idle = panel.idle_gate_for(&game.game, server);
+    if let Some(said) = idle.said() {
+        return Err(Off::Idle(said.clone()));
+    }
+    let (Some(route), Some(program)) = (panel.route, panel.lab.program()) else {
+        return Err(Off::Blocked);
+    };
+    let like = panel.like_for(&game.game, server);
+    Ok(Ready {
+        request: AddRequest {
+            alias: chosen.alias.clone(),
+            game: game.game.clone(),
+            server: server.to_owned(),
+            mumu_index: index,
+            touch_backend: chosen.touch.clone(),
+            capture_backend: chosen.capture.clone(),
+            like: like.as_ref().map(|sibling| sibling.alias.clone()),
+        },
+        route,
+        program: program.to_path_buf(),
+        game: game.label.clone(),
+        starts_emulator: like.is_some_and(|sibling| sibling.starts_emulator),
+        path: panel.path,
+    })
+}
+
+/// The way an add goes by the Runtime's state, as `acui_source::add_instance` tells it.
+fn path_of(runtime: &RuntimeNow) -> Option<AddPath> {
+    match runtime {
+        RuntimeNow::Online(_) => Some(AddPath::Running),
+        RuntimeNow::Stopped => Some(AddPath::Stopped),
+        _ => None,
+    }
+}
+
+/// "Add", pressed: sent at once, with no confirmation, when the newest read lets it (`readiness`),
+/// the Runtime's state is still the one the read found, and no other console holds the root's add
+/// mutex, which this one then holds until the add is over. A press that is not sent says why, as
+/// what the add came to. Either way the button waits for another read.
+pub fn add_pressed(ui: &Ui) {
+    let Some(root) = install_root(ui) else {
+        return;
+    };
+    let runtime = runtime_now(ui);
+    let ready = {
+        let model = ui.model.borrow();
+        let state = model.add_panel();
+        let chosen = chosen(state);
+        readiness(state, &chosen)
+    };
+    let Ok(ready) = ready else {
+        // The button is off then; a press that comes anyway sends nothing.
+        report::log_quiet(ADD_THREAD, "add pressed while it cannot be sent: nothing sent");
+        return;
+    };
+    let seq = {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        state.pressed += 1;
+        state.added = None;
+        state.stale = true;
+        state.pressed
+    };
+    report::log(ADD_THREAD, &format!("add {seq} pressed: {}; {}", request_line(&ready), runtime_line(&runtime)));
+    let (zh, en) = (Language::Zh.labels(), Language::En.labels());
+    let now = path_of(&runtime);
+    if now != ready.path {
+        let line = format!("the Runtime's state changed since the read: read {:?}, now {now:?}", ready.path);
+        not_sent(ui, seq, Said::new(zh.add_not_sent_runtime, en.add_not_sent_runtime), &line);
+        return;
+    }
+    let held = match hold_add_mutex(&root) {
+        Ok(Some(held)) => held,
+        Ok(None) => {
+            let said = Said::new(zh.add_not_sent_other, en.add_not_sent_other);
+            not_sent(ui, seq, said, "another console holds the root's add mutex");
+            return;
+        }
+        Err(why) => {
+            let said = Said::new(
+                fill(zh.add_not_sent_mutex, &[why.zh.as_str()]),
+                fill(en.add_not_sent_mutex, &[why.en.as_str()]),
+            );
+            not_sent(ui, seq, said, &format!("the root's add mutex was not taken: {why}"));
+            return;
+        }
+    };
+    let Ready { request, route, program, game, starts_emulator, .. } = ready;
+    {
+        let mut model = ui.model.borrow_mut();
+        model.add_panel_mut().adding = Some(Adding {
+            seq,
+            alias: request.alias.clone(),
+            index: request.mumu_index,
+            game,
+            route,
+            starts_emulator,
+            since_ms: now_ms(),
+        });
+    }
+    let spawned = spawn_worker(ADD_THREAD, move || {
+        let started = Instant::now();
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            run_add(&root, &program, &request, &mut |said: Said| {
+                report::log(ADD_THREAD, &said.to_string());
+            })
+        }))
+        .map_err(|panic| panic_text(&*panic));
+        // Over, or its Lab left running: another console's read may see the add mutex gone now.
+        drop(held);
+        let took = started.elapsed();
+        report::post(ADD_THREAD, move || add_landed(seq, run, took));
+    });
+    if let Err(error) = spawned {
+        let why = error.to_string();
+        let said = Said::new(fill(zh.add_no_thread, &[why.as_str()]), fill(en.add_no_thread, &[why.as_str()]));
+        ui.model.borrow_mut().add_panel_mut().adding = None;
+        not_sent(ui, seq, said, &format!("no thread to add on: {why}"));
+        return;
+    }
+    paint(ui);
+    ui.paint_log_notes();
+}
+
+/// A press not sent: why, as what the add came to, and in the log.
+fn not_sent(ui: &Ui, seq: u64, why: Said, line: &str) {
+    report::log(ADD_THREAD, &format!("add {seq} not sent: {line}"));
+    ui.model.borrow_mut().add_panel_mut().added = Some(Added {
+        starts_emulator: false,
+        came: Came::NotSent(why),
+    });
+    paint(ui);
+    ui.paint_log_notes();
+}
+
+/// What a press sends, for the log.
+fn request_line(ready: &Ready) -> String {
+    let request = &ready.request;
+    format!(
+        "{} on emulator #{}, game {} ({}), server {}, touch {}, capture {}, like {}, the way foretold {:?}, the Lab {}",
+        request.alias,
+        request.mumu_index,
+        request.game,
+        ready.game,
+        request.server,
+        request.touch_backend,
+        request.capture_backend,
+        request.like.as_deref().unwrap_or("(none)"),
+        ready.route,
+        ready.program.display(),
+    )
+}
+
+/// What `run_add` came to, for the log: the console's sentence, the Lab's outcome, the command.
+fn run_line(run: &AddRun) -> String {
+    match run {
+        AddRun::NotRun(state) => format!("not run: {}", state.describe()),
+        AddRun::Refused(why) => format!("not run: {why}"),
+        AddRun::Ran { command, result } => {
+            let said = result.said().map_or_else(
+                || "added, and the checks after it did not pass (post_check_failed)".to_owned(),
+                |said| said.to_string(),
+            );
+            match result.lab() {
+                Some(lab) => format!("{said}; the Lab's outcome: {}; ran {command}", lab.outcome),
+                None => format!("{said}; ran {command}"),
+            }
+        }
+        AddRun::LeftRunning { command, why } => {
+            format!("the Lab still ran at the console's bound and was left running: {why}; ran {command}")
+        }
+    }
+}
+
+/// An add is over, on the event loop: what it came to, in the log first (so that one landing once
+/// the window is gone is not lost) and on the panel. An application added takes the emulator and the
+/// name: they are let go, and the next read offers others.
+fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
+    let ms = took.as_millis();
+    let line = match &run {
+        Ok(run) => run_line(run),
+        Err(why) => format!("the thread that ran it panicked: {why}"),
+    };
+    let text = format!("add {seq} came ({ms} ms): {line}");
+    let added = matches!(
+        &run,
+        Ok(AddRun::Ran { result: AddResult::Added { .. } | AddResult::Unchecked { .. }, .. })
+    );
+    if matches!(&run, Ok(AddRun::Ran { result: AddResult::Added { .. }, .. })) {
+        report::log_quiet(ADD_THREAD, &text);
+    } else {
+        report::log(ADD_THREAD, &text);
+    }
+    let Some(ui) = crate::ui::current() else {
+        return;
+    };
+    {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        if state.adding.as_ref().map(|adding| adding.seq) != Some(seq) {
+            report::log(ADD_THREAD, &format!("add {seq} came when it was not out: let go"));
+            return;
+        }
+        let starts_emulator = state.adding.take().is_some_and(|adding| adding.starts_emulator);
+        if added {
+            state.picks.alias = None;
+            state.picks.emulator = None;
+        }
+        state.added = Some(Added {
+            starts_emulator,
+            came: match run {
+                Ok(run) => Came::Run(run),
+                Err(why) => Came::Panicked(why),
+            },
+        });
+    }
+    paint(&ui);
+    ui.paint_log_notes();
 }
 
 /// An installer operation the panel names: its id; its kind, when it is known; its journal, when
@@ -584,19 +965,22 @@ struct Shown {
     alias: String,
 }
 
-/// The panel in the words of `labels`: what the newest read found, with what was picked on it.
+/// The panel in the words of `labels`: what the newest read found, with what was picked on it; the
+/// add's button, what it does and why it is off; the add out, and what the last one came to.
 fn shown(state: &AddPanel, labels: &Labels) -> Shown {
     let lang = match labels.tongue {
         Language::Zh => Lang::Zh,
         Language::En => Lang::En,
     };
     let picks = &state.picks;
+    let chosen = chosen(state);
     let mut shown = Shown {
         data: AddPanelData {
             open: state.open,
             reading: state.out.is_some(),
             phones: phones_not_here().in_lang(lang).into(),
             advanced_open: picks.advanced,
+            adding: state.adding.is_some(),
             ..AddPanelData::default()
         },
         emulators: Vec::new(),
@@ -612,12 +996,13 @@ fn shown(state: &AddPanel, labels: &Labels) -> Shown {
         data.status = fill(labels.add_read_failed, &[why]).into();
         data.status_failed = true;
     }
-    let panel = state.panel();
-    let game = panel.and_then(|panel| game_of(panel, picks.game.as_deref()?));
+    let panel = chosen.panel;
+    let game = chosen.game;
     if let Some(panel) = panel {
-        data.path = match panel.path {
-            Some(AddPath::Running) => labels.add_path_running,
-            Some(AddPath::Stopped) => labels.add_path_stopped,
+        data.path = match panel.route {
+            Some(Route::Hot) => labels.add_path_hot,
+            Some(Route::Restart) => labels.add_path_restart,
+            Some(Route::Stopped) => labels.add_path_stopped,
             None => "",
         }
         .into();
@@ -689,35 +1074,186 @@ fn shown(state: &AddPanel, labels: &Labels) -> Shown {
     data.servers_shown = !shown.servers.is_empty();
     // The name: as typed, else the one offered for the emulator and the game picked; checked
     // against the game's limit and the names in use once there is one.
-    let taken = panel.map(Panel::taken).unwrap_or_default();
-    let offered = game.zip(picks.emulator).map(|(game, index)| {
-        offered_alias(&game.label, &game.game, index, game.alias_limit, &taken)
-    });
-    shown.alias = picks.alias.clone().or_else(|| offered.clone()).unwrap_or_default();
-    if let Some(game) = game.filter(|_| picks.alias.is_some() || offered.is_some()) {
-        if let Some(trouble) = alias_trouble(&shown.alias, game.alias_limit, &taken) {
+    shown.alias = chosen.alias.clone();
+    if let Some(game) = game.filter(|_| picks.alias.is_some() || chosen.offered.is_some()) {
+        if let Some(trouble) = alias_trouble(&shown.alias, game.alias_limit, &chosen.taken) {
             data.alias_trouble = trouble.in_lang(lang).into();
         }
     }
-    data.alias_note = match (&offered, &picks.alias) {
+    data.alias_note = match (&chosen.offered, &picks.alias) {
         (None, None) => labels.add_alias_waits.to_owned(),
         (Some(offered), Some(typed)) if typed != offered => fill(labels.add_alias_offered, &[offered]),
         _ => String::new(),
     }
     .into();
     // The backends: as picked, else the game's own pair, else Nemu's.
-    let (touch, capture) = game.map_or_else(
-        || (DEFAULT_BACKEND.to_owned(), DEFAULT_BACKEND.to_owned()),
-        |game| game.backends.clone(),
-    );
-    let touch = picks.touch.clone().unwrap_or(touch);
-    let capture = picks.capture.clone().unwrap_or(capture);
-    data.touch_index = index_of(&TOUCH_BACKENDS, &touch);
-    data.capture_index = index_of(&CAPTURE_BACKENDS, &capture);
-    if let Some(problem) = backend_problem(&touch, &capture) {
+    data.touch_index = index_of(&TOUCH_BACKENDS, &chosen.touch);
+    data.capture_index = index_of(&CAPTURE_BACKENDS, &chosen.capture);
+    if let Some(problem) = backend_problem(&chosen.touch, &chosen.capture) {
         data.backend_trouble = problem.in_lang(lang).into();
     }
+    // The add: whether it can be pressed, and why not; what a press does, or the add out.
+    match readiness(state, &chosen) {
+        Ok(_) => data.add_enabled = true,
+        Err(off) => data.add_off = off_text(&off, labels, lang).into(),
+    }
+    if let Some(adding) = &state.adding {
+        data.progress = progress_text(adding, labels).into();
+    } else if let Some(panel) = panel {
+        data.add_after = after_text(panel, game, picks.server.as_deref(), labels, lang).into();
+    }
+    if let Some(added) = &state.added {
+        let result = result_shown(added, labels, lang);
+        data.result = result.text.into();
+        data.result_failed = result.failed;
+        data.result_warning = result.warning;
+        data.result_lab = result.lab.into();
+        data.result_reread = result.reread;
+    }
     shown
+}
+
+/// Why "add" cannot be pressed, in the words of `labels`; nothing while an add is out, which the
+/// panel says in its place.
+fn off_text(off: &Off, labels: &Labels, lang: Lang) -> String {
+    match off {
+        Off::Adding => String::new(),
+        Off::Unread => labels.add_off_unread.to_owned(),
+        Off::Reading => labels.add_off_reading.to_owned(),
+        Off::Stale => labels.add_off_reread.to_owned(),
+        Off::Blocked => labels.add_off_blocked.to_owned(),
+        Off::Choose => labels.add_off_choose.to_owned(),
+        Off::Fix => labels.add_off_fix.to_owned(),
+        Off::Idle(said) => said.in_lang(lang).to_owned(),
+    }
+}
+
+/// Beside the button, what one press does, by the way the read foretold; with a game and a server
+/// picked, the sibling the new application copies (`--like`), and when it starts its emulator, that
+/// the new one's is started too once it is resumed.
+fn after_text(panel: &Panel, game: Option<&GameChoice>, server: Option<&str>, labels: &Labels, lang: Lang) -> String {
+    let Some(route) = panel.route else {
+        return String::new();
+    };
+    let mut lines = vec![match route {
+        Route::Hot => labels.add_after_hot,
+        Route::Restart => labels.add_after_restart,
+        Route::Stopped => labels.add_after_stopped,
+    }
+    .to_owned()];
+    if let (Some(game), Some(server)) = (game, server) {
+        if let Some(sibling) = panel.like_for(&game.game, server) {
+            lines.push(fill(labels.add_like, &[sibling.alias.as_str()]));
+            if sibling.starts_emulator {
+                lines.push(starts_emulator_said().in_lang(lang).to_owned());
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// While an add runs: what it adds and since when; its steps and how long it may take, by the way
+/// it was foretold to go; how long the console waits for it at most.
+fn progress_text(adding: &Adding, labels: &Labels) -> String {
+    let (steps, expect) = match adding.route {
+        Route::Hot => (labels.add_steps_hot, labels.add_expect_hot),
+        Route::Restart => (labels.add_steps_restart, labels.add_expect_restart),
+        Route::Stopped => (labels.add_steps_stopped, labels.add_expect_stopped),
+    };
+    let index = adding.index.to_string();
+    let since = acui_rows::format_minute(adding.since_ms);
+    let minutes = (ADD_TIMEOUT.as_secs() / 60).to_string();
+    let running = fill(
+        labels.add_running,
+        &[adding.alias.as_str(), index.as_str(), adding.game.as_str(), since.as_str()],
+    );
+    [running, steps.to_owned(), expect.to_owned(), fill(labels.add_wait_limit, &[minutes.as_str()])].join("\n")
+}
+
+/// What the last add came to, as the panel shows it: its sentence, red or amber; the Lab's own words
+/// under it; whether "read again" is offered there.
+struct ResultShown {
+    text: String,
+    failed: bool,
+    warning: bool,
+    lab: String,
+    reread: bool,
+}
+
+/// What the last add came to, in the words of `labels`. Added: `AddResult::said`, and that the new
+/// application's emulator is started once it is resumed when the sibling copied starts its own.
+/// Added and not checked: the Lab's own words alone, in amber. Every other end, in red: its sentence
+/// (`AddResult::said`, or the console's own for an add not sent, not run, left running or whose
+/// thread failed), the Lab's own words under it when it answered, and under an interrupted add
+/// "read again".
+fn result_shown(added: &Added, labels: &Labels, lang: Lang) -> ResultShown {
+    let failed = |text: String| ResultShown { text, failed: true, warning: false, lab: String::new(), reread: false };
+    let run = match &added.came {
+        Came::NotSent(why) => return failed(why.in_lang(lang).to_owned()),
+        Came::Panicked(why) => return failed(fill(labels.add_panicked, &[why.as_str()])),
+        Came::Run(run) => run,
+    };
+    let result = match run {
+        AddRun::NotRun(state) => {
+            return failed(match state {
+                InstallState::Idle | InstallState::Working => labels.add_not_run_working.to_owned(),
+                InstallState::Unfinished { .. } => labels.add_not_run_unfinished.to_owned(),
+                InstallState::Unreadable(why) => fill(labels.add_not_run_unreadable, &[why.as_str()]),
+            })
+        }
+        AddRun::Refused(why) => return failed(fill(labels.add_refused, &[why.in_lang(lang)])),
+        AddRun::LeftRunning { why, .. } => {
+            let minutes = (ADD_TIMEOUT.as_secs() / 60).to_string();
+            return failed(fill(labels.add_left_running, &[minutes.as_str(), why.in_lang(lang)]));
+        }
+        AddRun::Ran { result, .. } => result,
+    };
+    let sentence = result.said().map(|said| said.in_lang(lang).to_owned()).unwrap_or_default();
+    let lab = result.lab().map(|lab| lab_text(lab, labels, lang)).unwrap_or_default();
+    match result {
+        AddResult::Added { .. } => {
+            let mut lines = vec![sentence];
+            if added.starts_emulator {
+                lines.push(starts_emulator_said().in_lang(lang).to_owned());
+            }
+            ResultShown { text: lines.join("\n"), failed: false, warning: false, lab: String::new(), reread: false }
+        }
+        AddResult::Unchecked { .. } => {
+            ResultShown { text: lab, failed: false, warning: true, lab: String::new(), reread: false }
+        }
+        AddResult::Halfway { .. }
+        | AddResult::NotAdded { .. }
+        | AddResult::Interrupted { .. }
+        | AddResult::Unknown { .. } => ResultShown {
+            text: sentence,
+            failed: true,
+            warning: false,
+            lab,
+            reread: matches!(result, AddResult::Interrupted { .. }),
+        },
+    }
+}
+
+/// The Lab's own words of an answer: its outcome on one line, its message, and each next step it
+/// gives, by the console's words for it (else its name as the Lab wrote it) with its form as the
+/// Lab wrote it, a row of the Lab's as its words, any other as its JSON.
+fn lab_text(lab: &LabWords, labels: &Labels, lang: Lang) -> String {
+    let mut lines = vec![fill(labels.add_lab_outcome, &[lab.outcome.as_str()])];
+    if let Some(message) = &lab.message {
+        lines.push(fill(labels.add_lab_message, &[message.as_str()]));
+    }
+    if !lab.next.is_empty() {
+        lines.push(labels.add_lab_next.to_owned());
+        for step in &lab.next {
+            let form = match &step.lab_words {
+                Some(words) => words.join(" "),
+                None => step.form.to_string(),
+            };
+            let name = step.said.as_ref().map_or(step.key.as_str(), |said| said.in_lang(lang));
+            lines.push(fill(labels.add_lab_step, &[name, form.as_str()]));
+        }
+    }
+    lines.join("\n")
 }
 
 /// The panel as it stands, into the window: its words in the language shown, its lists a row at a

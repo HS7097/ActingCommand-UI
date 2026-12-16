@@ -4,7 +4,8 @@
 //! Explorer finds it), a shortcut written through the shell's own IShellLink, the running
 //! processes with their image paths, and the uninstall entries of the registry, read only. The
 //! console asks two more things, read only too (Workflow #492): whether this process runs
-//! elevated, and whether a named mutex exists.
+//! elevated, and whether a named mutex exists; and it creates one such mutex and keeps it while it
+//! adds an instance (`hold_mutex`, Workflow #492 slice D2).
 //!
 //! On any other platform each of them fails loud, and the crate still builds there.
 
@@ -81,6 +82,7 @@ mod imp {
         fn CloseHandle(handle: Handle) -> i32;
         fn GetCurrentProcess() -> Handle;
         fn OpenMutexW(access: u32, inherit: i32, name: *const u16) -> Handle;
+        fn CreateMutexW(attributes: *const c_void, initial_owner: i32, name: *const u16) -> Handle;
     }
 
     #[link(name = "advapi32")]
@@ -120,6 +122,7 @@ mod imp {
     const TOKEN_ELEVATION: u32 = 20;
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_ALREADY_EXISTS: i32 = 183;
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const ERROR_NO_MORE_FILES: i32 = 18;
@@ -295,6 +298,44 @@ mod imp {
             Some(ERROR_ACCESS_DENIED) => Ok(true),
             _ => Err(Said::new("读不出系统互斥量", "a named mutex cannot be looked up").with(format!("{name}: {error}"))),
         }
+    }
+
+    /// A named mutex this process created, kept open: the name exists while it is held, and goes
+    /// with the last handle, when it is dropped or the process ends. Nobody owns it: only that it
+    /// exists says anything ([`mutex_exists`]).
+    pub struct HeldMutex(Handle);
+
+    // SAFETY: the handle is a kernel object's, usable from any thread; it is only closed, once.
+    unsafe impl Send for HeldMutex {}
+
+    impl Drop for HeldMutex {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from a CreateMutexW that created the object, closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// Creates the mutex `name` and keeps it ([`HeldMutex`]); `Ok(None)` when it exists already,
+    /// this user's or another's (whose this one may not open), and nothing is kept.
+    pub fn hold_mutex(name: &str) -> Result<Option<HeldMutex>, Said> {
+        let wide_name = wide_str(name);
+        // SAFETY: no security attributes (the default ones), no initial owner; `wide_name` is
+        // NUL-terminated UTF-16 that outlives the call; a handle answered is kept or closed below.
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide_name.as_ptr()) };
+        // Taken at once: it says whether the object was there before.
+        let error = io::Error::last_os_error();
+        if handle.is_null() {
+            return match error.raw_os_error() {
+                Some(ERROR_ACCESS_DENIED) => Ok(None),
+                _ => Err(Said::new("建不了系统互斥量", "a named mutex cannot be created").with(format!("{name}: {error}"))),
+            };
+        }
+        if error.raw_os_error() == Some(ERROR_ALREADY_EXISTS) {
+            // SAFETY: closes the handle to the object that was already there, once.
+            unsafe { CloseHandle(handle) };
+            return Ok(None);
+        }
+        Ok(Some(HeldMutex(handle)))
     }
 
     struct Key(Handle);
@@ -545,11 +586,18 @@ mod imp {
     pub fn mutex_exists(_name: &str) -> Result<bool, Said> {
         Err(windows_only())
     }
+
+    /// Never made here: [`hold_mutex`] fails.
+    pub struct HeldMutex(());
+
+    pub fn hold_mutex(_name: &str) -> Result<Option<HeldMutex>, Said> {
+        Err(windows_only())
+    }
 }
 
 pub use imp::{
-    create_shortcut, desktop_dir, elevated, free_space, mutex_exists, processes, start_menu_programs_dir,
-    uninstall_entries,
+    create_shortcut, desktop_dir, elevated, free_space, hold_mutex, mutex_exists, processes, start_menu_programs_dir,
+    uninstall_entries, HeldMutex,
 };
 
 /// The processes whose image file name is `name` (ASCII case folded).
