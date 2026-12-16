@@ -127,6 +127,11 @@ const EMULATORS_TIMEOUT: Duration = Duration::from_secs(240);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(180);
 /// The process query's bound, the watchdog's; the query is this console's own child.
 const PROCESS_QUERY_TIMEOUT: Duration = Duration::from_secs(60);
+/// How often, and how far apart, a process whose path could not be read is looked at again by its
+/// pid before it counts ([`list_processes`]). The 12-16 walk: offline checks start and end dozens of
+/// `actinglab.exe` a minute, and one caught starting or ending has no path in the first query.
+const PATH_RECHECKS: usize = 2;
+const PATH_RECHECK_PAUSE: Duration = Duration::from_millis(300);
 /// How long the console waits for the Lab's `instance add`, which is never ended (it changes the
 /// installation, and the Lab cannot detach it): past it the Lab is left running and the add is not
 /// known ([`AddRun::LeftRunning`]). The restart path, the longest, may take check-config (as long
@@ -2143,7 +2148,57 @@ const PROCESS_QUERY: &str = "$ErrorActionPreference = 'Stop'; \
     ForEach-Object { [pscustomobject]@{ pid = [uint32]$_.ProcessId; name = [string]$_.Name; path = $_.ExecutablePath; command_line = $_.CommandLine } }); \
     ConvertTo-Json -InputObject $rows -Depth 3 -Compress";
 
+/// The query for the processes `pids` alone: [`PROCESS_QUERY`]'s rows, `[]` when none of them runs.
+fn recheck_query(pids: &[u32]) -> String {
+    let filter = pids.iter().map(|pid| format!("ProcessId={pid}")).collect::<Vec<_>>().join(" OR ");
+    format!(
+        "$ErrorActionPreference = 'Stop'; \
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; \
+        $names = @('actinglab.exe', 'actinglab-mcp.exe', 'actingcommand-actingd.exe'); \
+        $rows = @(Get-CimInstance -ClassName Win32_Process -Filter '{filter}' | \
+        Where-Object {{ $names -contains $_.Name }} | \
+        ForEach-Object {{ [pscustomobject]@{{ pid = [uint32]$_.ProcessId; name = [string]$_.Name; path = $_.ExecutablePath; command_line = $_.CommandLine }} }}); \
+        ConvertTo-Json -InputObject $rows -Depth 3 -Compress"
+    )
+}
+
+/// `first` with each process whose path could not be read replaced by what `again` saw of the same
+/// pid and name: gone when `again` has none (it ended meanwhile, so it is no one at work), its row
+/// when its path is now read, still unread otherwise. A process whose path was read stays as it was.
+fn merge_recheck(first: Vec<ProcessSeen>, again: &[ProcessSeen]) -> Vec<ProcessSeen> {
+    first
+        .into_iter()
+        .filter_map(|process| {
+            if process.path.is_some() {
+                return Some(process);
+            }
+            again
+                .iter()
+                .find(|seen| seen.pid == process.pid && seen.name.eq_ignore_ascii_case(&process.name))
+                .cloned()
+        })
+        .collect()
+}
+
+/// The `actinglab.exe`, `actinglab-mcp.exe` and `actingcommand-actingd.exe` processes: one query,
+/// then each whose path could not be read looked at again by pid, [`PATH_RECHECKS`] times
+/// [`PATH_RECHECK_PAUSE`] apart ([`merge_recheck`]); one still unread after that is kept unread.
 fn list_processes() -> Result<Vec<ProcessSeen>, Said> {
+    let mut seen = query_processes(PROCESS_QUERY)?;
+    for _ in 0..PATH_RECHECKS {
+        let unread: Vec<u32> = seen.iter().filter(|process| process.path.is_none()).map(|process| process.pid).collect();
+        if unread.is_empty() {
+            break;
+        }
+        std::thread::sleep(PATH_RECHECK_PAUSE);
+        let again = query_processes(&recheck_query(&unread))?;
+        seen = merge_recheck(seen, &again);
+    }
+    Ok(seen)
+}
+
+/// One run of a process `query` ([`PROCESS_QUERY`], [`recheck_query`]) and its rows.
+fn query_processes(query: &str) -> Result<Vec<ProcessSeen>, Said> {
     if !cfg!(windows) {
         return Err(Said::new("只在 Windows 上可用", "available on Windows only"));
     }
@@ -2162,7 +2217,7 @@ fn list_processes() -> Result<Vec<ProcessSeen>, Said> {
         .arg("-ExecutionPolicy")
         .arg("Bypass")
         .arg("-Command")
-        .arg(PROCESS_QUERY);
+        .arg(query);
     let failed = || Said::new("进程列表读不出", "the process list cannot be read");
     let output = child::run(&spec, PROCESS_QUERY_TIMEOUT, OnTimeout::End).map_err(|why| failed().with_said(&why))?;
     if output.code != Some(0) {
@@ -2239,9 +2294,12 @@ fn activity_under(seen: &[ProcessSeen], root: &Path) -> Result<Activity, Said> {
         }
         let Some(image) = &process.path else {
             return Err(Said::new(
-                format!("有一个 {} 读不到程序路径（别的用户或管理员权限在跑），不知道它是不是这个安装的", process.name),
                 format!(
-                    "the program path of an {} cannot be read (another user's, or elevated), so whether it is this installation's is not known",
+                    "有一个 {} 隔一会儿再看仍读不到程序路径（可能是别的用户或管理员权限在跑），不知道它是不是这个安装的",
+                    process.name
+                ),
+                format!(
+                    "the program path of an {} still cannot be read when looked at again (perhaps another user's, or elevated), so whether it is this installation's is not known",
                     process.name
                 ),
             )
@@ -2993,6 +3051,31 @@ mod tests {
 
     fn taken(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn lab_seen(pid: u32, path: Option<&str>) -> ProcessSeen {
+        ProcessSeen { pid, name: "actinglab.exe".to_owned(), path: path.map(str::to_owned), command_line: None }
+    }
+
+    #[test]
+    fn a_process_whose_path_was_unread_is_looked_at_again_and_one_gone_meanwhile_is_no_one() {
+        let here = "X:\\Root\\tools\\actinglab.exe";
+        let elsewhere = "Y:\\Check\\tools\\actinglab.exe";
+        // 1 read the first time; 2 gone by the second look; 3 read the second time; 4 still unread.
+        let first = vec![lab_seen(1, Some(here)), lab_seen(2, None), lab_seen(3, None), lab_seen(4, None)];
+        let again = vec![lab_seen(3, Some(elsewhere)), lab_seen(4, None)];
+        assert_eq!(merge_recheck(first, &again), vec![lab_seen(1, Some(here)), lab_seen(3, Some(elsewhere)), lab_seen(4, None)]);
+        // The same pid under another name is another process: the one looked at is gone.
+        let other = ProcessSeen { pid: 2, name: "actingcommand-actingd.exe".to_owned(), path: None, command_line: None };
+        assert_eq!(merge_recheck(vec![lab_seen(2, None)], &[other]), Vec::new());
+        let query = recheck_query(&[7, 9]);
+        assert!(query.contains("-Filter 'ProcessId=7 OR ProcessId=9'"), "{query}");
+        assert!(query.contains("ConvertTo-Json -InputObject $rows"), "{query}");
+        // Only one still unread blocks, and its words say it was looked at again.
+        let unread = activity_under(&[lab_seen(4, None)], Path::new("X:\\Root")).expect_err("unknown");
+        assert!(unread.zh.contains("隔一会儿再看仍读不到程序路径"), "{}", unread.zh);
+        let elsewhere_only = activity_under(&[lab_seen(3, Some(elsewhere))], Path::new("X:\\Root")).expect("known");
+        assert!(elsewhere_only.labs.is_empty() && elsewhere_only.hosts.is_empty());
     }
 
     #[test]
