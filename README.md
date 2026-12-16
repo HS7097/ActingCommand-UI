@@ -1,43 +1,87 @@
-<p align="right">🌐 <b>English</b> · <a href="./README.zh-CN.md">简体中文</a></p>
-
-# ActingCommand UI
-
-Native Windows console (Rust / Slint) and offline setup wizard. `acui` controls scheduling through [Runtime](https://github.com/HS7097/ActingCommand-Runtime) and displays each application's screen, resource pools, tasks and goals. Both ledger views are read-only. Exiting the console leaves `actingd` running.
+<p align="right"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
 
 <div align="center">
 
-**Chief Executive Officer & Chairman** — HS7097<br/>
-**Chief Technology Officer & Chief Architect** — Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5<br/>
-**Board Secretary & Chief Audit Officer** — Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon<br/>
-**Principal Engineer** — GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5<br/>
-**Director of Fleet Operations** — Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra<br/>
-**Fleet Supervisor** — GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017<br/>
-**Business Operations Lead** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen
+<img src="crates/acui-app/assets/acui-256.png" width="64" alt="ActingCommand UI">
+
+<h1>ActingCommand UI</h1>
+
+<p><strong>Native Windows console (Rust / Slint) and offline setup wizard</strong><br/><code>acui</code> controls scheduling through <a href="https://github.com/HS7097/ActingCommand-Runtime">Runtime</a> and displays each application's live frames, resource pools, tasks and goals; both ledger views are read-only, and exiting leaves <code>actingd</code> running</p>
+
+<p>
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
+  <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
+  <img src="https://img.shields.io/badge/release-v0.12.78%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.78 pre-release">
+  <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
+  <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
+</p>
+
+<p>
+  <a href="https://github.com/HS7097/ActingCommand">Project overview</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/releases">UI Releases</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases">Runtime Releases</a> ·
+  <a href="REFERENCE.md">Reference</a> ·
+  <a href="model/">Offline modelling tool</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/issues">Issues</a>
+</p>
 
 </div>
 
-[Project overview](https://github.com/HS7097/ActingCommand) · [UI Releases](https://github.com/HS7097/ActingCommand-UI/releases) · [Runtime Releases](https://github.com/HS7097/ActingCommand-Runtime/releases)
+---
 
-## Launch
+## Launch and offline ledger
 
-`.\ui\` contains the extracted `acui-windows-<sha>.zip` verified against `SHA256SUMS`. `.\AC\` is an existing single-root installation.
+Directory layout (PowerShell): `.\ui\` contains the extracted `acui-windows-<sha>.zip` verified against `SHA256SUMS`; `.\AC\` is an existing single-root installation.
 
 ```powershell
 .\ui\acui.exe --root "$PWD\AC" --lang en
 ```
 
-`--root` selects the installation containing `actingd.config.json`. A standalone console can read a ledger offline with `--state-root <state-root-copy> --source offline`. The UI distribution excludes the installation set required by `acsetup`.
+- `--root` selects the installation directory containing `actingd.config.json`.
+- A standalone console can inspect a ledger copy offline: `.\ui\acui.exe --state-root <state-root-copy> --source offline`.
+
+> [!NOTE]
+> The UI distribution excludes the preassembled installation set required by `acsetup`. Register applications with Lab's `instance add`; the settings matrix switches backends only, while other scheduling options live in each application's Auto Rules.
+
+## Interfaces and compatibility
 
 <details>
-<summary>Interfaces and compatibility</summary>
+<summary><strong>UI v0.12.78 (pre-release · 2026-12-16) interface revision matrix</strong></summary>
 
-Written on 2026-12-16, for the newest release, **UI v0.12.78**.
+<br/>
 
-- **Pairing.** v0.12.78 is built on Runtime v0.12.167 at commit 396c62e6, and declares `actingd-config` [5, 32], `ledger` [3, 15], `runtime-client` [12, 27] and `runtime-outcomes` [1, 1]. Compatibility depends on the interfaces, not matching version numbers.
-- Register applications with Lab's `instance add`. The settings matrix switches backends only; other scheduling options live in each application's Auto Rules.
+`v0.12.78` is built on Runtime `v0.12.167` at commit `396c62e6`. Compatibility depends on declared interface revision ranges rather than matching version numbers:
+
+| Interface | UI `v0.12.78` revisions | Pairing baseline (Runtime `v0.12.167`) |
+|---|---|---|
+| `actingd-config` | `[5, 32]` | `[5, 49]` |
+| `ledger` | `[3, 15]` | `[3, 15]` |
+| `runtime-client` | `[12, 27]` | `[18, 27]` |
+| `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
 </details>
 
-[Reference](https://github.com/HS7097/ActingCommand-UI/blob/main/REFERENCE.md) · [Offline modelling tool](https://github.com/HS7097/ActingCommand-UI/tree/main/model) · [Report an issue](https://github.com/HS7097/ActingCommand-UI/issues)
+## References and licensing
+
+- **Documentation & tools**: [Reference](https://github.com/HS7097/ActingCommand-UI/blob/main/REFERENCE.md) · [Offline modelling tool](https://github.com/HS7097/ActingCommand-UI/tree/main/model) · [Report an issue](https://github.com/HS7097/ActingCommand-UI/issues)
+
+<details>
+<summary>Project roster</summary>
+
+<br/>
+
+| Role | Member / Models |
+|---|---|
+| Chief Executive Officer & Chairman | HS7097 |
+| Chief Technology Officer & Chief Architect | Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5 |
+| Board Secretary & Chief Audit Officer | Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon |
+| Principal Engineer | GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5 |
+| Director of Fleet Operations | Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra |
+| Fleet Supervisor | GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017 |
+| Business Operations Lead | Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen |
+
+</details>
+
+---
 
 [GPL-3.0-only](LICENSE) · [Slint](https://slint.dev) is used under GPLv3. The UI combines with AGPL-3.0-only Runtime components under GPLv3 section 13. See the [license policy](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md).

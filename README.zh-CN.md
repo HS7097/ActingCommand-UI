@@ -1,43 +1,87 @@
-<p align="right">🌐 <a href="./README.md">English</a> · <b>简体中文</b></p>
-
-# ActingCommand UI
-
-Windows 原生监控台（Rust / Slint）与离线安装向导。`acui` 通过 [Runtime](https://github.com/HS7097/ActingCommand-Runtime) 控制调度，按应用展示画面、资源池、任务与目标；在线和离线账本视图均为只读。退出监控台不终止 `actingd`。
+<p align="right"><a href="./README.md">English</a> · <strong>简体中文</strong></p>
 
 <div align="center">
 
-**首席执行官 兼 董事长** — HS7097<br/>
-**首席技术官 兼 首席架构师** — Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5<br/>
-**董事会秘书 兼 首席审计官** — Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon<br/>
-**首席技术工程师** — GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5<br/>
-**运维总监** — Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra<br/>
-**运维主管** — GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017<br/>
-**业务运营组长** — Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen
+<img src="crates/acui-app/assets/acui-256.png" width="64" alt="ActingCommand UI">
+
+<h1>ActingCommand UI</h1>
+
+<p><strong>Windows 原生监控台（Rust / Slint）与离线安装向导</strong><br/><code>acui</code> 通过 <a href="https://github.com/HS7097/ActingCommand-Runtime">Runtime</a> 控制调度并按应用展示实时画面、资源池、任务与目标；在线与离线账本视图均为只读，退出监控台不终止 <code>actingd</code></p>
+
+<p>
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
+  <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
+  <img src="https://img.shields.io/badge/release-v0.12.78%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.78 pre-release">
+  <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
+  <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
+</p>
+
+<p>
+  <a href="https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md">项目总览</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/releases">UI Releases</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases">Runtime Releases</a> ·
+  <a href="REFERENCE.zh-CN.md">使用参考</a> ·
+  <a href="model/">离线建模工具</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/issues">Issues</a>
+</p>
 
 </div>
 
-[项目总览](https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md) · [UI Releases](https://github.com/HS7097/ActingCommand-UI/releases) · [Runtime Releases](https://github.com/HS7097/ActingCommand-Runtime/releases)
+---
 
-## 启动
+## 启动与离线账本
 
-`.\ui\` 为经 `SHA256SUMS` 校验的 `acui-windows-<sha>.zip` 展开目录，`.\AC\` 为现有单根安装。
+目录约定（PowerShell）：`.\ui\` 为经 `SHA256SUMS` 校验的 `acui-windows-<sha>.zip` 展开目录，`.\AC\` 为现有单根安装。
 
 ```powershell
 .\ui\acui.exe --root "$PWD\AC" --lang zh
 ```
 
-`--root` 指定含 `actingd.config.json` 的安装根。独立运行时可用 `--state-root <状态根副本> --source offline` 离线读取账本。`acsetup` 所需的离线安装集不随 UI 分发。
+- `--root` 指向包含 `actingd.config.json` 的安装根。
+- 离线只读检视账本副本时可独立运行：`.\ui\acui.exe --state-root <状态根副本> --source offline`。
+
+> [!NOTE]
+> `acsetup` 消费预组装的离线安装集，该安装集不随 UI Releases 分发。应用注册统一通过 Lab 的 `instance add` 完成；设置矩阵仅处理后端切换，其余调度参数由各应用的自动规则管理。
+
+## 接口与兼容性
 
 <details>
-<summary>接口与兼容性</summary>
+<summary><strong>UI v0.12.78（预发布 · 2026-12-16）接口修订矩阵</strong></summary>
 
-写于 2026-12-16，对应最新的 **UI v0.12.78**。
+<br/>
 
-- **搭配。** v0.12.78 基于 Runtime v0.12.167（提交 396c62e6）构建，声明 `actingd-config` [5, 32]、`ledger` [3, 15]、`runtime-client` [12, 27] 和 `runtime-outcomes` [1, 1]。兼容性取决于接口，不要求两个版本号相同。
-- 应用注册走 Lab 的 `instance add`；设置矩阵仅支持后端切换，其他调度参数由各应用的自动规则管理。
+`v0.12.78` 基于 Runtime `v0.12.167`（提交 `396c62e6`）构建。兼容性取决于各自声明的接口修订范围，不要求 UI 与 Runtime 版本号字面一致：
+
+| 接口 | UI `v0.12.78` 声明修订 | 搭配基线（Runtime `v0.12.167`） |
+|---|---|---|
+| `actingd-config` | `[5, 32]` | `[5, 49]` |
+| `ledger` | `[3, 15]` | `[3, 15]` |
+| `runtime-client` | `[12, 27]` | `[18, 27]` |
+| `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
 </details>
 
-[使用参考](https://github.com/HS7097/ActingCommand-UI/blob/main/REFERENCE.zh-CN.md) · [离线建模工具](https://github.com/HS7097/ActingCommand-UI/tree/main/model) · [反馈问题](https://github.com/HS7097/ActingCommand-UI/issues)
+## 参考与许可
 
-[GPL-3.0-only](LICENSE) · [Slint](https://slint.dev) 使用 GPLv3 许可。与 AGPL-3.0-only 的 Runtime 组件按 GPLv3 第 13 条组合。见[许可说明](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md)。
+- **文档与工具**：[使用参考](https://github.com/HS7097/ActingCommand-UI/blob/main/REFERENCE.zh-CN.md) · [离线建模工具](https://github.com/HS7097/ActingCommand-UI/tree/main/model) · [反馈问题](https://github.com/HS7097/ActingCommand-UI/issues)
+
+<details>
+<summary>项目编制（Project Roster）</summary>
+
+<br/>
+
+| 角色 | 成员 / 模型 |
+|---|---|
+| 首席执行官 兼 董事长 | HS7097 |
+| 首席技术官 兼 首席架构师 | Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5 |
+| 董事会秘书 兼 首席审计官 | Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon |
+| 首席技术工程师 | GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5 |
+| 运维总监 | Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra |
+| 运维主管 | GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017 |
+| 业务运营组长 | Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen |
+
+</details>
+
+---
+
+[GPL-3.0-only](LICENSE) · [Slint](https://slint.dev) 使用 GPLv3 许可。与 AGPL-3.0-only 的 Runtime 组件按 GPLv3 第 13 条组合。详见[许可说明](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md)。
