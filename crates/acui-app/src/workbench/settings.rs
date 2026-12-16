@@ -514,6 +514,7 @@ pub fn stopped_by_words(labels: &Labels, by: &LastShutdown) -> String {
 /// A touch backend's name, as the contract's table has it (HS-M 6).
 pub fn touch_words(labels: &Labels, backend: TouchBackend) -> &'static str {
     match backend {
+        TouchBackend::Acipb => labels.backend_acipb,
         TouchBackend::AdbInput => labels.backend_touch_adb,
         TouchBackend::MaaTouch => labels.backend_touch_maatouch,
         TouchBackend::Minitouch => labels.backend_touch_minitouch,
@@ -524,6 +525,7 @@ pub fn touch_words(labels: &Labels, backend: TouchBackend) -> &'static str {
 /// A capture backend's name, likewise.
 pub fn capture_words(labels: &Labels, backend: CaptureBackend) -> &'static str {
     match backend {
+        CaptureBackend::Acipb => labels.backend_acipb,
         CaptureBackend::Adb => labels.backend_capture_adb,
         CaptureBackend::DroidCast => labels.backend_capture_droidcast,
         CaptureBackend::Nemu => labels.backend_nemu,

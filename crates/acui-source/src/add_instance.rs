@@ -2337,6 +2337,11 @@ const REFUSED: &str = "install_command_refused";
 /// `install\current.json` stay for `op resume` and `undo` (`crates/lab-rescue/src/install/
 /// journal.rs:674-683`).
 const INTERRUPTED: &str = "install_operation_interrupted";
+/// Runtime 0.12.170 (Workflow #515 START-ROLLBACK): the new configuration did not start and the
+/// operation put the replaced file back by itself, every step of the return run (Runtime
+/// 55c400e2 `crates/lab-rescue/src/install/deploy.rs:2084-2101`; `contracts/install-cli.md`, "The
+/// return to the replaced configuration").
+const ROLLED_BACK: &str = "config_rolled_back";
 /// The refusals that leave the configuration file as it was, by the Lab's contract
 /// (`contracts/lab-operations.json:3895`; `crates/lab-rescue/src/rescue.rs:1759-1805`;
 /// `crates/lab-rescue/src/install/instance_change.rs:250-277, 636-700`): a live file changed since
@@ -2489,6 +2494,19 @@ pub enum AddResult {
     /// Refused, the configuration as it was. `refusal`: its `install_refusal`, when the outcome
     /// carries one; `hold`: the reason of a hold whose hand-back failed, which stays.
     NotAdded { refusal: Option<String>, hold: Option<String>, lab: LabWords },
+    /// `config_rolled_back`: the new configuration did not start, and the operation put the former
+    /// file back by itself. Its answer keeps the refused swap among its `steps`, the instance that
+    /// was not added under `added` and the new file's `config_sha256`, so none of them is read: only
+    /// `rollback`'s `config_restored`, `runtime_running` and `released` (Runtime 55c400e2
+    /// `crates/lab-rescue/src/install/deploy.rs`, `config_rollback_value`). When `released` is
+    /// false, `next` names `release_hold`, shown as the Lab wrote it.
+    RolledBack {
+        operation_id: Option<String>,
+        config_restored: Option<bool>,
+        runtime_running: Option<bool>,
+        released: Option<bool>,
+        lab: LabWords,
+    },
     /// Interrupted (`install_operation_interrupted`): its journal stays, `op status <id>` reads it
     /// ([`status_words`]), `op resume` or `undo` ends it; the file may have changed.
     Interrupted { operation_id: Option<String>, lab: LabWords },
@@ -2504,6 +2522,7 @@ impl AddResult {
             | Self::Unchecked { lab, .. }
             | Self::Halfway { lab, .. }
             | Self::NotAdded { lab, .. }
+            | Self::RolledBack { lab, .. }
             | Self::Interrupted { lab, .. } => Some(lab),
             Self::Unknown { lab, .. } => lab.as_ref(),
         }
@@ -2536,6 +2555,32 @@ impl AddResult {
                 "Added: the Runtime is not running, so only the configuration file changed; once it starts, the new application is paused until it is resumed.",
             ),
             Self::Unchecked { .. } => return None,
+            Self::RolledBack { config_restored, runtime_running, released, .. } => {
+                let mut said = Said::new(
+                    "没加成：新配置起不来，已经自己退回原来的配置",
+                    "Not added: the new configuration did not start, so the operation put the former one back by itself",
+                );
+                if *config_restored == Some(false) {
+                    said = said.with_said(&Said::new(
+                        "可 Lab 说原来的配置没有放回去",
+                        "yet the Lab says the former configuration is not back",
+                    ));
+                }
+                match runtime_running {
+                    Some(true) => said = said.with_said(&Said::new("Runtime 在跑", "the Runtime runs")),
+                    Some(false) => {
+                        said = said.with_said(&Said::new("Runtime 现在没在跑", "the Runtime is not running now"))
+                    }
+                    None => {}
+                }
+                if *released == Some(false) {
+                    said = said.with_said(&Said::new(
+                        "其他应用还被按着，照下面 Lab 给的下一步放开",
+                        "the other applications are still held: release them with the Lab's next step below",
+                    ));
+                }
+                said
+            }
             Self::Halfway { hold, new_unpaused, .. } => {
                 let mut said = Said::new(
                     "新应用已经写进配置，但添加没有做完",
@@ -2707,6 +2752,18 @@ pub fn judge(code: Option<i32>, line: Option<&Value>, before: &Result<String, Sa
         .map(str::to_owned);
     if top == Some(INTERRUPTED) {
         return AddResult::Interrupted { operation_id, lab };
+    }
+    // Before any swap or SHA: its steps keep the refused swap, which is no change.
+    let refusal_code = outcome.pointer("/values/install_refusal").and_then(Value::as_str);
+    if top == Some(ROLLED_BACK) || refusal_code == Some(ROLLED_BACK) {
+        let flag = |member: &str| line.get("rollback").and_then(|rollback| rollback.get(member)).and_then(Value::as_bool);
+        return AddResult::RolledBack {
+            operation_id,
+            config_restored: flag("config_restored"),
+            runtime_running: flag("runtime_running"),
+            released: flag("released"),
+            lab,
+        };
     }
     let steps = steps_of(line);
     let changed = changed_by(&steps);
@@ -3257,6 +3314,49 @@ mod tests {
 
     fn dry_run() -> Value {
         step("dry_run", done(), json!({"kind": "add", "instance_alias": "alpha-3"}))
+    }
+
+    #[test]
+    fn a_configuration_put_back_by_itself_is_not_added_whatever_its_steps_and_files_say() {
+        // As Runtime 0.12.170 answers it: the swap refused among the steps, the instance not added
+        // under `added`, the new file's SHA, the file now the former one.
+        let mut outcome = refused("config_rolled_back");
+        outcome["values"]["install_operation_id"] = json!("op-9");
+        let swap = step("swap", refused("runtime_start_failed"), json!({}));
+        let answer = |released: bool| {
+            json!({
+                "added": {"alias": "alpha-3"},
+                "config_sha256": CANDIDATE,
+                "rollback": {"config_restored": true, "runtime_running": true, "released": released},
+                "next": if released { json!({}) } else { json!({"release_hold": ["release-hold", "lab-instance-5"]}) },
+                "steps": [checked(), swap.clone()],
+                "outcome": outcome.clone()
+            })
+        };
+        let whole = answer(true);
+        let result = judge(Some(1), Some(&whole), &sha(OLD), &sha(OLD));
+        assert_eq!(
+            result,
+            AddResult::RolledBack {
+                operation_id: Some("op-9".to_owned()),
+                config_restored: Some(true),
+                runtime_running: Some(true),
+                released: Some(true),
+                lab: lab_words(&whole)
+            }
+        );
+        let said = result.said().expect("a sentence");
+        assert!(said.zh.starts_with("没加成：新配置起不来，已经自己退回原来的配置") && said.zh.contains("Runtime 在跑"), "{}", said.zh);
+        // Still held: the sentence says so and the Lab's next carries release_hold.
+        let held = answer(false);
+        let result = judge(Some(1), Some(&held), &sha(OLD), &sha(CANDIDATE));
+        assert!(matches!(result, AddResult::RolledBack { released: Some(false), .. }), "{result:?}");
+        assert!(result.said().expect("a sentence").zh.contains("其他应用还被按着"));
+        assert!(result.lab().expect("the Lab's words").next.iter().any(|step| step.key == "release_hold"));
+        // A top code of its own is read the same way.
+        let mut top = answer(true);
+        top["outcome"] = envelope("config_rolled_back", "error", json!({}));
+        assert!(matches!(judge(Some(1), Some(&top), &sha(OLD), &sha(OLD)), AddResult::RolledBack { .. }));
     }
 
     fn top_done(id: &str) -> Value {

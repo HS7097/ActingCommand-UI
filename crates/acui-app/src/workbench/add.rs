@@ -1230,6 +1230,7 @@ fn result_shown(added: &Added, labels: &Labels, lang: Lang) -> ResultShown {
         }
         AddResult::Halfway { .. }
         | AddResult::NotAdded { .. }
+        | AddResult::RolledBack { .. }
         | AddResult::Interrupted { .. }
         | AddResult::Unknown { .. } => ResultShown {
             text: sentence,

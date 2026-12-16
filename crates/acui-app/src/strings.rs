@@ -217,7 +217,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 60],
+    pub fields: [(&'static str, &'static str); 61],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -235,6 +235,10 @@ pub struct Labels {
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
     pub reading_problems: [(&'static str, &'static str); 10],
+    /// Workflow #515 ACIPB-WIRE: why an Android handset's ACIPB touch refused an input
+    /// (`acipb_problem`, Runtime ed6d713b device `codes.rs:530-540`): the five words its two
+    /// refusals of an input carry; any other is shown as it is.
+    pub acipb_problems: [(&'static str, &'static str); 5],
     pub artifact_kinds: [(&'static str, &'static str); 6],
     pub media_types: [(&'static str, &'static str); 4],
     pub checksum: &'static str,
@@ -1113,6 +1117,15 @@ pub struct Labels {
     pub notice_reading_unresolved_detail: &'static str,
     pub notice_reading_recovered: &'static str,
     pub notice_reading_recovered_detail: &'static str,
+    /// Workflow #515 ACIPB-WIRE: an input an Android handset's ACIPB touch refused before anything
+    /// was pressed, of no recovery ladder (Runtime ed6d713b `contracts/device-binding.md:251-263`,
+    /// runtime-host `codes.rs:2074-2092`): `input_acipb_frame_required`, on no frame the Runtime
+    /// committed, and `input_acipb_unsupported`, an input this touch does not perform, each short
+    /// on its record's row and in detail.
+    pub notice_acipb_frame_required: &'static str,
+    pub notice_acipb_frame_required_detail: &'static str,
+    pub notice_acipb_unsupported: &'static str,
+    pub notice_acipb_unsupported_detail: &'static str,
     /// The same of "pause this account": watched, confirmed late, did not hold, held and was
     /// lifted later by a resume; and still on its way, its runs finishing up or its device being
     /// handed back, once it has been watched for its longest, which is neither confirmed nor
@@ -1329,6 +1342,9 @@ pub struct Labels {
     pub backend_touch_maatouch: &'static str,
     pub backend_touch_minitouch: &'static str,
     pub backend_nemu: &'static str,
+    /// Workflow #515 ACIPB-WIRE: an Android handset's touch and capture through its InputBridge
+    /// module, one name for both, "ACIPB" (Runtime ed6d713b `contracts/device-binding.md:209`).
+    pub backend_acipb: &'static str,
     pub backend_capture_adb: &'static str,
     pub backend_capture_droidcast: &'static str,
     pub backend_capture_scrcpy: &'static str,
@@ -2875,6 +2891,7 @@ pub const ZH: Labels = Labels {
         ("placement_hold", "挡着的原因"),
         ("pause_cause", "挂住的原因"),
         ("reading_problem", "读数的问题"),
+        ("acipb_problem", "没按的原因"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -2984,6 +3001,13 @@ pub const ZH: Labels = Labels {
         ("low_confidence", "文字识别的把握不够"),
         ("join_timeout", "到时间文字识别还没回来"),
         ("no_agreement", "几帧读出来的不一样"),
+    ],
+    acipb_problems: [
+        ("frame_missing", "这次输入没有指明是照哪一帧画面定的"),
+        ("point_outside", "要按的点在那一帧画面外面"),
+        ("plan_unusable", "按住的时间太长，手机那边的会话等不了这么久"),
+        ("key_unsupported", "只支持返回键，别的按键都不按"),
+        ("text_unsupported", "不支持输入文字"),
     ],
     artifact_kinds: [
         ("capture.frame", "截图帧"),
@@ -3541,6 +3565,10 @@ pub const ZH: Labels = Labels {
     notice_reading_unresolved_detail: "这个应用有一个任务成功跑完了，但它声明要读的读数有的没读出来；这次读到的照常发布，任务本身不算失败。第一个没读出来的读数的问题见下一行",
     notice_reading_recovered: "之前没读出来的读数又读到了",
     notice_reading_recovered_detail: "之前那次成功的运行没读出来的读数，这一次成功的运行又读到了，不用处理。下一行是它上次没读出来时的问题",
+    notice_acipb_frame_required: "没按：输入没指明照哪一帧",
+    notice_acipb_frame_required_detail: "这台手机用 ACIPB 触控，它只在 Runtime 存下的一帧画面上按。这次输入没有指明是照哪一帧定的，所以什么都没按。这个码不会启动恢复步骤；正在跑的任务到这里就结束了。先截一帧，再照那一帧发输入",
+    notice_acipb_unsupported: "没按：ACIPB 触控不做这种输入",
+    notice_acipb_unsupported_detail: "这台手机用 ACIPB 触控，这次的输入它不做，什么都没按，原因见下一行。这个码不会启动恢复步骤，所以任务包里有这种输入时，每次运行到这里都会结束：按住的时间要比手机会话的空闲时间少一秒以上，返回用返回键，别的按键和文字改成按画面上的按钮，要按的点落在定它的那一帧里",
     notice_placement_held_detail: "这个应用的模拟器要启动前，本该把模拟器的主程序搬到设置里定的桌面（后台或前台），这次有东西挡着，没搬，也没有因此启动或关掉任何程序；启动照常进行，主程序在厂商的命令行把它拉起的地方。挡着的原因见下一行。同一个原因在一段间隔里只记一次（emulator_host.placement_spacing_ms）",
     account_pause_watching: "还没收到确认，正在看它立住没有…",
     account_pause_late: "确认得晚：这个应用已暂停调度",
@@ -3693,6 +3721,7 @@ pub const ZH: Labels = Labels {
     backend_touch_maatouch: "MaaTouch",
     backend_touch_minitouch: "minitouch",
     backend_nemu: "MuMu 原生（Nemu IPC）",
+    backend_acipb: "ACIPB",
     backend_capture_adb: "ADB 截图",
     backend_capture_droidcast: "DroidCast",
     backend_capture_scrcpy: "scrcpy",
@@ -4814,6 +4843,7 @@ pub const EN: Labels = Labels {
         ("placement_hold", "What Held It"),
         ("pause_cause", "Why It Is Held"),
         ("reading_problem", "Reading Problem"),
+        ("acipb_problem", "Why Not Pressed"),
     ],
     provenances: [
         ("physical_device", "Real Machine"),
@@ -4923,6 +4953,13 @@ pub const EN: Labels = Labels {
         ("low_confidence", "the text recognition was not confident enough"),
         ("join_timeout", "the text recognition had not returned in time"),
         ("no_agreement", "the frames did not read the same"),
+    ],
+    acipb_problems: [
+        ("frame_missing", "the input did not name the frame it was decided on"),
+        ("point_outside", "a point to press is outside that frame"),
+        ("plan_unusable", "a press is held longer than the phone's session waits"),
+        ("key_unsupported", "only the back key is pressed, no other key"),
+        ("text_unsupported", "no text is typed"),
     ],
     artifact_kinds: [
         ("capture.frame", "Capture Frame"),
@@ -5480,6 +5517,10 @@ pub const EN: Labels = Labels {
     notice_reading_unresolved_detail: "A task of this application ran to success, but a reading it declares was not read; what was read is published as usual, and the run is no failure. The first such reading's problem is on the next line",
     notice_reading_recovered: "A Reading Not Read Before Is Read Again",
     notice_reading_recovered_detail: "A reading an earlier successful run did not read was read by this successful run; nothing to do. The next line is its problem when it was missed",
+    notice_acipb_frame_required: "Not Pressed: No Frame Named",
+    notice_acipb_frame_required_detail: "This phone's touch is ACIPB, which presses only on a frame the Runtime kept. This input named no such frame, so nothing was pressed. The code starts no recovery; a run that sent it ends there. Capture a frame first, then send the input with that frame",
+    notice_acipb_unsupported: "Not Pressed: ACIPB Does Not Do This Input",
+    notice_acipb_unsupported_detail: "This phone's touch is ACIPB, and it does not do this input: nothing was pressed, and why is on the next line. The code starts no recovery, so a package with such an input ends each run there: hold a press for less than the phone session's idle time less a second, press back with the back key, press the screen's own button instead of another key or a text, and press within the frame the input was decided on",
     notice_placement_held_detail: "Before this application's emulator started, the emulator host program was to be put on the desktop the settings name (background or foreground), and something held it: it was not moved, and nothing was started or ended for it. The start went on, the host program where the vendor's command line brings it up. What held it is on the next line. One reason is told once within a spacing (emulator_host.placement_spacing_ms)",
     account_pause_watching: "Not confirmed yet: watching whether the pause took hold…",
     account_pause_late: "Confirmed late: this application's scheduling is paused",
@@ -5638,6 +5679,7 @@ pub const EN: Labels = Labels {
     backend_touch_maatouch: "MaaTouch",
     backend_touch_minitouch: "minitouch",
     backend_nemu: "MuMu native (Nemu IPC)",
+    backend_acipb: "ACIPB",
     backend_capture_adb: "ADB screenshot",
     backend_capture_droidcast: "DroidCast",
     backend_capture_scrcpy: "scrcpy",
@@ -6575,6 +6617,12 @@ impl Labels {
     /// #524 509y: the words of why a reading gave none, or the wire token itself.
     pub fn reading_problem<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.reading_problems, wire).unwrap_or(wire)
+    }
+
+    /// Workflow #515 ACIPB-WIRE: the words of why an ACIPB touch refused an input, or the wire
+    /// token itself.
+    pub fn acipb_problem<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.acipb_problems, wire).unwrap_or(wire)
     }
 
     /// A reason's short phrase by its class's key, if the table has it.
