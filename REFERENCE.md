@@ -2567,8 +2567,9 @@ held and the Runtime restarted; with none running, the file alone, the new appli
 start paused. It can be pressed only on a read made since the last press, with every prerequisite
 met, the idle action passing for the game and server picked, and the name and the backends right.
 The console then holds the installation's add mutex, so that no other console adds meanwhile, and
-runs the root's Lab's `instance add` (with `--like` an application of the same game and server, when
-there is one) as `Lab-救急` on a thread of its own, waiting up to an hour and never ending it. While it
+runs the root's Lab's `instance add` (with `--like` an application of the same game and server that has
+a startup, recognition or resource package or an emulator start setting to take, when there is
+one; the panel names what it takes) as `Lab-救急` on a thread of its own, waiting up to an hour and never ending it. While it
 runs the panel shows its steps and how long they may take, and reads nothing; afterwards one sentence
 says what came of it, with the Lab's own outcome, message and next steps under every end but an add
 (those words alone, in amber, for an add whose checks after it did not pass), and under an

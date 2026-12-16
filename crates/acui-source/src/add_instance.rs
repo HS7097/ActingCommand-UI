@@ -858,6 +858,30 @@ pub struct Sibling {
     pub alias: String,
     /// Its `start_emulator` is `true`, which the new entry takes ([`starts_emulator_said`]).
     pub starts_emulator: bool,
+    /// The members of [`LIKE_MEMBERS`] its entry has, in that order: what the new entry takes
+    /// from it. Found in the 12-16 walk: an entry with none of them gives nothing to take.
+    pub takes: Vec<&'static str>,
+}
+
+/// The members of an emulator's entry `--like` copies when the named entry has them, in the
+/// order the Lab writes them (Runtime 396c62e6 `crates/lab-rescue/src/install/instance_add.rs:
+/// 300-305`); the Lab answers what it copied under `added.copied`.
+pub const LIKE_MEMBERS: [&str; 4] = ["startup_package", "recognition_package", "resource_package", "start_emulator"];
+
+/// The members of [`LIKE_MEMBERS`] `entry` has (present and not null), in that order.
+fn like_takes(entry: &Value) -> Vec<&'static str> {
+    LIKE_MEMBERS.into_iter().filter(|member| entry.get(*member).is_some_and(|value| !value.is_null())).collect()
+}
+
+/// A member of [`LIKE_MEMBERS`] as the panel names it.
+pub fn like_member_said(member: &str) -> Said {
+    match member {
+        "startup_package" => Said::new("启动包", "startup package"),
+        "recognition_package" => Said::new("识别包", "recognition package"),
+        "resource_package" => Said::new("资源包", "resource package"),
+        "start_emulator" => Said::new("开模拟器设置", "emulator start setting"),
+        other => Said::new(other, other),
+    }
 }
 
 /// Whether `entry` is an emulator's as the Lab reads it (`instance_add.rs:681-686`).
@@ -900,16 +924,18 @@ pub fn siblings(config: &Value, game: &str, server: &str) -> Vec<Sibling> {
         .map(|(alias, entry)| Sibling {
             alias: alias.to_owned(),
             starts_emulator: starts_emulator(entry),
+            takes: like_takes(entry),
         })
         .collect()
 }
 
 /// The sibling an add of `game` on `server` names with `--like` by default: the first of
-/// [`siblings`] that starts its emulator, else the first; `None` when there is none. Taking its
+/// [`siblings`] that starts its emulator, else the first that has a member to take ([`Sibling::takes`]);
+/// `None` when there is none, or none has one (naming it would take nothing). Taking its
 /// packages is what a new instance of a game on a server wants; its `start_emulator`, what a root
 /// whose idle action is `stop_emulator` needs ([`idle_gate`]).
 pub fn like_sibling(config: &Value, game: &str, server: &str) -> Option<Sibling> {
-    let all = siblings(config, game, server);
+    let all: Vec<Sibling> = siblings(config, game, server).into_iter().filter(|sibling| !sibling.takes.is_empty()).collect();
     let first = all.first().cloned();
     all.into_iter().find(|sibling| sibling.starts_emulator).or(first)
 }
@@ -3228,7 +3254,7 @@ mod tests {
                 {"alias": "emu-c", "instance_index": 2, "device": {"kind": "emulator"}, "start_emulator": true},
                 {"alias": "emu-d", "instance_index": 3, "device": null, "start_emulator": true},
                 {"alias": "-dash", "instance_index": 4, "start_emulator": true},
-                {"alias": "emu-e", "instance_index": 5, "start_emulator": false}
+                {"alias": "emu-e", "instance_index": 5, "start_emulator": false, "startup_package": "pkg.e"}
             ],
             "policy": {"facts": {"instances": [
                 {"instance_id": "phone", "game_id": "game.a", "server_id": "s1"},
@@ -3241,20 +3267,26 @@ mod tests {
         })
     }
 
-    fn sibling(alias: &str, starts_emulator: bool) -> Sibling {
-        Sibling { alias: alias.to_owned(), starts_emulator }
+    fn sibling(alias: &str, starts_emulator: bool, takes: &[&'static str]) -> Sibling {
+        Sibling { alias: alias.to_owned(), starts_emulator, takes: takes.to_vec() }
     }
 
     #[test]
     fn like_names_an_emulator_of_the_same_game_and_server_one_that_starts_its_emulator_first() {
         let config = sibling_config();
         // The handset and the alias the line would read as an option are left out.
-        assert_eq!(siblings(&config, "game.a", "s1"), [sibling("emu-b", false), sibling("emu-c", true)]);
-        assert_eq!(like_sibling(&config, "game.a", "s1"), Some(sibling("emu-c", true)));
+        assert_eq!(
+            siblings(&config, "game.a", "s1"),
+            [sibling("emu-b", false, &[]), sibling("emu-c", true, &["start_emulator"])]
+        );
+        assert_eq!(like_sibling(&config, "game.a", "s1"), Some(sibling("emu-c", true, &["start_emulator"])));
         // `device` null, or of kind emulator, is an emulator's entry.
-        assert_eq!(like_sibling(&config, "game.a", "s2"), Some(sibling("emu-d", true)));
+        assert_eq!(like_sibling(&config, "game.a", "s2"), Some(sibling("emu-d", true, &["start_emulator"])));
         // One that does not start its emulator is still named: its packages are wanted.
-        assert_eq!(like_sibling(&config, "game.b", "s1"), Some(sibling("emu-e", false)));
+        assert_eq!(
+            like_sibling(&config, "game.b", "s1"),
+            Some(sibling("emu-e", false, &["startup_package", "start_emulator"]))
+        );
         assert_eq!(like_sibling(&config, "game.b", "s2"), None);
         assert_eq!(like_sibling(&config, "game.c", "s1"), None);
         assert!(any_starter(&config));
@@ -3263,7 +3295,15 @@ mod tests {
             entry["start_emulator"] = json!(false);
         }
         assert!(!any_starter(&none_starts));
-        assert_eq!(like_sibling(&none_starts, "game.a", "s1"), Some(sibling("emu-b", false)));
+        assert_eq!(like_sibling(&none_starts, "game.a", "s1"), Some(sibling("emu-b", false, &["start_emulator"])));
+        // A sibling with none of the members gives nothing to take: no `--like` (the 12-16 walk).
+        let bare = json!({
+            "instances": [{"alias": "src", "instance_index": 77, "start_paused": true}],
+            "policy": {"facts": {"instances": [{"instance_id": "src", "game_id": "game.a", "server_id": "s1"}]}}
+        });
+        assert_eq!(siblings(&bare, "game.a", "s1"), [sibling("src", false, &[])]);
+        assert_eq!(like_sibling(&bare, "game.a", "s1"), None);
+        assert_eq!(like_member_said("start_emulator").zh, "开模拟器设置");
         assert!(siblings(&json!({}), "game.a", "s1").is_empty());
         assert!(starts_emulator_said().zh.contains("自动开这台模拟器"));
     }

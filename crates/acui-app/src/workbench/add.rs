@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 
 use acui_source::add_instance::{
     alias_trouble, backend_problem, hold_add_mutex, offered_alias, phones_not_here, read_panel,
-    run_add, starts_emulator_said, AddPath, AddRequest, AddResult, AddRun, Ask, EmulatorRow,
+    like_member_said, run_add, starts_emulator_said, AddPath, AddRequest, AddResult, AddRun, Ask, EmulatorRow,
     GameChoice, Gate, Item, LabWords, Lang, LeftAdd, Online, Panel, Pending, Route, RuntimeNow,
     Said, Take, ADD_TIMEOUT, CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS,
 };
@@ -1143,7 +1143,14 @@ fn after_text(panel: &Panel, game: Option<&GameChoice>, server: Option<&str>, la
     .to_owned()];
     if let (Some(game), Some(server)) = (game, server) {
         if let Some(sibling) = panel.like_for(&game.game, server) {
-            lines.push(fill(labels.add_like, &[sibling.alias.as_str()]));
+            // Only what its entry has: the 12-16 walk found a sibling with none of them.
+            let joiner = match lang {
+                Lang::Zh => "、",
+                Lang::En => ", ",
+            };
+            let taken: Vec<String> =
+                sibling.takes.iter().map(|member| like_member_said(member).in_lang(lang).to_owned()).collect();
+            lines.push(fill(labels.add_like, &[sibling.alias.as_str(), taken.join(joiner).as_str()]));
             if sibling.starts_emulator {
                 lines.push(starts_emulator_said().in_lang(lang).to_owned());
             }
