@@ -1,11 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The console's panel "add an instance" (Workflow #492), its read-only part (slice C1): one
-//! function, [`read_panel`], reads everything the panel shows, and the console draws it (slice C2,
-//! whose "Read Again" reads it once more).
-//! Nothing here writes a file, starts or stops a program of the installation, or adds an
-//! instance: the add itself, the root's Lab run as `Lab-救急`, is a later slice's.
+//! The console's panel "add an instance" (Workflow #492): its read-only part (slice C1), one
+//! function, [`read_panel`], that reads everything the panel shows, and the console draws it
+//! (slice C2, whose "Read Again" reads it once more); and the add itself (slice D1), one function,
+//! [`run_add`], the root's Lab's `instance add` run as `Lab-救急`, the one thing here that changes
+//! the installation. [`read_panel`] writes no file and starts or stops no program of the
+//! installation.
 //!
-//! What is read, each read only (Runtime 5afab469, v0.12.108, for every Runtime line below):
+//! **The add** ([`run_add`]; Runtime 396c62e6, v0.12.167, for every Runtime line of this
+//! paragraph and of the add's items below): `instance add <alias> --game <g> --server <s>
+//! --mumu-index <n> --touch-backend <b> --capture-backend <b> [--like <sibling>]` ([`add_words`];
+//! `contracts/lab-operations.json:3869-3896`), run only once `install_guard::clear_to_run` finds
+//! no installer operation under the root, and read to the Lab's own end: it is never ended, as it
+//! cannot be detached (`crates/lab-rescue/src/rescue.rs:918-921`). Which way it goes is known only
+//! once its dry run answers, so the panel foretells it ([`Route`], [`route_of`]): with the Runtime
+//! answering and the root's Runtime manifest declaring `runtime-client` 21 or later, the hot path,
+//! no hold and no restart (`crates/lab-rescue/src/install/instance_change.rs:96-97, 149-163`;
+//! `rescue.rs:2090-2097, 2122-2129`), which falls back to the restart path when the Runtime
+//! cannot take the change (`instance_change.rs:100-110, 201-207`; `rescue.rs:1754-1756,
+//! 2035-2040`), so the restart path's prerequisites stay on the hot path too; else the restart
+//! path, or with no Runtime the stopped path. Its answer is judged by [`judge`]: added when its
+//! `steps` hold a `swap` or an `apply` done whose evidence does not say `put_back: true`
+//! (`rescue.rs:1958-2071`); a `dry_run` step's refusal is the path chosen, not a failure
+//! (`rescue.rs:1754-1756`); `post_check_failed` is added and not checked, said in the Lab's own
+//! words; the refusals that change nothing are told apart; an interrupted add is found again by
+//! `op status <id>`. `--like` names a sibling of the same game and server ([`like_sibling`];
+//! `crates/lab-rescue/src/install/instance_add.rs:300-305, 641-686`), and the idle action is
+//! judged by the game and the server chosen ([`Panel::idle_gate_for`]).
+//!
+//! What is read, each read only (Runtime 5afab469, v0.12.108, for every Runtime line below but the
+//! add's, which are 396c62e6's):
 //!
 //! - **The root's own Lab**: `<root>\tools\actinglab.exe`, else `<root>\runtime\actinglab.exe`,
 //!   where LAB-7 moves it. Three of its rows and no other: `help` (`help instance add` and
@@ -25,6 +48,8 @@
 //!   `actingd-config` revision 31, which brought an entry's `start_paused` (Runtime 0.12.60,
 //!   `contracts/component-interfaces.md:131`). Adding while the Runtime is stopped writes that
 //!   member, and a Lab or a live build before it refuses (`contracts/lab-operations.json:3769`).
+//! - **The root's Runtime manifest's `runtime-client`** (`<root>\runtime\BUILD-MANIFEST.json`,
+//!   `/interfaces/speaks/runtime-client`): 21 or later foretells the hot path ([`Route`]).
 //! - **The root's `actingd.config.json`**, and `runtime\actingd.defaults.json` when the file
 //!   names no `idle.action`: the aliases in use, the entries' bindings and backends, the
 //!   standard-pack root, and what the Lab's `instance add` refuses of the file before it writes
@@ -72,7 +97,7 @@ use std::time::Duration;
 
 use acui_host::alias::{alias_issue, alias_limit, alias_problem, default_alias, longest_item_id, AliasIssue, MAX_ALIAS_BYTES};
 use acui_host::child::{self, whole_line, OnHeld, OnTimeout, Spec};
-use acui_host::digest::Hasher;
+use acui_host::digest::{sha256_file, Hasher};
 use acui_host::lab::{self, Answer, ACTINGLAB_EXE, INITIATOR_VARIABLE, RESCUE_INITIATOR};
 use acui_host::mumu::MumuInstance;
 use acui_host::occupancy::{self, OtherRoot, UsedInstance, ACTINGD_EXE};
@@ -81,6 +106,8 @@ use acui_host::winpath::{drive_absolute, fold, network_or_device, same_path, wit
 use actingcommand_contract::{BundleIndex, INSTANCE_ADDED_PAUSE_REASON, MAX_INSTANCE_ALIAS_BYTES, STANDARD_PACK_BUNDLE_FILE};
 use actingcommand_runtime_config::{idle, member, IdleAction, STANDARD_PACKS_ROOT};
 use serde_json::Value;
+
+use crate::install_guard::{self, InstallState};
 
 pub use acui_host::backends::{backend_problem, CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS};
 pub use acui_host::{Lang, Said};
@@ -99,6 +126,18 @@ const EMULATORS_TIMEOUT: Duration = Duration::from_secs(240);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(180);
 /// The process query's bound, the watchdog's; the query is this console's own child.
 const PROCESS_QUERY_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the console waits for the Lab's `instance add`, which is never ended (it changes the
+/// installation, and the Lab cannot detach it): past it the Lab is left running and the add is not
+/// known ([`AddRun::LeftRunning`]). The restart path, the longest, may take check-config (as long
+/// as the wizard's bound on it, 15 minutes), the writer lock's wait, the hold and the close, a
+/// start that waits for memory and then for readiness (up to 120 s and 900 s by default,
+/// `distribution/windows/actingd.defaults.json`), the watchdog's look (`alive`, up to the same
+/// readiness) and the release; the hot path, check-config, a dry run of 30 s and an apply of 180 s,
+/// each with its IO bound (`contracts/install-cli.md:1149-1150`).
+pub const ADD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// How far apart the two looks of `install_guard::clear_to_run` are before the add runs (as the
+/// console's tools thread looks).
+const GUARD_LOOKS_APART: Duration = Duration::from_millis(500);
 
 /// The root's configuration file.
 pub const CONFIG_FILE: &str = "actingd.config.json";
@@ -111,25 +150,33 @@ pub const APPLICATIONS_FILE: &str = "applications.json";
 pub const SCHEDULE_FILE: &str = "schedule.json";
 /// The `actingd-config` revision of an entry's `start_paused` (Runtime 0.12.60).
 pub const START_PAUSED_CONFIG_REVISION: u64 = 31;
-/// The parameters `help instance add` must name: the ones the console passes. `application_id`
-/// is left out on purpose: the Lab takes the one the game declares (`instance_add.rs:441-449`).
-pub const ADD_PARAMS: [&str; 6] = ["alias", "game", "server", "mumu_index", "touch_backend", "capture_backend"];
+/// The parameters `help instance add` must name: the ones the console passes, `like` among them
+/// (Runtime 0.12.129, `contracts/lab-operations.json:3880` at 396c62e6). `application_id` is left
+/// out on purpose: the Lab takes the one the game declares (`instance_add.rs:441-449`).
+pub const ADD_PARAMS: [&str; 7] = ["alias", "game", "server", "mumu_index", "touch_backend", "capture_backend", "like"];
 /// The programs that may serve the rescue module's rows in their own process, out of sight of any
-/// command line: the Lab's MCP server, and `actingctl install` until LAB-7.
+/// command line: the Lab's MCP server, and `actingctl install` until LAB-7 (from Runtime 0.12.168
+/// on the release ships no `actingctl.exe`; looking for it then finds none).
 pub const RESCUE_HOSTS: [&str; 2] = ["actinglab-mcp.exe", "actingctl.exe"];
-/// The start of the reason of the hold an add takes on the other instances, `lab-instance-<ms>`
-/// (`crates/lab-rescue/src/rescue.rs:684-685, 1519`).
+/// The start of the reason of the hold an add on the restart path takes on the other instances,
+/// `lab-instance-<ms>` (Runtime 396c62e6 `crates/lab-rescue/src/rescue.rs:706-711, 2148`); the hot
+/// path takes none.
 pub const ADD_HOLD_PREFIX: &str = "lab-instance-";
 /// What the cmd line a watchdog's manual start builds cannot carry: a root holding one of them
-/// cannot be restarted from here (`watchdog_wmi_path_unsafe`, `install/host.rs:473-476, 520`).
+/// cannot be restarted from here (`watchdog_wmi_path_unsafe`, Runtime 396c62e6
+/// `crates/lab-rescue/src/install/host.rs:534-535, 580`).
 pub const CMD_UNSAFE: [char; 8] = ['&', '|', '<', '>', '^', '%', '!', '"'];
+/// The `runtime-client` revision of `ApplyInstanceChange`: a Runtime whose root's Runtime manifest
+/// declares it or later is asked to take an added instance without a restart (Runtime 396c62e6
+/// `crates/lab-rescue/src/install/instance_change.rs:96-97, 149-163`).
+pub const HOT_CLIENT_REVISION: u64 = 21;
 
 /// What the console knows of the root's Runtime, from its own reads (the workbench's `Link`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeNow {
     /// No `Status` read has come back yet.
     Unknown,
-    /// It answers: an add restarts it (the running path).
+    /// It answers: an add is taken without a restart, or restarts it ([`Route`]).
     Online(Online),
     /// None runs: an add only writes the file (the stopped path).
     Stopped,
@@ -178,10 +225,64 @@ pub struct Ask<'a> {
 /// Which way an add would go, by the Runtime's state now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddPath {
-    /// The Runtime runs: the others are held, it restarts with the new entry.
+    /// The Runtime runs: it takes the new entry without a restart, or the others are held and it
+    /// restarts with it ([`Route`]). Either way the restart's prerequisites hold: the hot path falls
+    /// back to the restart whenever the Runtime cannot take the change.
     Running,
     /// No Runtime: the file alone changes, the new entry starting paused.
     Stopped,
+}
+
+/// Which way the Lab will take an add, as far as the console can tell before it runs: the Lab
+/// knows only once its dry run answers (Runtime 396c62e6 `contracts/lab-operations.json:3871-3884`
+/// names no option that picks one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The Runtime answers and the root's Runtime manifest declares `runtime-client`
+    /// [`HOT_CLIENT_REVISION`] or later: the Runtime is asked to take the new entry, which starts
+    /// paused, without a restart and without holding the others. When it cannot (a first instance
+    /// bound by discovery, a device group's second member, a bind not yet in effect, an apply
+    /// refused `unsupported_change`), the Lab takes the restart path with the same candidate.
+    Hot,
+    /// The Runtime answers and its manifest declares less, or cannot be read (which the Lab takes
+    /// as less): the others held, the Runtime restarted with the new entry.
+    Restart,
+    /// No Runtime: the file alone, the new entry starting paused.
+    Stopped,
+}
+
+/// The way an add of an emulator would go: [`Route::Hot`] for an answering Runtime whose manifest
+/// declares the revision (`hot`, [`hot_capable`]), [`Route::Restart`] for any other answering one
+/// (one whose manifest does not read too: the Lab reads it as not declaring,
+/// `instance_change.rs:149-155`), [`Route::Stopped`] with none; `None` while the Runtime's state is
+/// not settled.
+pub fn route_of(runtime: &RuntimeNow, hot: &Result<bool, Said>) -> Option<Route> {
+    match runtime {
+        RuntimeNow::Online(_) if matches!(hot, Ok(true)) => Some(Route::Hot),
+        RuntimeNow::Online(_) => Some(Route::Restart),
+        RuntimeNow::Stopped => Some(Route::Stopped),
+        _ => None,
+    }
+}
+
+/// Whether a Runtime manifest declares `runtime-client` [`HOT_CLIENT_REVISION`] or later: its
+/// `/interfaces/speaks/runtime-client`, `[min, max]`, by its `max` as the Lab reads it
+/// (`instance_change.rs:149-163`); `None` when it declares no such pair.
+pub fn declares_hot(manifest: &Value) -> Option<bool> {
+    manifest
+        .pointer("/interfaces/speaks/runtime-client/1")
+        .and_then(Value::as_u64)
+        .map(|max| max >= HOT_CLIENT_REVISION)
+}
+
+/// [`declares_hot`] of the root's Runtime manifest, `<root>\runtime\BUILD-MANIFEST.json`; why not
+/// when it does not read or declares no `runtime-client`.
+pub fn hot_capable(root: &Path) -> Result<bool, Said> {
+    let path = root.join("runtime").join(MANIFEST_FILE);
+    declares_hot(&read_json(&path)?).ok_or_else(|| {
+        Said::new("构建清单没有声明 runtime-client 接口", "the build manifest declares no runtime-client interface")
+            .with(path.display())
+    })
 }
 
 /// The prerequisites of the add, in the order the panel names the first one not met (#492 design
@@ -204,7 +305,8 @@ pub enum Item {
     OneAdd,
     /// The Runtime's state is settled: running, or stopped.
     RuntimeSettled,
-    /// The idle action is not `stop_emulator`, which the new entry could not carry.
+    /// The idle action is not `stop_emulator`, or the new entry can carry it: a sibling of the same
+    /// game and server that starts its emulator is there to copy (`--like`, [`like_sibling`]).
     IdleAction,
     /// No emulator is starting, and the list of emulators reads.
     EmulatorsSettled,
@@ -449,6 +551,11 @@ pub enum LeftAdd {
         release: Option<Operation>,
         new_paused: Option<bool>,
     },
+    /// The Runtime runs, shows no add's hold, and the newest operation is an add that gave it its
+    /// file without a restart and left that file in place without ending done ([`hot_add_left`]):
+    /// its checks did not pass, or after a refusal the file could not be put back. Its journal, and
+    /// the result the journal records, in the Lab's own words (`acui_host::child::outcome_text`).
+    HotLeft { operation_id: String, journal: Value, result: String },
     /// The Runtime is stopped and the newest operation is an add that swapped the file and did not
     /// end done.
     FailedStopped { operation_id: String, journal: Value },
@@ -480,6 +587,10 @@ impl LeftAdd {
                 format!("上一次添加没有做完（编号 {operation_id}）：新应用已经写进配置，Runtime 没在运行。先把它处理完。"),
                 format!("The last add did not finish (operation {operation_id}): the new application is in the configuration and the Runtime is not running. Deal with it first."),
             ),
+            Self::HotLeft { operation_id, result, .. } => Said::new(
+                format!("上一次添加没有做完（编号 {operation_id}）：新应用的配置已经交给在跑的 Runtime，但没有核对通过，或者被拒后配置没能放回。Lab 记下的结果：{result}。先把它处理完。"),
+                format!("The last add did not finish (operation {operation_id}): the running Runtime was given the new application's configuration, but the checks after did not pass, or after a refusal the configuration could not be put back. What the Lab recorded: {result}. Deal with it first."),
+            ),
         }
     }
 }
@@ -490,6 +601,11 @@ pub struct Panel {
     pub root: PathBuf,
     /// The way an add would go now; `None` while the Runtime's state is not settled.
     pub path: Option<AddPath>,
+    /// The way the Lab is foretold to take it ([`route_of`]); `None` while the Runtime's state is
+    /// not settled.
+    pub route: Option<Route>,
+    /// What the read was told of the Runtime ([`Ask::runtime`]).
+    pub runtime: RuntimeNow,
     pub lab: LabLook,
     /// The newest `op status` read: the second when one was made and read, else the first.
     pub install: Result<InstallStatus, Said>,
@@ -524,6 +640,18 @@ impl Panel {
         let first = open.next()?;
         open.next().is_none().then_some(first)
     }
+
+    /// The sibling an add of `game` on `server` names with `--like` by default ([`like_sibling`]);
+    /// none when there is none, or the configuration did not read.
+    pub fn like_for(&self, game: &str, server: &str) -> Option<Sibling> {
+        like_sibling(&self.config.as_ref().ok()?.document, game, server)
+    }
+
+    /// Prerequisite 7 for an add of `game` on `server`: the idle action judged by that choice (the
+    /// panel's own gate judges whether any choice may pass).
+    pub fn idle_gate_for(&self, game: &str, server: &str) -> Gate {
+        idle_gate(&self.config, &self.runtime, Some((game, server)))
+    }
 }
 
 /// Reads everything the panel shows, read only (see the module's description). Each failed read
@@ -533,6 +661,17 @@ pub fn read_panel(ask: &Ask<'_>, log: &mut dyn FnMut(Said)) -> Panel {
     let root = ask.root;
     let path = add_path(&ask.runtime);
     let mut notes = Vec::new();
+    let hot = hot_capable(root);
+    if let (RuntimeNow::Online(_), Err(why)) = (&ask.runtime, &hot) {
+        notes.push(
+            Said::new(
+                "读不出这个安装的 Runtime 能不能不重启就加上新应用，按要重启算",
+                "whether this installation's Runtime takes a new application without a restart cannot be read, so the add counts as one that restarts it",
+            )
+            .with_said(why),
+        );
+    }
+    let route = route_of(&ask.runtime, &hot);
     let lab = match look_for_lab(root) {
         Ok(Some(program)) => LabLook::Found(LabFound {
             lacking: lab_lacking(&program, root),
@@ -580,7 +719,7 @@ pub fn read_panel(ask: &Ask<'_>, log: &mut dyn FnMut(Said)) -> Panel {
         (Item::NoOperation, operation_gate(&install, &pending, &activity, &left)),
         (Item::OneAdd, one_add_gate(ask.adding_here, &other_console)),
         (Item::RuntimeSettled, runtime_gate(&ask.runtime)),
-        (Item::IdleAction, idle_gate(&config, &ask.runtime)),
+        (Item::IdleAction, idle_gate(&config, &ask.runtime, None)),
         (Item::EmulatorsSettled, emulators_gate(&emulators)),
         (Item::SameUser, same_user_gate(root, path, &ask.runtime, &processes, &elevated)),
         (Item::Choices, choices_gate(&emulators, &games)),
@@ -607,6 +746,8 @@ pub fn read_panel(ask: &Ask<'_>, log: &mut dyn FnMut(Said)) -> Panel {
     Panel {
         root: root.to_path_buf(),
         path,
+        route,
+        runtime: ask.runtime.clone(),
         lab,
         install,
         activity,
@@ -705,6 +846,138 @@ pub fn default_backends(config: &Value, game: &str) -> (String, String) {
     (DEFAULT_BACKEND.to_owned(), DEFAULT_BACKEND.to_owned())
 }
 
+/// An emulator entry `instance add --like` may name for a new emulator of a game on a server
+/// (Runtime 396c62e6 `crates/lab-rescue/src/install/instance_add.rs:641-686`): an entry with no
+/// `device` (or `device` `null`), or whose `device.kind` is `emulator`, with a
+/// `policy.facts.instances` row of its alias of that game (`game_id`) and server (`server_id`).
+/// The new entry takes those of its `startup_package`, `recognition_package`, `resource_package`
+/// and `start_emulator` it names, and nothing else of it (`instance_add.rs:300-305`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sibling {
+    pub alias: String,
+    /// Its `start_emulator` is `true`, which the new entry takes ([`starts_emulator_said`]).
+    pub starts_emulator: bool,
+}
+
+/// Whether `entry` is an emulator's as the Lab reads it (`instance_add.rs:681-686`).
+fn emulator_entry(entry: &Value) -> bool {
+    entry
+        .get("device")
+        .filter(|device| !device.is_null())
+        .is_none_or(|device| device.get("kind").and_then(Value::as_str) == Some("emulator"))
+}
+
+/// The alias of an emulator entry of `config` that a word of the Lab's line can carry, with that
+/// entry; entries of another kind, or whose alias is empty or begins with `-`, left out.
+fn emulator_aliases(config: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    config
+        .get("instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| emulator_entry(entry))
+        .filter_map(|entry| {
+            let alias = entry.get("alias")?.as_str()?;
+            (!alias.is_empty() && !alias.starts_with('-')).then_some((alias, entry))
+        })
+}
+
+fn starts_emulator(entry: &Value) -> bool {
+    entry.get("start_emulator").and_then(Value::as_bool) == Some(true)
+}
+
+/// Every [`Sibling`] of `config` for a new emulator of `game` on `server`, in the file's order.
+pub fn siblings(config: &Value, game: &str, server: &str) -> Vec<Sibling> {
+    emulator_aliases(config)
+        .filter(|(alias, _)| {
+            policy_rows(config).any(|row| {
+                row.get("instance_id").and_then(Value::as_str) == Some(*alias)
+                    && row.get("game_id").and_then(Value::as_str) == Some(game)
+                    && row.get("server_id").and_then(Value::as_str) == Some(server)
+            })
+        })
+        .map(|(alias, entry)| Sibling {
+            alias: alias.to_owned(),
+            starts_emulator: starts_emulator(entry),
+        })
+        .collect()
+}
+
+/// The sibling an add of `game` on `server` names with `--like` by default: the first of
+/// [`siblings`] that starts its emulator, else the first; `None` when there is none. Taking its
+/// packages is what a new instance of a game on a server wants; its `start_emulator`, what a root
+/// whose idle action is `stop_emulator` needs ([`idle_gate`]).
+pub fn like_sibling(config: &Value, game: &str, server: &str) -> Option<Sibling> {
+    let all = siblings(config, game, server);
+    let first = all.first().cloned();
+    all.into_iter().find(|sibling| sibling.starts_emulator).or(first)
+}
+
+/// Whether some game and server of `config` has a sibling that starts its emulator.
+fn any_starter(config: &Value) -> bool {
+    emulator_aliases(config).filter(|(_, entry)| starts_emulator(entry)).any(|(alias, _)| {
+        policy_rows(config).any(|row| {
+            row.get("instance_id").and_then(Value::as_str) == Some(alias)
+                && row.get("game_id").is_some_and(Value::is_string)
+                && row.get("server_id").is_some_and(Value::is_string)
+        })
+    })
+}
+
+/// What the panel says of an add `--like` a sibling that starts its emulator: the new entry takes
+/// `start_emulator: true`, and it starts paused, which keeps the Runtime from starting the emulator
+/// until it is resumed (Runtime 396c62e6 `contracts/scheduling-pause.md:111-122`).
+pub fn starts_emulator_said() -> Said {
+    Said::new("恢复后 Runtime 会自动开这台模拟器。", "Once it is resumed, the Runtime starts this emulator by itself.")
+}
+
+/// What a person chose for the new instance: the Lab's `instance add` of an emulator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddRequest {
+    pub alias: String,
+    /// The game's folder, the configuration's `game_id`.
+    pub game: String,
+    pub server: String,
+    pub mumu_index: u16,
+    pub touch_backend: String,
+    pub capture_backend: String,
+    /// `--like`: a [`Sibling`]'s alias, by default [`Panel::like_for`]'s.
+    pub like: Option<String>,
+}
+
+/// The Lab's words for `request` after `--json`: `instance add <alias> --game <g> --server <s>
+/// --mumu-index <n> --touch-backend <b> --capture-backend <b> [--like <sibling>]`, each option its
+/// parameter's name with `_` written `-` (Runtime 396c62e6 `contracts/lab-operations.json:
+/// 3871-3884`; `apps/actinglab/src/cli_module/words.rs:8-11`). A value that is empty, or begins
+/// with `-` and so would be read as an option, is refused with its parameter named: nothing runs.
+pub fn add_words(request: &AddRequest) -> Result<Vec<String>, Said> {
+    let index = request.mumu_index.to_string();
+    let mut given: Vec<(&str, &str)> = vec![
+        ("--game", request.game.as_str()),
+        ("--server", request.server.as_str()),
+        ("--mumu-index", index.as_str()),
+        ("--touch-backend", request.touch_backend.as_str()),
+        ("--capture-backend", request.capture_backend.as_str()),
+    ];
+    if let Some(like) = &request.like {
+        given.push(("--like", like.as_str()));
+    }
+    for (name, value) in std::iter::once(("<alias>", request.alias.as_str())).chain(given.iter().copied()) {
+        if value.is_empty() || value.starts_with('-') {
+            return Err(Said::new(
+                format!("{name} 的值「{value}」不能作为 Lab 命令里的一个词（空的，或以 - 开头）"),
+                format!("the value \"{value}\" of {name} cannot be a word of the Lab's command line (empty, or beginning with -)"),
+            ));
+        }
+    }
+    let mut words = vec!["instance".to_owned(), "add".to_owned(), request.alias.clone()];
+    for (name, value) in given {
+        words.push(name.to_owned());
+        words.push(value.to_owned());
+    }
+    Ok(words)
+}
+
 /// The alias the panel offers for MuMu instance `index` playing a game (its display name `label`,
 /// its folder `folder`, its alias limit `limit`): `acui_host::alias::default_alias`, and when
 /// `taken` has it, the same with `-2`, `-3`, … after it, cut to stay within the limit.
@@ -783,8 +1056,9 @@ pub fn add_mutex_name(root: &Path) -> String {
     format!("Global\\ActingCommand-UI-add-instance-{}", &digest[..32])
 }
 
-/// The words for a phone: `instance add` takes an emulator only (`contracts/install-cli.md:
-/// 820-827`).
+/// The words for a phone: the panel adds an emulator only. The console's own choice: the Lab's
+/// `instance add` takes an iOS handset since Runtime 0.12.117 and an Android one since 0.12.126
+/// (Runtime 396c62e6 `contracts/install-cli.md:1058-1133`).
 pub fn phones_not_here() -> Said {
     Said::new("手机上的应用现在不能从这里添加。", "An application on a phone cannot be added here yet.")
 }
@@ -1001,26 +1275,59 @@ fn runtime_gate(runtime: &RuntimeNow) -> Gate {
     Gate::Unmet(said)
 }
 
-/// `stop_emulator` in effect or in the file: the new entry would need `start_emulator`, which
-/// `instance add` cannot write (`instance_add.rs:471-483`; `contracts/runtime-config.md`, the idle
-/// action). Both are looked at while the Runtime runs, since the live build's check-config judges
-/// the file.
-fn idle_gate(config: &Result<RootConfig, Said>, runtime: &RuntimeNow) -> Gate {
-    let mut values = vec![match config {
+/// Prerequisite 7. An entry whose idle action in effect is `stop_emulator` must carry
+/// `start_emulator: true` (Runtime 396c62e6 `contracts/runtime-config.md:1441-1445`), which
+/// `instance add` writes only by copying it from a sibling of the same game and server (`--like`,
+/// [`like_sibling`]; `instance_add.rs:300-305, 641-686`). So with the file's idle action
+/// `stop_emulator`, an add of `choice` (a game and a server) passes only when such a sibling
+/// starts its emulator; with no choice yet, when any game and server has one. A Runtime whose idle
+/// action in effect is `stop_emulator` while the file's is another (an instruction given at run
+/// time) still stops every add: the hot path's dry run refuses it before anything is written, the
+/// restart path `instance_instruction_conflict` in its hold. Both values are looked at while the
+/// Runtime runs, since the live build's check-config judges the file.
+fn idle_gate(config: &Result<RootConfig, Said>, runtime: &RuntimeNow, choice: Option<(&str, &str)>) -> Gate {
+    let file = match config {
         Ok(config) => config.idle_action.clone(),
         Err(why) => Err(why.clone()),
-    }];
-    if let RuntimeNow::Online(online) = runtime {
-        values.push(online.idle_action.clone());
-    }
+    };
+    let effect = match runtime {
+        RuntimeNow::Online(online) => Some(online.idle_action.clone()),
+        _ => None,
+    };
     let stop = IdleAction::StopEmulator.as_str();
-    if values.iter().any(|value| value.as_deref() == Ok(stop)) {
-        return Gate::Unmet(Said::new(
-            "这个安装的空闲动作是「关模拟器」，而新应用现在还没法设成由 Runtime 开模拟器，所以暂时加不了。",
-            "This installation's idle action is \"stop the emulator\", and a new application cannot be set to have its emulator started by the Runtime yet, so none can be added for now.",
-        ));
+    let stops = |value: &Result<String, Said>| value.as_deref() == Ok(stop);
+    if stops(&file) {
+        let starter = match (config, choice) {
+            (Ok(config), Some((game, server))) => {
+                like_sibling(&config.document, game, server).is_some_and(|sibling| sibling.starts_emulator)
+            }
+            (Ok(config), None) => any_starter(&config.document),
+            (Err(why), _) => return Gate::Unknown(why.clone()),
+        };
+        return match (starter, choice) {
+            (true, _) => Gate::Met,
+            (false, Some(_)) => Gate::Unmet(Said::new(
+                "这个安装的空闲动作是「关模拟器」，新应用得由 Runtime 开模拟器；所选的游戏和服还没有这样设好的模拟器应用可以照抄，所以加不了。",
+                "This installation's idle action is \"stop the emulator\", so a new application must have its emulator started by the Runtime; the game and server chosen have no emulator application set so to copy, so it cannot be added.",
+            )),
+            (false, None) => Gate::Unmet(Said::new(
+                "这个安装的空闲动作是「关模拟器」，新应用得由 Runtime 开模拟器；这只能照抄同游戏、同服一个已经这样设好的模拟器应用，而这里还没有，所以暂时加不了。",
+                "This installation's idle action is \"stop the emulator\", so a new application must have its emulator started by the Runtime, which it can only copy from an emulator application of the same game and server set so; there is none here, so none can be added for now.",
+            )),
+        };
     }
-    match values.into_iter().find_map(Result::err) {
+    if let Some(effect) = &effect {
+        if stops(effect) {
+            if let Err(why) = &file {
+                return Gate::Unknown(Said::new("读不出配置文件里的空闲动作", "the configuration file's idle action cannot be read").with_said(why));
+            }
+            return Gate::Unmet(Said::new(
+                "在跑的 Runtime 的空闲动作被临时改成了「关模拟器」，配置文件里却不是；这种情况下新应用加不进去。",
+                "The running Runtime's idle action was set to \"stop the emulator\" at run time while the configuration file's is another; no application can be added while it is so.",
+            ));
+        }
+    }
+    match [Some(file), effect].into_iter().flatten().find_map(Result::err) {
         Some(why) => Gate::Unknown(Said::new("读不出空闲动作", "the idle action cannot be read").with_said(&why)),
         None => Gate::Met,
     }
@@ -1148,23 +1455,35 @@ fn look_for_lab(root: &Path) -> Result<Option<PathBuf>, Said> {
     Ok(None)
 }
 
-/// `<program> --json <words…>` as `Lab-救急` in the root, ended at `timeout`. An answer whose
-/// pipes another process held is taken only with its result line whole (`acui_host::child`).
-fn run_lab(program: &Path, root: &Path, words: &[&str], timeout: Duration) -> Result<Answer, Said> {
+/// `<program> --json <words…>` as `Lab-救急` in the root.
+fn lab_spec<S: AsRef<str>>(program: &Path, root: &Path, words: &[S]) -> Spec {
     let mut spec = Spec::new(program)
         .arg("--json")
         .env(INITIATOR_VARIABLE, RESCUE_INITIATOR)
         .cwd(root);
     for word in words {
-        spec = spec.arg(*word);
+        spec = spec.arg(word.as_ref());
     }
+    spec
+}
+
+/// The answer's sentence when another process held its pipes and its result line is not whole.
+fn not_whole(answer: &Answer) -> Said {
+    Said::new(
+        "Lab 已经结束，但它的输出被别的进程占着，回答不完整",
+        "the Lab has ended, but another process holds its output and its answer is not whole",
+    )
+    .with(&answer.command)
+}
+
+/// [`lab_spec`] run, ended at `timeout`: a read-only row. An answer whose pipes another process
+/// held is taken only with its result line whole (`acui_host::child`). [`run_add`] runs the one
+/// row that changes the installation on the same spec, never ended.
+fn run_lab(program: &Path, root: &Path, words: &[&str], timeout: Duration) -> Result<Answer, Said> {
+    let spec = lab_spec(program, root, words);
     let answer = lab::answer_or_left(&spec, timeout, OnTimeout::End, OnHeld::Take).map_err(|failed| failed.reason)?;
     if answer.held && whole_line(&answer.stdout).is_none() {
-        return Err(Said::new(
-            "Lab 已经结束，但它的输出被别的进程占着，回答不完整",
-            "the Lab has ended, but another process holds its output and its answer is not whole",
-        )
-        .with(&answer.command));
+        return Err(not_whole(&answer));
     }
     Ok(answer)
 }
@@ -1916,6 +2235,528 @@ fn activity_under(seen: &[ProcessSeen], root: &Path) -> Result<Activity, Said> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The add (slice D1; Runtime 396c62e6 for every Runtime line of this section).
+
+/// An answer's top code: done.
+const DONE: &str = "install_command_done";
+/// An answer's top code: refused, `install_refusal` saying why.
+const REFUSED: &str = "install_command_refused";
+/// An answer's top code: a step failed after the operation changed the disk; its journal and
+/// `install\current.json` stay for `op resume` and `undo` (`crates/lab-rescue/src/install/
+/// journal.rs:674-683`).
+const INTERRUPTED: &str = "install_operation_interrupted";
+/// The refusals that leave the configuration file as it was, by the Lab's contract
+/// (`contracts/lab-operations.json:3895`; `crates/lab-rescue/src/rescue.rs:1759-1805`;
+/// `crates/lab-rescue/src/install/instance_change.rs:250-277, 636-700`): a live file changed since
+/// the candidate was composed, the state disk below its line or unread, a run-time instruction the
+/// new file cannot carry, the Runtime's refusal of the candidate (its dry run, or its apply with the
+/// file put back or left as another hand replaced it), a dry run with no answer; and the refusals
+/// before the operation opens: the stopped rule, the writer lock, an unfinished operation, the
+/// asked instance, an unanswered check-config, a binding file changed. [`judge`] takes one of them
+/// as nothing changed only when the file is not the candidate.
+const UNMOVED: [&str; 15] = [
+    "bindings_changed",
+    "config_base_changed",
+    "state_disk_low",
+    "state_disk_unreadable",
+    "instance_instruction_conflict",
+    "config_refused_by_target",
+    "runtime_not_running",
+    "swap_not_reversed",
+    "runtime_running",
+    "owner_lock_held",
+    "processes_unreadable",
+    "writer_lock_failed",
+    "operation_unfinished",
+    "instance_invalid",
+    "check_config_unanswered",
+];
+/// The first words of a `next` form that is no row of the root's Lab: `actingctl`, which Runtime
+/// 0.12.168 no longer ships, and an installer form the module did not put in its own words
+/// (`crates/lab-rescue/src/rescue.rs:686-704`).
+const NOT_LAB_ROWS: [&str; 2] = ["actingctl", "install"];
+
+/// One form of an answer's `next`, as the Lab wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NextStep {
+    /// Its name: `release_hold`, `start`, `up`, `alive`, `undo`, `selfcheck`, `instance_add`, …
+    pub key: String,
+    /// The form, verbatim.
+    pub form: Value,
+    /// Its words when it is one row of the root's Lab (a list of words, the first neither
+    /// `actingctl` nor `install`): what may be run through the Lab. `None` for an `actingctl` form
+    /// (`actingctl_release_hold`, `actingctl_resume`, `actingctl_resume_global`, the `pause_added`
+    /// of a hold: `rescue.rs:631-684, 2688-2699`), which no button offers.
+    pub lab_words: Option<Vec<String>>,
+    /// The console's plain words for it ([`next_said`]); `None` for a form that is no row of the
+    /// Lab's, or a name the console does not know: the panel shows those as the Lab wrote them.
+    pub said: Option<Said>,
+}
+
+/// The plain words of a `next` form by its name: the module's `release-hold`, the start (`start`
+/// of a hold kept, `up` of an add done with no Runtime to check it), `alive`, `undo`, an add's
+/// `selfcheck` and `instance_add` again (`crates/lab-rescue/src/install/instance_change.rs:
+/// 1022-1040, 641`), `op resume` and `op status`; `None` for any other name, `actingctl_*` among
+/// them.
+pub fn next_said(key: &str) -> Option<Said> {
+    let (zh, en) = match key {
+        "release_hold" => (
+            "放开这次添加按住的其他应用，以及它挂的全局暂停",
+            "release the other applications this add held, and the global pause it set",
+        ),
+        "start" | "up" => ("启动 Runtime", "start the Runtime"),
+        "alive" => ("问看门狗，重启后的 Runtime 算不算活着", "ask the watchdog whether the restarted Runtime counts as alive"),
+        "undo" => ("撤回这次操作，把换下的配置文件放回去", "undo the operation, putting the replaced configuration file back"),
+        "selfcheck" => (
+            "给新应用的设备做一次自检，让 Runtime 重新看着它",
+            "self-check the new application's device, so that the Runtime watches it again",
+        ),
+        "instance_add" => ("再添加一次：这次 Runtime 要重启才加得上", "add it again: this time the Runtime restarts to take it"),
+        "resume" => ("接着做完这次操作", "finish the operation"),
+        "status" => ("看这次操作的记录", "look at the operation's journal"),
+        _ => return None,
+    };
+    Some(Said::new(zh, en))
+}
+
+/// The words of `form` when it is one row of the root's Lab.
+fn lab_row(form: &Value) -> Option<Vec<String>> {
+    let words = form
+        .as_array()?
+        .iter()
+        .map(|word| word.as_str().map(str::to_owned))
+        .collect::<Option<Vec<String>>>()?;
+    let first = words.first()?;
+    (!NOT_LAB_ROWS.contains(&first.as_str())).then_some(words)
+}
+
+/// Each form of `line`'s `next`, in the order the line keeps them.
+pub fn next_steps(line: &Value) -> Vec<NextStep> {
+    let Some(next) = line.get("next").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    next.iter()
+        .map(|(key, form)| {
+            let lab_words = lab_row(form);
+            let said = lab_words.as_ref().and_then(|_| next_said(key));
+            NextStep {
+                key: key.clone(),
+                form: form.clone(),
+                lab_words,
+                said,
+            }
+        })
+        .collect()
+}
+
+/// `op status <id>`: where an interrupted operation is found again.
+pub fn status_words(operation_id: &str) -> Vec<String> {
+    vec!["op".to_owned(), "status".to_owned(), operation_id.to_owned()]
+}
+
+/// The Lab's own words in an answer, as it wrote them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabWords {
+    /// Its top outcome on one line (`acui_host::child::outcome_text`): the code, its category, its
+    /// values and every link.
+    pub outcome: String,
+    /// The line's `message`, when it has one.
+    pub message: Option<String>,
+    /// Its `next`.
+    pub next: Vec<NextStep>,
+}
+
+/// `line`'s [`LabWords`].
+pub fn lab_words(line: &Value) -> LabWords {
+    LabWords {
+        outcome: child::outcome_text(&line["outcome"]),
+        message: line.get("message").and_then(Value::as_str).map(str::to_owned),
+        next: next_steps(line),
+    }
+}
+
+/// What an add came to, by its answer ([`judge`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AddResult {
+    /// Added: the new entry is in the configuration, starting paused (`instance.added`) until a
+    /// person resumes it, and the Runtime took it ([`Route::Hot`], [`Route::Restart`]) or reads it
+    /// at its next start ([`Route::Stopped`]). `fell_back`: the hot path was tried and the Runtime
+    /// could not take the change, so the Lab restarted it (a `dry_run` or `apply` step refused,
+    /// which is the path chosen and no failure).
+    Added { route: Route, fell_back: bool, operation_id: Option<String>, lab: LabWords },
+    /// `post_check_failed`: the new entry is in the configuration and the Runtime took it, but a
+    /// check after did not pass (`failed_checks`; `instance_change.rs:560-635`). Said in the Lab's
+    /// own words alone ([`AddResult::said`] is `None`). `hold`: the restart path's hold, when it
+    /// stays.
+    Unchecked { operation_id: Option<String>, failed_checks: Vec<String>, hold: Option<String>, lab: LabWords },
+    /// The configuration changed (a `swap` or `pause_added` step, an `apply` done, or the file now
+    /// the candidate) and the add stopped before its end. `hold`: the reason of the hold that stays
+    /// on the other applications; `new_unpaused`: `next` names `pause_added`, the new instance not
+    /// paused.
+    Halfway { operation_id: Option<String>, hold: Option<String>, new_unpaused: bool, lab: LabWords },
+    /// Refused, the configuration as it was. `refusal`: its `install_refusal`, when the outcome
+    /// carries one; `hold`: the reason of a hold whose hand-back failed, which stays.
+    NotAdded { refusal: Option<String>, hold: Option<String>, lab: LabWords },
+    /// Interrupted (`install_operation_interrupted`): its journal stays, `op status <id>` reads it
+    /// ([`status_words`]), `op resume` or `undo` ends it; the file may have changed.
+    Interrupted { operation_id: Option<String>, lab: LabWords },
+    /// Whether it was added cannot be told: why; the Lab's words when it answered a line.
+    Unknown { why: Said, lab: Option<LabWords> },
+}
+
+impl AddResult {
+    /// The Lab's own words of the answer; `None` when it answered no line.
+    pub fn lab(&self) -> Option<&LabWords> {
+        match self {
+            Self::Added { lab, .. }
+            | Self::Unchecked { lab, .. }
+            | Self::Halfway { lab, .. }
+            | Self::NotAdded { lab, .. }
+            | Self::Interrupted { lab, .. } => Some(lab),
+            Self::Unknown { lab, .. } => lab.as_ref(),
+        }
+    }
+
+    /// The console's sentence for it; `None` for [`AddResult::Unchecked`], which the panel says in
+    /// the Lab's own words ([`AddResult::lab`]).
+    pub fn said(&self) -> Option<Said> {
+        Some(match self {
+            Self::Added { route: Route::Hot, .. } => Said::new(
+                "加上了：Runtime 没有重启，其他应用照常运行；新应用先暂停着，恢复后才开始调度。",
+                "Added: the Runtime did not restart and the other applications ran on; the new application is paused until it is resumed.",
+            ),
+            Self::Added { route: Route::Restart, fell_back, .. } => {
+                let said = Said::new(
+                    "加上了：Runtime 重启过一次，其他应用已经放开；新应用先暂停着，恢复后才开始调度。",
+                    "Added: the Runtime restarted once and the other applications are released; the new application is paused until it is resumed.",
+                );
+                if *fell_back {
+                    said.with_said(&Said::new(
+                        "Runtime 收不了不重启的添加，所以按老办法重启了",
+                        "the Runtime could not take the add without a restart, so it was restarted",
+                    ))
+                } else {
+                    said
+                }
+            }
+            Self::Added { route: Route::Stopped, .. } => Said::new(
+                "加上了：Runtime 没在运行，只改了配置文件；下次启动后新应用先暂停着，恢复后才开始调度。",
+                "Added: the Runtime is not running, so only the configuration file changed; once it starts, the new application is paused until it is resumed.",
+            ),
+            Self::Unchecked { .. } => return None,
+            Self::Halfway { hold, new_unpaused, .. } => {
+                let mut said = Said::new(
+                    "新应用已经写进配置，但添加没有做完",
+                    "The new application is in the configuration, but the add did not finish",
+                );
+                if let Some(reason) = hold {
+                    said = said.with_said(&Said::new(
+                        format!("其他应用还被按住（{reason}）"),
+                        format!("the other applications are still held ({reason})"),
+                    ));
+                }
+                if *new_unpaused {
+                    said = said.with_said(&Said::new("新应用还没挂上暂停", "the new application is not paused yet"));
+                }
+                said
+            }
+            Self::NotAdded { refusal, hold, .. } => {
+                let (zh, en) = match refusal.as_deref() {
+                    Some("config_base_changed") => (
+                        "没有加上，配置没有改：配置文件在这期间被别处改过。点「重读」再试。",
+                        "Not added, the configuration unchanged: the configuration file was changed elsewhere meanwhile. Press \"Read Again\" and try again.",
+                    ),
+                    Some("state_disk_low") => (
+                        "没有加上，配置没有改：状态盘的剩余空间低于配置里的下限，不能重启 Runtime。",
+                        "Not added, the configuration unchanged: the state disk has less free space than the configuration's line, so the Runtime cannot be restarted.",
+                    ),
+                    Some("state_disk_unreadable") => (
+                        "没有加上，配置没有改：读不出状态盘的剩余空间，不能重启 Runtime。",
+                        "Not added, the configuration unchanged: the state disk's free space cannot be read, so the Runtime cannot be restarted.",
+                    ),
+                    Some("instance_instruction_conflict") => (
+                        "没有加上，配置没有改：Runtime 运行中改过的设置带不进新配置。",
+                        "Not added, the configuration unchanged: a setting changed while the Runtime runs cannot be carried into the new configuration.",
+                    ),
+                    Some("config_refused_by_target") => (
+                        "没有加上：Runtime 不收这份新配置。",
+                        "Not added: the Runtime does not take the new configuration.",
+                    ),
+                    Some("runtime_not_running") => (
+                        "没有加上，配置没有改：Runtime 没有回答。",
+                        "Not added, the configuration unchanged: the Runtime did not answer.",
+                    ),
+                    Some("swap_not_reversed") => (
+                        "没有加上：配置文件被别处换过，Lab 没有动它。",
+                        "Not added: the configuration file was replaced elsewhere, and the Lab left it alone.",
+                    ),
+                    _ => ("没有加上，配置没有改。", "Not added, the configuration unchanged."),
+                };
+                let said = Said::new(zh, en);
+                match hold {
+                    Some(reason) => said.with_said(&Said::new(
+                        format!("但其他应用还被按住（{reason}）"),
+                        format!("but the other applications are still held ({reason})"),
+                    )),
+                    None => said,
+                }
+            }
+            Self::Interrupted { operation_id, .. } => {
+                let id = operation_id.as_deref().unwrap_or("?");
+                Said::new(
+                    format!("添加在半路中断了（编号 {id}），配置文件可能已经换了，看门狗在这期间不管 Runtime。先用 op status {id} 看 Lab 的记录，弄清楚之前不要再加。"),
+                    format!("The add was interrupted half-way (operation {id}); the configuration file may have changed, and meanwhile the watchdog leaves the Runtime alone. Read the Lab's journal with op status {id} first, and add nothing until it is clear."),
+                )
+            }
+            Self::Unknown { why, .. } => Said::new(
+                "不知道应用加上没有，弄清楚之前不要再加",
+                "Whether the application was added is not known; add nothing until it is clear",
+            )
+            .with_said(why),
+        })
+    }
+}
+
+/// What [`run_add`] came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AddRun {
+    /// Not run: `install_guard` found an installer operation under the root, or could not try its
+    /// writer lock.
+    NotRun(InstallState),
+    /// Not run: a value of the request cannot be a word of the Lab's line ([`add_words`]).
+    Refused(Said),
+    /// The Lab ran: its command line, and what the add came to.
+    Ran { command: String, result: AddResult },
+    /// The Lab still ran at [`ADD_TIMEOUT`] and was left running: it may still be adding.
+    LeftRunning { command: String, why: Said },
+}
+
+/// The names of `line`'s steps' members `step`, with each step.
+fn steps_of(line: &Value) -> Vec<(&str, &Value)> {
+    line.get("steps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|step| Some((step.get("step")?.as_str()?, step)))
+        .collect()
+}
+
+/// Whether an outcome envelope's category is success, info or warning (a step or an answer that did
+/// not refuse or fail).
+fn passed(outcome: &Value) -> bool {
+    matches!(outcome.get("category").and_then(Value::as_str), Some("success" | "info" | "warning"))
+}
+
+/// How the steps say the configuration changed: an `apply` done whose evidence does not say the
+/// file was put back (the hot path, `rescue.rs:2028-2043`), else a `swap` or `pause_added` step
+/// (the restart or the stopped path, `rescue.rs:1884-1888`); `None` when no step says so.
+fn changed_by(steps: &[(&str, &Value)]) -> Option<Route> {
+    let applied = steps.iter().any(|(name, step)| {
+        *name == "apply"
+            && passed(&step["outcome"])
+            && step.pointer("/result/evidence/put_back").and_then(Value::as_bool) != Some(true)
+    });
+    if applied {
+        return Some(Route::Hot);
+    }
+    steps
+        .iter()
+        .any(|(name, _)| matches!(*name, "swap" | "pause_added"))
+        .then_some(Route::Restart)
+}
+
+/// The reason of the hold an answer says stays (`hold` `{reason, kept: true}`,
+/// `crates/lab-rescue/src/install/hold.rs:404-417`).
+fn kept_hold(line: &Value) -> Option<String> {
+    let hold = line.get("hold")?;
+    (hold.get("kept").and_then(Value::as_bool) == Some(true))
+        .then(|| hold.get("reason").and_then(Value::as_str).map(str::to_owned))
+        .flatten()
+}
+
+/// Judges the Lab's answer to `instance add`: its exit `code`, its result `line` (`None` when it
+/// wrote no whole one), and the SHA-256 of the configuration file `before` the run and `after` it.
+///
+/// - No line, or an exit code that does not go with the outcome's category (exit 0 for success,
+///   info or warning, else not: `crates/lab-ops/src/cli_line.rs:171-177`): not known.
+/// - `install_operation_interrupted`: interrupted.
+/// - Done: added, by the steps: an `apply` done is the hot path, a `swap` the restart path while
+///   `runtime_running` is true and the stopped path while it is false; done with neither is not
+///   known.
+/// - Refused or failed: `post_check_failed` is added and not checked; a step that changed the
+///   configuration makes it half-way; no `check_config` step, nothing was written (every refusal
+///   before the candidate leaves the root as it was, `rescue.rs:2099-2108`); the file now the
+///   candidate (`check_config`'s `result.sha256`) half-way (a restart path that stopped after its
+///   swap answers no `swap` step, `rescue.rs:1856-1883`); a refusal of [`UNMOVED`], or the file as
+///   it was before, not added; else not known.
+pub fn judge(code: Option<i32>, line: Option<&Value>, before: &Result<String, Said>, after: &Result<String, Said>) -> AddResult {
+    let Some(line) = line else {
+        return AddResult::Unknown {
+            why: Said::new("Lab 没有给出完整的一行回答", "the Lab answered no whole result line"),
+            lab: None,
+        };
+    };
+    let lab = lab_words(line);
+    let outcome = &line["outcome"];
+    let ok = passed(outcome);
+    let failed = matches!(outcome.get("category").and_then(Value::as_str), Some("error" | "fatal"));
+    if !((ok && code == Some(0)) || (failed && code.is_some_and(|code| code != 0))) {
+        let exit = code.map_or_else(|| "(none)".to_owned(), |code| code.to_string());
+        return AddResult::Unknown {
+            why: Said::new("Lab 的退出码和它回答的结果对不上", "the Lab's exit code does not go with the outcome it answered")
+                .with(format!("exit {exit}: {}", lab.outcome)),
+            lab: Some(lab),
+        };
+    }
+    let top = outcome.get("code").and_then(Value::as_str);
+    let operation_id = outcome
+        .pointer("/values/install_operation_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if top == Some(INTERRUPTED) {
+        return AddResult::Interrupted { operation_id, lab };
+    }
+    let steps = steps_of(line);
+    let changed = changed_by(&steps);
+    if ok {
+        let fell_back = steps.iter().any(|(name, step)| matches!(*name, "dry_run" | "apply") && !passed(&step["outcome"]));
+        let route = match (top, changed, line.get("runtime_running").and_then(Value::as_bool)) {
+            (Some(DONE), Some(Route::Hot), _) => Some(Route::Hot),
+            (Some(DONE), Some(_), Some(true)) => Some(Route::Restart),
+            (Some(DONE), Some(_), Some(false)) => Some(Route::Stopped),
+            _ => None,
+        };
+        return match route {
+            Some(route) => AddResult::Added {
+                route,
+                fell_back: fell_back && route == Route::Restart,
+                operation_id,
+                lab,
+            },
+            None => AddResult::Unknown {
+                why: Said::new(
+                    "Lab 说做完了，但回答里看不出配置换了没有",
+                    "the Lab says it is done, but its answer does not show whether the configuration changed",
+                )
+                .with(&lab.outcome),
+                lab: Some(lab),
+            },
+        };
+    }
+    let refusal = outcome
+        .pointer("/values/install_refusal")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let hold = kept_hold(line);
+    if top == Some(REFUSED) && refusal.as_deref() == Some("post_check_failed") {
+        let failed_checks = line
+            .get("failed_checks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        return AddResult::Unchecked { operation_id, failed_checks, hold, lab };
+    }
+    let halfway = |operation_id, hold, lab: LabWords| AddResult::Halfway {
+        operation_id,
+        hold,
+        new_unpaused: lab.next.iter().any(|step| step.key == "pause_added"),
+        lab,
+    };
+    if changed.is_some() {
+        return halfway(operation_id, hold, lab);
+    }
+    let candidate = steps
+        .iter()
+        .find(|(name, _)| *name == "check_config")
+        .and_then(|(_, step)| step.pointer("/result/sha256").and_then(Value::as_str));
+    let Some(candidate) = candidate else {
+        return AddResult::NotAdded { refusal, hold, lab };
+    };
+    if after.as_ref().is_ok_and(|after| after.eq_ignore_ascii_case(candidate)) {
+        return halfway(operation_id, hold, lab);
+    }
+    let as_before = matches!((before, after), (Ok(before), Ok(after)) if before.eq_ignore_ascii_case(after));
+    if as_before || refusal.as_deref().is_some_and(|refusal| UNMOVED.contains(&refusal)) {
+        return AddResult::NotAdded { refusal, hold, lab };
+    }
+    let shown = |sha: &Result<String, Said>| match sha {
+        Ok(sha) => sha.clone(),
+        Err(why) => why.to_string(),
+    };
+    AddResult::Unknown {
+        why: Said::new("判不出配置文件换了没有", "whether the configuration file changed cannot be told").with(format!(
+            "before {}, after {}, candidate {candidate}; {}",
+            shown(before),
+            shown(after),
+            lab.outcome
+        )),
+        lab: Some(lab),
+    }
+}
+
+/// The SHA-256 of the root's configuration file, as [`judge`] compares it.
+fn config_sha(root: &Path) -> Result<String, Said> {
+    let path = root.join(CONFIG_FILE);
+    sha256_file(&path, &mut |_| {})
+        .map(|(sha, _)| sha)
+        .map_err(|error| Said::new("配置文件读不出", "the configuration file cannot be read").with(format!("{}: {error}", path.display())))
+}
+
+/// Adds the instance `request` asks for to `root` with the root's Lab `program`: once
+/// `install_guard::clear_to_run` finds no installer operation under the root, `instance add`
+/// ([`add_words`]) as `Lab-救急` in the root, never ended ([`ADD_TIMEOUT`]), its answer judged
+/// ([`judge`]) with the configuration file's SHA-256 before and after it. Its command line and its
+/// whole answer go to `log`. It runs the Lab and waits for it, for minutes: call it off the
+/// window's thread, and only with the panel's prerequisites met for the choice
+/// ([`Panel::blocker`], [`Panel::idle_gate_for`]) and the root's add mutex held
+/// ([`add_mutex_name`]).
+pub fn run_add(root: &Path, program: &Path, request: &AddRequest, log: &mut dyn FnMut(Said)) -> AddRun {
+    let words = match add_words(request) {
+        Ok(words) => words,
+        Err(why) => return AddRun::Refused(why),
+    };
+    let state = install_guard::clear_to_run(root, GUARD_LOOKS_APART);
+    if state != InstallState::Idle {
+        log(Said::new("安装器有操作在进行，没有跑添加", "an installer operation is under way, so the add was not run").with(state.describe()));
+        return AddRun::NotRun(state);
+    }
+    let before = config_sha(root);
+    let spec = lab_spec(program, root, words.as_slice());
+    let command = spec.text();
+    log(Said::new("用 Lab 添加应用", "adding an application with the Lab").with(&command));
+    let answered = lab::answer_or_left(&spec, ADD_TIMEOUT, OnTimeout::Leave, OnHeld::Take);
+    let after = config_sha(root);
+    let answer = match answered {
+        Ok(answer) => answer,
+        Err(failed) if failed.left_running => {
+            log(Said::new("Lab 的添加超过了监控台等的时间，还在运行，没有结束它", "the Lab's add outlasted the console's wait and still runs; it was not ended")
+                .with_said(&failed.reason));
+            return AddRun::LeftRunning { command, why: failed.reason };
+        }
+        Err(failed) => {
+            log(Said::new("Lab 的添加没有回答", "the Lab's add gave no answer").with_said(&failed.reason));
+            return AddRun::Ran {
+                command,
+                result: AddResult::Unknown { why: failed.reason, lab: None },
+            };
+        }
+    };
+    match answer.log_stdout() {
+        Some(stdout) => log(Said::new("Lab 的回答", "the Lab's answer").with(format!("exit {:?}: {stdout}", answer.code))),
+        None => log(Said::new("Lab 没有回答任何内容", "the Lab answered nothing").with(answer.reason())),
+    }
+    let line = if answer.held { whole_line(&answer.stdout) } else { answer.line.clone() };
+    let mut result = judge(answer.code, line.as_ref(), &before, &after);
+    if answer.held && line.is_none() {
+        result = AddResult::Unknown { why: not_whole(&answer), lab: None };
+    }
+    AddRun::Ran { command, result }
+}
+
+// ---------------------------------------------------------------------------------------------
 // An add left half-done (#492 design §8).
 
 /// `left` when the unfinished `operation` is an add, by its kind and its journal; `None` otherwise.
@@ -1939,8 +2780,65 @@ fn at_work(activity: &Result<Activity, Said>) -> Result<Option<LeftAdd>, Said> {
     })
 }
 
+/// Whether an add's journal (a `config_replace` whose input names `instance_add`) gave a running
+/// Runtime its file without a restart and left that file in place without ending done: it has a
+/// step `apply_change` (Runtime 396c62e6 `crates/lab-rescue/src/install/instance_change.rs:
+/// 335-341`), it was not undone, its result is not `install_command_done`, and that step's evidence
+/// does not say the file was put back (`put_back: true`, `instance_change.rs:636-747`). So its
+/// checks after did not pass (`post_check_failed`, the file kept: `instance_change.rs:625-634`), or
+/// after a refusal another hand had replaced the file, which was left (`put_back: false`). A
+/// journal without steps is not known.
+pub fn hot_add_left(journal: &Value) -> Result<bool, Said> {
+    let steps = journal
+        .get("steps")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Said::new("操作记录缺少 steps", "the operation's journal lacks steps"))?;
+    let Some(apply) = steps
+        .iter()
+        .find(|step| step.get("kind").and_then(Value::as_str) == Some("apply_change"))
+    else {
+        return Ok(false);
+    };
+    if journal.get("undo").is_some_and(Value::is_object)
+        || journal.pointer("/result/code").and_then(Value::as_str) == Some(DONE)
+    {
+        return Ok(false);
+    }
+    Ok(apply.pointer("/evidence/put_back").and_then(Value::as_bool) != Some(true))
+}
+
+/// While the Runtime runs and shows no add's hold: the newest operation when it is an add that the
+/// hot path left ([`hot_add_left`]), running or unsure while a Lab or a rescue host is at work
+/// under the root; `None` otherwise.
+fn hot_left(
+    program: &Path,
+    root: &Path,
+    status: &InstallStatus,
+    activity: &Result<Activity, Said>,
+) -> Result<Option<LeftAdd>, Said> {
+    let Some(newest) = status.last_operations.first() else {
+        return Ok(None);
+    };
+    if newest.kind != "config_replace" || newest.result.as_deref() == Some(DONE) {
+        return Ok(None);
+    }
+    let journal = op_journal(program, root, &newest.operation_id)?;
+    if !(journal_adds(&journal)? && hot_add_left(&journal)?) {
+        return Ok(None);
+    }
+    if let Some(working) = at_work(activity)? {
+        return Ok(Some(working));
+    }
+    Ok(Some(LeftAdd::HotLeft {
+        operation_id: newest.operation_id.clone(),
+        result: child::outcome_text(&journal["result"]),
+        journal,
+    }))
+}
+
 /// What an earlier console left of an add: the unfinished operation when it is an add ([`Pending`]);
-/// else, while the Runtime runs, an add's hold it shows; else, while it is stopped, a newest
+/// else, while the Runtime runs, an add's hold it shows, or with none a newest operation that is an
+/// add the hot path left ([`hot_left`]); else, while it is stopped, a newest
 /// operation that is an add which swapped the file and did not end done. Wherever a Lab is at work
 /// under the root, or a rescue host runs there, the add is running or unsure, never interrupted or
 /// left. The journals are read through `op status <id>`
@@ -1988,7 +2886,8 @@ fn read_left(
         RuntimeNow::Online(online) => {
             let pauses = online.pauses.as_ref().map_err(Clone::clone)?;
             let Some(hold) = pauses.iter().find(|pause| pause.reason.starts_with(ADD_HOLD_PREFIX)) else {
-                return Ok(None);
+                // The hot path holds nothing: what it leaves is read from its journal.
+                return hot_left(program, root, status, activity);
             };
             if let Some(working) = at_work(activity)? {
                 return Ok(Some(working));
@@ -2205,5 +3104,537 @@ mod tests {
             Item::Choices,
         ];
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The add (slice D1). The sample answers are of the shapes Runtime 396c62e6 writes
+    // (`crates/lab-rescue/src/rescue.rs:838-879, 1680-2071`, its gate `install/gate_513_b1_2.rs`).
+
+    const CANDIDATE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const OTHER: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+    fn sha(text: &str) -> Result<String, Said> {
+        Ok(text.to_owned())
+    }
+
+    fn envelope(code: &str, category: &str, values: Value) -> Value {
+        json!({"schema_version": "actingcommand.outcome.v1", "code": code, "category": category, "values": values})
+    }
+
+    fn done() -> Value {
+        envelope("install_command_done", "success", json!({}))
+    }
+
+    fn refused(refusal: &str) -> Value {
+        envelope("install_command_refused", "error", json!({"install_refusal": refusal}))
+    }
+
+    fn step(name: &str, outcome: Value, result: Value) -> Value {
+        json!({"step": name, "outcome": outcome, "result": result})
+    }
+
+    fn checked() -> Value {
+        step("check_config", done(), json!({"file": "actingd.config.json.part-1", "sha256": CANDIDATE}))
+    }
+
+    fn dry_run() -> Value {
+        step("dry_run", done(), json!({"kind": "add", "instance_alias": "alpha-3"}))
+    }
+
+    fn top_done(id: &str) -> Value {
+        envelope(
+            "install_command_done",
+            "success",
+            json!({"operation": "install_instance_add", "install_operation_id": id, "alias": "alpha-3"}),
+        )
+    }
+
+    fn request() -> AddRequest {
+        AddRequest {
+            alias: "alpha-3".to_owned(),
+            game: "game.a".to_owned(),
+            server: "s1".to_owned(),
+            mumu_index: 3,
+            touch_backend: "nemu_ipc".to_owned(),
+            capture_backend: "nemu_ipc".to_owned(),
+            like: None,
+        }
+    }
+
+    #[test]
+    fn the_add_is_the_rows_words_and_refuses_a_value_read_as_an_option() {
+        let mut asked = request();
+        assert_eq!(
+            add_words(&asked).expect("the words"),
+            [
+                "instance", "add", "alpha-3", "--game", "game.a", "--server", "s1", "--mumu-index", "3",
+                "--touch-backend", "nemu_ipc", "--capture-backend", "nemu_ipc"
+            ]
+        );
+        asked.like = Some("alpha-1".to_owned());
+        let words = add_words(&asked).expect("the words with like");
+        assert_eq!(words[words.len() - 2..], ["--like", "alpha-1"]);
+        // A value the Lab's line would read as an option, or none: nothing runs.
+        for broken in [
+            AddRequest { alias: "-alpha".to_owned(), ..request() },
+            AddRequest { server: String::new(), ..request() },
+            AddRequest { like: Some("--beta".to_owned()), ..request() },
+        ] {
+            assert!(add_words(&broken).is_err(), "{broken:?}");
+        }
+        let said = add_words(&AddRequest { alias: "-alpha".to_owned(), ..request() }).expect_err("refused");
+        assert!(said.en.contains("<alias>"), "{said}");
+        assert!(ADD_PARAMS.contains(&"like"));
+        assert_eq!(status_words("op-9"), ["op", "status", "op-9"]);
+    }
+
+    #[test]
+    fn the_route_is_hot_for_an_answering_runtime_that_declares_runtime_client_21() {
+        let online = RuntimeNow::Online(Online {
+            pid: 7,
+            idle_action: Ok("close_app".to_owned()),
+            pauses: Ok(Vec::new()),
+        });
+        assert_eq!(route_of(&online, &Ok(true)), Some(Route::Hot));
+        assert_eq!(route_of(&online, &Ok(false)), Some(Route::Restart));
+        // A manifest that does not read: the Lab reads it as not declaring, so the restart path.
+        assert_eq!(route_of(&online, &Err(Said::new("x", "x"))), Some(Route::Restart));
+        assert_eq!(route_of(&RuntimeNow::Stopped, &Ok(true)), Some(Route::Stopped));
+        for unsettled in [RuntimeNow::Unknown, RuntimeNow::NoAnswer, RuntimeNow::Starting, RuntimeNow::NotThisRoot] {
+            assert_eq!(route_of(&unsettled, &Ok(true)), None, "{unsettled:?}");
+        }
+        let manifest = |range: Value| json!({"interfaces": {"speaks": {"runtime-client": range, "actingd-config": [1, 31]}}});
+        assert_eq!(declares_hot(&manifest(json!([18, 27]))), Some(true));
+        assert_eq!(declares_hot(&manifest(json!([18, 21]))), Some(true));
+        assert_eq!(declares_hot(&manifest(json!([18, 20]))), Some(false));
+        assert_eq!(declares_hot(&manifest(json!("27"))), None);
+        assert_eq!(declares_hot(&json!({"interfaces": {}})), None);
+    }
+
+    fn sibling_config() -> Value {
+        json!({
+            "instances": [
+                {"alias": "phone", "device": {"kind": "handset", "system": "ios"}, "start_emulator": true},
+                {"alias": "emu-b", "instance_index": 1},
+                {"alias": "emu-c", "instance_index": 2, "device": {"kind": "emulator"}, "start_emulator": true},
+                {"alias": "emu-d", "instance_index": 3, "device": null, "start_emulator": true},
+                {"alias": "-dash", "instance_index": 4, "start_emulator": true},
+                {"alias": "emu-e", "instance_index": 5, "start_emulator": false}
+            ],
+            "policy": {"facts": {"instances": [
+                {"instance_id": "phone", "game_id": "game.a", "server_id": "s1"},
+                {"instance_id": "emu-b", "game_id": "game.a", "server_id": "s1"},
+                {"instance_id": "emu-c", "game_id": "game.a", "server_id": "s1"},
+                {"instance_id": "emu-d", "game_id": "game.a", "server_id": "s2"},
+                {"instance_id": "-dash", "game_id": "game.a", "server_id": "s1"},
+                {"instance_id": "emu-e", "game_id": "game.b", "server_id": "s1"}
+            ]}}
+        })
+    }
+
+    fn sibling(alias: &str, starts_emulator: bool) -> Sibling {
+        Sibling { alias: alias.to_owned(), starts_emulator }
+    }
+
+    #[test]
+    fn like_names_an_emulator_of_the_same_game_and_server_one_that_starts_its_emulator_first() {
+        let config = sibling_config();
+        // The handset and the alias the line would read as an option are left out.
+        assert_eq!(siblings(&config, "game.a", "s1"), [sibling("emu-b", false), sibling("emu-c", true)]);
+        assert_eq!(like_sibling(&config, "game.a", "s1"), Some(sibling("emu-c", true)));
+        // `device` null, or of kind emulator, is an emulator's entry.
+        assert_eq!(like_sibling(&config, "game.a", "s2"), Some(sibling("emu-d", true)));
+        // One that does not start its emulator is still named: its packages are wanted.
+        assert_eq!(like_sibling(&config, "game.b", "s1"), Some(sibling("emu-e", false)));
+        assert_eq!(like_sibling(&config, "game.b", "s2"), None);
+        assert_eq!(like_sibling(&config, "game.c", "s1"), None);
+        assert!(any_starter(&config));
+        let mut none_starts = config.clone();
+        for entry in none_starts["instances"].as_array_mut().expect("instances") {
+            entry["start_emulator"] = json!(false);
+        }
+        assert!(!any_starter(&none_starts));
+        assert_eq!(like_sibling(&none_starts, "game.a", "s1"), Some(sibling("emu-b", false)));
+        assert!(siblings(&json!({}), "game.a", "s1").is_empty());
+        assert!(starts_emulator_said().zh.contains("自动开这台模拟器"));
+    }
+
+    fn root_config(document: Value, idle: Result<&str, Said>) -> Result<RootConfig, Said> {
+        Ok(RootConfig {
+            document,
+            taken: BTreeSet::new(),
+            bindings: Vec::new(),
+            packs_root: None,
+            idle_action: idle.map(str::to_owned),
+            unfit: None,
+        })
+    }
+
+    #[test]
+    fn the_idle_gate_lets_stop_emulator_through_only_with_a_sibling_that_starts_its_emulator() {
+        let stopped = RuntimeNow::Stopped;
+        let online = |effect: Result<&str, Said>| {
+            RuntimeNow::Online(Online {
+                pid: 7,
+                idle_action: effect.map(str::to_owned),
+                pauses: Ok(Vec::new()),
+            })
+        };
+        let close = root_config(sibling_config(), Ok("close_app"));
+        assert_eq!(idle_gate(&close, &stopped, None), Gate::Met);
+        assert_eq!(idle_gate(&close, &stopped, Some(("game.c", "s1"))), Gate::Met);
+        assert_eq!(idle_gate(&close, &online(Ok("close_app")), None), Gate::Met);
+
+        let stop = root_config(sibling_config(), Ok("stop_emulator"));
+        // Some game and server has a sibling that starts its emulator: a choice may pass.
+        assert_eq!(idle_gate(&stop, &stopped, None), Gate::Met);
+        assert_eq!(idle_gate(&stop, &stopped, Some(("game.a", "s1"))), Gate::Met);
+        assert_eq!(idle_gate(&stop, &online(Ok("stop_emulator")), Some(("game.a", "s2"))), Gate::Met);
+        // A sibling that does not start its emulator, or none at all, cannot carry it.
+        assert!(matches!(idle_gate(&stop, &stopped, Some(("game.b", "s1"))), Gate::Unmet(_)));
+        assert!(matches!(idle_gate(&stop, &stopped, Some(("game.c", "s1"))), Gate::Unmet(_)));
+        let mut none_starts = sibling_config();
+        for entry in none_starts["instances"].as_array_mut().expect("instances") {
+            entry["start_emulator"] = json!(false);
+        }
+        let stop_alone = root_config(none_starts, Ok("stop_emulator"));
+        assert!(matches!(idle_gate(&stop_alone, &stopped, None), Gate::Unmet(_)));
+
+        // Set at run time while the file says another: still no add, whatever the choice.
+        let effect = idle_gate(&close, &online(Ok("stop_emulator")), Some(("game.a", "s1")));
+        assert!(matches!(&effect, Gate::Unmet(said) if said.zh.contains("临时改成")), "{effect:?}");
+        // A value that does not read is not known, never "passes".
+        let unread = || Err(Said::new("读不出", "unread"));
+        assert!(matches!(idle_gate(&close, &online(unread()), None), Gate::Unknown(_)));
+        assert!(matches!(idle_gate(&root_config(sibling_config(), unread()), &stopped, None), Gate::Unknown(_)));
+        assert!(matches!(idle_gate(&root_config(sibling_config(), unread()), &online(Ok("stop_emulator")), None), Gate::Unknown(_)));
+        assert!(matches!(idle_gate(&Err(Said::new("x", "x")), &stopped, None), Gate::Unknown(_)));
+    }
+
+    #[test]
+    fn next_forms_keep_the_labs_words_and_only_its_own_rows_get_plain_words() {
+        let line = json!({
+            "outcome": refused("post_check_failed"),
+            "next": {
+                "up": ["up"],
+                "undo": ["undo", "op-1"],
+                "selfcheck": ["emu", "selfcheck", "alpha-3"],
+                "instance_add": ["instance", "add", "alpha-3"],
+                "release_hold": ["release-hold", "lab-instance-5"],
+                "actingctl_release_hold": ["actingctl", "install", "release-hold", "--root", "R", "--reason", "lab-instance-5"],
+                "actingctl_resume": [["actingctl", "resume", "--state-root", "S", "--instance", "beta"]],
+                "pause_added": ["actingctl", "pause", "--state-root", "S", "--instance", "alpha-3", "--reason", "instance.added"],
+                "start": ["install", "start", "--root", "R"],
+                "later": ["later"]
+            }
+        });
+        let steps = next_steps(&line);
+        let by = |key: &str| steps.iter().find(|step| step.key == key).expect(key).clone();
+        for key in ["up", "undo", "selfcheck", "instance_add", "release_hold"] {
+            let step = by(key);
+            assert_eq!(step.form, line["next"][key], "{key}");
+            assert!(step.lab_words.is_some() && step.said.is_some(), "{key}: {step:?}");
+        }
+        assert_eq!(by("undo").lab_words, Some(vec!["undo".to_owned(), "op-1".to_owned()]));
+        // actingctl's forms and an installer form the module did not translate: shown as written,
+        // no button, no plain words.
+        for key in ["actingctl_release_hold", "actingctl_resume", "pause_added", "start"] {
+            let step = by(key);
+            assert_eq!(step.form, line["next"][key], "{key}");
+            assert_eq!((step.lab_words, step.said), (None, None), "{key}");
+        }
+        // A name the console does not know: the Lab's row, without plain words.
+        assert_eq!(by("later").lab_words, Some(vec!["later".to_owned()]));
+        assert_eq!(by("later").said, None);
+        assert_eq!(next_said("start"), next_said("up"));
+        assert!(next_said("actingctl_resume").is_none());
+        assert!(next_steps(&json!({"outcome": done()})).is_empty());
+    }
+
+    #[test]
+    fn an_add_done_is_added_by_the_path_its_steps_show() {
+        // Hot: check-config, the dry run, the apply; no hold, no restart.
+        let hot = json!({
+            "backup": "actingd.config.json.prev-1",
+            "runtime_running": true,
+            "added": {"alias": "alpha-3", "start_paused": true, "like": "emu-c", "copied": ["start_emulator"]},
+            "steps": [checked(), dry_run(), step("apply", done(), json!({"evidence": {"sent": true, "verified": {"failed": []}}}))],
+            "outcome": top_done("op-7")
+        });
+        let result = judge(Some(0), Some(&hot), &sha(OLD), &sha(CANDIDATE));
+        assert_eq!(
+            result,
+            AddResult::Added {
+                route: Route::Hot,
+                fell_back: false,
+                operation_id: Some("op-7".to_owned()),
+                lab: lab_words(&hot)
+            }
+        );
+        assert!(result.said().expect("said").zh.contains("没有重启"));
+
+        // Applied though refused: the Runtime used the new file already, so checked and kept.
+        let in_use = json!({
+            "runtime_running": true,
+            "steps": [checked(), dry_run(), step("apply", done(), json!({"evidence": {
+                "refused": envelope("instance_change_refused", "error", json!({"instance_change_problem": "unsupported_change"})),
+                "verified": {"failed": []}
+            }}))],
+            "outcome": top_done("op-7")
+        });
+        assert!(matches!(judge(Some(0), Some(&in_use), &sha(OLD), &sha(CANDIDATE)), AddResult::Added { route: Route::Hot, .. }));
+
+        // Back from the dry run: its refusal is the path chosen, no failure.
+        let restart_tail = [
+            step("swap", done(), json!({"backup": "actingd.config.json.prev-2"})),
+            step("pause_added", done(), json!({"already_paused": true})),
+            step("alive", envelope("watchdog_alive", "success", json!({})), json!({})),
+            step("release", done(), json!({})),
+        ];
+        let mut steps = vec![
+            checked(),
+            step(
+                "dry_run",
+                envelope("instance_change_refused", "error", json!({"instance_change_problem": "not_single_instance"})),
+                Value::Null,
+            ),
+        ];
+        steps.extend(restart_tail.iter().cloned());
+        let fallback = json!({"runtime_running": true, "steps": steps, "outcome": top_done("op-8")});
+        let result = judge(Some(0), Some(&fallback), &sha(OLD), &sha(CANDIDATE));
+        assert!(matches!(result, AddResult::Added { route: Route::Restart, fell_back: true, .. }), "{result:?}");
+        assert!(result.said().expect("said").zh.contains("按老办法重启"));
+
+        // Back from the apply: the file put back, then the restart path.
+        let mut steps = vec![
+            checked(),
+            dry_run(),
+            step("apply", refused("config_refused_by_target"), json!({"evidence": {"put_back": true}})),
+        ];
+        steps.extend(restart_tail.iter().cloned());
+        let fallback = json!({"runtime_running": true, "steps": steps, "outcome": top_done("op-8")});
+        assert!(matches!(
+            judge(Some(0), Some(&fallback), &sha(OLD), &sha(CANDIDATE)),
+            AddResult::Added { route: Route::Restart, fell_back: true, .. }
+        ));
+
+        // A Runtime that declares less: the restart path of before, nothing tried first.
+        let mut steps = vec![checked()];
+        steps.extend(restart_tail.iter().cloned());
+        let before = json!({"runtime_running": true, "steps": steps, "outcome": top_done("op-8")});
+        assert!(matches!(
+            judge(Some(0), Some(&before), &sha(OLD), &sha(CANDIDATE)),
+            AddResult::Added { route: Route::Restart, fell_back: false, .. }
+        ));
+
+        // No Runtime: the swap alone.
+        let stopped = json!({"runtime_running": false, "steps": [checked(), step("swap", done(), json!({}))], "outcome": top_done("op-9")});
+        assert!(matches!(
+            judge(Some(0), Some(&stopped), &sha(OLD), &sha(CANDIDATE)),
+            AddResult::Added { route: Route::Stopped, fell_back: false, .. }
+        ));
+
+        // Done with no step that changed the file, or with no runtime_running: not known.
+        let unchanged = json!({"unchanged": true, "steps": [checked()], "outcome": top_done("op-9")});
+        assert!(matches!(judge(Some(0), Some(&unchanged), &sha(OLD), &sha(OLD)), AddResult::Unknown { lab: Some(_), .. }));
+        let silent = json!({"steps": [checked(), step("swap", done(), json!({}))], "outcome": top_done("op-9")});
+        assert!(matches!(judge(Some(0), Some(&silent), &sha(OLD), &sha(CANDIDATE)), AddResult::Unknown { .. }));
+    }
+
+    #[test]
+    fn a_failed_check_after_the_apply_is_said_in_the_labs_own_words() {
+        // The hot path: the file kept, no hold, no next.
+        let mut outcome = refused("post_check_failed");
+        outcome["values"]["install_operation_id"] = json!("op-7");
+        outcome["values"]["alias"] = json!("alpha-3");
+        outcome["values"]["count"] = json!(1);
+        let hot = json!({"failed_checks": ["pauses"], "steps": [checked(), dry_run()], "outcome": outcome});
+        let result = judge(Some(1), Some(&hot), &sha(OLD), &sha(CANDIDATE));
+        assert_eq!(
+            result,
+            AddResult::Unchecked {
+                operation_id: Some("op-7".to_owned()),
+                failed_checks: vec!["pauses".to_owned()],
+                hold: None,
+                lab: lab_words(&hot)
+            }
+        );
+        assert_eq!(result.said(), None, "no sentence of the console's own");
+        let lab = result.lab().expect("the Lab's words");
+        assert!(lab.outcome.contains("install_command_refused") && lab.outcome.contains("post_check_failed"), "{}", lab.outcome);
+
+        // The restart path's: its hold and its next carried as the Lab wrote them.
+        let next = json!({
+            "release_hold": ["release-hold", "lab-instance-5"],
+            "actingctl_release_hold": ["actingctl", "install", "release-hold", "--root", "R", "--reason", "lab-instance-5"]
+        });
+        let restart = json!({
+            "hold": {"reason": "lab-instance-5", "kept": true},
+            "next": next,
+            "failed_checks": ["bindings"],
+            "steps": [checked()],
+            "message": "the post-start checks failed",
+            "outcome": refused("post_check_failed")
+        });
+        let AddResult::Unchecked { hold, lab, failed_checks, .. } = judge(Some(1), Some(&restart), &sha(OLD), &sha(CANDIDATE)) else {
+            panic!("unchecked");
+        };
+        assert_eq!(hold.as_deref(), Some("lab-instance-5"));
+        assert_eq!(failed_checks, ["bindings"]);
+        assert_eq!(lab.message.as_deref(), Some("the post-start checks failed"));
+        assert_eq!(lab.next.len(), 2);
+        for step in &lab.next {
+            assert_eq!(step.form, next[step.key.as_str()]);
+        }
+    }
+
+    #[test]
+    fn a_refused_add_is_half_way_only_when_the_file_changed() {
+        // A pause of the new instance refused after the swap: the hold and its ways out stay.
+        let paused = json!({
+            "hold": {"reason": "lab-instance-5", "kept": true},
+            "next": {
+                "pause_added": ["actingctl", "pause", "--state-root", "S", "--instance", "alpha-3", "--reason", "instance.added"],
+                "release_hold": ["release-hold", "lab-instance-5"]
+            },
+            "steps": [checked(), step("swap", done(), json!({})), step("pause_added", refused("runtime_not_running"), json!({}))],
+            "outcome": refused("runtime_not_running")
+        });
+        let result = judge(Some(1), Some(&paused), &sha(OLD), &sha(OLD));
+        assert!(
+            matches!(&result, AddResult::Halfway { hold: Some(reason), new_unpaused: true, .. } if reason == "lab-instance-5"),
+            "the steps decide, whatever the files: {result:?}"
+        );
+        let said = result.said().expect("said");
+        assert!(said.zh.contains("还被按住") && said.zh.contains("还没挂上暂停"), "{said}");
+
+        // The restarted Runtime not alive: runtime_not_running, yet the swap is in.
+        let alive = json!({
+            "steps": [checked(), step("swap", done(), json!({})), step("pause_added", done(), json!({})), step("alive", refused("runtime_not_running"), json!({}))],
+            "outcome": refused("runtime_not_running")
+        });
+        assert!(matches!(judge(Some(1), Some(&alive), &sha(OLD), &sha(CANDIDATE)), AddResult::Halfway { new_unpaused: false, .. }));
+
+        // Stopped after its swap (the start failed): no swap step, so the file decides.
+        let start_failed = json!({
+            "hold": {"reason": "lab-instance-5", "kept": true},
+            "next": {"release_hold": ["release-hold", "lab-instance-5"], "start": ["up"]},
+            "added": {"alias": "alpha-3"},
+            "steps": [checked()],
+            "outcome": refused("runtime_start_failed")
+        });
+        assert!(matches!(
+            judge(Some(1), Some(&start_failed), &sha(OLD), &sha(CANDIDATE)),
+            AddResult::Halfway { hold: Some(_), .. }
+        ));
+        assert!(matches!(
+            judge(Some(1), Some(&start_failed), &sha(OLD), &sha(OLD)),
+            AddResult::NotAdded { hold: Some(_), .. }
+        ));
+        let unknown = judge(Some(1), Some(&start_failed), &sha(OLD), &sha(OTHER));
+        assert!(matches!(&unknown, AddResult::Unknown { lab: Some(_), .. }), "{unknown:?}");
+        let unknown = judge(Some(1), Some(&start_failed), &sha(OLD), &Err(Said::new("读不出", "unread")));
+        assert!(matches!(unknown, AddResult::Unknown { .. }));
+    }
+
+    #[test]
+    fn the_refusals_that_change_nothing_are_told_apart() {
+        // Another hand changed the live file: neither as before nor the candidate, and still
+        // nothing of the add's.
+        let base = json!({"steps": [checked(), dry_run()], "outcome": refused("config_base_changed")});
+        let result = judge(Some(1), Some(&base), &sha(OLD), &sha(OTHER));
+        assert!(matches!(&result, AddResult::NotAdded { refusal: Some(code), hold: None, .. } if code == "config_base_changed"), "{result:?}");
+        assert!(result.said().expect("said").zh.contains("被别处改过"));
+
+        // The dry run refused otherwise: the command refuses before any step is answered.
+        let mut outcome = refused("config_refused_by_target");
+        outcome["causes"] = json!([{"code": "instance_change_refused", "category": "error", "relation": "caused_by",
+            "values": {"instance_change_problem": "candidate_invalid"}}]);
+        let dry = json!({"outcome": outcome});
+        let result = judge(Some(1), Some(&dry), &sha(OLD), &sha(OLD));
+        assert!(matches!(&result, AddResult::NotAdded { refusal: Some(code), .. } if code == "config_refused_by_target"));
+        assert!(result.lab().expect("lab").outcome.contains("candidate_invalid"));
+
+        for code in ["state_disk_low", "state_disk_unreadable", "instance_instruction_conflict", "runtime_not_running", "swap_not_reversed"] {
+            let line = json!({"steps": [checked()], "outcome": refused(code)});
+            let result = judge(Some(1), Some(&line), &sha(OLD), &sha(OTHER));
+            assert!(matches!(&result, AddResult::NotAdded { refusal: Some(refusal), .. } if refusal == code), "{code}: {result:?}");
+        }
+        // A hold whose hand-back failed stays, said so.
+        let kept = json!({"hold": {"reason": "lab-instance-5", "kept": true}, "steps": [checked()], "outcome": refused("instance_instruction_conflict")});
+        let result = judge(Some(1), Some(&kept), &sha(OLD), &sha(OLD));
+        assert!(result.said().expect("said").zh.contains("还被按住"));
+        // A hold handed back (kept false) is no hold.
+        let back = json!({"hold": {"reason": "lab-instance-5", "kept": false}, "steps": [checked()], "outcome": refused("instance_instruction_conflict")});
+        assert!(matches!(judge(Some(1), Some(&back), &sha(OLD), &sha(OLD)), AddResult::NotAdded { hold: None, .. }));
+        // Refused before the candidate: nothing written.
+        let invalid = json!({"outcome": refused("instance_invalid")});
+        assert!(matches!(judge(Some(1), Some(&invalid), &sha(OLD), &sha(OTHER)), AddResult::NotAdded { .. }));
+        // A refusal the console does not list, with a candidate: the files decide.
+        let other = json!({"steps": [checked()], "outcome": refused("something_new")});
+        assert!(matches!(judge(Some(1), Some(&other), &sha(OLD), &sha(OLD)), AddResult::NotAdded { .. }));
+        assert!(matches!(judge(Some(1), Some(&other), &sha(OLD), &sha(OTHER)), AddResult::Unknown { .. }));
+    }
+
+    #[test]
+    fn an_interrupted_add_is_found_again_by_op_status_and_a_mismatch_is_not_known() {
+        let interrupted = json!({
+            "steps": [checked(), dry_run()],
+            "outcome": envelope("install_operation_interrupted", "fatal", json!({"operation": "install_config_replace", "install_operation_id": "op-9"}))
+        });
+        let result = judge(Some(2), Some(&interrupted), &sha(OLD), &sha(CANDIDATE));
+        assert!(matches!(&result, AddResult::Interrupted { operation_id: Some(id), .. } if id == "op-9"), "{result:?}");
+        assert!(result.said().expect("said").zh.contains("op status op-9"));
+
+        assert!(matches!(judge(Some(0), None, &sha(OLD), &sha(OLD)), AddResult::Unknown { lab: None, .. }));
+        let hot = json!({"runtime_running": true, "steps": [checked(), dry_run()], "outcome": top_done("op-7")});
+        // Exit 1 beside a success, exit 0 beside a refusal, no exit code: not known.
+        assert!(matches!(judge(Some(1), Some(&hot), &sha(OLD), &sha(CANDIDATE)), AddResult::Unknown { .. }));
+        let base = json!({"outcome": refused("config_base_changed")});
+        assert!(matches!(judge(Some(0), Some(&base), &sha(OLD), &sha(OLD)), AddResult::Unknown { .. }));
+        assert!(matches!(judge(None, Some(&base), &sha(OLD), &sha(OLD)), AddResult::Unknown { .. }));
+        assert!(matches!(judge(Some(1), Some(&json!({"steps": []})), &sha(OLD), &sha(OLD)), AddResult::Unknown { .. }));
+    }
+
+    fn hot_journal(evidence: Value, result: Value) -> Value {
+        json!({
+            "kind": "config_replace",
+            "inputs": {"instance_add": {"alias": "alpha-3", "start_paused": true}},
+            "steps": [
+                {"kind": "stage_file", "state": "done"},
+                {"kind": "swap_file", "state": "done"},
+                {"kind": "apply_change", "state": "done", "evidence": evidence}
+            ],
+            "result": result,
+            "undo": null
+        })
+    }
+
+    #[test]
+    fn a_hot_add_is_left_when_its_file_stays_without_ending_done() {
+        let failed = hot_journal(json!({"sent": true, "verified": {"failed": ["pauses"]}}), refused("post_check_failed"));
+        assert_eq!(hot_add_left(&failed), Ok(true));
+        let not_reversed = hot_journal(json!({"put_back": false}), refused("config_refused_by_target"));
+        assert_eq!(hot_add_left(&not_reversed), Ok(true));
+        // Put back: nothing left. Done, or undone: nothing left either.
+        assert_eq!(hot_add_left(&hot_journal(json!({"put_back": true}), refused("config_refused_by_target"))), Ok(false));
+        assert_eq!(hot_add_left(&hot_journal(json!({"sent": true}), done())), Ok(false));
+        let mut undone = failed.clone();
+        undone["undo"] = json!({"finished_at_unix_ms": 5});
+        assert_eq!(hot_add_left(&undone), Ok(false));
+        // The restart path's journal has no apply_change step.
+        let restart = json!({"steps": [{"kind": "pause", "state": "done"}, {"kind": "swap_file", "state": "done"}], "result": refused("runtime_start_failed"), "undo": null});
+        assert_eq!(hot_add_left(&restart), Ok(false));
+        assert!(hot_add_left(&json!({"result": done()})).is_err());
+
+        let left = LeftAdd::HotLeft {
+            operation_id: "op-7".to_owned(),
+            result: child::outcome_text(&failed["result"]),
+            journal: failed,
+        };
+        let said = left.said();
+        assert!(said.zh.contains("op-7") && said.zh.contains("post_check_failed"), "{said}");
+        assert!(matches!(left.gate(), Gate::Unmet(_)));
     }
 }

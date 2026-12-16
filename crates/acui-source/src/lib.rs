@@ -36,7 +36,8 @@
 //! besides `runtime-info.json`: the panel that adds an instance (`add_instance`, Workflow #492
 //! slice C1). It reads the folder's own Lab through its read-only rows `help`, `emulators` and
 //! `op status`, the folder's configuration and standard packs, and what this machine runs;
-//! it never touches a state root and writes nothing.
+//! it never touches a state root. One function of it changes the installation, through the
+//! folder's own Lab alone: `add_instance::run_add` (slice D1) runs its `instance add`.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
