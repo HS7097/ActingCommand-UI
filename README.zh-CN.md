@@ -2,29 +2,34 @@
 
 # ActingCommand 监控台
 
-**⚠️ 预发布，调试阶段：接口、配置与文件格式还会变，只支持最新版。**
+在 Windows 上看每台设备的画面、今天的任务和资源余量，也可以暂停调度、调整目标、查找失败原因。**监控台是操作窗口，任务由后台的 [Runtime](https://github.com/HS7097/ActingCommand-Runtime) 执行。** 关掉窗口，后台任务仍可能继续。
 
-本仓是 ActingCommand 的**人类监控台** `acui` 和**安装向导** `acsetup`，都是原生程序。监控台在一个 Runtime 状态根上打开账本的正式读面，把账本自己给出的视图页渲染成三栏界面（应用卡、时间线、详情）；账本它只读不写。它不是 Runtime 的一部分，是 Runtime 的外部可拆客户端。与 Runtime 一样，这些程序不认识任何游戏：不含游戏逻辑，也不含游戏数据；游戏经 Runtime 加载的资源包接入。
+**第一次来？** 先看[项目主页与成员](https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md)。目前没有公开的新版游戏任务包和完整安装集。`acsetup.exe` 是离线向导，不会下载这些文件。
 
-## 现状
+## 已经装好 Runtime
 
-写于 2026-12-10，对应最新的 **UI v0.12.60**。
+从 [Releases](https://github.com/HS7097/ActingCommand-UI/releases) 取最新预发布的 `acui-windows-*.zip`，对照同版 `SHA256SUMS` 校验。假设解压到 `.\ui\`，现有安装在旁边的 `.\AC\`，从上一级目录运行：
 
-- **发布。** 最新的是 UI v0.12.60，在本仓 [Releases](https://github.com/HS7097/ActingCommand-UI/releases) 页：`acui-windows-<sha>.zip` 与 `SHA256SUMS`。zip 里有 `acui.exe`（监控台）、`acsetup.exe`（安装向导）、`LICENSE`、`README.md`，以及把它们绑到所在提交的 `BUILD-MANIFEST.json`。每一版都是预发布，所以 GitHub 上没有标「Latest」的版本，取标签最新的那个。
-- **搭配。** v0.12.60 基于 Runtime v0.12.150（提交 4a53383f）构建，声明 `actingd-config` [5, 32]、`ledger` [3, 13]、`runtime-client` [12, 22] 与 `runtime-outcomes` [1, 1]，可与 Runtime v0.12.73 到 v0.12.150 搭配，配不了 v0.12.72 及更早的。账本窗口的任务框（把一个应用的记录收窄到某个任务的各次运行）要 v0.12.130 或更新的；Runtime 更早时，框里会写明。帧上画的输入点带着取样框换算，和 Runtime 实际发出的一样：在线要 v0.12.137 或更新的，离线读账本时只要记录里存着取样框就带。Runtime 从 v0.12.86 起写账本修订 10，UI v0.12.33 及更早的版本离线读不了；从 v0.12.116 起写账本修订 12，iPhone 上跑的记录和给应用设了模板分数宽限的记录，UI v0.12.43 及更早的版本读不了；从 v0.12.141 起写账本修订 13，缩过的画面上靠第二次比才过线的模板记录（只在打开 `execution.smoothed_retry.enabled` 时才写，默认关），UI v0.12.49 及更早的版本离线读不了。能否搭配按双方声明的接口判断，不看版本号。0.11 系列不再维护。
-- **监控台现在能做的。** 看账本：时间线和详情两栏，筛选分两行、每个框前写着筛什么，短时间里连着的相同条目折成一行、点开再看，应用卡收在左边、按按钮展开。主页左栏每张应用卡只说整个应用的状态，一台实例（一台模拟器或一部手机）上有几个应用（上面的游戏）时排在这台实例下面；右栏有「实时画面」「日常任务」「目标」三个页签。经 Runtime 的 `ui` 通道，它还能暂停与恢复调度（顶栏只有一行，「全部暂停」「全部开始执勤」要长按才生效；「暂停这个应用的调度」，以及这种实例的「暂停整台的调度」）、在「目标」页设定目标，并启动 Runtime 或请求它关闭。帧上会画出这一步的输入照 Runtime 实际发出的落在哪，按规则排布的特殊分辨率（平移的画面）也画。界面有中文和英文，字号三档，主题两种。
-- **安装向导现在能做的。** `acsetup` 从一份安装集，把 Runtime、工具和监控台装进一个新文件夹，并把 MuMu 模拟器里、或用 USB 连着的安卓手机上登录好的游戏接上；它不联网，不下载任何东西。手机能连接、能看画面，在手机上跑任务要等后续版本。安装集要另外拼（`tools/make_install_set.py`），目前没有公开发布的安装集。
-- **还没有的。** 监控台里没有应用配置窗口。「添加应用」会打开一块面板，读出能选哪些模拟器、游戏和服，并检查名字；面板里真正添加的按钮还是灰的，要等后续版本。现在添加应用用 Runtime Tools 里的 `actinglab instance add`（Runtime 把应用叫 instance）。
-- **实机现状。** 在项目自己的机器上，监控台配着 0.12 系列的 Runtime 使用；那里的 Runtime 调度六台 MuMu 实例，四个标准包每天按目录跑例行批次。标准包未公开。
+```powershell
+.\ui\acui.exe --root "$PWD\AC" --lang zh
+```
 
-## 文档
+`--root` 指向含 `actingd.config.json` 的安装目录，不是其中的 `state` 文件夹。
 
-- [REFERENCE.zh-CN.md](./REFERENCE.zh-CN.md)：从本页移出的详细参考（各版本怎样搭配、数据来源、运行、设置文件、启动器、安装向导、四层四 crate、读面挡住的事），不随每次发布更新。
-- 每一版改了什么：[Releases](https://github.com/HS7097/ActingCommand-UI/releases) 页上各版的说明。
-- [model/README.md](./model/README.md)：本仓里的离线建模工具 `acmodel`。
+- **看进度：** 左侧选应用，右侧看「实时画面」「日常任务」和「目标」。
+- **接手操作：** 选「暂停这个应用的调度」；要停全部，长按「全部暂停」。等界面确认生效再操作。
+- **查原因：** 打开「排障与账本」，按应用和任务筛选。
 
-## 许可
+<details>
+<summary>版本搭配与已知限制</summary>
 
-`GPL-3.0-only`。仓库附 LICENSE 全文；工作区 `license` 字段与每个 `.rs` / `.slint` 文件的 SPDX 头与之一致。界面由 [Slint](https://slint.dev) 渲染，按其 GPLv3 许可选项使用。依赖的 Runtime crate（contract / display-adapter / ledger / ledger-forensics / runtime-client / runtime-config）为 `AGPL-3.0-only`，两者按 GPLv3 第 13 条合并。
+写于 2026-12-16，对应最新的 **UI v0.12.78**。
 
-本仓没有其他自动化项目的源码。整个项目族的上游许可矩阵见伞仓的 [LICENSE_POLICY.md](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md)。
+- **搭配。** v0.12.78 基于 Runtime v0.12.167（提交 396c62e6）构建，声明 `actingd-config` [5, 32]、`ledger` [3, 15]、`runtime-client` [12, 27] 和 `runtime-outcomes` [1, 1]。兼容性取决于接口，不要求两个版本号相同。
+- 「添加应用」暂时不能提交。请用安装目录里的 `tools\actinglab.exe help instance add` 查看参数。设置表格目前只可切换后端，其他调度选项在各应用的自动规则里改。
+
+</details>
+
+[使用参考](https://github.com/HS7097/ActingCommand-UI/blob/main/REFERENCE.zh-CN.md) · [离线建模工具](https://github.com/HS7097/ActingCommand-UI/tree/main/model) · [反馈问题](https://github.com/HS7097/ActingCommand-UI/issues)
+
+[GPL-3.0-only](LICENSE) · [Slint](https://slint.dev) 使用 GPLv3 许可。与 AGPL-3.0-only 的 Runtime 组件按 GPLv3 第 13 条组合。见[许可说明](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md)。
