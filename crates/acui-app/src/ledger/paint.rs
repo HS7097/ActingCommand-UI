@@ -474,6 +474,19 @@ pub fn refresh(
                     mark: false,
                 })
                 .collect();
+            // The boxes each input's points were drawn in, where the product placed them
+            // (Workflow #522 S4c: by the anchor a box's region carries), under its points.
+            overlays.extend(marks.iter().flat_map(|mark| {
+                mark.boxes.iter().map(|&(x, y, width, height)| OverlayItem {
+                    kind: "sampling".into(),
+                    x,
+                    y,
+                    width,
+                    height,
+                    point: false,
+                    mark: false,
+                })
+            }));
             overlays.extend(marks.iter().flat_map(|mark| {
                 mark.points.iter().map(|&(x, y)| OverlayItem {
                     kind: mark.kind.as_str().into(),
@@ -1926,10 +1939,14 @@ fn canvas_size(overlays: &[Overlay], marks: &[Mark], frame_size: Option<(f32, f3
         Some(size) => size,
         None => {
             let points = marks.iter().flat_map(|mark| mark.points.iter().copied());
+            let boxes = marks.iter().flat_map(|mark| {
+                mark.boxes.iter().map(|&(x, y, width, height)| (x + width, y + height))
+            });
             let extents = overlays
                 .iter()
                 .map(|overlay| (overlay.x + overlay.width, overlay.y + overlay.height))
-                .chain(points);
+                .chain(points)
+                .chain(boxes);
             let (width, height) = extents
                 .fold((0.0_f32, 0.0_f32), |(width, height), (x, y)| (width.max(x), height.max(y)));
             let (width, height) = (width.max(1.0), height.max(1.0));

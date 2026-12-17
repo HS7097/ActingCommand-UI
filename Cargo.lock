@@ -295,6 +295,7 @@ dependencies = [
 name = "acui-model"
 version = "0.1.0"
 dependencies = [
+ "actingcommand-display-adapter",
  "actingcommand-ledger-forensics",
  "acui-rows",
  "serde",
