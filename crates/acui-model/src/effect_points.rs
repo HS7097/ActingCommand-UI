@@ -9,7 +9,8 @@
 //! the record declares (its `scale_by`, `scale_area` and `anchor_area`, and the insets its frame
 //! carried when the rule measures on the safe area), and converts the input as the host sends it.
 //! So a translated frame (a special resolution under the game's or the instance's layout) gets
-//! its points too. Nothing here builds a map or converts a coordinate by itself.
+//! its points too. Nothing here converts a coordinate by itself; the one map built here, for the
+//! boxes below, is built as that function builds it.
 //!
 //! The boxes the input's points were drawn in, its sampling evidence, come with the effect intent
 //! on a page asked `with_sampling` (Workflow #392, `runtime-client` 22, Runtime v0.12.137
@@ -25,12 +26,28 @@
 //! 1x1 box under a factor that is not whole) and, where a box crosses a third line so that its
 //! centre lies in another zone than the point, by the room a translation leaves between those
 //! zones: 1 column on a 1334x750 frame by height, but 140 on a 1560x720.
+//!
+//! Workflow #522 S4c (`ledger` 17; Runtime c2f26434 `contracts/display-adapter.md` section 10,
+//! "Found boxes" and "Records", `contracts/component-interfaces.md`, the `ledger` 17 row): a
+//! sampling region may carry `display_anchor`, the anchor of the recognition target its input
+//! follows. On a translated frame such a box is placed, and the points drawn in it move, in that
+//! anchor's zones alone, strictly (a box not wholly inside the scale frame is `outside_frame`, and
+//! nothing is sent); without one, by the zones of its centre, as before. `input_as_sent` reads
+//! each box with its anchor through the display adapter's `sampled_input_boxes` (Runtime c2f26434
+//! `crates/ledger-forensics/src/input_pairing.rs:276-282`), so the points take it with nothing
+//! here. The boxes themselves are drawn too (`drawn_boxes`): read by that same function, each with
+//! its anchor, and placed by the adapter's own `map_input_box`, the bound the product holds the
+//! points drawn in it to, on the map in effect built again from the record as `input_as_sent`
+//! builds it (`map_in_effect`).
 
 use std::collections::BTreeMap;
 
 use acui_rows::{
-    code, CaptureExtent, InputAction, InputSamplingEvidence, ProjectedEvent,
-    TaskGeometryObservation, TaskSemanticFact,
+    code, CaptureExtent, DisplayArea, DisplayScaleBy, InputAction, InputSamplingEvidence,
+    ProjectedEvent, TaskGeometryObservation, TaskSemanticFact,
+};
+use actingcommand_display_adapter::{
+    sampled_input_boxes, DisplayMap, DisplayObservation, DisplayRule, Rect, Scale,
 };
 use actingcommand_ledger_forensics::{input_as_sent, SentInput};
 
@@ -65,6 +82,114 @@ pub fn drawn_input(
         SentInput::AsAsked => DrawnInput::AsAsked,
         SentInput::Converted(device) => DrawnInput::Converted(device),
         SentInput::Refused => DrawnInput::NotConverted,
+    }
+}
+
+/// One box an effect intent's points were drawn in (one of its sampling regions, in base pixels),
+/// as the console draws it on the effect intent's device frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawnBox {
+    /// The box as recorded: base and device are one space (as `DrawnInput::AsAsked`).
+    AsAsked(Rect),
+    /// The box in device-frame pixels where the product placed it, rounded inward: by the zones
+    /// of the anchor its region carries, else as every input box is placed.
+    Placed(Rect),
+    /// A box the product does not place under the map in effect (an anchored one not wholly
+    /// inside the scale frame, `outside_frame`), or a map that does not build again from the
+    /// record: not drawn.
+    NotPlaced,
+}
+
+impl DrawnBox {
+    /// The box drawn, in device-frame pixels, when one is.
+    pub fn drawn(self) -> Option<Rect> {
+        match self {
+            Self::AsAsked(rect) | Self::Placed(rect) => Some(rect),
+            Self::NotPlaced => None,
+        }
+    }
+}
+
+/// Workflow #522 S4c: the boxes `sampling` names, in its order, as the console draws them on the
+/// effect intent's device frame (`frame_extent`) under `recorded`, the run's geometry record in
+/// effect: each read with its anchor by the display adapter's `sampled_input_boxes`, as the host's
+/// exit and `input_as_sent` read them, and placed by its `map_input_box` (module documentation).
+/// Without sampling, none.
+pub fn drawn_boxes(
+    sampling: Option<&InputSamplingEvidence>,
+    frame_extent: Option<CaptureExtent>,
+    recorded: Option<&TaskGeometryObservation>,
+) -> Vec<DrawnBox> {
+    let (boxes, anchors) = sampled_input_boxes(sampling);
+    match map_in_effect(frame_extent, recorded) {
+        MapInEffect::Identity => boxes.into_iter().map(DrawnBox::AsAsked).collect(),
+        MapInEffect::Unbuilt => vec![DrawnBox::NotPlaced; boxes.len()],
+        MapInEffect::Map(map) => boxes
+            .into_iter()
+            .zip(anchors)
+            .map(|(rect, anchor)| {
+                map.map_input_box(rect, anchor).map_or(DrawnBox::NotPlaced, DrawnBox::Placed)
+            })
+            .collect(),
+    }
+}
+
+/// The map an effect intent's input was sent under, as `input_as_sent` takes it.
+enum MapInEffect {
+    /// No frame size, no map in effect, or a map that is the plain identity.
+    Identity,
+    /// The map, not the plain identity.
+    Map(DisplayMap),
+    /// A record whose map does not build again.
+    Unbuilt,
+}
+
+/// The map in effect for an effect intent of device frame `frame_extent` under `recorded`, built
+/// again exactly as `input_as_sent` builds it (Runtime c2f26434
+/// `crates/ledger-forensics/src/input_pairing.rs:229-275`): the record's base on that frame; under
+/// a declared rule (`declared`, the game's or the instance's) with its `scale_by`, `scale_area`
+/// (the screen when it names none) and `anchor_area`, and the factor a rule by `factor` gave
+/// (`scale_num / scale_den`); for a rule that measures on the safe area, with the insets the
+/// record's frame carried, as its producer recorded them.
+fn map_in_effect(
+    frame_extent: Option<CaptureExtent>,
+    recorded: Option<&TaskGeometryObservation>,
+) -> MapInEffect {
+    let (Some(frame), Some(display_map)) =
+        (frame_extent, recorded.and_then(|record| record.display_map.as_ref()))
+    else {
+        return MapInEffect::Identity;
+    };
+    let factor = if display_map.scale_by == DisplayScaleBy::Factor {
+        Scale::from_fraction(display_map.scale_num, display_map.scale_den)
+    } else {
+        None
+    };
+    let rule = display_map.declared.then_some(DisplayRule {
+        scale_by: display_map.scale_by,
+        scale_area: display_map.scale_area.unwrap_or(DisplayArea::Screen),
+        anchor_area: display_map.anchor_area,
+        factor,
+    });
+    let safe_area = display_map.declared
+        && (display_map.scale_area == Some(DisplayArea::SafeArea)
+            || display_map.anchor_area == DisplayArea::SafeArea);
+    let insets = recorded
+        .and_then(|record| record.frame.as_ref())
+        .and_then(|seen| DisplayObservation::of_frame(frame, &seen.producer).insets);
+    let observation = DisplayObservation {
+        frame,
+        display: frame,
+        rotation: None,
+        crop: None,
+        insets: if safe_area { insets } else { None },
+    };
+    let built = CaptureExtent::new(display_map.base_width, display_map.base_height)
+        .and_then(|base| DisplayMap::build(base, observation, rule).ok());
+    match built {
+        None => MapInEffect::Unbuilt,
+        Some(map) if map.is_plain_identity() => MapInEffect::Identity,
+        Some(map) => MapInEffect::Map(map),
     }
 }
 
@@ -183,15 +308,17 @@ impl RunMaps {
 #[cfg(test)]
 mod tests {
     //! The contract's examples at the console's pure level (`contracts/display-adapter.md`
-    //! sections 10 and 13; Runtime e40c7a78 `crates/ledger-forensics/src/input_pairing.rs:285-814`).
-    //! Every expected device point is worked out by hand from the rounding table
-    //! (`round_half_up(v · s)`) and, under a translation, the zones and their offsets, never by the
-    //! code under test.
+    //! sections 10 and 13; Runtime c2f26434 `crates/ledger-forensics/src/input_pairing.rs:286-925`,
+    //! where an input whose regions carry no anchor converts as it did before S4c, so every case
+    //! below without one keeps its points). Every expected device point is worked out by hand from
+    //! the rounding table (`round_half_up(v · s)`) and, under a translation, the zones and their
+    //! offsets, and every box from its edges rounded inward (`⌈left · s⌉` to `⌊right · s⌋`), never
+    //! by the code under test.
 
     use super::*;
     use crate::frame_group::points;
     use acui_rows::{
-        DisplayArea, DisplayMapKind, DisplayScaleBy, InputPathPoint, InputSamplingRegion,
+        DisplayAnchor, DisplayMapKind, InputPathPoint, InputSamplingRegion,
         TaskGeometryConclusion, TaskGeometryDisplayMap, TaskGeometryPhase,
     };
 
@@ -205,7 +332,7 @@ mod tests {
     }
 
     /// An effect intent's sampling evidence: one draw in each of `regions`, as the Runtime's own
-    /// tests make it (v0.12.137 `crates/ledger-forensics/src/input_pairing.rs:392-404`).
+    /// tests make it (c2f26434 `crates/ledger-forensics/src/input_pairing.rs:393-406`).
     fn sampling(regions: &[(i32, i32, i32, i32)]) -> InputSamplingEvidence {
         InputSamplingEvidence::new(
             7,
@@ -464,25 +591,98 @@ mod tests {
     }
 
     /// Workflow #392 (`runtime-client` 22): with its boxes the input is drawn as the host sent it,
-    /// the Runtime's own cases on 1560x720 under the rule by height (v0.12.137
-    /// `crates/ledger-forensics/src/input_pairing.rs:749-813`). (440, 320) drawn in
+    /// the Runtime's own cases on 1560x720 under the rule by height (c2f26434
+    /// `crates/ledger-forensics/src/input_pairing.rs:751-818`). (440, 320) drawn in
     /// (420, 300, 40, 40), whose centre 440 is in the middle third, goes to (580, 320). The tap
     /// (500, 320) drawn in (100, 300, 40, 40) lies outside its box: nothing is sent, and no point is
     /// drawn; without the box the same tap takes the zone of its own place, the middle
-    /// (3 · 500 = 1500, between 1280 and 2560), and is drawn at (640, 320), moved by 140.
+    /// (3 · 500 = 1500, between 1280 and 2560), and is drawn at (640, 320), moved by 140. The boxes
+    /// are drawn where the product placed them, at s = 1 their own size: (420, 300, 40, 40) with its
+    /// centre, moved by 140, at (560, 300, 40, 40); (100, 300, 40, 40), in the first third, where it
+    /// was, though no point is drawn in it.
     #[test]
     fn an_input_with_its_boxes_is_drawn_as_the_host_sent_it() {
         let device = Some(extent(1560, 720));
         let declared = by_height(1, 1, (1560, 720), true);
+        let middle = sampling(&[(420, 300, 40, 40)]);
+        let first = sampling(&[(100, 300, 40, 40)]);
         assert_eq!(
-            drawn_input(&tap(440, 320), Some(&sampling(&[(420, 300, 40, 40)])), device, Some(&declared)),
+            drawn_input(&tap(440, 320), Some(&middle), device, Some(&declared)),
             DrawnInput::Converted(tap(580, 320))
         );
         assert_eq!(
-            drawn_input(&tap(500, 320), Some(&sampling(&[(100, 300, 40, 40)])), device, Some(&declared)),
+            drawn_input(&tap(500, 320), Some(&first), device, Some(&declared)),
             DrawnInput::NotConverted
         );
         assert_eq!(drawn(&tap(500, 320), device, Some(&declared)), DrawnInput::Converted(tap(640, 320)));
+        assert_eq!(
+            drawn_boxes(Some(&middle), device, Some(&declared)),
+            vec![DrawnBox::Placed(Rect::new(560, 300, 40, 40))]
+        );
+        assert_eq!(
+            drawn_boxes(Some(&first), device, Some(&declared)),
+            vec![DrawnBox::Placed(Rect::new(100, 300, 40, 40))]
+        );
+        assert!(drawn_boxes(None, device, Some(&declared)).is_empty());
+    }
+
+    /// Workflow #522 S4c (`ledger` 17), the Runtime's own case (c2f26434
+    /// `crates/ledger-forensics/src/input_pairing.rs:870-925`): a record of the factor 1734
+    /// (867/500) on 2400x1080 with its anchors on the screen. The scale frame is 2400 / 1.734 =
+    /// 1384.08 by 1080 / 1.734 = 622.84, so 1384x623: rooms of 104 across (the middle moved by 52,
+    /// the end by 104) and -97 down (the middle by `-97 div 2` = -49). The tap (1254, 310) drawn
+    /// in (1244, 300, 20, 20):
+    /// - its region carrying `top` (the middle across, the start down): the box moves whole to
+    ///   (1296, 300, 20, 20), on the device ⌈1296 · 1.734⌉ = ⌈2247.26⌉ = 2248 to
+    ///   ⌊1316 · 1.734⌋ = ⌊2281.94⌋ = 2281 and ⌈300 · 1.734⌉ = ⌈520.2⌉ = 521 to
+    ///   ⌊320 · 1.734⌋ = ⌊554.88⌋ = 554, so (2248, 521, 33, 33); the tap at (1306, 310), drawn at
+    ///   (2265, 538): 2264.60 and 537.54;
+    /// - without the anchor, by its centre, in the last third across (3 · 1254 > 2560) and the
+    ///   middle down (3 · 310 between 720 and 1440): the box at (1348, 251, 20, 20), on the device
+    ///   ⌈2337.43⌉ = 2338 to ⌊2372.11⌋ = 2372 and ⌈435.23⌉ = 436 to ⌊469.91⌋ = 469, so
+    ///   (2338, 436, 34, 33); the tap at (1358, 261), drawn at (2355, 453): 2354.77 and 452.57.
+    ///
+    /// With no map in effect the anchored box is drawn as recorded.
+    #[test]
+    fn an_anchored_box_and_its_point_are_drawn_in_the_anchors_zones() {
+        let device = Some(extent(2400, 1080));
+        let record = geometry(Some(TaskGeometryDisplayMap {
+            kind: DisplayMapKind::Translate,
+            scale_num: 867,
+            scale_den: 500,
+            scale_width: 1384,
+            scale_height: 623,
+            base_width: 1280,
+            base_height: 720,
+            scale_by: DisplayScaleBy::Factor,
+            scale_area: None,
+            anchor_area: DisplayArea::Screen,
+            insets_source: None,
+            declared: true,
+        }));
+        let asked = tap(1254, 310);
+        let plain = sampling(&[(1244, 300, 20, 20)]);
+        let anchored = plain.clone().with_display_anchor(Some(DisplayAnchor::Top));
+        assert_eq!(
+            drawn_input(&asked, Some(&anchored), device, Some(&record)),
+            DrawnInput::Converted(tap(2265, 538))
+        );
+        assert_eq!(
+            drawn_boxes(Some(&anchored), device, Some(&record)),
+            vec![DrawnBox::Placed(Rect::new(2248, 521, 33, 33))]
+        );
+        assert_eq!(
+            drawn_input(&asked, Some(&plain), device, Some(&record)),
+            DrawnInput::Converted(tap(2355, 453))
+        );
+        assert_eq!(
+            drawn_boxes(Some(&plain), device, Some(&record)),
+            vec![DrawnBox::Placed(Rect::new(2338, 436, 34, 33))]
+        );
+        assert_eq!(
+            drawn_boxes(Some(&anchored), device, None),
+            vec![DrawnBox::AsAsked(Rect::new(1244, 300, 20, 20))]
+        );
     }
 
     /// What the product still refuses is not converted. On a 1280x720 base on 1334x750 without a

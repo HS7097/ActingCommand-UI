@@ -32,17 +32,17 @@ impl Overlay {
 
 pub fn extract_overlays(payload: &Value) -> Vec<Overlay> {
     let mut overlays = Vec::new();
-    walk(payload, "payload", false, None, &mut overlays);
+    walk(payload, "payload", false, &[], &mut overlays);
     overlays
 }
 
-/// The geometry of `payload` outside every member named `skipped`, at any depth:
-/// an effect intent's `action`, in base pixels (Runtime 945727d4
-/// `contracts/display-adapter.md:458-464`), which is drawn only as its mark, put
-/// on the device frame (UI-PT1).
-pub fn extract_overlays_outside(payload: &Value, skipped: &str) -> Vec<Overlay> {
+/// The geometry of `payload` outside every member named in `skipped`, at any
+/// depth: an effect intent's `action` and `sampling`, in base pixels (Runtime
+/// 945727d4 `contracts/display-adapter.md:458-464`), which are drawn only as its
+/// mark, put on the device frame (UI-PT1; Workflow #522 S4c).
+pub fn extract_overlays_outside(payload: &Value, skipped: &[&str]) -> Vec<Overlay> {
     let mut overlays = Vec::new();
-    walk(payload, "payload", false, Some(skipped), &mut overlays);
+    walk(payload, "payload", false, skipped, &mut overlays);
     overlays
 }
 
@@ -59,12 +59,12 @@ pub fn extract_frame_size(payload: &Value) -> Option<(f32, f32)> {
 }
 
 /// `geometry` is true once the walk has entered one of `GEOMETRY_KEYS`; no
-/// member named `skipped` is entered.
+/// member named in `skipped` is entered.
 fn walk(
     value: &Value,
     name: &str,
     geometry: bool,
-    skipped: Option<&str>,
+    skipped: &[&str],
     overlays: &mut Vec<Overlay>,
 ) {
     match value {
@@ -96,7 +96,7 @@ fn walk(
                 }
             }
             for (key, child) in map {
-                if skipped == Some(key.as_str()) {
+                if skipped.contains(&key.as_str()) {
                     continue;
                 }
                 walk(

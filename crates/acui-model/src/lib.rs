@@ -22,7 +22,7 @@ mod overlay;
 pub mod scheme;
 mod tabs;
 
-pub use effect_points::{drawn_input, DrawnInput, InEffect, RunMaps};
+pub use effect_points::{drawn_boxes, drawn_input, DrawnBox, DrawnInput, InEffect, RunMaps};
 pub use frame_group::frame_group;
 pub use frame_group::{BasisVia, FrameGroup, Mark, MarkConversion, TargetBox};
 pub use overlay::{extract_frame_size, extract_overlays, Overlay};
@@ -879,12 +879,14 @@ impl ViewModel {
     /// pixels and its frame is the device's (Runtime 945727d4
     /// `contracts/display-adapter.md:458-464`): no geometry of it is drawn as it
     /// is, only its mark, put on the device frame (UI-PT1); the payload's JSON
-    /// keeps it as recorded.
+    /// keeps it as recorded. So are its `sampling` regions, the boxes its points
+    /// were drawn in, also base pixels: they are drawn with its mark, where the
+    /// product placed them (Workflow #522 S4c, `Mark::boxes`).
     pub fn detail(&self) -> Option<DetailView<'_>> {
         let event = self.selected()?;
         let payload = payload_value(event);
         let overlays = if frame_group::is_effect_intent(event) {
-            extract_overlays_outside(&payload, "action")
+            extract_overlays_outside(&payload, &["action", "sampling"])
         } else {
             extract_overlays(&payload)
         };
