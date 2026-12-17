@@ -2015,8 +2015,25 @@ pub enum RefusalWhy {
     NotSaved,
     /// This Runtime does not take a change made this way.
     Unsupported,
+    /// Runtime 0.12.171 (Workflow #515 CONFIG-PREFLIGHT): a record the change would write is past
+    /// its bound, checked before anything is recorded or switched, so nothing changed and the
+    /// Runtime runs on (`runtime_fact_record_list_too_large`; Runtime 805c45b7
+    /// `contracts/runtime-config.md:2948`). `count` against `limit`: the record's rows against
+    /// 256, or its widest row's fields against 64.
+    AtLimit { record: LimitRecord, count: Option<i64>, limit: Option<i64> },
     /// Any other refusal: its code is in the failure.
     Other,
+}
+
+/// Which record a [`RefusalWhy::AtLimit`] names, by its `fact_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LimitRecord {
+    /// `host.config_overrides`: the settings changed while the Runtime runs.
+    Overrides,
+    /// `config.parameters.<section>`: that section of the configuration.
+    Section(String),
+    /// Another key, or none: as the answer gave it.
+    Other(Option<String>),
 }
 
 /// How a value does not do; the rest of the Runtime's list concerns sections nothing here
@@ -2044,6 +2061,7 @@ const DISCOVERY_BINDING_REQUIRED: &str = ConfigValueProblem::DiscoveryBindingReq
 /// The contract's and the host's own spellings, of crates this one does not use.
 const INVALID_CONFIGURE_SETTINGS: &str = "invalid_configure_settings";
 const OVERRIDES_PERSIST_FAILED: &str = "host_config_overrides_persist_failed";
+const FACT_LIST_TOO_LARGE: &str = "runtime_fact_record_list_too_large";
 const NOT_IMPLEMENTED: &str = "not_implemented";
 const VERSION_CONFLICT: &str = "fact_observation_version_conflict";
 /// What a refusal's outcome says beyond its code.
@@ -2052,6 +2070,9 @@ const CONFIG_KEY: &str = "config_key";
 const VALUE_PROBLEM: &str = "config_value_problem";
 const RANGE_MIN: &str = "range_min";
 const RANGE_MAX: &str = "range_max";
+const FACT_KEY: &str = "fact_key";
+const COUNT: &str = "count";
+const LIMIT_COUNT: &str = "limit_count";
 
 /// One person's change of settings: a fresh person's connection, one `ConfigureSettings`
 /// based on the settings' version `expected` when there is one, and the connection let
@@ -2113,7 +2134,18 @@ fn configure_failed(error: RuntimeClientError, switches_backends: bool) -> Confi
             .and_then(|value| value.as_u64());
         return ConfigOutcome::Conflict { current };
     }
-    let why = match top {
+    let why = why_of(top, answer);
+    let key = answer
+        .and_then(|outcome| outcome.value(CONFIG_KEY))
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let backend = if switches_backends { backends::refusal(top, answer) } else { None };
+    ConfigOutcome::Refused(ConfigRefusal { why, failure: ClientFailure::from(error), key, backend })
+}
+
+/// Why a change of settings was refused, by the refusal's code and its values.
+fn why_of(top: &str, answer: Option<&Outcome>) -> RefusalWhy {
+    match top {
         VALUE_INVALID => RefusalWhy::Value {
             problem: value_problem(answer),
             range: receipt_integer(answer, RANGE_MIN).zip(receipt_integer(answer, RANGE_MAX)),
@@ -2123,14 +2155,26 @@ fn configure_failed(error: RuntimeClientError, switches_backends: bool) -> Confi
         INVALID_CONFIGURE_SETTINGS => RefusalWhy::BadRequest,
         OVERRIDES_PERSIST_FAILED => RefusalWhy::NotSaved,
         NOT_IMPLEMENTED => RefusalWhy::Unsupported,
+        FACT_LIST_TOO_LARGE => RefusalWhy::AtLimit {
+            record: limit_record(answer),
+            count: receipt_integer(answer, COUNT),
+            limit: receipt_integer(answer, LIMIT_COUNT),
+        },
         _ => RefusalWhy::Other,
-    };
-    let key = answer
-        .and_then(|outcome| outcome.value(CONFIG_KEY))
-        .and_then(|value| value.as_str())
-        .map(str::to_owned);
-    let backend = if switches_backends { backends::refusal(top, answer) } else { None };
-    ConfigOutcome::Refused(ConfigRefusal { why, failure: ClientFailure::from(error), key, backend })
+    }
+}
+
+/// The record a `runtime_fact_record_list_too_large` names, by its `fact_key`.
+fn limit_record(answer: Option<&Outcome>) -> LimitRecord {
+    let key = answer.and_then(|outcome| outcome.value(FACT_KEY)).and_then(|value| value.as_str());
+    match key {
+        Some(key) if key == CONFIG_OVERRIDES_FACT_KEY => LimitRecord::Overrides,
+        Some(key) => key.strip_prefix(CONFIG_PARAMETERS_FACT_PREFIX).map_or_else(
+            || LimitRecord::Other(Some(key.to_owned())),
+            |section| LimitRecord::Section(section.to_owned()),
+        ),
+        None => LimitRecord::Other(None),
+    }
 }
 
 fn value_problem(answer: Option<&Outcome>) -> ValueProblem {
@@ -3421,7 +3465,7 @@ mod tests {
     };
 
     use super::{
-        acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
+        why_of, LimitRecord, RefusalWhy, acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
         lab_record_started, moment_of, notice_of, pause_answer, pause_verdict,
         ConfigParameterSource, EventType, FactScalar, FactValue, FailedPause, Obstacle,
         AcipbRefusal, PauseMoment, PauseOutcome, PauseSeen, PauseStage, PauseVerdict, RuntimeFactRecord,
@@ -3701,6 +3745,44 @@ mod tests {
             moment_of(&record),
             Some(PauseMoment::Standing { stage: None, in_the_way: None, cause: None })
         );
+    }
+
+    #[test]
+    fn a_record_past_its_bound_is_told_apart_by_its_key() {
+        // As the preflight answers it (Runtime 805c45b7 `contracts/runtime-config.md:2948`).
+        let refused = |key: Option<&str>, count: i64, limit: i64| -> Outcome {
+            let mut values = serde_json::json!({"operation": "configure_settings", "count": count, "limit_count": limit});
+            if let Some(key) = key {
+                values["fact_key"] = serde_json::json!(key);
+            }
+            serde_json::from_value(serde_json::json!({
+                "code": "runtime_fact_record_list_too_large",
+                "category": "error",
+                "values": values,
+            }))
+            .expect("a refusal's form")
+        };
+        let why = |key, count, limit| why_of("runtime_fact_record_list_too_large", Some(&refused(key, count, limit)));
+        assert_eq!(
+            why(Some("host.config_overrides"), 257, 256),
+            RefusalWhy::AtLimit { record: LimitRecord::Overrides, count: Some(257), limit: Some(256) }
+        );
+        assert_eq!(
+            why(Some("config.parameters.instance.instance_0123"), 65, 64),
+            RefusalWhy::AtLimit {
+                record: LimitRecord::Section("instance.instance_0123".to_owned()),
+                count: Some(65),
+                limit: Some(64)
+            }
+        );
+        assert_eq!(
+            why(Some("device.screen"), 3, 2),
+            RefusalWhy::AtLimit { record: LimitRecord::Other(Some("device.screen".to_owned())), count: Some(3), limit: Some(2) }
+        );
+        assert!(matches!(why(None, 1, 1), RefusalWhy::AtLimit { record: LimitRecord::Other(None), .. }));
+        // The persist failure keeps its own class; an unknown code is Other.
+        assert_eq!(why_of("host_config_overrides_persist_failed", None), RefusalWhy::NotSaved);
+        assert_eq!(why_of("some_new_code", None), RefusalWhy::Other);
     }
 
     #[test]
