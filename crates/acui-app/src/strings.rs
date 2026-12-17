@@ -1215,6 +1215,12 @@ pub struct Labels {
     pub config_key_unknown: &'static str,
     pub config_request_invalid: &'static str,
     pub config_not_saved: &'static str,
+    /// #524 510e: a change refused because a record it would write is past its bound: the
+    /// settings changed while running ({} count, {} limit), a section ({} name, count, limit), or
+    /// another record (count, limit).
+    pub config_at_limit_overrides: &'static str,
+    pub config_at_limit_section: &'static str,
+    pub config_at_limit_other: &'static str,
     pub config_unsupported: &'static str,
     pub setting_mode: &'static str,
     pub setting_mode_observe: &'static str,
@@ -3628,6 +3634,9 @@ pub const ZH: Labels = Labels {
     config_key_unknown: "这个版本的 Runtime 不认这一项",
     config_request_invalid: "请求不合规（程序问题），详情在日志里",
     config_not_saved: "Runtime 没能保存这次修改，什么都没变",
+    config_at_limit_overrides: "运行中改过的设置已经到上限（{}，上限 {}），这次没改、什么都没记，Runtime 照常跑",
+    config_at_limit_section: "配置的「{}」这一段记不下了（{}，上限 {}），这次没改、什么都没记，Runtime 照常跑",
+    config_at_limit_other: "Runtime 要写的一条记录到上限了（{}，上限 {}），这次没改、什么都没记，Runtime 照常跑",
     config_unsupported: "这个版本的 Runtime 不支持这样改，什么都没变；没有重发",
     setting_mode: "放慢方式",
     setting_mode_observe: "不额外放慢",
@@ -5580,6 +5589,9 @@ pub const EN: Labels = Labels {
     config_key_unknown: "This version of the Runtime does not know this setting",
     config_request_invalid: "The request is not valid (a fault in this program); the details are in the log",
     config_not_saved: "The Runtime could not save this change; nothing changed",
+    config_at_limit_overrides: "The settings changed while running are at their limit ({}, at most {}); nothing changed, nothing was recorded, and the Runtime runs on",
+    config_at_limit_section: "The configuration's \"{}\" section cannot be recorded any larger ({}, at most {}); nothing changed, nothing was recorded, and the Runtime runs on",
+    config_at_limit_other: "A record the Runtime would write is at its limit ({}, at most {}); nothing changed, nothing was recorded, and the Runtime runs on",
     config_unsupported: "This version of the Runtime cannot change it this way; nothing changed. Not sent again",
     setting_mode: "Slowing down",
     setting_mode_observe: "none extra",
