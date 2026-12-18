@@ -1498,6 +1498,9 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_filter_instance(labels.filter_instance.into());
     global.set_filter_task(labels.filter_task.into());
     global.set_filter_id(labels.filter_id.into());
+    global.set_export_report(labels.export_report.into());
+    global.set_export_frames(labels.export_frames.into());
+    global.set_export_open_folder(labels.export_open_folder.into());
     global.set_card_show(labels.card_show.into());
     global.set_card_hide(labels.card_hide.into());
     global.set_continue_reading(labels.continue_reading.into());

@@ -37,7 +37,10 @@
 //! slice C1). It reads the folder's own Lab through its read-only rows `help`, `emulators` and
 //! `op status`, the folder's configuration and standard packs, and what this machine runs;
 //! it never touches a state root. One function of it changes the installation, through the
-//! folder's own Lab alone: `add_instance::run_add` (slice D1) runs its `instance add`.
+//! folder's own Lab alone: `add_instance::run_add` (slice D1) runs its `instance add`. The
+//! ledger window's problem report runs the folder's Lab too (`report_export`, Workflow #467
+//! UI-RPT-1): its `report export`, which writes one archive into a folder a person picked and
+//! changes nothing of the installation; and it starts Explorer to show that archive.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
@@ -84,6 +87,8 @@ pub mod host_desk;
 /// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).
 pub mod install_guard;
 pub mod place;
+/// Workflow #467 UI-RPT-1: the ledger window's problem report, through the root's Lab's `report export`.
+pub mod report_export;
 pub mod workbench;
 
 /// The console's cap on one material, on either face: 8 MiB, the bound it kept
