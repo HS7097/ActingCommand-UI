@@ -743,7 +743,13 @@ pub struct Labels {
     pub open_ledger: &'static str,
     pub add_instance: &'static str,
     pub add_instance_note: &'static str,
-    pub add_instance_unavailable: &'static str,
+    /// Under an "+ Add Instance" that is off: which check of the console's paths found no
+    /// installation folder (`workbench::add`'s `NoRoot`); `{}` the paths named.
+    pub add_no_settings: &'static str,
+    pub add_no_exe: &'static str,
+    pub add_no_config: &'static str,
+    pub add_not_under_runtime: &'static str,
+    pub add_other_config: &'static str,
     /// The panel "add an instance" (Workflow #492 C2), in the main page's place while it is open.
     /// Its title, "read again" and "close"; the captions of its lists and of the name; "advanced"
     /// opened and closed, and in grey what the backends offered are; the add's own button (slice
@@ -3411,7 +3417,11 @@ pub const ZH: Labels = Labels {
     open_ledger: "排障与账本",
     add_instance: "+ 添加应用",
     add_instance_note: "应用：一台实例（一台模拟器或一部手机）上登录好的一个游戏；一台实例上可以有几个，左栏把它们排在所在的实例下面。上面的按钮打开添加面板：能看这台机器上的模拟器、装着的游戏，以及现在能不能加；前提都满足时，在面板上按一次「添加」就加上模拟器上的应用。手机上的应用仍用 Runtime Tools 里的 actinglab instance add 添加（命令里的 instance 就是这里的应用）",
-    add_instance_unavailable: "这个监控台不是从安装文件夹打开的，打不开添加面板",
+    add_no_settings: "打不开添加面板：监控台的设置读不出，找不到安装文件夹（原因见上方红条）",
+    add_no_exe: "打不开添加面板：设置文件没写 Runtime 的程序（actingd_exe）在哪，找不到安装文件夹",
+    add_no_config: "打不开添加面板：设置文件没写 Runtime 的配置文件（actingd_config）在哪，找不到安装文件夹",
+    add_not_under_runtime: "打不开添加面板：设置里的 Runtime 程序 {} 不在某个安装文件夹的 runtime 文件夹里，找不到安装文件夹",
+    add_other_config: "打不开添加面板：设置里的配置文件是 {}，不是这个安装文件夹该用的 {}，不知道该往哪个安装里添加",
     add_title: "添加应用",
     add_reread: "重读",
     add_close: "关闭",
@@ -5412,7 +5422,11 @@ pub const EN: Labels = Labels {
     open_ledger: "Troubleshooting and Ledger",
     add_instance: "+ Add Application",
     add_instance_note: "An application is one game signed in on an instance, that is, an emulator or a phone; an instance may hold several, which the left column lists under it. The button above opens the panel to add one: it shows this machine's emulators, the games installed and whether one can be added now, and with every prerequisite met one press of its Add adds an application on an emulator. An application on a phone is still added with actinglab instance add from the Runtime's Tools (the command's instance is an application here)",
-    add_instance_unavailable: "This console was not opened from an installation folder, so the panel to add an application cannot open",
+    add_no_settings: "The panel to add an application cannot open: the console's settings cannot be read, so there is no installation folder (the red bar above says why)",
+    add_no_exe: "The panel to add an application cannot open: the settings file does not say where the Runtime's program (actingd_exe) is, so there is no installation folder",
+    add_no_config: "The panel to add an application cannot open: the settings file does not say where the Runtime's configuration file (actingd_config) is, so there is no installation folder",
+    add_not_under_runtime: "The panel to add an application cannot open: the Runtime program in the settings, {}, is not in an installation folder's runtime folder, so there is no installation folder",
+    add_other_config: "The panel to add an application cannot open: the configuration file in the settings is {}, not {} which this installation folder reads, so which installation to add to cannot be told",
     add_title: "Add an Application",
     add_reread: "Read Again",
     add_close: "Close",
