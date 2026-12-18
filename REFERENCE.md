@@ -817,8 +817,9 @@ version exists only in the tag.
   `report export --view errors --since 24h [--instance <x>] --out <folder> [--no-frames]` (Runtime
   `contracts/problem-report.md`). It is not run when the folder lies inside the installation folder or the
   state root (each path as written and as the system resolves it), in root mode while the Runtime at the
-  state root is not the root's, while an installer operation is under way at the root, or when the console
-  belongs to no installation folder; the line says which. Meanwhile it says what it exports and how long it
+  state root is not the root's, while an installer operation is under way at the root, or when the console's
+  paths lead to no installation folder (it was opened from none and its settings name no installation's
+  Runtime); the line says which. Meanwhile it says what it exports and how long it
   has waited; then where the archive is, with "Open Folder", which shows it selected in Explorer, or the
   Lab's refusal in its own words. Nothing is sent anywhere: the Lab writes one archive into the folder
   picked. The press, the folder, the Lab's command line and whole answer, and what it came to are in the

@@ -15,8 +15,9 @@
 //! root's, and not while an installer operation is under way at the root. Meanwhile the line beside
 //! the press says what it exports and how long it has waited, and the press is off. Then the line
 //! says where the archive is, with "Open Folder", which shows it selected in Explorer; or the Lab's
-//! refusal in its own words; or why it did not run. A console that belongs to no installation
-//! folder has no root's Lab: the press says so.
+//! refusal in its own words; or why it did not run. A console whose paths lead to no installation
+//! folder (opened from none, and its settings naming no installation's Runtime) has no root's Lab:
+//! the press says so.
 //!
 //! Every press, the folder, the Lab's command line and whole answer, and what it came to are in the
 //! technical log; what did not export marks the log for the windows to show. An export that lands
@@ -145,7 +146,7 @@ impl Scope {
 
 /// What a press came to.
 enum Came {
-    /// Not asked: this console belongs to no installation folder.
+    /// Not asked: this console's paths lead to no installation folder.
     NoRoot,
     /// The folder dialog could not be shown, or failed: why.
     Picker(String),
@@ -157,9 +158,12 @@ enum Came {
     Panicked(String),
 }
 
-/// The installation folder this console belongs to, whose Lab exports; with none there is no Lab.
+/// The installation folder whose Lab exports: the one the console's paths lead to, as the
+/// workbench's tools find it (`Launcher::tool_paths`): a console opened from an installation
+/// folder, or one whose settings name an installation's Runtime and configuration (the owner's
+/// console, 12-18 walk). With none there is no Lab.
 fn install_root(ui: &Ui) -> Option<PathBuf> {
-    ui.launcher.as_ref().ok()?.root.clone()
+    ui.launcher.as_ref().ok()?.tool_paths().ok().map(|paths| paths.root)
 }
 
 fn frames_text(labels: &Labels, frames: bool) -> &'static str {
@@ -193,7 +197,7 @@ pub fn pressed(ledger: &LedgerHandle, ui: &Ui) {
     if install_root(ui).is_none() {
         report::log(
             THREAD,
-            &format!("ledger window {id}: export {seq} not asked: this console belongs to no installation folder, so it has no root's Lab"),
+            &format!("ledger window {id}: export {seq} not asked: this console's paths lead to no installation folder, so it has no root's Lab"),
         );
         ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot);
         return;
@@ -245,7 +249,7 @@ fn folder_picked(id: u64, seq: u64, picked: Result<Option<PathBuf>, String>) {
 fn start(ledger: &LedgerHandle, ui: &Ui, seq: u64, ask: Ask, folder: PathBuf) {
     let id = ledger.id;
     let Some(root) = install_root(ui) else {
-        report::log(THREAD, &format!("ledger window {id}: export {seq} not run: this console belongs to no installation folder"));
+        report::log(THREAD, &format!("ledger window {id}: export {seq} not run: this console's paths lead to no installation folder"));
         ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot);
         return;
     };
