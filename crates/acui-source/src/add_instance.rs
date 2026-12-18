@@ -1349,8 +1349,8 @@ fn one_add_gate(adding_here: bool, other_console: &Result<bool, Said>) -> Gate {
             Said::new("读不出有没有别的监控台正在添加", "whether another console is adding cannot be read").with_said(why),
         ),
         Ok(true) => Gate::Unmet(Said::new(
-            "另一个监控台窗口正在给这个安装添加应用。",
-            "Another console window is adding an application to this installation.",
+            "另一个监控台窗口正在给这个安装添加应用，或者在给一次添加收尾。",
+            "Another console window is adding an application to this installation, or finishing up after an add.",
         )),
         Ok(false) => Gate::Met,
     }
@@ -2673,7 +2673,7 @@ impl AddResult {
                 sentences(&parts)
             }
             Self::Unchecked { .. } => return None,
-            Self::RolledBack { config_restored, runtime_running, released, .. } => {
+            Self::RolledBack { config_restored, runtime_running, released, hold, .. } => {
                 let mut said = Said::new(
                     "没加成：新配置起不来，已经自己退回原来的配置",
                     "Not added: the new configuration did not start, so the operation put the former one back by itself",
@@ -2692,10 +2692,17 @@ impl AddResult {
                     None => {}
                 }
                 if *released == Some(false) {
-                    said = said.with_said(&Said::new(
-                        "其他应用还被按着，照下面 Lab 给的下一步放开",
-                        "the other applications are still held: release them with the Lab's next step below",
-                    ));
+                    // The panel offers the release by the hold's reason (`AddResult::release`).
+                    said = said.with_said(&match hold {
+                        Some(_) => Said::new(
+                            "其他应用还被按着：先「重读」，再按「放开其他应用」",
+                            "the other applications are still held: press \"Read Again\", then \"Release the Other Applications\"",
+                        ),
+                        None => Said::new(
+                            "其他应用还被按着，照下面 Lab 给的下一步放开",
+                            "the other applications are still held: release them with the Lab's next step below",
+                        ),
+                    });
                 }
                 said
             }
@@ -2763,8 +2770,8 @@ impl AddResult {
             Self::Interrupted { operation_id, .. } => {
                 let id = operation_id.as_deref().unwrap_or("?");
                 Said::new(
-                    format!("添加在半路中断了（编号 {id}），配置文件可能已经换了，看门狗在这期间不管 Runtime。先用 op status {id} 看 Lab 的记录，弄清楚之前不要再加。"),
-                    format!("The add was interrupted half-way (operation {id}); the configuration file may have changed, and meanwhile the watchdog leaves the Runtime alone. Read the Lab's journal with op status {id} first, and add nothing until it is clear."),
+                    format!("添加在半路中断了（编号 {id}），配置文件可能已经换了，看门狗在这期间不管 Runtime。先「重读」，再按「接着做完」；做完之前不要再加。"),
+                    format!("The add was interrupted half-way (operation {id}); the configuration file may have changed, and meanwhile the watchdog leaves the Runtime alone. Press \"Read Again\", then \"Finish the Operation\"; add nothing until it is finished."),
                 )
             }
             Self::Unknown { why, .. } => Said::new(
@@ -4811,7 +4818,8 @@ mod tests {
         });
         let result = judge(Some(2), Some(&interrupted), &sha(OLD), &sha(CANDIDATE));
         assert!(matches!(&result, AddResult::Interrupted { operation_id: Some(id), .. } if id == "op-9"), "{result:?}");
-        assert!(result.said().expect("said").zh.contains("op status op-9"));
+        let said = result.said().expect("said");
+        assert!(said.zh.contains("op-9") && said.zh.contains("「接着做完」"), "{said}");
 
         assert!(matches!(judge(Some(0), None, &sha(OLD), &sha(OLD)), AddResult::Unknown { lab: None, .. }));
         let hot = json!({"runtime_running": true, "steps": [checked(), dry_run()], "outcome": top_done("op-7")});
