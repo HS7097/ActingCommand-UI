@@ -5837,90 +5837,96 @@ export component WorkbenchWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
 
-                        // left: the accounts, and where one is added for now
-                        ScrollView {
+                        // left: the accounts, which scroll, and under them, pinned, where
+                        // one is added: with many applications "+ Add Instance" stays in
+                        // the window rather than under the list's foot (#492, 12-19 walk)
+                        VerticalLayout {
                             horizontal-stretch: 0;
                             width: min(300px * Scale.factor, 420px);
-                            viewport-width: self.visible-width;
-                            VerticalLayout {
-                                spacing: 8px;
-                                if root.accounts-note != "": Notice {
-                                    text: root.accounts-note;
-                                }
-                                // A device's applications sit indented under its row (#524
-                                // 509d), whose own button goes by the device's name.
-                                for item in root.account-cards: HorizontalLayout {
-                                    padding-left: item.member ? 14px : 0px;
-                                    AccountCardView {
-                                        account: item;
-                                        picked => {
-                                            if (!item.head) {
-                                                root.account-picked(item.alias);
-                                            } else {
-                                                root.device-picked(item.alias);
-                                            }
-                                        }
-                                        pause-pressed => {
-                                            if (item.head) {
-                                                root.device-pause(item.alias);
-                                            } else {
-                                                root.account-pause(item.alias);
-                                            }
-                                        }
-                                        resume-pressed => {
-                                            if (item.head) {
-                                                root.device-resume(item.alias);
-                                            } else {
-                                                root.account-resume(item.alias);
-                                            }
-                                        }
+                            spacing: 8px;
+                            ScrollView {
+                                vertical-stretch: 1;
+                                viewport-width: self.visible-width;
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    if root.accounts-note != "": Notice {
+                                        text: root.accounts-note;
                                     }
-                                }
-                                Card {
-                                    vertical-stretch: 0;
-                                    VerticalLayout {
-                                        padding: 10px;
-                                        padding-left: 12px;
-                                        padding-right: 12px;
-                                        spacing: 6px;
-                                        HorizontalLayout {
-                                            alignment: start;
-                                            // Opens the panel "add an instance" (Workflow #492
-                                            // C2), whose "add" runs the root's Lab's
-                                            // `instance add` for an emulator (D2).
-                                            SkinButton {
-                                                text: Strings.add-instance;
-                                                enabled: root.add-offered;
-                                                clicked => {
-                                                    root.add-opened();
+                                    // A device's applications sit indented under its row (#524
+                                    // 509d), whose own button goes by the device's name.
+                                    for item in root.account-cards: HorizontalLayout {
+                                        padding-left: item.member ? 14px : 0px;
+                                        AccountCardView {
+                                            account: item;
+                                            picked => {
+                                                if (!item.head) {
+                                                    root.account-picked(item.alias);
+                                                } else {
+                                                    root.device-picked(item.alias);
+                                                }
+                                            }
+                                            pause-pressed => {
+                                                if (item.head) {
+                                                    root.device-pause(item.alias);
+                                                } else {
+                                                    root.account-pause(item.alias);
+                                                }
+                                            }
+                                            resume-pressed => {
+                                                if (item.head) {
+                                                    root.device-resume(item.alias);
+                                                } else {
+                                                    root.account-resume(item.alias);
                                                 }
                                             }
                                         }
-                                        Notice { text: Strings.add-instance-note; }
-                                        if root.add-unavailable != "": Notice {
-                                            text: root.add-unavailable;
-                                            warning: true;
-                                        }
-                                        Caption {
-                                            text: Strings.config-file;
-                                            vertical-stretch: 0;
-                                        }
-                                        if root.config-path != "": LineEdit {
-                                            text: root.config-path;
-                                            read-only: true;
-                                            font-size: Scale.body-font;
-                                        }
-                                        if root.config-path == "": Notice {
-                                            text: root.config-note;
+                                    }
+                                    if root.names-note != "": Notice {
+                                        text: root.names-note;
+                                        warning: true;
+                                        font-size: Scale.grey-font;
+                                    }
+                                    Rectangle { }
+                                }
+                            }
+                            Card {
+                                vertical-stretch: 0;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        // Opens the panel "add an instance" (Workflow #492
+                                        // C2), whose "add" runs the root's Lab's
+                                        // `instance add` for an emulator (D2).
+                                        SkinButton {
+                                            text: Strings.add-instance;
+                                            enabled: root.add-offered;
+                                            clicked => {
+                                                root.add-opened();
+                                            }
                                         }
                                     }
+                                    Notice { text: Strings.add-instance-note; }
+                                    if root.add-unavailable != "": Notice {
+                                        text: root.add-unavailable;
+                                        warning: true;
+                                    }
+                                    Caption {
+                                        text: Strings.config-file;
+                                        vertical-stretch: 0;
+                                    }
+                                    if root.config-path != "": LineEdit {
+                                        text: root.config-path;
+                                        read-only: true;
+                                        font-size: Scale.body-font;
+                                    }
+                                    if root.config-path == "": Notice {
+                                        text: root.config-note;
+                                    }
                                 }
-                                if root.names-note != "": Notice {
-                                    text: root.names-note;
-                                    warning: true;
-                                    font-size: Scale.grey-font;
-                                }
-                                Rectangle { }
                             }
                         }
 
