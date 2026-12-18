@@ -35,6 +35,7 @@ use acui_source::report_export::{
 };
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use crate::install::ToolIssue;
 use crate::launcher::spawn_worker;
 use crate::ledger::state::{box_pick, LedgerState, PortChoice};
 use crate::ledger::{find, LedgerHandle};
@@ -144,10 +145,19 @@ impl Scope {
     }
 }
 
+/// Why there is no root's Lab to export with: which check failed (the coordinator's rule of
+/// 12-18: say which, never guess).
+enum NoRoot {
+    /// The console's settings could not be read (`InstallIssue`, in the log).
+    Settings,
+    /// The settings name no installation folder the tool paths accept.
+    Tools(ToolIssue),
+}
+
 /// What a press came to.
 enum Came {
-    /// Not asked: this console's paths lead to no installation folder.
-    NoRoot,
+    /// Not asked: this console's paths lead to no installation folder, and why.
+    NoRoot(NoRoot),
     /// The folder dialog could not be shown, or failed: why.
     Picker(String),
     /// No thread to export on: the system's words.
@@ -159,11 +169,39 @@ enum Came {
 }
 
 /// The installation folder whose Lab exports: the one the console's paths lead to, as the
-/// workbench's tools find it (`Launcher::tool_paths`): a console opened from an installation
-/// folder, or one whose settings name an installation's Runtime and configuration (the owner's
-/// console, 12-18 walk). With none there is no Lab.
-fn install_root(ui: &Ui) -> Option<PathBuf> {
-    ui.launcher.as_ref().ok()?.tool_paths().ok().map(|paths| paths.root)
+/// workbench's tools find it (`Launcher::tool_paths`, which checks the configuration is
+/// `<root>\actingd.config.json` and the program is under `<root>\runtime\`): a console opened
+/// from an installation folder, or one whose settings name an installation's Runtime and
+/// configuration (the owner's console, 12-18 walk). Else which check failed, and the log says it
+/// whole.
+fn install_root(ui: &Ui) -> Result<PathBuf, NoRoot> {
+    let launcher = match ui.launcher.as_ref() {
+        Ok(launcher) => launcher,
+        Err(issue) => {
+            report::log(THREAD, &format!("export: the console's settings cannot be read: {}", issue.text(&ui.labels())));
+            return Err(NoRoot::Settings);
+        }
+    };
+    launcher.tool_paths().map(|paths| paths.root).map_err(|issue| {
+        report::log(THREAD, &format!("export: the settings lead to no installation folder: {issue}"));
+        NoRoot::Tools(issue)
+    })
+}
+
+/// What the line says of a [`NoRoot`].
+fn no_root_text(why: &NoRoot, labels: &Labels) -> String {
+    match why {
+        NoRoot::Settings => labels.export_no_settings.to_owned(),
+        NoRoot::Tools(ToolIssue::NoActingdExe) => labels.export_no_exe.to_owned(),
+        NoRoot::Tools(ToolIssue::NoActingdConfig) => labels.export_no_config.to_owned(),
+        NoRoot::Tools(ToolIssue::NotUnderRuntime(exe)) => {
+            fill(labels.export_not_under_runtime, &[&exe.display().to_string()])
+        }
+        NoRoot::Tools(ToolIssue::OtherConfig { config, expected }) => fill(
+            labels.export_other_config,
+            &[&config.display().to_string(), &expected.display().to_string()],
+        ),
+    }
 }
 
 fn frames_text(labels: &Labels, frames: bool) -> &'static str {
@@ -194,12 +232,12 @@ pub fn pressed(ledger: &LedgerHandle, ui: &Ui) {
     };
     let frames = if ask.frames { "with frames" } else { "without frames (--no-frames)" };
     report::log_quiet(THREAD, &format!("ledger window {id}: export {seq} pressed: {}, {frames}", ask.scope.log()));
-    if install_root(ui).is_none() {
+    if let Err(why) = install_root(ui) {
         report::log(
             THREAD,
             &format!("ledger window {id}: export {seq} not asked: this console's paths lead to no installation folder, so it has no root's Lab"),
         );
-        ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot);
+        ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot(why));
         return;
     }
     let handle = ledger.window.window().window_handle();
@@ -248,10 +286,13 @@ fn folder_picked(id: u64, seq: u64, picked: Result<Option<PathBuf>, String>) {
 /// The export of press `seq` into `folder`, on its own thread; the line's clock runs meanwhile.
 fn start(ledger: &LedgerHandle, ui: &Ui, seq: u64, ask: Ask, folder: PathBuf) {
     let id = ledger.id;
-    let Some(root) = install_root(ui) else {
-        report::log(THREAD, &format!("ledger window {id}: export {seq} not run: this console's paths lead to no installation folder"));
-        ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot);
-        return;
+    let root = match install_root(ui) {
+        Ok(root) => root,
+        Err(why) => {
+            report::log(THREAD, &format!("ledger window {id}: export {seq} not run: this console's paths lead to no installation folder"));
+            ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot(why));
+            return;
+        }
     };
     let request = ExportRequest {
         root,
@@ -453,7 +494,7 @@ fn came_shown(came: &Came, labels: &Labels) -> Shown {
         Language::En => Lang::En,
     };
     let run = match came {
-        Came::NoRoot => return Shown::failed(labels.export_no_root.to_owned()),
+        Came::NoRoot(why) => return Shown::failed(no_root_text(why, labels)),
         Came::Picker(error) => return Shown::failed(fill(labels.export_picker_failed, &[error.as_str()])),
         Came::NoThread(error) => return Shown::failed(fill(labels.export_no_thread, &[error.as_str()])),
         Came::Panicked(why) => return Shown::failed(fill(labels.export_panicked, &[why.as_str()])),
