@@ -15,7 +15,7 @@ use acui_rows::{
 };
 use serde_json::Value;
 
-use crate::effect_points::{drawn_input, DrawnInput, InEffect, RunMaps};
+use crate::effect_points::{drawn_boxes, drawn_input, DrawnBox, DrawnInput, InEffect, RunMaps};
 use crate::{effect_sampling, task_fact, FrameTarget};
 
 /// How the frame of an event was found.
@@ -68,7 +68,11 @@ pub fn basis<'a>(
 /// how its points were put on the device frame; and those points, in order, in
 /// device-frame pixels, read from the input as converted (`x`/`y`, then `x1`/`y1`
 /// through `x3`/`y3`, then a path drag's `points`). No point is given of an input
-/// that was not converted, or whose run's map is not known yet.
+/// that was not converted, or whose run's map is not known yet. Workflow #522
+/// S4c: the boxes its points were drawn in, when the page brought them, as
+/// `x, y, width, height` in device-frame pixels where the product placed them
+/// (`drawn_boxes`, by the anchor a box's region carries); none whose run's map is
+/// not known yet, and none the product does not place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
     pub step_index: u32,
@@ -77,6 +81,7 @@ pub struct Mark {
     pub run: Option<String>,
     pub conversion: MarkConversion,
     pub points: Vec<(f32, f32)>,
+    pub boxes: Vec<(f32, f32, f32, f32)>,
 }
 
 /// How a mark's points were put on the device frame.
@@ -227,11 +232,19 @@ pub fn effect_mark(event: &ProjectedEvent, runs: &RunMaps) -> Option<Mark> {
     };
     // The boxes its points were drawn in, when the page brought them (`runtime-client` 22).
     let sampling = effect_sampling(event);
-    let drawn = match in_effect {
+    let recorded = match in_effect {
         InEffect::Unknown => None,
-        InEffect::Identity => Some(drawn_input(action, sampling, *frame_extent, None)),
-        InEffect::Map(record) => Some(drawn_input(action, sampling, *frame_extent, Some(record))),
+        InEffect::Identity => Some(None),
+        InEffect::Map(record) => Some(Some(record)),
     };
+    let drawn = recorded.map(|recorded| drawn_input(action, sampling, *frame_extent, recorded));
+    let boxes = recorded.map_or_else(Vec::new, |recorded| {
+        drawn_boxes(sampling, *frame_extent, recorded)
+            .into_iter()
+            .filter_map(DrawnBox::drawn)
+            .map(|rect| (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32))
+            .collect()
+    });
     let (conversion, at) = match drawn {
         None => (MarkConversion::Unknown, Vec::new()),
         Some(DrawnInput::AsAsked) => (MarkConversion::AsAsked, points(action)),
@@ -246,6 +259,7 @@ pub fn effect_mark(event: &ProjectedEvent, runs: &RunMaps) -> Option<Mark> {
         run,
         conversion,
         points: at,
+        boxes,
     })
 }
 

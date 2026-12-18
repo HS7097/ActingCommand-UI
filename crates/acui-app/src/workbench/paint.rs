@@ -49,7 +49,7 @@ use acui_source::workbench::preview::Overlay;
 use acui_source::workbench::rules::{IdleChoice, IdleNow, QuietOf, QuietRead, QuietShown};
 use acui_source::workbench::stop::{stop_time, Origin as RunOrigin, Refusal, Reset, StopTime};
 use acui_source::workbench::{
-    Obstacle, PresetMember, PresetSetting, RecordNote, RecordNotes, RefusalWhy, ReportedName,
+    LimitRecord, Obstacle, PresetMember, PresetSetting, RecordNote, RecordNotes, RefusalWhy, ReportedName,
     SettingName, SettingSource, SettingValue, TasksRead, ValueProblem, WeighNote,
     CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL,
     INSTANCE_ADDED_PAUSE_REASON, INSTANCE_DEVICE_CHANGED_PAUSE_REASON, MODE_FULL, MODE_OBSERVE,
@@ -3238,6 +3238,17 @@ fn refusal_text(labels: &Labels, why: &RefusalWhy) -> String {
         RefusalWhy::BadRequest => labels.config_request_invalid.to_owned(),
         RefusalWhy::NotSaved => labels.config_not_saved.to_owned(),
         RefusalWhy::Unsupported => labels.config_unsupported.to_owned(),
+        RefusalWhy::AtLimit { record, count, limit } => {
+            let number = |value: &Option<i64>| value.map_or_else(|| "?".to_owned(), |value| value.to_string());
+            let (count, limit) = (number(count), number(limit));
+            match record {
+                LimitRecord::Overrides => fill(labels.config_at_limit_overrides, &[&count, &limit]),
+                LimitRecord::Section(section) => {
+                    fill(labels.config_at_limit_section, &[section, &count, &limit])
+                }
+                LimitRecord::Other(_) => fill(labels.config_at_limit_other, &[&count, &limit]),
+            }
+        }
         // `Written::said` keeps these as `Said::Refused`, with their code's words.
         RefusalWhy::Other => labels.outcome_unknown_short.to_owned(),
     }

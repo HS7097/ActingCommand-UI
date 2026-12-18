@@ -217,7 +217,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 60],
+    pub fields: [(&'static str, &'static str); 61],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -235,6 +235,10 @@ pub struct Labels {
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
     pub reading_problems: [(&'static str, &'static str); 10],
+    /// Workflow #515 ACIPB-WIRE: why an Android handset's ACIPB touch refused an input
+    /// (`acipb_problem`, Runtime ed6d713b device `codes.rs:530-540`): the five words its two
+    /// refusals of an input carry; any other is shown as it is.
+    pub acipb_problems: [(&'static str, &'static str); 5],
     pub artifact_kinds: [(&'static str, &'static str); 6],
     pub media_types: [(&'static str, &'static str); 4],
     pub checksum: &'static str,
@@ -691,8 +695,10 @@ pub struct Labels {
     pub add_instance_unavailable: &'static str,
     /// The panel "add an instance" (Workflow #492 C2), in the main page's place while it is open.
     /// Its title, "read again" and "close"; the captions of its lists and of the name; "advanced"
-    /// opened and closed, and in grey what the backends offered are; the add's own button, off,
-    /// and beside it when it comes; the title of an earlier add left unfinished.
+    /// opened and closed, and in grey what the backends offered are; the add's own button (slice
+    /// D2); the title of an earlier add left unfinished; the titles of the add running and of what
+    /// it came to; under an interrupted add, "read again", which reads its operation with
+    /// `op status`.
     pub add_title: &'static str,
     pub add_reread: &'static str,
     pub add_close: &'static str,
@@ -704,15 +710,66 @@ pub struct Labels {
     pub add_advanced_hide: &'static str,
     pub add_backends_note: &'static str,
     pub add_confirm: &'static str,
-    pub add_later: &'static str,
     pub add_left_title: &'static str,
-    /// The panel's lines: a read out, and one that failed (why); which way an add would go, the
-    /// Runtime running or not; every prerequisite met.
+    pub add_running_title: &'static str,
+    pub add_result_title: &'static str,
+    pub add_reread_operation: &'static str,
+    /// The panel's lines: a read out, and one that failed (why); which way an add would go, by the
+    /// way foretold (`acui_source::add_instance::Route`); every prerequisite met.
     pub add_reading: &'static str,
     pub add_read_failed: &'static str,
-    pub add_path_running: &'static str,
+    pub add_path_hot: &'static str,
+    pub add_path_restart: &'static str,
     pub add_path_stopped: &'static str,
     pub add_all_met: &'static str,
+    /// Beside the add's button, what one press does, by the way foretold; the sibling the new
+    /// application copies (`--like`, its alias). Under it why the button is off: no read yet, or one
+    /// out; "add" pressed since the newest read; a prerequisite not met; a choice missing; the name
+    /// or the backends wrong.
+    pub add_after_hot: &'static str,
+    pub add_after_restart: &'static str,
+    pub add_after_stopped: &'static str,
+    pub add_like: &'static str,
+    pub add_off_unread: &'static str,
+    pub add_off_reading: &'static str,
+    pub add_off_reread: &'static str,
+    pub add_off_blocked: &'static str,
+    pub add_off_choose: &'static str,
+    pub add_off_fix: &'static str,
+    /// While an add runs: what it adds (the name, the emulator's index, the game) and since when;
+    /// its steps and how long it may take, by the way foretold; how long the console waits at most
+    /// (minutes).
+    pub add_running: &'static str,
+    pub add_steps_hot: &'static str,
+    pub add_steps_restart: &'static str,
+    pub add_steps_stopped: &'static str,
+    pub add_expect_hot: &'static str,
+    pub add_expect_restart: &'static str,
+    pub add_expect_stopped: &'static str,
+    pub add_wait_limit: &'static str,
+    /// What an add came to, where the console's own sentence is not
+    /// `acui_source::add_instance::AddResult`'s: not sent, the Runtime's state changed since the
+    /// read, another console adding, the add lock not taken (why); not run, the installer at work,
+    /// an operation unfinished, its lock not tried (why), a value no word of the Lab's line (why);
+    /// the Lab left running past the console's wait (minutes, why); no thread to add on (why); the
+    /// thread failed (why).
+    pub add_not_sent_runtime: &'static str,
+    pub add_not_sent_other: &'static str,
+    pub add_not_sent_mutex: &'static str,
+    pub add_not_run_working: &'static str,
+    pub add_not_run_unfinished: &'static str,
+    pub add_not_run_unreadable: &'static str,
+    pub add_refused: &'static str,
+    pub add_left_running: &'static str,
+    pub add_no_thread: &'static str,
+    pub add_panicked: &'static str,
+    /// The Lab's own words under what an add came to: its outcome on one line, its message, and
+    /// the next steps it gives, each its name (the console's words for it, else the Lab's) and its
+    /// form as the Lab wrote it.
+    pub add_lab_outcome: &'static str,
+    pub add_lab_message: &'static str,
+    pub add_lab_next: &'static str,
+    pub add_lab_step: &'static str,
     /// Under a prerequisite that names an installer operation not wrapped up: which (its kind's
     /// words and its id, or its id alone), then where to look: its journal, copied into the
     /// technical log as the panel read it, and its file (the path); or the file alone, when the
@@ -1060,6 +1117,15 @@ pub struct Labels {
     pub notice_reading_unresolved_detail: &'static str,
     pub notice_reading_recovered: &'static str,
     pub notice_reading_recovered_detail: &'static str,
+    /// Workflow #515 ACIPB-WIRE: an input an Android handset's ACIPB touch refused before anything
+    /// was pressed, of no recovery ladder (Runtime ed6d713b `contracts/device-binding.md:251-263`,
+    /// runtime-host `codes.rs:2074-2092`): `input_acipb_frame_required`, on no frame the Runtime
+    /// committed, and `input_acipb_unsupported`, an input this touch does not perform, each short
+    /// on its record's row and in detail.
+    pub notice_acipb_frame_required: &'static str,
+    pub notice_acipb_frame_required_detail: &'static str,
+    pub notice_acipb_unsupported: &'static str,
+    pub notice_acipb_unsupported_detail: &'static str,
     /// The same of "pause this account": watched, confirmed late, did not hold, held and was
     /// lifted later by a resume; and still on its way, its runs finishing up or its device being
     /// handed back, once it has been watched for its longest, which is neither confirmed nor
@@ -1149,6 +1215,12 @@ pub struct Labels {
     pub config_key_unknown: &'static str,
     pub config_request_invalid: &'static str,
     pub config_not_saved: &'static str,
+    /// #524 510e: a change refused because a record it would write is past its bound: the
+    /// settings changed while running ({} count, {} limit), a section ({} name, count, limit), or
+    /// another record (count, limit).
+    pub config_at_limit_overrides: &'static str,
+    pub config_at_limit_section: &'static str,
+    pub config_at_limit_other: &'static str,
     pub config_unsupported: &'static str,
     pub setting_mode: &'static str,
     pub setting_mode_observe: &'static str,
@@ -1276,6 +1348,9 @@ pub struct Labels {
     pub backend_touch_maatouch: &'static str,
     pub backend_touch_minitouch: &'static str,
     pub backend_nemu: &'static str,
+    /// Workflow #515 ACIPB-WIRE: an Android handset's touch and capture through its InputBridge
+    /// module, one name for both, "ACIPB" (Runtime ed6d713b `contracts/device-binding.md:209`).
+    pub backend_acipb: &'static str,
     pub backend_capture_adb: &'static str,
     pub backend_capture_droidcast: &'static str,
     pub backend_capture_scrcpy: &'static str,
@@ -2822,6 +2897,7 @@ pub const ZH: Labels = Labels {
         ("placement_hold", "挡着的原因"),
         ("pause_cause", "挂住的原因"),
         ("reading_problem", "读数的问题"),
+        ("acipb_problem", "没按的原因"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -2931,6 +3007,13 @@ pub const ZH: Labels = Labels {
         ("low_confidence", "文字识别的把握不够"),
         ("join_timeout", "到时间文字识别还没回来"),
         ("no_agreement", "几帧读出来的不一样"),
+    ],
+    acipb_problems: [
+        ("frame_missing", "这次输入没有指明是照哪一帧画面定的"),
+        ("point_outside", "要按的点在那一帧画面外面"),
+        ("plan_unusable", "按住的时间太长，手机那边的会话等不了这么久"),
+        ("key_unsupported", "只支持返回键，别的按键都不按"),
+        ("text_unsupported", "不支持输入文字"),
     ],
     artifact_kinds: [
         ("capture.frame", "截图帧"),
@@ -3220,7 +3303,7 @@ pub const ZH: Labels = Labels {
     install_issue: "这次运行没有可用的状态根：「启动」「请求关闭」和「排障与账本」暂时不能用，语言、字号和主题仍可在「设置」里修改。\n原因：{}",
     open_ledger: "排障与账本",
     add_instance: "+ 添加应用",
-    add_instance_note: "应用：一台实例（一台模拟器或一部手机）上登录好的一个游戏；一台实例上可以有几个，左栏把它们排在所在的实例下面。上面的按钮打开添加面板：能看这台机器上的模拟器、装着的游戏，以及现在能不能加；从面板里添加要等下一版，在那之前模拟器上的应用用 Runtime Tools 里的 actinglab instance add 添加（Runtime 0.12.52 起；命令里的 instance 就是这里的应用）",
+    add_instance_note: "应用：一台实例（一台模拟器或一部手机）上登录好的一个游戏；一台实例上可以有几个，左栏把它们排在所在的实例下面。上面的按钮打开添加面板：能看这台机器上的模拟器、装着的游戏，以及现在能不能加；前提都满足时，在面板上按一次「添加」就加上模拟器上的应用。手机上的应用仍用 Runtime Tools 里的 actinglab instance add 添加（命令里的 instance 就是这里的应用）",
     add_instance_unavailable: "这个监控台不是从安装文件夹打开的，打不开添加面板",
     add_title: "添加应用",
     add_reread: "重读",
@@ -3233,13 +3316,48 @@ pub const ZH: Labels = Labels {
     add_advanced_hide: "收起高级设置",
     add_backends_note: "触控和截图后端默认照抄这个游戏在模拟器上已有的应用，没有就都用 nemu_ipc；触控用 nemu_ipc 时，截图也必须是 nemu_ipc",
     add_confirm: "添加",
-    add_later: "下一版才能从这里添加",
     add_left_title: "上次没收尾的添加",
+    add_running_title: "正在添加",
+    add_result_title: "这次添加",
+    add_reread_operation: "重读（含这次操作的 op status）",
     add_reading: "正在读取：要问这个安装的 Lab，并列出这台机器上的模拟器，可能要几分钟",
     add_read_failed: "这次没能读取：{}",
-    add_path_running: "Runtime 正在运行：添加时会先按住其他应用，再带着新应用重启 Runtime",
-    add_path_stopped: "Runtime 没在运行：添加只改配置文件，新应用在下次启动时先暂停着",
+    add_path_hot: "添加时 Runtime 不重启（它在运行，这一版不重启就收得下新应用）",
+    add_path_restart: "添加时 Runtime 要重启（它在运行，这一版收新应用要重启）",
+    add_path_stopped: "添加时只改配置文件（Runtime 没在运行）",
     add_all_met: "前提都满足了",
+    add_after_hot: "按一次就添加，不再确认。Runtime 不重启，其他应用照常运行；新应用先暂停着，恢复后才开始调度。Runtime 不重启收不下时，Lab 会改为按住其他应用、重启 Runtime 来加。",
+    add_after_restart: "按一次就添加，不再确认。Lab 先按住其他应用，再带着新应用重启 Runtime，做完放开；这期间其他应用不调度。新应用先暂停着，恢复后才开始调度。",
+    add_after_stopped: "按一次就添加，不再确认。只改配置文件，不启动 Runtime；新应用写成启动时先暂停着，Runtime 下次启动后恢复它，才开始调度。",
+    add_like: "新应用照抄同游戏、同服的应用 {} 的{}。",
+    add_off_unread: "还没读到这个安装，读完才能添加",
+    add_off_reading: "正在读取，读完才能添加",
+    add_off_reread: "刚按过「添加」：先「重读」，看清现在的样子再加",
+    add_off_blocked: "上面那条前提满足后才能添加",
+    add_off_choose: "先选好模拟器、游戏和服",
+    add_off_fix: "先改好上面标红的名字或后端",
+    add_running: "正在把「{}」加到 {} 号模拟器上（{}），{} 开始。做完之前不能再加；关掉这个面板也不会让它停下。",
+    add_steps_hot: "步骤：Lab 先核对新配置，再请在跑的 Runtime 试收、收下，最后核对加上了。收不下时改走重启：按住其他应用，重启 Runtime，等看门狗确认它活着，再放开其他应用。",
+    add_steps_restart: "步骤：Lab 先核对新配置，再按住其他应用，换上新配置重启 Runtime，等看门狗确认它活着，最后放开其他应用。",
+    add_steps_stopped: "步骤：Lab 先核对新配置，再换上新配置文件，新应用写成启动时先暂停着。",
+    add_expect_hot: "要多久：各步都有上限，加起来最长约 20 分钟，通常短得多；改走重启时会更久。",
+    add_expect_restart: "要多久：主要等 Runtime 重新起来；各步都有上限，加起来最长约一小时，通常短得多。",
+    add_expect_stopped: "要多久：主要是核对新配置，最长约 15 分钟，通常短得多。",
+    add_wait_limit: "监控台最多等 {} 分钟；到时还没做完就不再等，Lab 不会被停下。",
+    add_not_sent_runtime: "没有加：Runtime 的状态在上次读取之后变了。先「重读」，再决定加不加。",
+    add_not_sent_other: "没有加：另一个监控台窗口正在给这个安装添加应用。",
+    add_not_sent_mutex: "没有加：占不住这个安装的添加锁：{}",
+    add_not_run_working: "没有加：安装器正在做事，Lab 没有跑。等它做完，「重读」后再加。",
+    add_not_run_unfinished: "没有加：这个安装有一次操作没做完，Lab 没有跑。先「重读」，看是哪一次。",
+    add_not_run_unreadable: "没有加：读不出安装器的写锁，Lab 没有跑：{}",
+    add_refused: "没有加，Lab 没有跑：{}",
+    add_left_running: "监控台等了 {} 分钟，Lab 的添加还没做完；没有停下它，它可能还在加。弄清楚之前不要再加，「重读」能看到它还在不在做：{}",
+    add_no_thread: "没有加：添加用的线程起不来：{}",
+    add_panicked: "不知道加上没有：监控台跑添加的线程出错停了（{}）。弄清楚之前不要再加，先「重读」。",
+    add_lab_outcome: "Lab 的结果：{}",
+    add_lab_message: "Lab 说：{}",
+    add_lab_next: "Lab 给的下一步（原样）：",
+    add_lab_step: "· {}：{}",
     add_operation: "没收尾的操作：{}，编号 {}",
     add_operation_id: "没收尾的操作：编号 {}",
     add_look_log: "它的操作记录已抄进技术日志（位置见窗口上方），原文件是 {}",
@@ -3292,7 +3410,7 @@ pub const ZH: Labels = Labels {
     settings_table_reading: "正在读取 Runtime 的设置…",
     settings_table_unreadable: "Runtime 的设置暂时读不到",
     settings_table_rows_unreadable: "有 {} 项设置读不出，下面没有列出；详情在技术日志里",
-    accounts_none: "这个配置里还没有应用。下方「+ 添加应用」的面板现在只能看，怎么添加见它下面的说明",
+    accounts_none: "这个配置里还没有应用。下方「+ 添加应用」打开的面板能添加模拟器上的应用，它下面的说明写了更多",
     accounts_not_running: "Runtime 没有运行，看不到应用",
     accounts_unreachable: "现在读不到 Runtime，看不到应用",
     names_unreadable: "任务名称读不到，先显示编号",
@@ -3453,6 +3571,10 @@ pub const ZH: Labels = Labels {
     notice_reading_unresolved_detail: "这个应用有一个任务成功跑完了，但它声明要读的读数有的没读出来；这次读到的照常发布，任务本身不算失败。第一个没读出来的读数的问题见下一行",
     notice_reading_recovered: "之前没读出来的读数又读到了",
     notice_reading_recovered_detail: "之前那次成功的运行没读出来的读数，这一次成功的运行又读到了，不用处理。下一行是它上次没读出来时的问题",
+    notice_acipb_frame_required: "没按：输入没指明照哪一帧",
+    notice_acipb_frame_required_detail: "这台手机用 ACIPB 触控，它只在 Runtime 存下的一帧画面上按。这次输入没有指明是照哪一帧定的，所以什么都没按。这个码不会启动恢复步骤；正在跑的任务到这里就结束了。先截一帧，再照那一帧发输入",
+    notice_acipb_unsupported: "没按：ACIPB 触控不做这种输入",
+    notice_acipb_unsupported_detail: "这台手机用 ACIPB 触控，这次的输入它不做，什么都没按，原因见下一行。这个码不会启动恢复步骤，所以任务包里有这种输入时，每次运行到这里都会结束：按住的时间要比手机会话的空闲时间少一秒以上，返回用返回键，别的按键和文字改成按画面上的按钮，要按的点落在定它的那一帧里",
     notice_placement_held_detail: "这个应用的模拟器要启动前，本该把模拟器的主程序搬到设置里定的桌面（后台或前台），这次有东西挡着，没搬，也没有因此启动或关掉任何程序；启动照常进行，主程序在厂商的命令行把它拉起的地方。挡着的原因见下一行。同一个原因在一段间隔里只记一次（emulator_host.placement_spacing_ms）",
     account_pause_watching: "还没收到确认，正在看它立住没有…",
     account_pause_late: "确认得晚：这个应用已暂停调度",
@@ -3512,6 +3634,9 @@ pub const ZH: Labels = Labels {
     config_key_unknown: "这个版本的 Runtime 不认这一项",
     config_request_invalid: "请求不合规（程序问题），详情在日志里",
     config_not_saved: "Runtime 没能保存这次修改，什么都没变",
+    config_at_limit_overrides: "运行中改过的设置已经到上限（{}，上限 {}），这次没改、什么都没记，Runtime 照常跑",
+    config_at_limit_section: "配置的「{}」这一段记不下了（{}，上限 {}），这次没改、什么都没记，Runtime 照常跑",
+    config_at_limit_other: "Runtime 要写的一条记录到上限了（{}，上限 {}），这次没改、什么都没记，Runtime 照常跑",
     config_unsupported: "这个版本的 Runtime 不支持这样改，什么都没变；没有重发",
     setting_mode: "放慢方式",
     setting_mode_observe: "不额外放慢",
@@ -3605,6 +3730,7 @@ pub const ZH: Labels = Labels {
     backend_touch_maatouch: "MaaTouch",
     backend_touch_minitouch: "minitouch",
     backend_nemu: "MuMu 原生（Nemu IPC）",
+    backend_acipb: "ACIPB",
     backend_capture_adb: "ADB 截图",
     backend_capture_droidcast: "DroidCast",
     backend_capture_scrcpy: "scrcpy",
@@ -4726,6 +4852,7 @@ pub const EN: Labels = Labels {
         ("placement_hold", "What Held It"),
         ("pause_cause", "Why It Is Held"),
         ("reading_problem", "Reading Problem"),
+        ("acipb_problem", "Why Not Pressed"),
     ],
     provenances: [
         ("physical_device", "Real Machine"),
@@ -4835,6 +4962,13 @@ pub const EN: Labels = Labels {
         ("low_confidence", "the text recognition was not confident enough"),
         ("join_timeout", "the text recognition had not returned in time"),
         ("no_agreement", "the frames did not read the same"),
+    ],
+    acipb_problems: [
+        ("frame_missing", "the input did not name the frame it was decided on"),
+        ("point_outside", "a point to press is outside that frame"),
+        ("plan_unusable", "a press is held longer than the phone's session waits"),
+        ("key_unsupported", "only the back key is pressed, no other key"),
+        ("text_unsupported", "no text is typed"),
     ],
     artifact_kinds: [
         ("capture.frame", "Capture Frame"),
@@ -5124,7 +5258,7 @@ pub const EN: Labels = Labels {
     install_issue: "This run has no state root to use: Start, Request Shutdown and Troubleshooting and Ledger are off for now, and the language, the text size and the theme can still be changed under Settings.\nWhy: {}",
     open_ledger: "Troubleshooting and Ledger",
     add_instance: "+ Add Application",
-    add_instance_note: "An application is one game signed in on an instance, that is, an emulator or a phone; an instance may hold several, which the left column lists under it. The button above opens the panel to add one: it shows this machine's emulators, the games installed and whether one can be added now. Adding from the panel comes in the next version; until then an application on an emulator is added with actinglab instance add from the Runtime's Tools (Runtime 0.12.52 on; the command's instance is an application here)",
+    add_instance_note: "An application is one game signed in on an instance, that is, an emulator or a phone; an instance may hold several, which the left column lists under it. The button above opens the panel to add one: it shows this machine's emulators, the games installed and whether one can be added now, and with every prerequisite met one press of its Add adds an application on an emulator. An application on a phone is still added with actinglab instance add from the Runtime's Tools (the command's instance is an application here)",
     add_instance_unavailable: "This console was not opened from an installation folder, so the panel to add an application cannot open",
     add_title: "Add an Application",
     add_reread: "Read Again",
@@ -5137,13 +5271,48 @@ pub const EN: Labels = Labels {
     add_advanced_hide: "Hide Advanced Settings",
     add_backends_note: "By default the touch and capture backends are those of an application of this game on an emulator, and nemu_ipc for both when it has none; Nemu touch needs Nemu capture",
     add_confirm: "Add",
-    add_later: "Adding from here comes in the next version",
     add_left_title: "An Earlier Add Left Unfinished",
+    add_running_title: "Adding",
+    add_result_title: "This Add",
+    add_reread_operation: "Read Again, with the Operation's op status",
     add_reading: "Reading: this asks the installation's Lab and lists this machine's emulators, which can take a few minutes",
     add_read_failed: "This read failed: {}",
-    add_path_running: "The Runtime is running: an add holds the other applications, then restarts the Runtime with the new one",
-    add_path_stopped: "The Runtime is not running: an add only changes the configuration file, and the new application is paused at the next start",
+    add_path_hot: "An add does not restart the Runtime (it runs, and this version takes a new application without a restart)",
+    add_path_restart: "An add restarts the Runtime (it runs, and this version takes a new application only with a restart)",
+    add_path_stopped: "An add only changes the configuration file (the Runtime is not running)",
     add_all_met: "Every prerequisite is met",
+    add_after_hot: "One press adds it, with no confirmation. The Runtime does not restart and the other applications run on; the new application is paused until it is resumed. Should the Runtime not take it without a restart, the Lab holds the other applications and restarts the Runtime instead.",
+    add_after_restart: "One press adds it, with no confirmation. The Lab holds the other applications, restarts the Runtime with the new one and releases them once done; meanwhile they are not scheduled. The new application is paused until it is resumed.",
+    add_after_stopped: "One press adds it, with no confirmation. Only the configuration file changes, and the Runtime is not started; the new application is written to start paused, and is scheduled once it is resumed after the Runtime's next start.",
+    add_like: "The new application takes from {}, an application of the same game and server, its {}.",
+    add_off_unread: "The installation has not been read yet; an add waits for a read",
+    add_off_reading: "Reading; an add waits for the read",
+    add_off_reread: "\"Add\" was just pressed: press \"Read Again\" to see where things stand before adding again",
+    add_off_blocked: "An add waits for the prerequisite above",
+    add_off_choose: "Pick an emulator, a game and its server first",
+    add_off_fix: "Fix the name or the backends marked in red above first",
+    add_running: "Adding \"{}\" on emulator #{} ({}), since {}. Nothing more can be added until it is done; closing this panel does not stop it.",
+    add_steps_hot: "Its steps: the Lab checks the new configuration, has the running Runtime try it and take it, then checks it was added. Should the Runtime not take it, it goes the restart's way: the other applications held, the Runtime restarted, the watchdog's word that it is alive, the others released.",
+    add_steps_restart: "Its steps: the Lab checks the new configuration, holds the other applications, restarts the Runtime with the new configuration, waits for the watchdog's word that it is alive, then releases the others.",
+    add_steps_stopped: "Its steps: the Lab checks the new configuration, then puts the new configuration file in place, the new application written to start paused.",
+    add_expect_hot: "How long: each step has its bound, about 20 minutes at most in all and usually far less; longer should it go the restart's way.",
+    add_expect_restart: "How long: mostly the wait for the Runtime to come up again; each step has its bound, about an hour at most in all and usually far less.",
+    add_expect_stopped: "How long: mostly the check of the new configuration, about 15 minutes at most and usually far less.",
+    add_wait_limit: "The console waits {} minutes at most; past that it stops waiting, and the Lab is not stopped.",
+    add_not_sent_runtime: "Not added: the Runtime's state changed since the last read. Press \"Read Again\" before adding.",
+    add_not_sent_other: "Not added: another console window is adding an application to this installation.",
+    add_not_sent_mutex: "Not added: this installation's add lock cannot be taken: {}",
+    add_not_run_working: "Not added: the installer is at work, so the Lab did not run. Once it is done, press \"Read Again\" and add then.",
+    add_not_run_unfinished: "Not added: an operation of this installation is not finished, so the Lab did not run. Press \"Read Again\" to see which.",
+    add_not_run_unreadable: "Not added: the installer's writer lock cannot be tried, so the Lab did not run: {}",
+    add_refused: "Not added, the Lab not run: {}",
+    add_left_running: "The console waited {} minutes and the Lab's add is not done; it was not stopped and may still be adding. Add nothing until it is clear; \"Read Again\" shows whether it still runs: {}",
+    add_no_thread: "Not added: no thread to add on: {}",
+    add_panicked: "Whether it was added is not known: the console's thread that ran the add failed ({}). Add nothing until it is clear; press \"Read Again\" first.",
+    add_lab_outcome: "The Lab's outcome: {}",
+    add_lab_message: "The Lab says: {}",
+    add_lab_next: "The next steps the Lab gives, as it wrote them:",
+    add_lab_step: "· {}: {}",
     add_operation: "The operation not wrapped up: {}, operation {}",
     add_operation_id: "The operation not wrapped up: operation {}",
     add_look_log: "Its journal is copied into the technical log (the top of the window says where); the file itself is {}",
@@ -5196,7 +5365,7 @@ pub const EN: Labels = Labels {
     settings_table_reading: "Reading the Runtime's settings…",
     settings_table_unreadable: "The Runtime's settings cannot be read for now",
     settings_table_rows_unreadable: "Settings that did not read and are not listed below: {}; the technical log has the details",
-    accounts_none: "This configuration has no applications yet. The \"+ Add Application\" panel below only shows for now; the note under it says how to add one",
+    accounts_none: "This configuration has no applications yet. The panel \"+ Add Application\" below opens adds an application on an emulator; the note under it says more",
     accounts_not_running: "The Runtime is not running, so no applications can be seen",
     accounts_unreachable: "The Runtime cannot be read right now, so no applications can be seen",
     names_unreadable: "Task names cannot be read; showing their IDs for now",
@@ -5357,6 +5526,10 @@ pub const EN: Labels = Labels {
     notice_reading_unresolved_detail: "A task of this application ran to success, but a reading it declares was not read; what was read is published as usual, and the run is no failure. The first such reading's problem is on the next line",
     notice_reading_recovered: "A Reading Not Read Before Is Read Again",
     notice_reading_recovered_detail: "A reading an earlier successful run did not read was read by this successful run; nothing to do. The next line is its problem when it was missed",
+    notice_acipb_frame_required: "Not Pressed: No Frame Named",
+    notice_acipb_frame_required_detail: "This phone's touch is ACIPB, which presses only on a frame the Runtime kept. This input named no such frame, so nothing was pressed. The code starts no recovery; a run that sent it ends there. Capture a frame first, then send the input with that frame",
+    notice_acipb_unsupported: "Not Pressed: ACIPB Does Not Do This Input",
+    notice_acipb_unsupported_detail: "This phone's touch is ACIPB, and it does not do this input: nothing was pressed, and why is on the next line. The code starts no recovery, so a package with such an input ends each run there: hold a press for less than the phone session's idle time less a second, press back with the back key, press the screen's own button instead of another key or a text, and press within the frame the input was decided on",
     notice_placement_held_detail: "Before this application's emulator started, the emulator host program was to be put on the desktop the settings name (background or foreground), and something held it: it was not moved, and nothing was started or ended for it. The start went on, the host program where the vendor's command line brings it up. What held it is on the next line. One reason is told once within a spacing (emulator_host.placement_spacing_ms)",
     account_pause_watching: "Not confirmed yet: watching whether the pause took hold…",
     account_pause_late: "Confirmed late: this application's scheduling is paused",
@@ -5416,6 +5589,9 @@ pub const EN: Labels = Labels {
     config_key_unknown: "This version of the Runtime does not know this setting",
     config_request_invalid: "The request is not valid (a fault in this program); the details are in the log",
     config_not_saved: "The Runtime could not save this change; nothing changed",
+    config_at_limit_overrides: "The settings changed while running are at their limit ({}, at most {}); nothing changed, nothing was recorded, and the Runtime runs on",
+    config_at_limit_section: "The configuration's \"{}\" section cannot be recorded any larger ({}, at most {}); nothing changed, nothing was recorded, and the Runtime runs on",
+    config_at_limit_other: "A record the Runtime would write is at its limit ({}, at most {}); nothing changed, nothing was recorded, and the Runtime runs on",
     config_unsupported: "This version of the Runtime cannot change it this way; nothing changed. Not sent again",
     setting_mode: "Slowing down",
     setting_mode_observe: "none extra",
@@ -5515,6 +5691,7 @@ pub const EN: Labels = Labels {
     backend_touch_maatouch: "MaaTouch",
     backend_touch_minitouch: "minitouch",
     backend_nemu: "MuMu native (Nemu IPC)",
+    backend_acipb: "ACIPB",
     backend_capture_adb: "ADB screenshot",
     backend_capture_droidcast: "DroidCast",
     backend_capture_scrcpy: "scrcpy",
@@ -6452,6 +6629,12 @@ impl Labels {
     /// #524 509y: the words of why a reading gave none, or the wire token itself.
     pub fn reading_problem<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.reading_problems, wire).unwrap_or(wire)
+    }
+
+    /// Workflow #515 ACIPB-WIRE: the words of why an ACIPB touch refused an input, or the wire
+    /// token itself.
+    pub fn acipb_problem<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.acipb_problems, wire).unwrap_or(wire)
     }
 
     /// A reason's short phrase by its class's key, if the table has it.

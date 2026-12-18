@@ -21,8 +21,8 @@ use acui_rows::{
     WriterFacts,
 };
 use acui_source::workbench::{
-    client_control, lifecycle_phase, pause_moment, runtime_notice, LifecyclePhase, PauseMoment,
-    RuntimeNotice,
+    acipb_refusal, client_control, lifecycle_phase, pause_moment, runtime_notice, AcipbRefusal,
+    LifecyclePhase, PauseMoment, RuntimeNotice,
 };
 use acui_source::{
     MaterialOutcome, OfflineFacts, OfflineReason, PauseStage, RuntimeInstance, SourceMode,
@@ -474,6 +474,19 @@ pub fn refresh(
                     mark: false,
                 })
                 .collect();
+            // The boxes each input's points were drawn in, where the product placed them
+            // (Workflow #522 S4c: by the anchor a box's region carries), under its points.
+            overlays.extend(marks.iter().flat_map(|mark| {
+                mark.boxes.iter().map(|&(x, y, width, height)| OverlayItem {
+                    kind: "sampling".into(),
+                    x,
+                    y,
+                    width,
+                    height,
+                    point: false,
+                    mark: false,
+                })
+            }));
             overlays.extend(marks.iter().flat_map(|mark| {
                 mark.points.iter().map(|&(x, y)| OverlayItem {
                     kind: mark.kind.as_str().into(),
@@ -835,6 +848,8 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
         lines.extend(pause_life_lines(labels, &moment));
     } else if let Some(notice) = runtime_notice(event) {
         lines.extend(notice_lines(labels, &notice));
+    } else if let Some(refusal) = acipb_refusal(event) {
+        lines.extend(acipb_lines(labels, &refusal));
     }
     lines.extend(
         links_named(&event.links)
@@ -946,8 +961,40 @@ fn pause_life_lines(labels: &Labels, moment: &PauseMoment) -> Vec<FieldLine> {
         lines.push(field(labels, "in_the_way", value, raw));
     }
     if let Some(code) = cause {
-        let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());
+        // Workflow #515 ACIPB-WIRE: a failure an ACIPB touch's refusal of an input was says so.
+        let words = match AcipbRefusal::of_code(code) {
+            Some(refusal) => acipb_short(labels, &refusal).to_owned(),
+            None => outcome_short(labels, code).unwrap_or_else(|| code.to_owned()),
+        };
         lines.push(field(labels, "cause_code", words, code.to_owned()));
+    }
+    lines
+}
+
+/// Workflow #515 ACIPB-WIRE: an input an Android handset's ACIPB touch refused before anything was
+/// pressed ([`AcipbRefusal`]; Runtime ed6d713b `contracts/device-binding.md:251-263`), in a few
+/// words after its row's event name, which stays the record's own (`command.rejected` or
+/// `input.failed`), as its level does.
+fn acipb_short(labels: &Labels, refusal: &AcipbRefusal) -> &'static str {
+    if refusal.frame_required {
+        labels.notice_acipb_frame_required
+    } else {
+        labels.notice_acipb_unsupported
+    }
+}
+
+/// The same refusal's detail: what it is and what to do, by its code, then why, its
+/// `acipb_problem` (a word this console has no name for as it is).
+fn acipb_lines(labels: &Labels, refusal: &AcipbRefusal) -> Vec<FieldLine> {
+    let detail = if refusal.frame_required {
+        labels.notice_acipb_frame_required_detail
+    } else {
+        labels.notice_acipb_unsupported_detail
+    };
+    let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), refusal.code())];
+    if let Some(problem) = &refusal.problem {
+        let words = labels.acipb_problem(problem).to_owned();
+        lines.push(field(labels, "acipb_problem", words, problem.clone()));
     }
     lines
 }
@@ -1344,7 +1391,9 @@ fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold
         // #524 510a: a client action says which control it was.
         .or_else(|| client_control(event).map(|control| control_words(labels, control)))
         // #524 510b: a lifecycle record says its phase, on a page that asked for it.
-        .or_else(|| lifecycle_phase(event).map(|phase| phase_words(labels, &phase)));
+        .or_else(|| lifecycle_phase(event).map(|phase| phase_words(labels, &phase)))
+        // Workflow #515 ACIPB-WIRE: an input an ACIPB touch refused says that nothing was pressed.
+        .or_else(|| acipb_refusal(event).map(|refusal| acipb_short(labels, &refusal).to_owned()));
     let event_name = match short {
         Some(short) => format!("{} · {}", event_text(labels, &raw_type), short),
         None => event_text(labels, &raw_type),
@@ -1890,10 +1939,14 @@ fn canvas_size(overlays: &[Overlay], marks: &[Mark], frame_size: Option<(f32, f3
         Some(size) => size,
         None => {
             let points = marks.iter().flat_map(|mark| mark.points.iter().copied());
+            let boxes = marks.iter().flat_map(|mark| {
+                mark.boxes.iter().map(|&(x, y, width, height)| (x + width, y + height))
+            });
             let extents = overlays
                 .iter()
                 .map(|overlay| (overlay.x + overlay.width, overlay.y + overlay.height))
-                .chain(points);
+                .chain(points)
+                .chain(boxes);
             let (width, height) = extents
                 .fold((0.0_f32, 0.0_f32), |(width, height), (x, y)| (width.max(x), height.max(y)));
             let (width, height) = (width.max(1.0), height.max(1.0));

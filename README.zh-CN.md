@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
-  <img src="https://img.shields.io/badge/release-v0.12.78%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.78 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.81%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.81 pre-release">
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -41,22 +41,22 @@
 - 离线只读检视账本副本时可独立运行：`.\ui\acui.exe --state-root <状态根副本> --source offline`。
 
 > [!NOTE]
-> `acsetup` 消费预组装的离线安装集，该安装集不随 UI Releases 分发。应用注册统一通过 Lab 的 `instance add` 完成；设置矩阵仅处理后端切换，其余调度参数由各应用的自动规则管理。
+> `acsetup` 消费预组装的离线安装集，该安装集不随 UI Releases 分发。模拟器应用可在监控台「添加应用」面板一键注册（经安装根自带的 `actinglab.exe` 完成），手机应用仍通过 Lab 的 `instance add` 注册；设置矩阵仅处理后端切换（含安卓真机 `acipb` 触控与取帧），免打扰、模拟器启动与空闲动作由各应用的自动规则管理。
 
 ## 接口与兼容性
 
 <details>
-<summary><strong>UI v0.12.78（预发布 · 2026-12-16）接口修订矩阵</strong></summary>
+<summary><strong>UI v0.12.81（预发布 · 2026-12-17）接口修订矩阵</strong></summary>
 
 <br/>
 
-`v0.12.78` 基于 Runtime `v0.12.167`（提交 `396c62e6`）构建。兼容性取决于各自声明的接口修订范围，不要求 UI 与 Runtime 版本号字面一致：
+`v0.12.81` 基于 Runtime 主线提交 `c2f26434`（在 `v0.12.173` 之后）构建，可与 Runtime `v0.12.174` 搭配（含 `ledger` 16 的安卓真机 `acipb` 设置与记录，以及 `ledger` 17 平移画面上的带锚点输入框绘制）。兼容性取决于各自声明的接口修订范围，不要求 UI 与 Runtime 版本号字面一致：
 
-| 接口 | UI `v0.12.78` 声明修订 | 搭配基线（Runtime `v0.12.167`） |
+| 接口 | UI `v0.12.81` 声明修订 | 搭配基线（Runtime `v0.12.174`） |
 |---|---|---|
-| `actingd-config` | `[5, 32]` | `[5, 49]` |
-| `ledger` | `[3, 15]` | `[3, 15]` |
-| `runtime-client` | `[12, 27]` | `[18, 27]` |
+| `actingd-config` | `[5, 32]` | `[5, 55]` |
+| `ledger` | `[3, 17]` | `[3, 17]` |
+| `runtime-client` | `[12, 30]` | `[18, 30]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
 </details>

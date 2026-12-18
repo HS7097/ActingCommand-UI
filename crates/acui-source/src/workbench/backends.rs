@@ -12,7 +12,8 @@
 //!   the value, its source and whether the Runtime takes a change of it. A device instance's file
 //!   names both and a fixture's neither, and a Runtime before 0.12.39 has neither key, so an
 //!   instance no such row names has no group, and that is no error;
-//! - its hidden `device_kind` row, none for an emulator;
+//! - its hidden `device_kind` row, none for an emulator, and a handset's hidden `device_system`
+//!   row, none for an Android one;
 //! - the `host.config_overrides` row of an online value: when it was set, through which way, and
 //!   the configuration file's value under it;
 //! - its newest self-check, the instance's `backend.selfcheck.<entry>.*` facts.
@@ -48,8 +49,9 @@ use actingcommand_runtime_client::RuntimeChannel;
 use actingcommand_runtime_config::performance::presets;
 use actingcommand_runtime_config::{
     canonical_json, find_row, instance_key, scalar_json, ConfigValueProblem, KeyName, ValueType,
-    CAPTURE_BACKEND, CAPTURE_BACKEND_TOKENS, DEVICE_KIND, OVERRIDE_BASE_JSON, OVERRIDE_CHANNEL,
-    OVERRIDE_CONFIG_KEY, OVERRIDE_SET_UNIX_MS, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS,
+    CAPTURE_BACKEND, CAPTURE_BACKEND_TOKENS, DEVICE_KIND, DEVICE_SYSTEM, OVERRIDE_BASE_JSON,
+    OVERRIDE_CHANNEL, OVERRIDE_CONFIG_KEY, OVERRIDE_SET_UNIX_MS, TOUCH_BACKEND,
+    TOUCH_BACKEND_TOKENS,
 };
 
 use super::{
@@ -60,9 +62,17 @@ use super::{
 /// The two words of `DEVICE_KIND_TOKENS`.
 const EMULATOR: &str = "emulator";
 const HANDSET: &str = "handset";
+/// The two words of `DEVICE_SYSTEM_TOKENS` (Runtime ed6d713b `crates/runtime-config/src/
+/// instance.rs:98-102`): a handset's system; with no such row it is Android.
+const ANDROID: &str = "android";
+const IOS: &str = "ios";
 
 /// MuMu's own backend, a word of both ranges.
 const NEMU_IPC: &str = "nemu_ipc";
+/// An Android handset's InputBridge module, a word of both ranges (Workflow #515 ACIPB-WIRE,
+/// Runtime ed6d713b `crates/runtime-config/src/instance.rs:124-135`; its display name "ACIPB",
+/// `contracts/device-binding.md:209`).
+const ACIPB: &str = "acipb";
 
 /// The self-check facts of an instance (runtime-host `host/runtime_facts.rs`, Workflow #317 sc1):
 /// `backend.selfcheck.<entry>.<suffix>`, the entry `input`, `capture` or `nemu`. Spelled by a
@@ -126,7 +136,12 @@ const NOTE: &str = CauseRelation::Note.as_str();
 pub enum DeviceKind {
     /// An emulator: an instance whose `device_kind` is `emulator`, or that has none.
     Emulator,
+    /// An Android handset: `device_kind` `handset`, its `device_system` `android` or no such row.
     Handset,
+    /// An iOS handset: `device_kind` `handset`, its `device_system` `ios`. It names no touch or
+    /// capture backend (Runtime ed6d713b `contracts/device-binding.md:40-43`, 218-219), so it has
+    /// no backend rows and none is offered for it.
+    IosHandset,
 }
 
 impl DeviceKind {
@@ -141,19 +156,27 @@ impl DeviceKind {
         offered::<CaptureBackend>(|backend| self.has_capture(backend))
     }
 
-    /// The contract's table (HS-M 2.1): every touch backend on an emulator, all but MuMu's own
-    /// on a handset.
+    /// The contract's table (HS-M 2.1): every touch backend on an emulator but ACIPB, all but
+    /// MuMu's own on an Android handset, none on an iOS one. ACIPB is an Android handset's alone
+    /// (Workflow #515 ACIPB-WIRE, Runtime ed6d713b `contracts/device-binding.md:28-35`, 215-219):
+    /// an emulator naming it is refused `backend_kind_unsupported`.
     fn has_touch(self, backend: TouchBackend) -> bool {
-        !(self == Self::Handset && backend == TouchBackend::Nemu)
+        match self {
+            Self::Emulator => backend != TouchBackend::Acipb,
+            Self::Handset => backend != TouchBackend::Nemu,
+            Self::IosHandset => false,
+        }
     }
 
-    /// ADB on both; DroidCast and MuMu's own on an emulator; scrcpy on a handset, and on an
-    /// emulator only from #402's second step on.
+    /// ADB on an emulator and an Android handset; DroidCast and MuMu's own on an emulator; scrcpy
+    /// and ACIPB on an Android handset; none on an iOS handset. The Runtime takes scrcpy on an
+    /// emulator too since 0.12.170 (#402 SCRCPY-EMU, Runtime ed6d713b
+    /// `contracts/device-binding.md:30-32`); it is not offered there yet.
     fn has_capture(self, backend: CaptureBackend) -> bool {
         match backend {
-            CaptureBackend::Adb => true,
+            CaptureBackend::Adb => self != Self::IosHandset,
             CaptureBackend::DroidCast | CaptureBackend::Nemu => self == Self::Emulator,
-            CaptureBackend::Scrcpy => self == Self::Handset,
+            CaptureBackend::Scrcpy | CaptureBackend::Acipb => self == Self::Handset,
         }
     }
 }
@@ -161,6 +184,8 @@ impl DeviceKind {
 /// A touch backend this file has a name for: a word of `TOUCH_BACKEND_TOKENS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TouchBackend {
+    /// `acipb`: an Android handset's InputBridge module, an Android handset's only.
+    Acipb,
     /// `adb_shell_input`
     AdbInput,
     /// `maatouch`
@@ -183,6 +208,9 @@ impl TouchBackend {
 /// A capture backend this file has a name for: a word of `CAPTURE_BACKEND_TOKENS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CaptureBackend {
+    /// `acipb`: an Android handset's InputBridge module, one frame a command, an Android
+    /// handset's only.
+    Acipb,
     /// `adb`
     Adb,
     /// `droidcast_raw`: an emulator's only.
@@ -208,10 +236,12 @@ trait BackendWord: Copy + 'static {
 impl BackendWord for TouchBackend {
     const MEMBER: &'static str = TOUCH_BACKEND;
     const TOKENS: &'static [&'static str] = TOUCH_BACKEND_TOKENS;
-    const ALL: &'static [Self] = &[Self::AdbInput, Self::MaaTouch, Self::Minitouch, Self::Nemu];
+    const ALL: &'static [Self] =
+        &[Self::Acipb, Self::AdbInput, Self::MaaTouch, Self::Minitouch, Self::Nemu];
 
     fn word(self) -> &'static str {
         match self {
+            Self::Acipb => ACIPB,
             Self::AdbInput => "adb_shell_input",
             Self::MaaTouch => "maatouch",
             Self::Minitouch => "minitouch",
@@ -223,10 +253,12 @@ impl BackendWord for TouchBackend {
 impl BackendWord for CaptureBackend {
     const MEMBER: &'static str = CAPTURE_BACKEND;
     const TOKENS: &'static [&'static str] = CAPTURE_BACKEND_TOKENS;
-    const ALL: &'static [Self] = &[Self::Adb, Self::DroidCast, Self::Nemu, Self::Scrcpy];
+    const ALL: &'static [Self] =
+        &[Self::Acipb, Self::Adb, Self::DroidCast, Self::Nemu, Self::Scrcpy];
 
     fn word(self) -> &'static str {
         match self {
+            Self::Acipb => ACIPB,
             Self::Adb => "adb",
             Self::DroidCast => "droidcast_raw",
             Self::Nemu => NEMU_IPC,
@@ -588,6 +620,7 @@ pub(super) fn is_backend_name(name: KeyName) -> bool {
 pub(super) fn read(records: &[RuntimeFactRecord]) -> BTreeMap<String, InstanceBackends> {
     let stamps = stamps(records);
     let mut kinds = BTreeMap::new();
+    let mut systems = BTreeMap::new();
     let mut groups: BTreeMap<String, InstanceBackends> = BTreeMap::new();
     let rows = records
         .iter()
@@ -611,6 +644,9 @@ pub(super) fn read(records: &[RuntimeFactRecord]) -> BTreeMap<String, InstanceBa
             KeyName::PerInstance(DEVICE_KIND) => {
                 kinds.insert(instance.to_owned(), device_kind(row));
             }
+            KeyName::PerInstance(DEVICE_SYSTEM) => {
+                systems.insert(instance.to_owned(), word_of(row));
+            }
             KeyName::PerInstance(TOUCH_BACKEND) => {
                 group(&mut groups, instance).touch = backend_row(row, stamps.get(key.as_str()));
             }
@@ -622,10 +658,35 @@ pub(super) fn read(records: &[RuntimeFactRecord]) -> BTreeMap<String, InstanceBa
     }
     let mut checks = selfchecks(records);
     for (instance, backends) in &mut groups {
-        backends.kind = kinds.remove(instance).unwrap_or(Ok(DeviceKind::Emulator));
+        let kind = kinds.remove(instance).unwrap_or(Ok(DeviceKind::Emulator));
+        backends.kind = with_system(kind, systems.remove(instance));
         backends.selfcheck = checks.remove(instance).unwrap_or_default();
     }
     groups
+}
+
+/// A handset's kind by its system: an iOS one by `ios`, an Android one by `android` or no row
+/// (Runtime ed6d713b `contracts/device-binding.md:40-43`); a system word this file does not know,
+/// or a row that does not read, as the kind's own error. An emulator names no system.
+fn with_system(
+    kind: Result<DeviceKind, String>,
+    system: Option<Result<String, String>>,
+) -> Result<DeviceKind, String> {
+    match (kind?, system) {
+        (DeviceKind::Handset, Some(Ok(word))) if word == IOS => Ok(DeviceKind::IosHandset),
+        (DeviceKind::Handset, Some(Ok(word))) if word == ANDROID => Ok(DeviceKind::Handset),
+        (DeviceKind::Handset, Some(Ok(word) | Err(word))) => Err(word),
+        (kind, _) => Ok(kind),
+    }
+}
+
+/// A row's value as a word: `Err` with the row as the wire states it when it is none.
+fn word_of(row: &BTreeMap<String, FactScalar>) -> Result<String, String> {
+    match presets::parameter_of_row(row).map(|parameter| parameter.value) {
+        Some(FactScalar::String(word)) => Ok(word),
+        Some(other) => Err(format!("{other:?}")),
+        None => Err(format!("{row:?}")),
+    }
 }
 
 fn group<'a>(
@@ -1184,4 +1245,103 @@ fn capture_cause(outcome: &Outcome) -> Option<CaptureCause> {
         PROBE_FAILED | PROBE_TIMEOUT => CaptureCause::ProbeFailed,
         _ => CaptureCause::Other,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actingcommand_contract::{config_parameters_fact_key, ConfigParameterSource, OriginModule};
+
+    /// Registry ids, as the instances' keys name them.
+    const PHONE: &str = "instance_0123456789abcdef0123456789abcdef";
+    const IPHONE: &str = "instance_fedcba9876543210fedcba9876543210";
+    const ODD: &str = "instance_00000000000000000000000000000001";
+
+    /// A `config.parameters` row of a word, `{key, value, source, settable}`.
+    fn row(instance: &str, member: &str, word: &str) -> BTreeMap<String, FactScalar> {
+        BTreeMap::from([
+            ("key".to_owned(), FactScalar::String(instance_key(instance, member))),
+            ("value".to_owned(), FactScalar::String(word.to_owned())),
+            (
+                "source".to_owned(),
+                FactScalar::String(ConfigParameterSource::Explicit.as_str().to_owned()),
+            ),
+            ("settable".to_owned(), FactScalar::Boolean(true)),
+        ])
+    }
+
+    /// One instance's own fact, `config.parameters.instance.<instance id>` (Workflow #515
+    /// INSTANCE-FACTS, Runtime ed6d713b `crates/actingcommand-contract/src/runtime_fact.rs:
+    /// 374-404`), which the prefix of every parameter fact reads.
+    fn instance_fact(instance: &str, rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
+        RuntimeFactRecord {
+            scope: RuntimeFactScope::Runtime,
+            key: config_parameters_fact_key(&format!("instance.{instance}")),
+            value: FactValue::RecordList(rows),
+            observed_at_unix_ms: 1,
+            source: OriginModule::RuntimeFacts,
+            ttl_ms: None,
+        }
+    }
+
+    #[test]
+    fn acipb_is_offered_on_an_android_handset_alone() {
+        use CaptureBackend as C;
+        use TouchBackend as T;
+        assert_eq!(
+            DeviceKind::Handset.touch_backends(),
+            vec![T::Acipb, T::AdbInput, T::MaaTouch, T::Minitouch]
+        );
+        assert_eq!(DeviceKind::Handset.capture_backends(), vec![C::Acipb, C::Adb, C::Scrcpy]);
+        assert_eq!(
+            DeviceKind::Emulator.touch_backends(),
+            vec![T::AdbInput, T::MaaTouch, T::Minitouch, T::Nemu]
+        );
+        assert_eq!(DeviceKind::Emulator.capture_backends(), vec![C::Adb, C::DroidCast, C::Nemu]);
+        assert_eq!(DeviceKind::IosHandset.touch_backends(), Vec::new());
+        assert_eq!(DeviceKind::IosHandset.capture_backends(), Vec::new());
+    }
+
+    #[test]
+    fn a_handsets_system_tells_an_iphone_from_an_android_phone() {
+        let records = vec![
+            instance_fact(
+                PHONE,
+                vec![
+                    row(PHONE, DEVICE_KIND, HANDSET),
+                    row(PHONE, TOUCH_BACKEND, ACIPB),
+                    row(PHONE, CAPTURE_BACKEND, ACIPB),
+                ],
+            ),
+            instance_fact(
+                IPHONE,
+                vec![
+                    row(IPHONE, DEVICE_KIND, HANDSET),
+                    row(IPHONE, DEVICE_SYSTEM, IOS),
+                    row(IPHONE, TOUCH_BACKEND, "adb_shell_input"),
+                ],
+            ),
+            instance_fact(
+                ODD,
+                vec![
+                    row(ODD, DEVICE_KIND, HANDSET),
+                    row(ODD, DEVICE_SYSTEM, "other"),
+                    row(ODD, CAPTURE_BACKEND, "adb"),
+                ],
+            ),
+        ];
+        let groups = read(&records);
+        let phone = &groups[PHONE];
+        assert_eq!(phone.kind, Ok(DeviceKind::Handset));
+        assert_eq!(
+            phone.touch.as_ref().map(|row| &row.value),
+            Some(&InEffect::Named(TouchBackend::Acipb))
+        );
+        assert_eq!(
+            phone.capture.as_ref().map(|row| &row.value),
+            Some(&InEffect::Named(CaptureBackend::Acipb))
+        );
+        assert_eq!(groups[IPHONE].kind, Ok(DeviceKind::IosHandset));
+        assert_eq!(groups[ODD].kind, Err("other".to_owned()));
+    }
 }
