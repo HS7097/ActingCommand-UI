@@ -89,6 +89,22 @@ pub fn pick_picture(
     backend::pick_picture(window, title, kinds, done)
 }
 
+/// Workflow #467 UI-RPT-1: asks the person, in the system's folder dialog owned by `window` and
+/// titled `title`, for a folder that exists, on the file system. Only a path: nothing is read or
+/// written here. Off Windows there is no dialog.
+///
+/// As [`pick_picture`], the dialog runs on a thread of its own and this returns at once; `done`
+/// gets, on that thread, None when the person closed it without picking, the folder picked, or an
+/// error in words for the log when it could not be shown. The error here is one before any
+/// dialog: no window handle, or no thread; `done` is then never called.
+pub fn pick_folder(
+    window: &impl HasWindowHandle,
+    title: &str,
+    done: impl FnOnce(Result<Option<std::path::PathBuf>, String>) + Send + 'static,
+) -> Result<(), String> {
+    backend::pick_folder(window, title, done)
+}
+
 /// The frame's measurements, in logical px. The native layer turns them into
 /// physical px at each use, by the window's DPI at that moment.
 #[derive(Debug, Clone, Copy)]

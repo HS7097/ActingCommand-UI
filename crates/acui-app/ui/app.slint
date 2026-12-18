@@ -723,6 +723,11 @@ export global Strings {
     in property <string> filter-instance;
     in property <string> filter-task;
     in property <string> filter-id;
+    // Workflow #467 UI-RPT-1: the errors view's problem report: its press, its screenshots box,
+    // and the press that shows the archive in its folder.
+    in property <string> export-report;
+    in property <string> export-frames;
+    in property <string> export-open-folder;
     // Workflow #509: the ledger window's left pane, shown on a press.
     in property <string> card-show;
     in property <string> card-hide;
@@ -1039,6 +1044,16 @@ export component LedgerWindow inherits Window {
     in-out property <bool> card-open: false;
     in property <[RowItem]> rows;
     in property <string> filter-error;
+    // Workflow #467 UI-RPT-1: the problem report of the errors view, offered on that tab (and while
+    // one is out); off while one is out. Screenshots in by default, unticked by a person. The line
+    // says what it exports, how long it has waited, where the archive is, or why there is none,
+    // red when that is a failure; "Open Folder" only beside an archive written.
+    in property <bool> export-offered;
+    in property <bool> export-enabled: true;
+    in-out property <bool> export-frames: true;
+    in property <string> export-line;
+    in property <bool> export-failed;
+    in property <bool> export-open-offered;
     // Set only while the read face is not open — opening (grey), unopened or
     // failed (red): shown where the rows would be, and every control that
     // would query the ledger is off.
@@ -1148,6 +1163,10 @@ export component LedgerWindow inherits Window {
     // By the pause line's place among `pauses` as painted.
     callback resume-asked(int);
     callback resume-confirmed(int);
+    // Workflow #467 UI-RPT-1: the press that asks for a folder and exports into it, and the one
+    // that shows the archive in Explorer.
+    callback export-report();
+    callback open-report-folder();
 
     // The page, and the frame the theme draws round it.
     WindowChrome {
@@ -1608,6 +1627,37 @@ export component LedgerWindow inherits Window {
                             font-size: Scale.body-font;
                             vertical-stretch: 0;
                             wrap: word-wrap;
+                        }
+                        // Workflow #467 UI-RPT-1: the errors view's problem report. The press asks
+                        // for a folder first; the box is read at the press.
+                        if root.export-offered: HorizontalLayout {
+                            spacing: 6px;
+                            vertical-stretch: 0;
+                            SkinButton {
+                                text: Strings.export-report;
+                                enabled: root.export-enabled;
+                                clicked => {
+                                    root.export-report();
+                                }
+                            }
+                            SkinCheckBox {
+                                text: Strings.export-frames;
+                                enabled: root.export-enabled;
+                                checked <=> root.export-frames;
+                            }
+                            Notice {
+                                text: root.export-line;
+                                failed: root.export-failed;
+                                vertical-alignment: center;
+                                min-width: 40px * Scale.factor;
+                                horizontal-stretch: 1;
+                            }
+                            if root.export-open-offered: SkinButton {
+                                text: Strings.export-open-folder;
+                                clicked => {
+                                    root.open-report-folder();
+                                }
+                            }
                         }
                         // An empty list here would read as an empty ledger.
                         if !root.ledger-live: Text {

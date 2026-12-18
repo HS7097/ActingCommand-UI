@@ -2,8 +2,9 @@
 //! A ledger window's own side, apart from the read face: what it shows
 //! (`state`), how that is painted, with every word of it (`paint`), its frame
 //! reads (`frame`), a person's conditional resume of a scheduling pause
-//! (`resume`), and its reader (`worker`), the thread that opens the read face
-//! after the window is up and does every read of it.
+//! (`resume`), the errors view's problem report (`export`, Workflow #467), and
+//! its reader (`worker`), the thread that opens the read face after the window
+//! is up and does every read of it.
 //!
 //! On the event loop a window only changes its state and hands its reader a
 //! request (`Command`); a change that supersedes the reads in flight takes a
@@ -17,6 +18,7 @@
 //! window; the window's callbacks and timers hold neither, so letting the
 //! entry go lets the window go, and with it the reader's request channel.
 
+pub mod export;
 pub mod frame;
 pub mod paint;
 pub mod resume;
@@ -97,6 +99,8 @@ pub struct LedgerHandle {
     /// The task box's list for the instance picked online, and what its items
     /// pick as painted (`tasks`, Workflow #512).
     tasks: RefCell<tasks::TaskBox>,
+    /// The errors view's problem report (`export`, Workflow #467 UI-RPT-1).
+    export: RefCell<export::Export>,
     /// Runs the follow ticks while "follow latest" is on.
     follow: Timer,
     /// Reloads once the time cursor's handle rests.
@@ -182,6 +186,7 @@ impl LedgerHandle {
             pauses: RefCell::new(Vec::new()),
             resume: RefCell::new(Resume::default()),
             tasks: RefCell::new(tasks::TaskBox::default()),
+            export: RefCell::new(export::Export::default()),
             follow: Timer::default(),
             cursor_rest: Timer::default(),
             busy_tick: Timer::default(),
@@ -311,6 +316,7 @@ impl LedgerHandle {
         self.follow.stop();
         self.cursor_rest.stop();
         self.busy_tick.stop();
+        self.export.borrow().closed();
         self.frame.clear();
         let mut state = self.lock();
         state.tag.session += 1;
@@ -551,6 +557,7 @@ impl LedgerHandle {
             tasks::sync(self, tasks::wanted(state));
             paint::refresh(&self.window, self, state, labels, runtime_ready);
             tasks::paint(&self.window, self, ui, labels, state);
+            export::paint(&self.window, self, labels, state);
             (lookup, runs, state.busy.is_some())
         };
         // A failure the window shows may have made the technical log; the top
@@ -898,6 +905,28 @@ pub fn install_callbacks(handle: &Rc<LedgerHandle>) {
                 return;
             };
             ledger.open_offline(&ui);
+        });
+    }
+    // Workflow #467 UI-RPT-1: the errors view's problem report: a folder asked
+    // for, then the Lab's export; and the archive shown in Explorer.
+    {
+        let weak = Rc::downgrade(handle);
+        handle.window.on_export_report(move || {
+            let (Some(ledger), Some(ui)) = (weak.upgrade(), ui::current()) else {
+                return;
+            };
+            export::pressed(&ledger, &ui);
+            ledger.refresh(&ui);
+        });
+    }
+    {
+        let weak = Rc::downgrade(handle);
+        handle.window.on_open_report_folder(move || {
+            let (Some(ledger), Some(ui)) = (weak.upgrade(), ui::current()) else {
+                return;
+            };
+            export::open_folder(&ledger);
+            ledger.refresh(&ui);
         });
     }
     // A pause line's resume entry, by the line's place as painted: the first

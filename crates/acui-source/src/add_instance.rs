@@ -1478,8 +1478,9 @@ pub fn lab_places(root: &Path) -> [PathBuf; 2] {
 }
 
 /// The first of [`lab_places`] that is a file; `None` when neither is there. A place whose metadata
-/// cannot be read, for any reason but its absence, makes the answer not known.
-fn look_for_lab(root: &Path) -> Result<Option<PathBuf>, Said> {
+/// cannot be read, for any reason but its absence, makes the answer not known. The problem report
+/// (`report_export`) finds the root's Lab the same way.
+pub(crate) fn look_for_lab(root: &Path) -> Result<Option<PathBuf>, Said> {
     for place in lab_places(root) {
         match fs::metadata(&place) {
             Ok(metadata) if metadata.is_file() => return Ok(Some(place)),
@@ -1507,7 +1508,7 @@ fn lab_spec<S: AsRef<str>>(program: &Path, root: &Path, words: &[S]) -> Spec {
 }
 
 /// The answer's sentence when another process held its pipes and its result line is not whole.
-fn not_whole(answer: &Answer) -> Said {
+pub(crate) fn not_whole(answer: &Answer) -> Said {
     Said::new(
         "Lab 已经结束，但它的输出被别的进程占着，回答不完整",
         "the Lab has ended, but another process holds its output and its answer is not whole",
