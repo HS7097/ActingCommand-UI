@@ -27,7 +27,7 @@ use acui_source::workbench::{
     ActivityKind, ConfigRead, ExplainRead, FenceFact, InstanceLive, LiveRead, LiveSnapshot,
     PresetProblem, RunKey, StartRead, TasksRead,
 };
-use acui_source::add_instance::SeenPause;
+use acui_source::add_instance::{SeenPause, SeenStatus};
 use acui_source::host_desk::HostDesk;
 use acui_source::{ClientFailure, PauseFact};
 
@@ -814,6 +814,16 @@ impl Model {
             Some(SeenPause { alias: Some(instance.alias.clone()), reason: pause.reason.clone() })
         });
         global.chain(instances).collect()
+    }
+
+    /// Every application the newest `Status` lists, and every pause it shows (`pauses_seen`); none
+    /// while it is not online. What a release of the applications an add holds is told (Workflow
+    /// #492 E2, `super::add`).
+    pub fn status_seen(&self) -> SeenStatus {
+        SeenStatus {
+            listed: self.instances.iter().map(|instance| instance.alias.clone()).collect(),
+            pauses: self.pauses_seen(),
+        }
     }
 
     pub fn add_panel(&self) -> &AddPanel {

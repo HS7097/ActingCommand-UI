@@ -2344,7 +2344,8 @@ through or was stopped.
   that was made says the pause lines are current. Three kinds of pause get no button, only why: one whose
   reason `resume_elsewhere_reasons` lists ("this pause is to be lifted by whoever set it"); a
   deployment's — any reason starting with `deploy-` — which the
-  installer lifts (the console does not run `release-hold`); and one the Lab's rescue module set (Runtime
+  installer lifts (the console runs `release-hold` only for a hold an add left, from the panel "Add an
+  Application"); and one the Lab's rescue module set (Runtime
   0.12.48 on), its reason exactly `lab-<operation>-<unix ms>` with the operation one of `config`,
   `deploy`, `down`, `instance` (its `instance add`, which adds an application, 0.12.52 on), `place`, `restore` and `rollback`, which
   that operation lifts as it finishes, except
@@ -2592,11 +2593,28 @@ a startup, recognition or resource package or an emulator start setting to take,
 one; the panel names what it takes) as `Lab-救急` on a thread of its own, waiting up to an hour and never ending it. While it
 runs the panel shows its steps and how long they may take, and reads nothing; afterwards one sentence
 says what came of it, with the Lab's own outcome, message and next steps under every end but an add
-(those words alone, in amber, for an add whose checks after it did not pass), and under an
+(for an add whose checks after it did not pass, in amber, those words alone, or under a sentence when
+the new application is not paused yet), and under an
 interrupted add a "Read Again" whose read runs `op status` and names the operation and its journal.
 The press, the Lab's command line and whole answer, and what came of it are in the technical log. An
 application on a phone is still added with `actinglab instance add`. Finding instances comes back
 with the console's own page for adding applications in a later version.
+
+What an add leaves is dealt with on the panel too (slice E2), by one button at a time under the lines on
+the add left unfinished, again at one press with no confirmation and with what it does beside it.
+"Finish the Operation" shows for an add that the read finds interrupted, and for an operation that an
+add, a release or a finish pressed in this run of the console answered interrupted, until a read shows
+it unfinished no more; never for one that runs or may still run. It runs the Lab's `op resume` of that
+operation. "Release the Other Applications" shows for a hold that the read finds, or that the add just
+over says stays, while there is no operation to finish. It runs `release-hold`, after `pause
+<application> --reason instance.added` when the newest `Status` lists the new application and shows no
+pause of it. Either can be pressed only on a read made since the last press, with no read and nothing
+else out; the release only while the Runtime answers, and with it stopped the panel says to start it
+from the top bar first. Each runs as the add does, under the same mutex and never ended; meanwhile the
+panel says what runs and since when, and reads nothing. Afterwards the panel says what came of it, with
+the Lab's own words under it, and waits for another "Read Again". The Lab's next steps are shown and
+never run; the panel does not undo an operation, replace or restore a configuration, remove an
+application or start the Runtime.
 
 ## Setup wizard acsetup
 

@@ -481,7 +481,8 @@ impl LauncherView {
 /// The launcher as the view stands, in the language shown now: the lamp, the
 /// plain line and a failed start's log on the workbench; the technical lines and
 /// the unlock entry in every ledger window, with the reopen offer that follows
-/// whether a Runtime is up.
+/// whether a Runtime is up; and the panel that adds an application, which offers
+/// the release of a hold only while the Runtime answers.
 pub fn paint(ui: &Ui) {
     let labels = ui.labels();
     let view = ui.launcher_view.borrow();
@@ -527,6 +528,7 @@ pub fn paint(ui: &Ui) {
         window.set_unlock_failed(unlock_failed);
         handle.paint_reopen(ui);
     }
+    workbench::add::paint(ui);
 }
 
 /// Every ledger window's unlock entry back at its first step.
