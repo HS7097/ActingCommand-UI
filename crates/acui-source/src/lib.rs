@@ -2800,4 +2800,110 @@ mod tests {
             assert_eq!(resume_taken(Some(stage), None), None, "{stage:?}");
         }
     }
+
+    /// Workflow #515 NAMED-TAP (`ledger` 18, Runtime 981220b8): an input intent whose provenance
+    /// names the application a plain tap was for, as the Runtime's own test records it
+    /// (runtime-host `src/tests/gate_515_named_tap.rs:334-390`, t2: the plain tap (4, 3) naming
+    /// `com.example.dialog`, whose window held the focus for the Android user 10), its audit
+    /// empty, tagged as the contract tags it (`event/payload.rs:12533, 12886`).
+    fn named_tap_intent() -> serde_json::Value {
+        let tap = actingcommand_contract::InputAction::Tap { x: 4, y: 3 };
+        serde_json::json!({
+            "family": "input",
+            "payload": {
+                "kind": "intent",
+                "data": {
+                    "action": tap.event_action(),
+                    "provenance": {
+                        "input_action": tap,
+                        "named_application": {
+                            "application_id": "com.example.dialog",
+                            "focus_user": 10,
+                        },
+                    },
+                    "audit": {},
+                },
+            },
+        })
+    }
+
+    #[test]
+    fn an_input_intent_naming_its_application_reads_offline_and_online_and_is_shown() {
+        use actingcommand_contract::{
+            EventActor, EventLinks, EventOrigin, EventPayload, EventSeverity, EventSource,
+            EventType, InputNamedApplication, InputPayload, OriginModule, ProjectedEvent,
+            ProjectionPayload, GLOBAL_EVENT_SCHEMA_VERSION,
+        };
+
+        // Offline, the pinned reader decodes each stored record whole under the contract's closed
+        // types and validates it (ledger `global/sqlite.rs:4215-4243`): one that reads `ledger` 17
+        // only refuses this record (`corrupt_ledger_record`), this one reads it.
+        let recorded: EventPayload =
+            serde_json::from_value(named_tap_intent()).expect("a ledger 18 input intent decodes");
+        recorded.validate().expect("and validates");
+        let EventPayload::Input(InputPayload::Intent(intent)) = &recorded else {
+            panic!("an input intent: {recorded:?}");
+        };
+        assert_eq!(
+            intent.provenance().and_then(|provenance| provenance.named_application.clone()),
+            Some(InputNamedApplication {
+                application_id: "com.example.dialog".to_owned(),
+                focus_user: Some(10),
+            })
+        );
+        // Every other intent is written without the member, and reads as before.
+        let mut plain = named_tap_intent();
+        plain["payload"]["data"]["provenance"]
+            .as_object_mut()
+            .expect("the provenance")
+            .remove("named_application");
+        let plain: EventPayload = serde_json::from_value(plain).expect("a ledger 17 input intent");
+        plain.validate().expect("and validates");
+        let EventPayload::Input(InputPayload::Intent(plain)) = &plain else {
+            panic!("an input intent: {plain:?}");
+        };
+        assert_eq!(plain.provenance().map(|provenance| &provenance.named_application), Some(&None));
+
+        // The window's page, offline and online, is the public projection
+        // (ledger `global/projection.rs:493-496`), which carries no provenance; online the Runtime
+        // projects the record and this console decodes the page's event under the same types.
+        let event = ProjectedEvent {
+            schema_version: GLOBAL_EVENT_SCHEMA_VERSION.to_owned(),
+            sequence: 42,
+            event_id: serde_json::from_value(serde_json::json!(
+                "evt_0123456789abcdef0123456789abcdef"
+            ))
+            .expect("an event id"),
+            timestamp_unix_ms: 1_766_000_000_000,
+            event_type: recorded.event_type(),
+            severity: EventSeverity::Info,
+            sensitivity: recorded.sensitivity(),
+            origin: EventOrigin::new(
+                EventSource::Device,
+                OriginModule::DeviceProxy,
+                EventActor::Runtime,
+            ),
+            links: EventLinks::default(),
+            payload_schema: recorded.schema().to_owned(),
+            payload: ProjectionPayload::Public(Box::new(recorded.public_projection())),
+            artifacts: Vec::new(),
+            artifact_evictions: Vec::new(),
+            views: Vec::new(),
+        };
+        let wire = serde_json::to_string(&event).expect("the page's event");
+        let read: ProjectedEvent = serde_json::from_str(&wire).expect("the console decodes it");
+        assert_eq!(read, event);
+        assert_eq!(read.event_type, EventType::InputIntent);
+        assert!(!wire.contains("named_application"), "{wire}");
+        assert!(!wire.contains("com.example.dialog"), "{wire}");
+
+        // Shown as every input intent is: its name in the list, its payload in the detail pane,
+        // and no refusal of a named tap.
+        assert_eq!(
+            acui_rows::event_type_names(&acui_rows::code(&read.event_type)),
+            Some(("输入意图", "Input Intent"))
+        );
+        assert_eq!(acui_rows::payload_value(&read)["payload"]["family"], "input");
+        assert_eq!(crate::workbench::named_tap_refusal(&read), None);
+    }
 }
