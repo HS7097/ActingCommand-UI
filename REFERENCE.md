@@ -2564,8 +2564,9 @@ one, or with settings whose Runtime program and configuration lead to one as the
 (the program under `<root>\runtime\`, the configuration `<root>\actingd.config.json`). With none the button
 is off and the note under it says which check failed: the settings cannot be read, no program is set, no
 configuration is set, the program is not in a runtime folder, or the configuration is not that installation's;
-the note under the button says what the panel does, and the path of that configuration
-file is below it, selectable to copy. The panel reads, once as it opens and once more at each "Read
+the button, and that note while it is off, are pinned at the left column's foot and do not
+scroll with the applications; a note under the list says what the panel does, and the path of that
+configuration file is below it, selectable to copy. The panel reads, once as it opens and once more at each "Read
 Again", on a thread of its own and never on a clock, what `acui_source::add_instance::read_panel` reads
 of the installation folder and its Lab, told what the console last read of the Runtime (its pid and
 pauses from `Status`, the idle action in effect from the fact snapshot's `config.parameters.idle`). It

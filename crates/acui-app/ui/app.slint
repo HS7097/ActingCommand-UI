@@ -5837,9 +5837,10 @@ export component WorkbenchWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
 
-                        // left: the accounts, which scroll, and under them, pinned, where
-                        // one is added: with many applications "+ Add Instance" stays in
-                        // the window rather than under the list's foot (#492, 12-19 walk)
+                        // left: the accounts, which scroll with what adding one does under
+                        // them, and under the scroll, pinned, "+ Add Instance" alone: with
+                        // many applications it stays in the window rather than under the
+                        // list's foot, and takes one row of the list's room (#492, 12-19)
                         VerticalLayout {
                             horizontal-stretch: 0;
                             width: min(300px * Scale.factor, 420px);
@@ -5881,6 +5882,30 @@ export component WorkbenchWindow inherits Window {
                                             }
                                         }
                                     }
+                                    // What "+ Add Application" does, and the configuration
+                                    // file it writes, under the list: they scroll with it.
+                                    Card {
+                                        vertical-stretch: 0;
+                                        VerticalLayout {
+                                            padding: 10px;
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            spacing: 6px;
+                                            Notice { text: Strings.add-instance-note; }
+                                            Caption {
+                                                text: Strings.config-file;
+                                                vertical-stretch: 0;
+                                            }
+                                            if root.config-path != "": LineEdit {
+                                                text: root.config-path;
+                                                read-only: true;
+                                                font-size: Scale.body-font;
+                                            }
+                                            if root.config-path == "": Notice {
+                                                text: root.config-note;
+                                            }
+                                        }
+                                    }
                                     if root.names-note != "": Notice {
                                         text: root.names-note;
                                         warning: true;
@@ -5889,6 +5914,8 @@ export component WorkbenchWindow inherits Window {
                                     Rectangle { }
                                 }
                             }
+                            // "+ Add Application" alone, and while it is off why: pinned,
+                            // so that it never takes the list's room.
                             Card {
                                 vertical-stretch: 0;
                                 VerticalLayout {
@@ -5909,22 +5936,9 @@ export component WorkbenchWindow inherits Window {
                                             }
                                         }
                                     }
-                                    Notice { text: Strings.add-instance-note; }
                                     if root.add-unavailable != "": Notice {
                                         text: root.add-unavailable;
                                         warning: true;
-                                    }
-                                    Caption {
-                                        text: Strings.config-file;
-                                        vertical-stretch: 0;
-                                    }
-                                    if root.config-path != "": LineEdit {
-                                        text: root.config-path;
-                                        read-only: true;
-                                        font-size: Scale.body-font;
-                                    }
-                                    if root.config-path == "": Notice {
-                                        text: root.config-note;
                                     }
                                 }
                             }
