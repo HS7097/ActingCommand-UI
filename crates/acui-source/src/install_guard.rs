@@ -74,6 +74,19 @@ pub fn clear_to_run(root: &Path, pause: Duration) -> InstallState {
     install_state(root)
 }
 
+/// [`install_state`] twice, `pause` apart, for a program that may run beside an unfinished operation
+/// (the Lab's `op resume` of it): the first look when the writer lock is held or cannot be tried,
+/// else the second, so [`InstallState::Idle`] and [`InstallState::Unfinished`] both say that the
+/// lock was free at both.
+pub fn lock_at_rest(root: &Path, pause: Duration) -> InstallState {
+    let first = install_state(root);
+    if matches!(first, InstallState::Working | InstallState::Unreadable(_)) {
+        return first;
+    }
+    std::thread::sleep(pause);
+    install_state(root)
+}
+
 /// The writer lock as tried.
 enum Lock {
     /// Not held, or there is no lock file.
@@ -156,6 +169,11 @@ mod tests {
         let root = Root::new("unfinished");
         root.write("current.json", br#"{"operation_id": "op-a", "kind": "deploy", "started_at_unix_ms": 1}"#);
         assert_eq!(install_state(&root.0), InstallState::Unfinished { kind: Some("deploy".to_owned()) });
+        // The lock is free beside it: what finishes that operation may run.
+        assert_eq!(
+            lock_at_rest(&root.0, Duration::from_millis(1)),
+            InstallState::Unfinished { kind: Some("deploy".to_owned()) }
+        );
         // Not written atomically: empty or cut short is an operation under way all the same.
         root.write("current.json", b"");
         assert_eq!(install_state(&root.0), InstallState::Unfinished { kind: None });
@@ -171,6 +189,7 @@ mod tests {
         let installer = File::open(&lock).expect("the lock file");
         installer.lock().expect("the installer's hold");
         assert_eq!(install_state(&root.0), InstallState::Working);
+        assert_eq!(lock_at_rest(&root.0, Duration::from_millis(1)), InstallState::Working);
         installer.unlock().expect("the installer lets go");
         assert_eq!(install_state(&root.0), InstallState::Idle);
         // The try let go of it: the installer takes it again at once.
