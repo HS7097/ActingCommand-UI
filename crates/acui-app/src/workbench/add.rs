@@ -52,6 +52,7 @@ use slint::SharedString;
 
 use super::model::{Link, Model};
 use super::paint::{now_ms, put_text, sync};
+use crate::install::ToolIssue;
 use crate::launcher::spawn_worker;
 use crate::report;
 use crate::strings::{fill, outcome_short, Labels, Language};
@@ -187,15 +188,44 @@ fn game_of<'a>(panel: &'a Panel, folder: &str) -> Option<&'a GameChoice> {
     games.iter().find(|game| game.game == folder && game.blocked.is_none())
 }
 
-/// The installation folder this console belongs to: what the panel reads. With none, "+ Add
-/// Instance" is off.
-fn install_root(ui: &Ui) -> Option<PathBuf> {
-    ui.launcher.as_ref().ok()?.root.clone()
+/// Why there is no installation folder for the panel: the console's settings cannot be read (the
+/// red bar above says why), or which check the workbench's tools make of them failed.
+enum NoRoot {
+    Settings,
+    Tools(ToolIssue),
+}
+
+/// The installation folder whose Lab the panel reads and adds with: the one the console's paths
+/// lead to, as the workbench's tools find it (`Launcher::tool_paths`, which checks the
+/// configuration is `<root>\actingd.config.json` and the program is under `<root>\runtime\`): a
+/// console opened from an installation folder, or one whose settings name an installation's
+/// Runtime and configuration (the owner's console, which the 12-18 walk of #467 found had no
+/// folder by the root-mode one alone). Else which check failed: "+ Add Instance" is off, and the
+/// note under it says which.
+fn install_root(ui: &Ui) -> Result<PathBuf, NoRoot> {
+    let launcher = ui.launcher.as_ref().map_err(|_| NoRoot::Settings)?;
+    launcher.tool_paths().map(|paths| paths.root).map_err(NoRoot::Tools)
+}
+
+/// The note under an "+ Add Instance" that is off: which of [`NoRoot`].
+fn no_root_text(why: &NoRoot, labels: &Labels) -> String {
+    match why {
+        NoRoot::Settings => labels.add_no_settings.to_owned(),
+        NoRoot::Tools(ToolIssue::NoActingdExe) => labels.add_no_exe.to_owned(),
+        NoRoot::Tools(ToolIssue::NoActingdConfig) => labels.add_no_config.to_owned(),
+        NoRoot::Tools(ToolIssue::NotUnderRuntime(exe)) => {
+            fill(labels.add_not_under_runtime, &[&exe.display().to_string()])
+        }
+        NoRoot::Tools(ToolIssue::OtherConfig { config, expected }) => fill(
+            labels.add_other_config,
+            &[&config.display().to_string(), &expected.display().to_string()],
+        ),
+    }
 }
 
 /// "+ Add Instance": the panel opens, and reads unless a read is out.
 pub fn opened(ui: &Ui) {
-    if install_root(ui).is_none() {
+    if install_root(ui).is_err() {
         return;
     }
     ui.model.borrow_mut().add_panel_mut().open = true;
@@ -299,7 +329,7 @@ pub fn capture_picked(ui: &Ui, index: i32) {
 /// what the console knows of the Runtime now. A thread that does not start is the read's answer,
 /// and in the log.
 fn ask(ui: &Ui) {
-    let Some(root) = install_root(ui) else {
+    let Ok(root) = install_root(ui) else {
         return;
     };
     let runtime = runtime_now(ui);
@@ -596,7 +626,7 @@ fn path_of(runtime: &RuntimeNow) -> Option<AddPath> {
 /// mutex, which this one then holds until the add is over. A press that is not sent says why, as
 /// what the add came to. Either way the button waits for another read.
 pub fn add_pressed(ui: &Ui) {
-    let Some(root) = install_root(ui) else {
+    let Ok(root) = install_root(ui) else {
         return;
     };
     let runtime = runtime_now(ui);
@@ -1265,16 +1295,16 @@ fn lab_text(lab: &LabWords, labels: &Labels, lang: Lang) -> String {
 }
 
 /// The panel as it stands, into the window: its words in the language shown, its lists a row at a
-/// time, and the name's field only when it holds another name. And "+ Add Instance": off, and why,
-/// with no installation folder to read.
+/// time, and the name's field only when it holds another name. And "+ Add Instance": off, and which
+/// check failed, with no installation folder to read.
 pub fn paint(ui: &Ui) {
     let Some(window) = ui.workbench() else {
         return;
     };
     let labels = ui.labels();
-    let offered = install_root(ui).is_some();
-    window.set_add_offered(offered);
-    let unavailable = if offered { "" } else { labels.add_instance_unavailable };
+    let root = install_root(ui);
+    window.set_add_offered(root.is_ok());
+    let unavailable = root.err().map_or_else(String::new, |why| no_root_text(&why, labels));
     window.set_add_unavailable(unavailable.into());
     let Shown { data, emulators, games, servers, notes, alias } = {
         let model = ui.model.borrow();

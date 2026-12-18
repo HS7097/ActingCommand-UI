@@ -2559,7 +2559,11 @@ first slice"), which writes the entry and commits the configuration in one call 
 adds (`instance.added`) until a person resumes it; any other change to the `instances` (the applications) of the actingd
 configuration (`actingd_config`) is made by hand as the Runtime's installation notes describe, then the
 Runtime is restarted. The workbench's "Add Application" button opens the panel "Add an Application" in the
-main page's place (Workflow #492, slice C2), when the console was opened from an installation folder;
+main page's place (Workflow #492, slice C2), when the console finds its installation folder: opened from
+one, or with settings whose Runtime program and configuration lead to one as the workbench's tools find it
+(the program under `<root>\runtime\`, the configuration `<root>\actingd.config.json`). With none the button
+is off and the note under it says which check failed: the settings cannot be read, no program is set, no
+configuration is set, the program is not in a runtime folder, or the configuration is not that installation's;
 the note under the button says what the panel does, and the path of that configuration
 file is below it, selectable to copy. The panel reads, once as it opens and once more at each "Read
 Again", on a thread of its own and never on a clock, what `acui_source::add_instance::read_panel` reads
