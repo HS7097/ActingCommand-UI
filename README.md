@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
-  <img src="https://img.shields.io/badge/release-v0.12.81%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.81 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.82%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.82 pre-release">
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -46,17 +46,17 @@ Directory layout (PowerShell): `.\ui\` contains the extracted `acui-windows-<sha
 ## Interfaces and compatibility
 
 <details>
-<summary><strong>UI v0.12.81 (pre-release · 2026-12-17) interface revision matrix</strong></summary>
+<summary><strong>UI v0.12.82 (pre-release · 2026-12-19) interface revision matrix</strong></summary>
 
 <br/>
 
-`v0.12.81` is built on Runtime `main` commit `c2f26434` (after `v0.12.173`) and pairs with Runtime `v0.12.174` (supporting Android handset `acipb` settings/records in `ledger` 16 and anchored input overlays on translated displays in `ledger` 17). Compatibility depends on declared interface revision ranges rather than matching version numbers:
+`v0.12.82` is built on Runtime `main` commit `981220b8` (after `v0.12.174`) and pairs with Runtime `v0.12.174`. It reads `ledger` 18, in which an input intent may name the application whose window a plain tap was for (Workflow #515 NAMED-TAP), and speaks `runtime-client` 31; the console itself sends no such tap. A Runtime that writes `ledger` 18 needs this console first: a console that reads only up to `ledger` 17 cannot open an offline ledger page holding such a record. Compatibility depends on declared interface revision ranges rather than matching version numbers:
 
-| Interface | UI `v0.12.81` revisions | Pairing baseline (Runtime `v0.12.174`) |
+| Interface | UI `v0.12.82` revisions | Pairing baseline (Runtime `v0.12.174`) |
 |---|---|---|
 | `actingd-config` | `[5, 32]` | `[5, 55]` |
-| `ledger` | `[3, 17]` | `[3, 17]` |
-| `runtime-client` | `[12, 30]` | `[18, 30]` |
+| `ledger` | `[3, 18]` | `[3, 17]` |
+| `runtime-client` | `[12, 31]` | `[18, 30]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
 </details>

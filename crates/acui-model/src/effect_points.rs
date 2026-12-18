@@ -146,8 +146,9 @@ enum MapInEffect {
 
 /// The map in effect for an effect intent of device frame `frame_extent` under `recorded`, built
 /// again exactly as `input_as_sent` builds it (Runtime c2f26434
-/// `crates/ledger-forensics/src/input_pairing.rs:229-275`): the record's base on that frame; under
-/// a declared rule (`declared`, the game's or the instance's) with its `scale_by`, `scale_area`
+/// `crates/ledger-forensics/src/input_pairing.rs:229-275`, the same lines unchanged at 981220b8,
+/// whose change to that file is a test appended after line 923): the record's base on that frame;
+/// under a declared rule (`declared`, the game's or the instance's) with its `scale_by`, `scale_area`
 /// (the screen when it names none) and `anchor_area`, and the factor a rule by `factor` gave
 /// (`scale_num / scale_den`); for a rule that measures on the safe area, with the insets the
 /// record's frame carried, as its producer recorded them.

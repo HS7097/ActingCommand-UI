@@ -21,8 +21,8 @@ use acui_rows::{
     WriterFacts,
 };
 use acui_source::workbench::{
-    acipb_refusal, client_control, lifecycle_phase, pause_moment, runtime_notice, AcipbRefusal,
-    LifecyclePhase, PauseMoment, RuntimeNotice,
+    acipb_refusal, client_control, lifecycle_phase, named_tap_refusal, pause_moment,
+    runtime_notice, AcipbRefusal, LifecyclePhase, NamedTapRefusal, PauseMoment, RuntimeNotice,
 };
 use acui_source::{
     MaterialOutcome, OfflineFacts, OfflineReason, PauseStage, RuntimeInstance, SourceMode,
@@ -850,6 +850,9 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
         lines.extend(notice_lines(labels, &notice));
     } else if let Some(refusal) = acipb_refusal(event) {
         lines.extend(acipb_lines(labels, &refusal));
+    } else if let Some(refusal) = named_tap_refusal(event) {
+        let detail = named_tap_detail(labels, refusal).to_owned();
+        lines.push(field(labels, "pause_outcome", detail, refusal.code()));
     }
     lines.extend(
         links_named(&event.links)
@@ -997,6 +1000,31 @@ fn acipb_lines(labels: &Labels, refusal: &AcipbRefusal) -> Vec<FieldLine> {
         lines.push(field(labels, "acipb_problem", words, problem.clone()));
     }
     lines
+}
+
+/// Workflow #515 NAMED-TAP: a plain tap that named the application whose window it was for,
+/// refused with nothing pressed ([`NamedTapRefusal`]; Runtime 981220b8 runtime-host
+/// `host/foreground_gate.rs:142-151, 262-291`, contract `runtime.rs:5255-5268`), in a few words
+/// after its row's event name, which stays the record's own (`command.rejected` or
+/// `runtime.failed`), as its level does. Which application and which alias the refusal named, the
+/// public projection drops.
+fn named_tap_short(labels: &Labels, refusal: NamedTapRefusal) -> &'static str {
+    match refusal {
+        NamedTapRefusal::NotAllowed => labels.notice_named_tap_not_allowed,
+        NamedTapRefusal::NotAndroidHandset => labels.notice_named_tap_not_android_handset,
+        NamedTapRefusal::NotATap => labels.notice_named_tap_not_a_tap,
+        NamedTapRefusal::NotAPackage => labels.notice_named_tap_not_a_package,
+    }
+}
+
+/// The same refusal's detail: what it is and what to do, by its code.
+fn named_tap_detail(labels: &Labels, refusal: NamedTapRefusal) -> &'static str {
+    match refusal {
+        NamedTapRefusal::NotAllowed => labels.notice_named_tap_not_allowed_detail,
+        NamedTapRefusal::NotAndroidHandset => labels.notice_named_tap_not_android_handset_detail,
+        NamedTapRefusal::NotATap => labels.notice_named_tap_not_a_tap_detail,
+        NamedTapRefusal::NotAPackage => labels.notice_named_tap_not_a_package_detail,
+    }
 }
 
 /// A record of an unavailable instance's probes, of an instance's facts nearing their bound
@@ -1393,7 +1421,11 @@ fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold
         // #524 510b: a lifecycle record says its phase, on a page that asked for it.
         .or_else(|| lifecycle_phase(event).map(|phase| phase_words(labels, &phase)))
         // Workflow #515 ACIPB-WIRE: an input an ACIPB touch refused says that nothing was pressed.
-        .or_else(|| acipb_refusal(event).map(|refusal| acipb_short(labels, &refusal).to_owned()));
+        .or_else(|| acipb_refusal(event).map(|refusal| acipb_short(labels, &refusal).to_owned()))
+        // Workflow #515 NAMED-TAP: a refused named tap says that nothing was pressed, and why.
+        .or_else(|| {
+            named_tap_refusal(event).map(|refusal| named_tap_short(labels, refusal).to_owned())
+        });
     let event_name = match short {
         Some(short) => format!("{} · {}", event_text(labels, &raw_type), short),
         None => event_text(labels, &raw_type),
