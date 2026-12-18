@@ -1,30 +1,87 @@
-<p align="right">🌐 <b>English</b> · <a href="./README.zh-CN.md">简体中文</a></p>
+<p align="right"><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-# ActingCommand Console
+<div align="center">
 
-**⚠️ Pre-release, debug phase: interfaces, configuration and file formats still change, and only the newest version is supported.**
+<img src="crates/acui-app/assets/acui-256.png" width="64" alt="ActingCommand UI">
 
-This repository holds ActingCommand's **human console** `acui` and its **setup wizard** `acsetup`, both native programs. On one Runtime state root the console opens the ledger's official read face and renders the view pages the ledger itself hands out into a three-column interface (application card, timeline, detail pane); it reads the ledger and never writes it. It is not part of the Runtime; it is the Runtime's external, detachable client. Like the Runtime, these programs know no game: they contain no game logic and no game data, and a game comes in through the resource packs the Runtime loads.
+<h1>ActingCommand UI</h1>
 
-## Current state
+<p><strong>Native Windows console (Rust / Slint) and offline setup wizard</strong><br/><code>acui</code> controls scheduling through <a href="https://github.com/HS7097/ActingCommand-Runtime">Runtime</a> and displays each application's live frames, resource pools, tasks and goals; both ledger views are read-only, and exiting leaves <code>actingd</code> running</p>
 
-Written on 2026-12-17, for the newest release, **UI v0.12.81**.
+<p>
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
+  <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
+  <img src="https://img.shields.io/badge/release-v0.12.81%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.81 pre-release">
+  <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
+  <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
+</p>
 
-- **Release.** The newest release is UI v0.12.81, on this repository's [Releases](https://github.com/HS7097/ActingCommand-UI/releases) page: `acui-windows-<sha>.zip` and `SHA256SUMS`. The zip holds `acui.exe` (the console), `acsetup.exe` (the setup wizard), `LICENSE`, `README.md`, and the `BUILD-MANIFEST.json` that binds them to their commit. Every release is a pre-release, so GitHub marks none as "Latest"; take the one with the newest tag.
-- **Pairing.** v0.12.81 is built on the Runtime's main branch at commit c2f26434, after v0.12.173, and declares `actingd-config` [5, 32], `ledger` [3, 17], `runtime-client` [12, 30] and `runtime-outcomes` [1, 1]. It fits Runtime v0.12.73 to v0.12.173 and that commit, and does not fit v0.12.72 or earlier. A Runtime that writes ledger revision 17 (from commit c2f26434 on: on a display its rule translates, an input that follows a recognition target declaring its anchor records that anchor on the boxes its points were drawn in) needs this console first: UI v0.12.80 and earlier cannot read a ledger page or a record that holds such an input. This console draws such an input's points and boxes placed by that anchor, where the Runtime sent it. A Runtime with ACIPB, an Android phone's touch and capture through its InputBridge module (from commit ed6d713b on, `ledger` 16 and `runtime-client` 30), needs this console first: UI v0.12.79 and earlier cannot read its status or its records of a phone on ACIPB. On the settings page ACIPB is offered for an Android phone's touch and capture, never for an emulator or an iPhone, and the ledger window says when ACIPB did not press an input and why. The console reads its task names and the watchdog's status, and the setup wizard closes a Runtime, through the root's own Lab (`tools\actinglab.exe`): the Runtime's old `actingctl` is neither run nor required of an install set, so a Runtime without it fits. Stamina and the other pools shown above the resource readings need v0.12.158 or later (`runtime-client` 23); with an earlier Runtime they are not shown. The performance panel's choice of where the emulators run, foreground or background, and what a move between the two waits for, need v0.12.165 or later (`runtime-client` 25); with an earlier Runtime the row is not shown. While no Runtime runs, who asked it to shut down and when is said under the top bar and on the settings page from v0.12.166 on, as the watchdog's report says; with an earlier Runtime nothing is said. From v0.12.167 on (`runtime-client` 27) the console reads only the Runtime's facts it shows, by their key prefixes, so a store whose whole image is over one frame still answers them; with an earlier Runtime it reads the whole store, which such a store refuses. While an installer operation is under way at the Runtime's root (`install\current.json` there, or `install\writer.lock` held), the console runs no program under its `tools\` and waits until it is over. The add panel adds an application on an emulator at one press through the root's Lab (`instance add`, as `Lab-救急`): with the Runtime stopped it only writes the configuration file, the new application starting paused; with it running, from v0.12.132 on, it is usually added without a restart, else the other applications are held and the Runtime restarts. An `actinglab.exe` whose program path cannot be read is looked at again before it holds the add back. From v0.12.167 on (`runtime-client` 26) the ledger window also names each Runtime lifecycle record's phase, a shutdown request's decision with it. The ledger window's task box, which narrows an application's records to the runs of one task, needs v0.12.130 or later; with an earlier Runtime the box says so. A step's input is drawn with the boxes its points were drawn in, exactly where the Runtime sent it, online from v0.12.137 on, and offline for every record that keeps them. From v0.12.86 on, the Runtime writes ledger revision 10, which UI v0.12.33 and earlier cannot read offline; from v0.12.116 on, ledger revision 12, whose records of an iPhone's runs and of an application given a template score allowance UI v0.12.43 and earlier cannot read; from v0.12.141 on, ledger revision 13, whose records of a template passed by a second comparison on a resampled frame (written only while `execution.smoothed_retry.enabled` is on, off by default) UI v0.12.49 and earlier cannot read offline; from v0.12.165 on, ledger revision 14, whose records of a step an external program performs, and of an application whose display rule gives its scale factor, UI v0.12.74 and earlier cannot read (a step's tag online too); from v0.12.167 on, ledger revision 15, whose records of a text region read between two templates UI v0.12.76 and earlier cannot read. Whether two versions fit is decided by the interfaces both sides declare, not by version numbers. The 0.11 series is no longer maintained.
-- **What the console does today.** It reads the ledger in a timeline beside a detail pane, its filters on two named rows, alike rows close in time folded into one line that opens on a click, and the application card in a pane shown on a press. On the main page each application's card says its state in short, and an instance (one emulator or phone) that serves several applications (the games on it) shows them under its own row, and the right column has three tabs, Live View, Daily Tasks and Goals. Under an application's live view are its resource readings as the Runtime read them, stamina and its like first; a click on an instance's row shows its page, its picture and a tile of each application's readings, which a click opens whole. Through the Runtime's `ui` channel it also pauses and resumes scheduling (Pause All and Put All on Duty in the one-row top bar, each acting only when held, Pause This Application's Scheduling, and for such an instance Pause the Whole Instance's Scheduling), sets goals on the Goals tab, and starts the Runtime or asks it to close (that too only when held). On the settings page, a table of the applications, one row each and an instance's applications under it, says each one's quiet times, emulator start, idle action and backends and whether its instance's emulator ran when last read, and switches the backends in place. On a frame, it draws where a step's input landed as the Runtime sent it, on a special resolution laid out by a rule (a translated frame) too. The interface comes in Chinese and English, with three text sizes and two themes, and in Modern Flat three looks: light and dark on a gradient behind see-through cards, and all black for OLED screens, the windows' title bars following them; light and dark can show a picture of your own in the gradient's place. **From v0.12.63 on, a console whose settings file never named a look shows light**: before, it followed the system.
-- **What the setup wizard does today.** From an install set, `acsetup` installs the Runtime, the tools and the console into one new folder and connects the games that are signed in on MuMu emulators or on Android handsets connected over USB; it uses no network and downloads nothing. A handset can be connected and its screen shown, while running tasks on a handset waits for a later version. An install set is put together separately (`tools/make_install_set.py`), and no install set is published at present.
-- **Not there yet.** The table of the applications changes only the backends; quiet times, the emulator's start and the idle action are still changed under each application's Auto Rules on the main page. Add Application opens a panel that reads which emulators, games and servers can be picked and checks the name, and once every prerequisite is met one press of its Add adds an application on an emulator through the installation's own Lab; an application on a phone is still added with `actinglab instance add` from the Runtime's Tools (the Runtime calls an application an instance).
-- **Real-device status.** On the project's own machine the console is used with the Runtime of the 0.12 series; the Runtime there schedules six MuMu instances, and routine batches run every day by catalog with four standard packs. The standard packs are not published.
+<p>
+  <a href="https://github.com/HS7097/ActingCommand">Project overview</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/releases">UI Releases</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases">Runtime Releases</a> ·
+  <a href="REFERENCE.md">Reference</a> ·
+  <a href="model/">Offline modelling tool</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/issues">Issues</a>
+</p>
 
-## Documents
+</div>
 
-- [REFERENCE.md](./REFERENCE.md): the detailed reference moved out of this page (how the versions fit together, the data source, running, the settings file, the launcher, the setup wizard, the four layers and four crates, what the read face blocks); it is not updated with every release.
-- What each version changed: the notes of each release on the [Releases](https://github.com/HS7097/ActingCommand-UI/releases) page.
-- [model/README.md](./model/README.md): the offline modelling tool `acmodel`, which lives in this repository.
+---
 
-## License
+## Launch and offline ledger
 
-`GPL-3.0-only`. The repository includes the full LICENSE text; the workspace `license` field and the SPDX header of every `.rs` / `.slint` file agree with it. The interface is rendered by [Slint](https://slint.dev), used under its GPLv3 licensing option. The Runtime crates depended on (contract / display-adapter / ledger / ledger-forensics / runtime-client / runtime-config) are `AGPL-3.0-only`, and the two combine under GPLv3 section 13.
+Directory layout (PowerShell): `.\ui\` contains the extracted `acui-windows-<sha>.zip` verified against `SHA256SUMS`; `.\AC\` is an existing single-root installation.
 
-No source code of another automation project is in this repository. The upstream license matrix of the whole family is in the umbrella repository's [LICENSE_POLICY.md](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md).
+```powershell
+.\ui\acui.exe --root "$PWD\AC" --lang en
+```
+
+- `--root` selects the installation directory containing `actingd.config.json`.
+- A standalone console can inspect a ledger copy offline: `.\ui\acui.exe --state-root <state-root-copy> --source offline`.
+
+> [!NOTE]
+> The UI distribution excludes the preassembled installation set required by `acsetup`. Emulator applications can be registered in one press from the console's **Add Application** panel (through the installation's own `actinglab.exe`), while handset applications register with Lab's `instance add`. The settings matrix switches backends in place (including Android handset `acipb` touch and capture), while quiet times, emulator start and idle actions live in each application's Auto Rules.
+
+## Interfaces and compatibility
+
+<details>
+<summary><strong>UI v0.12.81 (pre-release · 2026-12-17) interface revision matrix</strong></summary>
+
+<br/>
+
+`v0.12.81` is built on Runtime `main` commit `c2f26434` (after `v0.12.173`) and pairs with Runtime `v0.12.174` (supporting Android handset `acipb` settings/records in `ledger` 16 and anchored input overlays on translated displays in `ledger` 17). Compatibility depends on declared interface revision ranges rather than matching version numbers:
+
+| Interface | UI `v0.12.81` revisions | Pairing baseline (Runtime `v0.12.174`) |
+|---|---|---|
+| `actingd-config` | `[5, 32]` | `[5, 55]` |
+| `ledger` | `[3, 17]` | `[3, 17]` |
+| `runtime-client` | `[12, 30]` | `[18, 30]` |
+| `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
+
+</details>
+
+## References and licensing
+
+- **Documentation & tools**: [Reference](https://github.com/HS7097/ActingCommand-UI/blob/main/REFERENCE.md) · [Offline modelling tool](https://github.com/HS7097/ActingCommand-UI/tree/main/model) · [Report an issue](https://github.com/HS7097/ActingCommand-UI/issues)
+
+<details>
+<summary>Project roster</summary>
+
+<br/>
+
+| Role | Member / Models |
+|---|---|
+| Chief Executive Officer & Chairman | HS7097 |
+| Chief Technology Officer & Chief Architect | Claude Opus 5.5 · GPT‑6 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · GPT‑5.5 |
+| Board Secretary & Chief Audit Officer | Claude Opus 5.5 · GPT‑6.3 Astra · Claude Fable 5.2 · Claude Fable 5.1 · Claude Fable 5 · Claude Opus 4.8 · Gemini‑4 Neon |
+| Principal Engineer | GPT‑6 Astra · Claude Opus 5.5 · GPT‑5.6 Sol · GPT‑5.5 |
+| Director of Fleet Operations | Gemini‑4 Neon · Gemini‑4 Carbon · GPT‑6 Astra |
+| Fleet Supervisor | GPT‑6 Sol Daybreak · GPT‑5.6 Sol Daybreak · DeepSeek V4.1 Flash 1017 |
+| Business Operations Lead | Gemini‑4 Carbon · Gemini‑4 Argon · Gemini‑4 Neon · Gemini‑4 Hydrogen |
+
+</details>
+
+---
+
+[GPL-3.0-only](LICENSE) · [Slint](https://slint.dev) is used under GPLv3. The UI combines with AGPL-3.0-only Runtime components under GPLv3 section 13. See the [license policy](https://github.com/HS7097/ActingCommand/blob/main/LICENSE_POLICY.md).
