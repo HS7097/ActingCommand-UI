@@ -36,8 +36,9 @@
 //! technical log.
 //!
 //! **After an add** (slice E2): what one leaves, dealt with by one button under the lines on an
-//! earlier add left unfinished, again at one press with no confirmation, and what it does beside it
-//! (`offered`, one at a time):
+//! earlier add left unfinished, again at one press with no confirmation, and what it does beside it.
+//! Which is offered, one at a time, and when it can be pressed is `acui_source::add_recover`'s, held by
+//! its tests:
 //!
 //! - "Finish the operation" (`acui_source::add_instance::run_finish`): for an add the read found
 //!   interrupted (`LeftAdd::Interrupted`), and for an operation that an add, a release or a finish of
@@ -49,7 +50,7 @@
 //!   Lab refuses to release beside one.
 //!
 //! Either can be pressed only on the newest read, with no read and no run out and nothing pressed
-//! since (`recover_ready`); the release only while the Runtime answers, as it did at that read, and
+//! since (`Recovery::ready`); the release only while the Runtime answers, as it did at that read, and
 //! with it stopped the panel says to start it from the top bar first. The newest `Status` at the
 //! press (`Model::status_seen`) settles whether the new application is paused before the others are
 //! released. It runs as the add does, on a thread of its own (`RECOVER_THREAD`) with the root's add
@@ -66,12 +67,13 @@ use std::time::{Duration, Instant};
 
 use acui_source::add_instance::{
     alias_trouble, backend_problem, hold_add_mutex, offered_alias, phones_not_here, read_panel,
-    like_member_said, run_add, run_finish, run_release, starts_emulator_said, stopped_add, AddPath,
+    like_member_said, run_add, run_finish, run_release, starts_emulator_said, AddPath,
     AddRequest, AddResult, AddRun, Ask, EmulatorRow, FinishResult, FinishRun, GameChoice, Gate,
     HeldMutex, HoldAfter, Item, LabWords, Lang, LeftAdd, Online, Panel, Pending, Release,
     ReleaseResult, ReleaseRun, Route, RuntimeNow, Said, Take, ADD_TIMEOUT, CAPTURE_BACKENDS,
     DEFAULT_BACKEND, TOUCH_BACKENDS,
 };
+use acui_source::add_recover::{Act, RecoverOff, Recovery};
 use acui_source::install_guard::InstallState;
 use serde_json::Value;
 use slint::SharedString;
@@ -169,33 +171,23 @@ impl Kind {
     }
 }
 
-/// What is left to do after an add (slice E2), as its button sends it.
-#[derive(Clone)]
-enum Act {
-    /// The other applications released from this hold (`run_release`).
-    Release(Release),
-    /// This operation, stopped half-way, finished (`run_finish`).
-    Finish(String),
+/// Which press `act` is.
+fn kind_of(act: &Act) -> Kind {
+    match act {
+        Act::Release(_) => Kind::Release,
+        Act::Finish(_) => Kind::Finish,
+    }
 }
 
-impl Act {
-    fn kind(&self) -> Kind {
-        match self {
-            Self::Release(_) => Kind::Release,
-            Self::Finish(_) => Kind::Finish,
-        }
-    }
-
-    /// What it sends, for the log.
-    fn line(&self) -> String {
-        match self {
-            Self::Release(release) => format!(
-                "the hold {}, the new application {}",
-                release.reason,
-                release.new_alias.as_deref().unwrap_or("(not known)")
-            ),
-            Self::Finish(id) => format!("the operation {id}"),
-        }
+/// What `act` sends, for the log.
+fn act_line(act: &Act) -> String {
+    match act {
+        Act::Release(release) => format!(
+            "the hold {}, the new application {}",
+            release.reason,
+            release.new_alias.as_deref().unwrap_or("(not known)")
+        ),
+        Act::Finish(id) => format!("the operation {id}"),
     }
 }
 
@@ -307,9 +299,16 @@ impl AddPanel {
         self.adding.is_some() || self.recovering.is_some()
     }
 
-    /// The newest read, when it came and nothing was pressed since.
-    fn fresh(&self) -> Option<&Panel> {
-        self.panel().filter(|_| !self.stale)
+    /// What `acui_source::add_recover` decides on.
+    fn recovery(&self) -> Recovery<'_> {
+        Recovery {
+            running: self.busy(),
+            reading: self.out.is_some(),
+            stale: self.stale,
+            read: self.panel(),
+            hold: self.hold.as_ref(),
+            interrupted: self.interrupted.as_deref(),
+        }
     }
 
     /// After a read: the hold goes once the Runtime's pauses show it no more, and the interrupted
@@ -1014,7 +1013,7 @@ fn run_line(run: &AddRun) -> String {
 /// An add is over, on the event loop: what it came to, in the log first (so that one landing once
 /// the window is gone is not lost) and on the panel. An application added takes the emulator and the
 /// name: they are let go, and the next read offers others. A hold it says stays, or its own operation
-/// interrupted, is what the panel offers to deal with next (`offered`).
+/// interrupted, is what the panel offers to deal with next (`Recovery::offered`).
 fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
     let ms = took.as_millis();
     let line = match &run {
@@ -1070,124 +1069,8 @@ fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
 // ---------------------------------------------------------------------------------------------
 // What is left to do after an add (slice E2).
 
-/// What the panel offers to do after an add, if anything: the operation stopped half-way finished
-/// first, since the Lab refuses to release a hold beside one, else the other applications released.
-fn offered(state: &AddPanel) -> Option<Act> {
-    let finish = finish_offer(state).map(Act::Finish);
-    finish.or_else(|| release_offer(state).map(Act::Release))
-}
-
-/// The operation to finish: the add the newest read found interrupted, or the one a run here answered
-/// interrupted while that read finds it stopped half-way, or ended and not wrapped up, which the Lab's
-/// `op resume` does. One that runs or may run is not offered. With something pressed since that read,
-/// or a read that cannot tell, the one a run here answered interrupted.
-fn finish_offer(state: &AddPanel) -> Option<String> {
-    let known = state.interrupted.clone();
-    let Some(panel) = state.fresh() else {
-        return known;
-    };
-    if let Ok(Some(LeftAdd::Interrupted { operation_id, .. })) = &panel.left {
-        return Some(operation_id.clone());
-    }
-    match &panel.pending {
-        Ok(Pending::StoppedHalfway { operation, .. } | Pending::Ended { operation, .. }) => {
-            known.filter(|id| *id == operation.operation_id)
-        }
-        Ok(Pending::None | Pending::Running { .. } | Pending::MaybeRunning { .. } | Pending::Changing) => None,
-        Err(_) => known,
-    }
-}
-
-/// The hold to release: the one the newest read found, shown by the Runtime or, with the Runtime
-/// stopped, left by the add's journal; its new application, when the read names none, as the add that
-/// just ended named it. With something pressed since that read, or a read that cannot tell (it failed,
-/// or the Runtime did not answer), the one the add that just ended said stays.
-fn release_offer(state: &AddPanel) -> Option<Release> {
-    let known = state.hold.clone();
-    let Some(panel) = state.fresh() else {
-        return known;
-    };
-    let mut release = match &panel.left {
-        Ok(Some(LeftAdd::FailedStopped { journal, .. })) => {
-            // `read_left` names it only once the journal reads so.
-            let reason = stopped_add(journal).ok().flatten()?.hold?;
-            Release { reason, new_alias: None }
-        }
-        Ok(Some(left)) => left.release()?,
-        Ok(None) if matches!(panel.runtime, RuntimeNow::Online(_)) => return None,
-        Ok(None) | Err(_) => return known,
-    };
-    if release.new_alias.is_none() {
-        release.new_alias = known.filter(|known| known.reason == release.reason).and_then(|known| known.new_alias);
-    }
-    Some(release)
-}
-
-/// Why what the panel offers after an add cannot be pressed.
-enum RecoverOff {
-    /// An add, a release or a finish is out: the panel says what it does.
-    Running,
-    Reading,
-    /// This console starts the Runtime, or unlocks it.
-    Starting,
-    /// The Runtime that runs is not this installation's.
-    OtherRoot,
-    /// A release with the Runtime not running.
-    Stopped,
-    /// A release with a Runtime that does not answer.
-    Silent,
-    /// One of the panel's buttons was pressed since the newest read came.
-    Stale,
-    /// The newest read failed.
-    Unread,
-    /// A release, and the Runtime did not answer yet at the newest read.
-    Changed,
-    /// The newest read could not tell what is left.
-    Untold,
-}
-
-/// Whether `act` can be pressed now, and the root's Lab that runs it: on the newest read, with no read
-/// and no run out and nothing pressed since, what is left told by that read; a release only while the
-/// Runtime answers and answered at that read. A finish may run with the Runtime stopped: the Lab
-/// decides by the operation, which may have stopped it.
-fn recover_ready(state: &AddPanel, act: &Act, runtime: &RuntimeNow) -> Result<PathBuf, RecoverOff> {
-    if state.busy() {
-        return Err(RecoverOff::Running);
-    }
-    if state.out.is_some() {
-        return Err(RecoverOff::Reading);
-    }
-    match (runtime, act) {
-        (RuntimeNow::Starting, _) => return Err(RecoverOff::Starting),
-        (RuntimeNow::NotThisRoot, _) => return Err(RecoverOff::OtherRoot),
-        (RuntimeNow::Online(_), _) | (_, Act::Finish(_)) => {}
-        (RuntimeNow::Stopped, Act::Release(_)) => return Err(RecoverOff::Stopped),
-        (
-            RuntimeNow::Unknown | RuntimeNow::NoAnswer | RuntimeNow::Trouble | RuntimeNow::ThreadFailed,
-            Act::Release(_),
-        ) => return Err(RecoverOff::Silent),
-    }
-    if state.stale {
-        return Err(RecoverOff::Stale);
-    }
-    let Some(panel) = state.panel() else {
-        return Err(RecoverOff::Unread);
-    };
-    let told = match act {
-        Act::Release(_) if !matches!(panel.runtime, RuntimeNow::Online(_)) => {
-            return Err(RecoverOff::Changed);
-        }
-        Act::Release(_) => panel.left.is_ok(),
-        Act::Finish(_) => panel.pending.is_ok(),
-    };
-    match panel.lab.program() {
-        Some(program) if told => Ok(program.to_path_buf()),
-        _ => Err(RecoverOff::Untold),
-    }
-}
-
 /// What the panel offers after an add, pressed: sent at once, with no confirmation, when it can be
-/// (`recover_ready`) and no other console holds the root's add mutex, which this one then holds until
+/// (`Recovery::ready`) and no other console holds the root's add mutex, which this one then holds until
 /// it is over. A press that is not sent says why, as what it came to. Either way the panel's buttons
 /// wait for another read.
 pub fn recover_pressed(ui: &Ui) {
@@ -1198,8 +1081,9 @@ pub fn recover_pressed(ui: &Ui) {
     let (offer, seen) = {
         let model = ui.model.borrow();
         let state = model.add_panel();
-        let offer = offered(state).map(|act| {
-            let ready = recover_ready(state, &act, &runtime);
+        let recovery = state.recovery();
+        let offer = recovery.offered().map(|act| {
+            let ready = recovery.ready(&act, &runtime);
             (act, ready)
         });
         (offer, model.status_seen())
@@ -1209,7 +1093,7 @@ pub fn recover_pressed(ui: &Ui) {
         report::log_quiet(RECOVER_THREAD, "release or finish pressed while it cannot be sent: nothing sent");
         return;
     };
-    let kind = act.kind();
+    let kind = kind_of(&act);
     let seq = {
         let mut model = ui.model.borrow_mut();
         let state = model.add_panel_mut();
@@ -1222,7 +1106,7 @@ pub fn recover_pressed(ui: &Ui) {
         }
         state.pressed
     };
-    let line = format!("{} {seq} pressed: {}; {}", kind.word(), act.line(), runtime_line(&runtime));
+    let line = format!("{} {seq} pressed: {}; {}", kind.word(), act_line(&act), runtime_line(&runtime));
     report::log(RECOVER_THREAD, &line);
     let (zh, en) = (Language::Zh.labels(), Language::En.labels());
     let other = Said::new(zh.add_recover_not_sent_other, en.add_recover_not_sent_other);
@@ -1675,15 +1559,16 @@ fn shown(state: &AddPanel, runtime: &RuntimeNow, labels: &Labels) -> Shown {
         data.backend_trouble = problem.in_lang(lang).into();
     }
     // After an add: what is offered, what a press does, whether it can be pressed and why not.
-    if let Some(act) = offered(state) {
+    let recovery = state.recovery();
+    if let Some(act) = recovery.offered() {
         data.recover_shown = true;
-        data.recover_label = match act.kind() {
+        data.recover_label = match kind_of(&act) {
             Kind::Finish => labels.add_finish,
             Kind::Add | Kind::Release => labels.add_release,
         }
         .into();
         data.recover_after = act_text(&act, labels).into();
-        match recover_ready(state, &act, runtime) {
+        match recovery.ready(&act, runtime) {
             Ok(_) => data.recover_enabled = true,
             Err(off) => data.recover_off = recover_off_text(&off, labels).into(),
         }

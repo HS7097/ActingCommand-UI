@@ -83,6 +83,8 @@ use anyhow::{anyhow, bail, Result};
 use crate::workbench::Obstacle;
 
 pub mod add_instance;
+/// Workflow #492 E3: what the add panel offers after an add, and when it can be pressed.
+pub mod add_recover;
 /// #524 509z: where the emulator host program runs and where its next start belongs.
 pub mod host_desk;
 /// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).
