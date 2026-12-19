@@ -31,10 +31,11 @@
 //! `kind` comes back with it, which reads as the same entry), whole days of the file's own
 //! included, and nothing of the entry's shape is spelled here. Before it goes, the list is read
 //! back by the same parser, and its size is held against the contract's bound on one value, which
-//! the client would otherwise refuse to send at all. The idle action is set only to nothing or to
-//! closing the game ([`IdleChoice`]): stopping the emulator cannot be spelled here (the owner's ruling
-//! 157), and an instance set to it in the file is shown so until a person picks one of the two.
-//! Each goes once, whatever comes back.
+//! the client would otherwise refuse to send at all. The idle action is set only to nothing, to
+//! closing the game or, since Workflow #526, to resting at home ([`IdleChoice`]), of which an
+//! instance is offered what its device and its Runtime take ([`IdleOffer`]): stopping the emulator
+//! cannot be spelled here (the owner's ruling 157), and an instance set to it in the file is shown
+//! so until a person picks another. Each goes once, whatever comes back.
 
 use std::fmt;
 
@@ -46,8 +47,8 @@ use actingcommand_runtime_config::{
 };
 
 use super::{
-    ConfigEdit, SettingSource, SettingsRead, ShownParameter, ShownValue, IDLE_AUTO,
-    IDLE_CLOSE_APP, IDLE_NONE, IDLE_STOP_EMULATOR,
+    groups, ConfigEdit, ConfigRead, SettingSource, SettingsRead, ShownParameter, ShownValue,
+    IDLE_AUTO, IDLE_CLOSE_APP, IDLE_NONE, IDLE_RETURN_HOME, IDLE_STOP_EMULATOR,
 };
 
 /// What [`SettingsRead`] keeps of a blackout list's row: its entries as the Runtime's parser reads
@@ -290,20 +291,79 @@ fn base36(mut number: u64) -> String {
 }
 
 /// What an instance does when it has no task soon, as a person may set it here: never stopping
-/// its emulator, which this console does not offer (the owner's ruling 157).
+/// its emulator, which this console does not offer (the owner's ruling 157). Which of them an
+/// instance is offered is [`IdleOffer`]'s to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdleChoice {
     /// `none`.
     Nothing,
     /// `close_app`: the game's application is stopped inside the emulator.
     CloseGame,
+    /// `return_home` (Workflow #526 A1): with no task near, or none at all, the instance goes to
+    /// its game's home page, once each time it falls idle, and nothing is ever closed or stopped
+    /// (Runtime 0e53af5a `contracts/runtime-config.md:1540-1548`).
+    RestAtHome,
 }
 
 impl IdleChoice {
+    /// Every choice, in the order the panel has them.
+    pub const ALL: [Self; 3] = [Self::Nothing, Self::CloseGame, Self::RestAtHome];
+
+    /// The action whose word is sent; the threshold a rest is built with here changes no word.
     fn action(self) -> IdleAction {
         match self {
             Self::Nothing => IdleAction::None,
             Self::CloseGame => IdleAction::CloseApp,
+            Self::RestAtHome => IdleAction::ReturnHome(0),
+        }
+    }
+}
+
+/// The first `actingd-config` revision that has `return_home`, and the first that takes it of a
+/// member of a device group of several (Runtime 0e53af5a `contracts/component-interfaces.md:158,
+/// 159`): a Runtime that declares less refuses the change (`out_of_range`, `section_check`).
+const REST_REVISION: u64 = 57;
+const MEMBER_REST_REVISION: u64 = 58;
+
+/// Whether resting at home is offered, or why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestOffer {
+    Offered,
+    /// The Runtime declares a revision that does not take it of this instance.
+    RuntimeBefore,
+    /// What the Runtime declares does not read.
+    Unknown,
+}
+
+/// Which idle actions an instance is offered (Workflow #526).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleOffer {
+    /// It is a member of a device group of several, whose device rests by the member in front and
+    /// takes no action that closes or stops anything: the Runtime refuses each of a member
+    /// (Runtime 0e53af5a `contracts/device-group.md:1223`).
+    pub member: bool,
+    pub rest: RestOffer,
+}
+
+impl IdleOffer {
+    /// What an instance is offered, `member` when it is one of a device group of several, by the
+    /// highest `actingd-config` revision its Runtime declares, `None` when that does not read.
+    pub fn of(member: bool, declared: Option<u64>) -> Self {
+        let needed = if member { MEMBER_REST_REVISION } else { REST_REVISION };
+        let rest = match declared {
+            Some(revision) if revision >= needed => RestOffer::Offered,
+            Some(_) => RestOffer::RuntimeBefore,
+            None => RestOffer::Unknown,
+        };
+        Self { member, rest }
+    }
+
+    /// Whether `choice` can be picked.
+    pub fn offers(self, choice: IdleChoice) -> bool {
+        match choice {
+            IdleChoice::Nothing => true,
+            IdleChoice::CloseGame => !self.member,
+            IdleChoice::RestAtHome => self.rest == RestOffer::Offered,
         }
     }
 }
@@ -313,7 +373,8 @@ impl IdleChoice {
 pub enum IdleNow {
     Nothing,
     CloseGame,
-    /// `stop_emulator`: only shown. Either [`IdleChoice`] replaces it.
+    RestAtHome,
+    /// `stop_emulator`: only shown. Any [`IdleChoice`] replaces it.
     StopEmulator,
     /// `auto` (IDLE-2: a tier by the idle time, up to stopping the emulator): only shown too.
     Auto,
@@ -326,9 +387,20 @@ impl IdleNow {
         match word {
             IDLE_NONE => Self::Nothing,
             IDLE_CLOSE_APP => Self::CloseGame,
+            IDLE_RETURN_HOME => Self::RestAtHome,
             IDLE_STOP_EMULATOR => Self::StopEmulator,
             IDLE_AUTO => Self::Auto,
             other => Self::Other(other.to_owned()),
+        }
+    }
+
+    /// The choice it is; none for one only shown.
+    pub fn choice(&self) -> Option<IdleChoice> {
+        match self {
+            Self::Nothing => Some(IdleChoice::Nothing),
+            Self::CloseGame => Some(IdleChoice::CloseGame),
+            Self::RestAtHome => Some(IdleChoice::RestAtHome),
+            Self::StopEmulator | Self::Auto | Self::Other(_) => None,
         }
     }
 }
@@ -436,6 +508,15 @@ impl SettingsRead {
     }
 }
 
+impl ConfigRead {
+    /// Which idle actions the instance of `instance_id` is offered, by the device groups the
+    /// configuration names and what the Runtime declares.
+    pub fn idle_offer(&self, instance_id: &str) -> IdleOffer {
+        let member = groups::of_several(&self.device_groups, instance_id);
+        IdleOffer::of(member, self.config_revision.as_ref().ok().copied())
+    }
+}
+
 impl ConfigEdit {
     /// The blackout list as `list` has it, as an online value of the key of whose it is, the
     /// host's or an instance's own: its entries as the Runtime's parser reads them, each written as
@@ -506,5 +587,68 @@ impl ConfigEdit {
             key: instance_key(instance_id, START_EMULATOR),
             value: None,
         }])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use actingcommand_runtime_config::idle;
+
+    use super::{IdleChoice, IdleNow, IdleOffer, RestOffer};
+
+    #[test]
+    fn resting_is_offered_by_the_revision_the_runtime_declares() {
+        for (member, declared, rest) in [
+            (false, None, RestOffer::Unknown),
+            (false, Some(0), RestOffer::RuntimeBefore),
+            (false, Some(56), RestOffer::RuntimeBefore),
+            (false, Some(57), RestOffer::Offered),
+            (false, Some(58), RestOffer::Offered),
+            (false, Some(70), RestOffer::Offered),
+            (true, None, RestOffer::Unknown),
+            (true, Some(56), RestOffer::RuntimeBefore),
+            (true, Some(57), RestOffer::RuntimeBefore),
+            (true, Some(58), RestOffer::Offered),
+            (true, Some(70), RestOffer::Offered),
+        ] {
+            let offer = IdleOffer::of(member, declared);
+            assert_eq!(offer, IdleOffer { member, rest }, "member {member}, {declared:?}");
+            assert!(offer.offers(IdleChoice::Nothing), "member {member}, {declared:?}");
+            assert_eq!(offer.offers(IdleChoice::CloseGame), !member, "{declared:?}");
+            assert_eq!(
+                offer.offers(IdleChoice::RestAtHome),
+                rest == RestOffer::Offered,
+                "member {member}, {declared:?}"
+            );
+        }
+    }
+
+    /// What a member of several is offered is what the pinned Runtime takes of one.
+    #[test]
+    fn a_member_is_offered_only_what_closes_nothing() {
+        let offer = IdleOffer::of(true, Some(58));
+        let offered: Vec<&str> = IdleChoice::ALL
+            .into_iter()
+            .filter(|choice| offer.offers(*choice))
+            .map(|choice| choice.action().as_str())
+            .collect();
+        assert_eq!(offered, idle::NEVER_CLOSING_TOKENS);
+    }
+
+    #[test]
+    fn every_action_of_the_pinned_runtime_has_a_name_and_only_three_are_choices() {
+        for choice in IdleChoice::ALL {
+            assert_eq!(IdleNow::of(choice.action().as_str()).choice(), Some(choice));
+        }
+        let only_shown: Vec<&str> = idle::ACTION_TOKENS
+            .iter()
+            .copied()
+            .filter(|word| IdleNow::of(word).choice().is_none())
+            .collect();
+        assert_eq!(only_shown, ["stop_emulator", "auto"]);
+        for word in idle::ACTION_TOKENS {
+            assert!(!matches!(IdleNow::of(word), IdleNow::Other(_)), "{word}");
+        }
+        assert_eq!(IdleNow::of("later").choice(), None);
     }
 }

@@ -34,7 +34,7 @@
 //! Runtime may still be switching the device, and the settings' version stays as it was until
 //! the switch commits at its end, so only a snapshot read once the switch is over tells.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use acui_rows::code;
@@ -663,6 +663,33 @@ pub(super) fn read(records: &[RuntimeFactRecord]) -> BTreeMap<String, InstanceBa
         backends.selfcheck = checks.remove(instance).unwrap_or_default();
     }
     groups
+}
+
+/// Workflow #526: the instance ids of the handsets, whatever their system: every instance whose
+/// `device_kind` row says `handset`. An iOS one names no backend, so [`read`] has none of it.
+pub(super) fn handsets(records: &[RuntimeFactRecord]) -> BTreeSet<String> {
+    records
+        .iter()
+        .filter(|record| {
+            record.scope == RuntimeFactScope::Runtime
+                && record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX)
+        })
+        .filter_map(|record| match &record.value {
+            FactValue::RecordList(rows) => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|row| {
+            let Some(FactScalar::String(key)) = row.get(ROW_KEY) else {
+                return None;
+            };
+            let (key_row, instance) = find_row(key)?;
+            (key_row.name == KeyName::PerInstance(DEVICE_KIND)
+                && device_kind(row) == Ok(DeviceKind::Handset))
+            .then(|| instance.map(str::to_owned))
+            .flatten()
+        })
+        .collect()
 }
 
 /// A handset's kind by its system: an iOS one by `ios`, an Android one by `android` or no row

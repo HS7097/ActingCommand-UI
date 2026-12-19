@@ -142,7 +142,7 @@ use acui_source::workbench::backends::{
 };
 use acui_source::workbench::groups::Place;
 use acui_source::workbench::rules::{
-    IdleChoice, IdleNow, NewWeekly, QuietNotSent, QuietOf, QuietRead, RuleSetting,
+    IdleChoice, IdleNow, IdleOffer, NewWeekly, QuietNotSent, QuietOf, QuietRead, RuleSetting,
 };
 use acui_source::workbench::{
     configure, pause_account, pause_global, pause_verdict, ActivityKind, ConfigEdit, ConfigOutcome,
@@ -2310,8 +2310,14 @@ pub struct IdleRule {
     /// The action in effect, where it comes from and whether the Runtime takes a change of it;
     /// `None` when it does not read: shown so, never changed.
     pub now: Option<RuleSetting<IdleNow>>,
-    /// A change can be sent now: nothing holds the rules, and it reads and is settable. Either
-    /// choice replaces stopping the emulator, which is not one here.
+    /// Which choices it is offered, by its device and its Runtime (Workflow #526).
+    pub offer: IdleOffer,
+    /// Why what the Runtime declares does not read, while it does not: for the log.
+    pub declared_unread: Option<String>,
+    /// It is on a phone it shares with no other application.
+    pub lone_phone: bool,
+    /// A change can be sent now: nothing holds the rules, and it reads and is settable. Any
+    /// choice offered replaces stopping the emulator, which is not one here.
     pub can_write: bool,
     /// "Back to the file's setting", while the action in effect is an online one.
     pub back_to_file: bool,
@@ -2380,7 +2386,11 @@ pub fn rules_view(
     let idle_now = settings.idle(id);
     let stops_emulator =
         idle_now.as_ref().is_some_and(|now| now.value == IdleNow::StopEmulator);
+    let offer = read.idle_offer(id);
     let idle = IdleRule {
+        offer,
+        declared_unread: read.config_revision.as_ref().err().cloned(),
+        lone_phone: !offer.member && read.handsets.contains(id),
         can_write: open && idle_now.as_ref().is_some_and(|now| now.settable),
         back_to_file: idle_now.as_ref().is_some_and(|now| now.source == SettingSource::Online),
         no_device: !instance.physical,
@@ -3775,12 +3785,14 @@ fn send_quiet(ui: &Ui, of: &QuietOf, edit: ConfigEdit) {
     }
 }
 
-/// One of the idle action's two choices, once, unless it is the one in effect. Stopping the
-/// emulator in effect is replaced by either.
+/// One of the idle action's choices the account is offered, once, unless it is the one in effect.
+/// Stopping the emulator in effect is replaced by any.
 pub fn idle_picked(ui: &Ui, choice: IdleChoice) {
     let picked = rules_pressed(ui).filter(|rules| {
         let idle = &rules.idle;
-        idle.can_write && !idle.now.as_ref().is_some_and(|now| is_choice(&now.value, choice))
+        idle.can_write
+            && idle.offer.offers(choice)
+            && idle.now.as_ref().and_then(|now| now.value.choice()) != Some(choice)
     });
     match picked {
         Some(rules) => {
@@ -3789,14 +3801,6 @@ pub fn idle_picked(ui: &Ui, choice: IdleChoice) {
         }
         None => paint::rescue(ui),
     }
-}
-
-/// Whether the idle action in effect is `choice`.
-fn is_choice(now: &IdleNow, choice: IdleChoice) -> bool {
-    matches!(
-        (now, choice),
-        (IdleNow::Nothing, IdleChoice::Nothing) | (IdleNow::CloseGame, IdleChoice::CloseGame)
-    )
 }
 
 /// The idle action's "back to the file's setting", once: the file's, or the section's when the

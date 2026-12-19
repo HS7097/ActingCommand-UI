@@ -46,7 +46,9 @@ use acui_source::workbench::goals::{
 use acui_source::workbench::inventory::{self, Amount, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
 use acui_source::workbench::preview::Overlay;
-use acui_source::workbench::rules::{IdleChoice, IdleNow, QuietOf, QuietRead, QuietShown};
+use acui_source::workbench::rules::{
+    IdleChoice, IdleNow, QuietOf, QuietRead, QuietShown, RestOffer,
+};
 use acui_source::workbench::stop::{stop_time, Origin as RunOrigin, Refusal, Reset, StopTime};
 use acui_source::workbench::{
     LimitRecord, Obstacle, PresetMember, PresetSetting, RecordNote, RecordNotes, RefusalWhy, ReportedName,
@@ -188,6 +190,7 @@ pub fn idle_picked(pick: IdlePick) -> IdleChoice {
     match pick {
         IdlePick::DoNothing => IdleChoice::Nothing,
         IdlePick::CloseGame => IdleChoice::CloseGame,
+        IdlePick::RestAtHome => IdleChoice::RestAtHome,
     }
 }
 
@@ -1540,34 +1543,61 @@ fn rules_read(
     };
     let quiet_words = QuietData { other: host.into(), ..quiet_words };
 
-    let (idle_nothing, idle_close, idle_source, idle_now, idle_why) = match &idle.now {
+    let offer = idle.offer;
+    let idle_chosen = idle.now.as_ref().and_then(|now| now.value.choice());
+    let (idle_source, idle_now, idle_why) = match &idle.now {
         Some(now) => {
-            let (nothing, close, words) = match &now.value {
-                IdleNow::Nothing => (true, false, None),
-                IdleNow::CloseGame => (false, true, None),
-                IdleNow::StopEmulator => (false, false, Some(labels.rules_idle_stop)),
-                IdleNow::Auto => (false, false, Some(labels.rules_idle_auto)),
+            // A choice offered shows as its button; what is none, or is not offered, in words.
+            let words = match &now.value {
+                IdleNow::Nothing => None,
+                IdleNow::CloseGame => (!offer.offers(IdleChoice::CloseGame))
+                    .then(|| fill(labels.rules_idle_now, &[labels.rules_idle_close])),
+                IdleNow::RestAtHome => (!offer.offers(IdleChoice::RestAtHome))
+                    .then(|| fill(labels.rules_idle_now, &[labels.rules_idle_rest])),
+                IdleNow::StopEmulator => Some(labels.rules_idle_stop.to_owned()),
+                IdleNow::Auto => Some(labels.rules_idle_auto.to_owned()),
                 IdleNow::Other(word) => {
                     let line = format!("instance {id}: no words for idle action {word:?}");
                     tell_once(ui, &line, false);
-                    (false, false, Some(labels.rules_idle_other))
+                    Some(labels.rules_idle_other.to_owned())
                 }
             };
-            // Either choice replaces it, while the Runtime takes a change.
+            // Any choice offered replaces it, while the Runtime takes a change.
             let now_text = match words {
                 Some(words) if now.settable => {
-                    fill(labels.rescue_then, &[words, labels.rules_idle_replace])
+                    fill(labels.rescue_then, &[&words, labels.rules_idle_replace])
                 }
-                Some(words) => words.to_owned(),
+                Some(words) => words,
                 None => String::new(),
             };
             let why = if now.settable { "" } else { labels.rules_file_restart };
             let source = source_effect(labels, now.source, labels.setting_effect_idle);
-            (nothing, close, source, now_text, why)
+            (source, now_text, why)
         }
-        None => (false, false, String::new(), String::new(), labels.rules_idle_unread),
+        None => (String::new(), String::new(), labels.rules_idle_unread),
     };
-    let mut idle_note = labels.rules_idle_note.to_owned();
+    // Workflow #526: what resting at home does here, or why it is not offered.
+    let idle_rest_note = match offer.rest {
+        RestOffer::Offered if offer.member => labels.rules_idle_rest_member,
+        RestOffer::Offered if idle.lone_phone => labels.rules_idle_rest_phone,
+        RestOffer::Offered => labels.rules_idle_rest_note,
+        RestOffer::RuntimeBefore => labels.rules_idle_rest_before,
+        RestOffer::Unknown => {
+            if let Some(why) = &idle.declared_unread {
+                let line = format!("what idle actions the Runtime takes is not known: {why}");
+                tell_once(ui, &line, true);
+            }
+            labels.rules_idle_rest_unknown
+        }
+    };
+    let idle_note = if offer.member {
+        labels.rules_idle_note_member
+    } else if idle.lone_phone {
+        labels.rules_idle_note_phone
+    } else {
+        labels.rules_idle_note
+    };
+    let mut idle_note = idle_note.to_owned();
     if idle.paused {
         idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_paused]);
     }
@@ -1610,8 +1640,12 @@ fn rules_read(
         hold_failed: false,
         shown: true,
         quiet: quiet_words,
-        idle_nothing,
-        idle_close,
+        idle_nothing: idle_chosen == Some(IdleChoice::Nothing),
+        idle_close: idle_chosen == Some(IdleChoice::CloseGame),
+        idle_close_offered: offer.offers(IdleChoice::CloseGame),
+        idle_rest: idle_chosen == Some(IdleChoice::RestAtHome),
+        idle_rest_offered: offer.offers(IdleChoice::RestAtHome),
+        idle_rest_note: idle_rest_note.into(),
         idle_can_write: idle.can_write,
         idle_source: idle_source.into(),
         idle_now: idle_now.into(),

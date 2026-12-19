@@ -1402,6 +1402,7 @@ pub struct Labels {
     pub setting_idle_close_app: &'static str,
     pub setting_idle_stop_emulator: &'static str,
     pub setting_idle_auto: &'static str,
+    pub setting_idle_return_home: &'static str,
     pub setting_priority_normal: &'static str,
     pub setting_priority_low: &'static str,
     pub setting_days: &'static str,
@@ -2744,13 +2745,30 @@ pub struct Labels {
     pub rules_host_empty: &'static str,
     pub rules_host_also: &'static str,
     pub rules_host_clear_ask: &'static str,
-    /// The account's idle action: its two choices; what it is for; while paused; of an account
-    /// with no device of its own; stopping the emulator in effect, which is not offered here;
+    /// The account's idle action: its three choices; what it is for, of an emulator of its own, of
+    /// a device several applications share and of a phone of its own (on which closing the game
+    /// takes no step, Runtime 0e53af5a `contracts/runtime-config.md:1574-1577`); while paused; of an
+    /// account with no device of its own; stopping the emulator in effect, which is not offered here;
     /// IDLE-2's `auto` in effect, likewise not offered here; one in effect not known here; that
-    /// either choice replaces it; not read; the Runtime refused it for the emulator's start.
+    /// any choice replaces it; not read; the Runtime refused it for the emulator's start.
+    ///
+    /// Workflow #526: a choice in effect that is not offered here. What resting at home does: of an
+    /// emulator of its own (the same 1540-1558); of a device several applications share, which
+    /// rests by the one in front (1577-1583); of a phone of its own, which may not rest whenever
+    /// it is idle, and whose rest wakes and unlocks nothing (1558-1574). Why it is not offered: the
+    /// Runtime is one before it, or what it declares does not read.
     pub rules_idle_nothing: &'static str,
     pub rules_idle_close: &'static str,
+    pub rules_idle_rest: &'static str,
+    pub rules_idle_now: &'static str,
+    pub rules_idle_rest_note: &'static str,
+    pub rules_idle_rest_member: &'static str,
+    pub rules_idle_rest_phone: &'static str,
+    pub rules_idle_rest_before: &'static str,
+    pub rules_idle_rest_unknown: &'static str,
     pub rules_idle_note: &'static str,
+    pub rules_idle_note_member: &'static str,
+    pub rules_idle_note_phone: &'static str,
     pub rules_idle_paused: &'static str,
     pub rules_idle_no_device: &'static str,
     pub rules_idle_stop: &'static str,
@@ -3881,6 +3899,7 @@ pub const ZH: Labels = Labels {
     setting_idle_close_app: "关闭游戏",
     setting_idle_stop_emulator: "关闭模拟器",
     setting_idle_auto: "按空闲时长自动选",
+    setting_idle_return_home: "回主页歇着",
     setting_priority_normal: "正常",
     setting_priority_low: "低",
     setting_days: "{} 天",
@@ -4796,7 +4815,16 @@ pub const ZH: Labels = Labels {
     rules_host_clear_ask: "全部删除所有应用共用的免打扰时段？会在线设成「没有」，配置文件里写的也不再用；要用回文件里的，点「回到文件设定」。",
     rules_idle_nothing: "不处理",
     rules_idle_close: "关闭游戏",
+    rules_idle_rest: "回主页歇着",
+    rules_idle_now: "现在是「{}」，这里不提供",
+    rules_idle_rest_note: "「回主页歇着」：近期没有任务时回到游戏主页，从不关游戏，也不关模拟器",
+    rules_idle_rest_member: "「回主页歇着」：近期没有任务时回到游戏主页，从不关游戏，也不关模拟器；这台设备由几个应用共用，歇不歇按当时在前台的那个应用的设定",
+    rules_idle_rest_phone: "「回主页歇着」：近期没有任务时回到游戏主页，从不关游戏；不会为此点亮屏幕或解锁，手机那时用不了就不回，这段空闲里也不再试",
+    rules_idle_rest_before: "正在用的 Runtime 在这里还不支持「回主页歇着」，更新 Runtime 以后才能选",
+    rules_idle_rest_unknown: "读不到 Runtime 的构建清单，不知道它支不支持「回主页歇着」，所以先不提供（详情见技术日志）",
     rules_idle_note: "较长时间没有任务时，怎么处理这个应用；关闭游戏后，任务快到时会自动拉起",
+    rules_idle_note_member: "较长时间没有任务时，怎么处理这个应用",
+    rules_idle_note_phone: "较长时间没有任务时，怎么处理这个应用；「关闭游戏」在手机上不起作用",
     rules_idle_paused: "暂停中，空闲动作暂不执行",
     rules_idle_no_device: "这个应用没有自己的实例，空闲动作对它不起作用",
     rules_idle_stop: "现在是「关闭模拟器」，这里不再提供",
@@ -5912,6 +5940,7 @@ pub const EN: Labels = Labels {
     setting_idle_close_app: "close the game",
     setting_idle_stop_emulator: "stop the emulator",
     setting_idle_auto: "choose by the idle time",
+    setting_idle_return_home: "rest at home",
     setting_priority_normal: "normal",
     setting_priority_low: "low",
     setting_days: "{} days",
@@ -6833,13 +6862,22 @@ pub const EN: Labels = Labels {
     rules_host_clear_ask: "Delete all quiet times of all applications? They are set online to none, and the configuration file's are no longer used; Back to File Setting brings those back.",
     rules_idle_nothing: "Do Nothing",
     rules_idle_close: "Close the Game",
+    rules_idle_rest: "Rest at Home",
+    rules_idle_now: "It is now “{}”, which is not offered here",
+    rules_idle_rest_note: "“Rest at Home” goes to the game's home page when no task is near, and never closes the game or the emulator",
+    rules_idle_rest_member: "“Rest at Home” goes to the game's home page when no task is near, and never closes the game or the emulator; several applications share this device, which rests or not by the setting of the one in front",
+    rules_idle_rest_phone: "“Rest at Home” goes to the game's home page when no task is near, and never closes the game; it neither wakes nor unlocks the phone for it, and when the phone cannot be used then, it does not rest, nor tries again until it has had work",
+    rules_idle_rest_before: "The Runtime in use does not take “Rest at Home” here yet; it can be picked once the Runtime is updated",
+    rules_idle_rest_unknown: "The Runtime's build manifest cannot be read, so whether it takes “Rest at Home” is not known and it is not offered (see the technical log)",
     rules_idle_note: "What is done with this application when it has no task for a while; a closed game is started again when a task is due",
+    rules_idle_note_member: "What is done with this application when it has no task for a while",
+    rules_idle_note_phone: "What is done with this application when it has no task for a while; “Close the Game” does nothing on a phone",
     rules_idle_paused: "While paused, no idle action is taken",
     rules_idle_no_device: "This application has no instance of its own, so no idle action applies to it",
     rules_idle_stop: "It is now “stop the emulator”, which is no longer offered here",
     rules_idle_auto: "It is now “choose by the idle time”, which is not offered here",
     rules_idle_other: "What it is set to now is not known here",
-    rules_idle_replace: "Picking either replaces it",
+    rules_idle_replace: "Picking one of these replaces it",
     rules_idle_unread: "This application's idle action cannot be read, so it cannot be changed for now",
     rules_idle_section: "This conflicts with the emulator's automatic start, so the Runtime took none of it; nothing changed",
     rules_on: "On",

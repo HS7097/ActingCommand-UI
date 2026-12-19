@@ -1104,6 +1104,19 @@ reports no port of an application, so there is no port column. The three setting
 were, under the application's Auto Rules on the main page, and the two backends in the row, as below. Those
 three of an application the `Status` does not list stay rows of their groups.
 
+What an application does when idle (`idle.action`, under its Auto Rules) is picked among "Do Nothing",
+"Close the Game" and, since Workflow #526, "Rest at Home" (`return_home`): with no task near, it goes to the
+game's home page, and never closes the game or the emulator. An application that shares its device with others
+(a `device_group` of several) is offered only "Do Nothing" and "Rest at Home", and its device rests or not by
+the setting of the application in front. On a phone of its own, "Rest at Home" neither wakes nor unlocks the
+phone, and when the phone cannot be used at that moment the application does not rest, nor tries again until it
+has had work; "Close the Game" does nothing there. "Rest at Home" is offered only when the Runtime's
+`BUILD-MANIFEST.json`, beside its programs, declares `actingd-config` 57 or later (58 for an application that
+shares its device); else the panel says that the Runtime does not take it yet, or that the manifest cannot be
+read. "Stop the emulator" and "choose by the idle time" are only shown, never offered. How long an application
+has no task before it rests (`idle.return_home_min_gap_ms`) is not shown here yet, though the Runtime tiers it
+everyday. The console declares `actingd-config` [5, 58] since then.
+
 Everyday starts with the quiet times of all applications (`scheduling.blackout.host`): one line per
 time, each with Delete, then Add a Time…, Delete All (asked once) and Back to File Setting, the same
 form as an application's own under its Auto Rules on the main page; each change sends the whole list online

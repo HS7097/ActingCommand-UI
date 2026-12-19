@@ -520,9 +520,11 @@ export enum QuietEditor { account, host }
 // An account's rules panel (UI-3e1-b), in words: its title; why nothing on it can be changed now,
 // red when that says a failure; whether its rules show.
 // Its own quiet times, as every account's are on the settings page (`QuietData`).
-// Its idle action: which of the two choices is in effect, whether they can be pressed, where it
-// comes from and when a change takes effect, what it is in effect when it is neither, why it
-// cannot be changed, what it does; "back to the file's setting"; what the last change came to.
+// Its idle action: which of the three choices is in effect, whether closing the game and resting at
+// home are offered (Workflow #526), what resting does or why it is not offered, whether they can be
+// pressed, where it comes from and when a change takes effect, what it is in effect when it is none
+// offered, why it cannot be changed, what it does; "back to the file's setting"; what the last
+// change came to.
 // Whether the Runtime starts and watches its emulator, of a discovery-bound MuMu instance only:
 // on or off in effect, whether each can be pressed, where it comes from and when a change takes
 // effect, why it cannot be changed or turned off; "back to the file's setting", and whether it
@@ -535,6 +537,10 @@ export struct RulesData {
     quiet: QuietData,
     idle-nothing: bool,
     idle-close: bool,
+    idle-close-offered: bool,
+    idle-rest: bool,
+    idle-rest-offered: bool,
+    idle-rest-note: string,
     idle-can-write: bool,
     idle-source: string,
     idle-now: string,
@@ -556,9 +562,9 @@ export struct RulesData {
     start-failed: bool,
 }
 
-// Which of the idle action's two choices was pressed on the rules panel: stopping the emulator
+// Which of the idle action's three choices was pressed on the rules panel: stopping the emulator
 // is not one (the owner's ruling 157).
-export enum IdlePick { do-nothing, close-game }
+export enum IdlePick { do-nothing, close-game, rest-at-home }
 
 // One choice on the panel "add an instance" (Workflow #492 C2): an emulator, a game or a server,
 // by the key its press says. What it is; under it in grey what it is like; why it cannot be picked,
@@ -937,6 +943,7 @@ export global Strings {
     in property <string> rules-idle;
     in property <string> rules-idle-nothing;
     in property <string> rules-idle-close;
+    in property <string> rules-idle-rest;
     in property <string> rules-start;
     in property <string> rules-on;
     in property <string> rules-off;
@@ -2640,12 +2647,20 @@ component RulesPanel {
                         root.idle-picked(IdlePick.do-nothing);
                     }
                 }
-                SkinSegment {
+                if root.rules.idle-close-offered: SkinSegment {
                     label: Strings.rules-idle-close;
                     selected: root.rules.idle-close;
                     enabled: root.rules.idle-can-write;
                     clicked => {
                         root.idle-picked(IdlePick.close-game);
+                    }
+                }
+                if root.rules.idle-rest-offered: SkinSegment {
+                    label: Strings.rules-idle-rest;
+                    selected: root.rules.idle-rest;
+                    enabled: root.rules.idle-can-write;
+                    clicked => {
+                        root.idle-picked(IdlePick.rest-at-home);
                     }
                 }
                 if root.rules.idle-back: SkinButton {
@@ -2666,6 +2681,10 @@ component RulesPanel {
             }
             Notice {
                 text: root.rules.idle-note;
+                font-size: Scale.grey-font;
+            }
+            if root.rules.idle-rest-note != "": Notice {
+                text: root.rules.idle-rest-note;
                 font-size: Scale.grey-font;
             }
             if root.rules.idle-line != "": Notice {

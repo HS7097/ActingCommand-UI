@@ -222,6 +222,8 @@ pub const IDLE_STOP_EMULATOR: &str = IdleAction::StopEmulator.as_str();
 /// IDLE-2's `auto`: only its word, which the thresholds it is built with here do not change.
 pub const IDLE_AUTO: &str =
     IdleAction::Auto(AutoGaps { return_home_min_gap_ms: 0, stop_emulator_min_gap_ms: 0 }).as_str();
+/// Workflow #526 A1's `return_home`, likewise only its word.
+pub const IDLE_RETURN_HOME: &str = IdleAction::ReturnHome(0).as_str();
 
 /// The words of the Runtime process's two priorities (`host.*`), likewise.
 pub const PRIORITY_NORMAL: &str = ProcessPriorityLevel::Normal.token();
@@ -306,6 +308,9 @@ pub struct ReadLane {
     /// owner epoch: the manifest beside the Runtime's programs declares `runtime-client` 25 or
     /// later, and the Runtime of that epoch did not say it has no such member.
     pending_move: Option<(String, bool)>,
+    /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
+    /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
+    config_revision: Option<(String, u64)>,
 }
 
 /// The part `items` as read for the evaluation of one account's needs in one owner epoch:
@@ -352,6 +357,7 @@ impl ReadLane {
             pools_last: None,
             fact_prefixes: None,
             pending_move: None,
+            config_revision: None,
         }
     }
 
@@ -407,6 +413,20 @@ impl ReadLane {
             .is_ok_and(|revision| revision >= crate::host_desk::PENDING_MOVE_REVISION);
         self.pending_move = Some((epoch.to_owned(), asks));
         asks
+    }
+
+    /// Workflow #526: the highest `actingd-config` revision the Runtime of `epoch` declares, by the
+    /// manifest beside its programs, kept for the epoch once read. One that does not read is asked
+    /// again at the next read of the settings.
+    fn config_revision(&mut self, epoch: &str) -> Result<u64, String> {
+        if let Some((read_in, revision)) = &self.config_revision {
+            if read_in == epoch {
+                return Ok(*revision);
+            }
+        }
+        let revision = crate::actingd_config_revision()?;
+        self.config_revision = Some((epoch.to_owned(), revision));
+        Ok(revision)
     }
 
     /// One `ScheduleExplanation` of every instance, without candidate rows.
@@ -639,7 +659,8 @@ impl ReadLane {
                 let version = read.config_version;
                 // #524 509k: beside it, on the same connection, the servers not read yet.
                 let servers = self.ask_servers(&client, &epoch, version);
-                Ok(config_read(epoch, &read.snapshot, version, servers))
+                let revision = self.config_revision(&epoch);
+                Ok(config_read(epoch, &read.snapshot, version, servers, revision))
             }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }
@@ -2721,6 +2742,13 @@ pub struct ConfigRead {
     /// #524 509d: the device group each instance's entry names, by instance id ([`groups`]);
     /// empty when no entry names one.
     pub device_groups: BTreeMap<String, String>,
+    /// Workflow #526: the instance ids of the phones, Android and iOS alike
+    /// ([`backends::handsets`]).
+    pub handsets: BTreeSet<String>,
+    /// Workflow #526: the highest `actingd-config` revision the Runtime declares, which says
+    /// whether it takes [`rules::IdleChoice::RestAtHome`] ([`ConfigRead::idle_offer`]). `Err` when
+    /// its build manifest does not read: why, for the log.
+    pub config_revision: Result<u64, String>,
 }
 
 /// What a snapshot says of the settings the console shows, by the Runtime's own tiers of
@@ -3024,9 +3052,15 @@ pub enum ShownValue {
 
 /// The page's tier of `key`: the Runtime's own, but none for the settings of the
 /// performance panel, which are all exact keys: the preset's members, and where the emulators
-/// run (#524 509z, the panel's own row).
+/// run (#524 509z, the panel's own row). Nor, for now, for how long an instance has no task
+/// before it rests at home (`instance.<instance id>.idle.return_home_min_gap_ms`, daily since
+/// Workflow #526 A1): every instance has a row of it, which this console has no words for yet.
 fn shown_tier(key: &str) -> Option<SettingTier> {
     if presets::MEMBERS.iter().any(|member| member.key == key) || key == HOST_NEXT_START {
+        return None;
+    }
+    let rest_gap = KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS);
+    if find_row(key).is_some_and(|(row, _)| row.name == rest_gap) {
         return None;
     }
     match ui_tier(key) {
@@ -3245,6 +3279,7 @@ fn config_read(
     snapshot: &RuntimeFactSnapshot,
     version: Option<u64>,
     servers: Result<BTreeMap<String, String>, ClientFailure>,
+    config_revision: Result<u64, String>,
 ) -> ConfigRead {
     ConfigRead {
         epoch,
@@ -3255,6 +3290,8 @@ fn config_read(
         backends: backends::read(&snapshot.records),
         idle_action: idle_action_read(&snapshot.records),
         device_groups: groups::read(&snapshot.records),
+        handsets: backends::handsets(&snapshot.records),
+        config_revision,
     }
 }
 
@@ -4679,6 +4716,50 @@ mod tests {
         assert_eq!(idle_action_read(&[parameters(idle::SECTION, vec![gap()])]), None);
         let number = parameters(idle::SECTION, vec![parameter(idle::ACTION, FactScalar::Integer(1))]);
         assert_eq!(idle_action_read(&[number]), None);
+    }
+
+    /// Workflow #526: an instance's idle action shows on the settings page, its word with it, and
+    /// how long it has no task before it rests, which has no words here yet, does not.
+    #[test]
+    fn the_rest_is_shown_and_its_gap_is_not() {
+        let records = vec![parameters(
+            "instance",
+            vec![
+                parameter("instance.i1.idle.action", FactScalar::String("return_home".to_owned())),
+                parameter(
+                    "instance.i1.idle.return_home_min_gap_ms",
+                    FactScalar::DurationMs(600_000),
+                ),
+            ],
+        )];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty());
+        let rows = settings.rows(&["i1"]);
+        let idle_row = rows.iter().find(|row| row.name == super::SettingName::IdleAction);
+        assert_eq!(
+            idle_row.map(|row| &row.value),
+            Some(&super::ShownValue::Word(super::IDLE_RETURN_HOME.to_owned()))
+        );
+        assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
+    }
+
+    /// Workflow #526: the phones are the instances whose `device_kind` row says so, an iOS one,
+    /// which names no backend, among them; an emulator is none, with the row or without.
+    #[test]
+    fn phones_are_told_by_the_kind_of_their_device() {
+        let word = |text: &str| FactScalar::String(text.to_owned());
+        let records = vec![parameters(
+            "instance",
+            vec![
+                parameter("instance.i1.device_kind", word("handset")),
+                parameter("instance.i2.device_kind", word("handset")),
+                parameter("instance.i2.device_system", word("ios")),
+                parameter("instance.i3.device_kind", word("emulator")),
+                parameter("instance.i4.idle.action", word("none")),
+            ],
+        )];
+        let phones = super::backends::handsets(&records);
+        assert_eq!(phones, std::collections::BTreeSet::from(["i1", "i2"].map(str::to_owned)));
     }
 
     /// #524 509d: the device group each instance's entry names is its row's value; another key of

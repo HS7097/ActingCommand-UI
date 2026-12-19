@@ -1657,6 +1657,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_rules_idle(labels.setting_idle_action.into());
     global.set_rules_idle_nothing(labels.rules_idle_nothing.into());
     global.set_rules_idle_close(labels.rules_idle_close.into());
+    global.set_rules_idle_rest(labels.rules_idle_rest.into());
     global.set_rules_start(labels.setting_start_emulator.into());
     global.set_rules_on(labels.rules_on.into());
     global.set_rules_off(labels.rules_off.into());
