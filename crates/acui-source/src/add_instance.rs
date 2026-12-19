@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The console's panel "add an instance" (Workflow #492): its read-only part (slice C1), one
 //! function, [`read_panel`], that reads everything the panel shows, and the console draws it
-//! (slice C2, whose "Read Again" reads it once more); and the add itself (slice D1), one function,
-//! [`run_add`], the root's Lab's `instance add` run as `Lab-救急`, the one thing here that changes
-//! the installation. [`read_panel`] writes no file and starts or stops no program of the
-//! installation.
+//! (slice C2, whose "Read Again" reads it once more); the add itself (slice D1), [`run_add`], the
+//! root's Lab's `instance add` run as `Lab-救急`; and what is left to do after one (slice E2),
+//! [`run_release`] and [`run_finish`]. These three are all that changes the installation here:
+//! [`read_panel`] writes no file and starts or stops no program of the installation.
 //!
 //! **The add** ([`run_add`]; Runtime 396c62e6, v0.12.167, for every Runtime line of this
 //! paragraph and of the add's items below): `instance add <alias> --game <g> --server <s>
@@ -26,6 +26,18 @@
 //! `op status <id>`. `--like` names a sibling of the same game and server ([`like_sibling`];
 //! `crates/lab-rescue/src/install/instance_add.rs:300-305, 641-686`), and the idle action is
 //! judged by the game and the server chosen ([`Panel::idle_gate_for`]).
+//!
+//! **After an add** (Runtime bb1e9bdd, v0.12.176, for every Runtime line of this paragraph and of
+//! its items below). A new configuration that does not start is put back by the Lab itself
+//! (`config_rolled_back`: `crates/lab-rescue/src/install/deploy.rs:813-819, 2094-2102`), so two
+//! things are left to a person. [`run_release`] releases the other applications: `release-hold
+//! <reason>` (`contracts/lab-operations.json:3620-3634`), after `pause <alias> --reason
+//! instance.added` (`crates/lab-rescue/src/rescue.rs:2718-2720`) only when the Runtime's `Status`
+//! lists the new application and shows no pause of it ([`Release::pause_first`]). [`run_finish`]
+//! finishes an operation stopped half-way: `op resume <id>` (`contracts/lab-operations.json:
+//! 3571-3585`), only with the installer's writer lock free and a fresh `op status` naming that
+//! operation as the unfinished one, the only one the Lab resumes (`crates/lab-rescue/src/install/
+//! mod.rs:619-630`). Each runs as the add does, never ended, and is judged by rules of its own.
 //!
 //! What is read, each read only (Runtime 5afab469, v0.12.108, for every Runtime line below but the
 //! add's, which are 396c62e6's):
@@ -166,7 +178,8 @@ pub const ADD_PARAMS: [&str; 7] = ["alias", "game", "server", "mumu_index", "tou
 pub const RESCUE_HOSTS: [&str; 1] = ["actinglab-mcp.exe"];
 /// The start of the reason of the hold an add on the restart path takes on the other instances,
 /// `lab-instance-<ms>` (Runtime 396c62e6 `crates/lab-rescue/src/rescue.rs:706-711, 2148`); the hot
-/// path takes none.
+/// path takes none. `instance device` takes one of the same form (Runtime bb1e9bdd `rescue.rs:703-706,
+/// 1818, 2219-2231`), so a hold whose journal is not found may be either's.
 pub const ADD_HOLD_PREFIX: &str = "lab-instance-";
 /// What the cmd line a watchdog's manual start builds cannot carry: a root holding one of them
 /// cannot be restarted from here (`watchdog_wmi_path_unsafe`, Runtime 396c62e6
@@ -550,7 +563,9 @@ pub enum LeftAdd {
     /// The Runtime shows the add's hold (`lab-instance-<ms>`) and no Lab runs. The add's own
     /// operation, when one of the last ones is it, with its journal; a `release_hold` of the same
     /// reason, when one of the last ones is; whether the new alias has its `instance.added` pause
-    /// (`None`: no journal names the alias).
+    /// (`None`: no journal names the alias, or the journal's file is not in place, so the
+    /// configuration does not have it). With no `add`, the hold may be a device change's
+    /// ([`ADD_HOLD_PREFIX`]), or that of an add no longer among the last operations.
     HoldLeft {
         reason: String,
         add: Option<(String, Value)>,
@@ -562,8 +577,8 @@ pub enum LeftAdd {
     /// its checks did not pass, or after a refusal the file could not be put back. Its journal, and
     /// the result the journal records, in the Lab's own words (`acui_host::child::outcome_text`).
     HotLeft { operation_id: String, journal: Value, result: String },
-    /// The Runtime is stopped and the newest operation is an add that swapped the file and did not
-    /// end done.
+    /// The Runtime is stopped and the newest operation is an add that did not end done and left its
+    /// file in place, or its hold on ([`stopped_add`] tells which by the journal).
     FailedStopped { operation_id: String, journal: Value },
 }
 
@@ -585,18 +600,63 @@ impl LeftAdd {
                 format!("上一次添加在半路中断了（编号 {operation_id}），看门狗在这期间不管 Runtime。先把它处理完。"),
                 format!("The last add was interrupted half-way (operation {operation_id}); meanwhile the watchdog leaves the Runtime alone. Deal with it first."),
             ),
+            Self::HoldLeft { reason, add: None, .. } => Said::new(
+                format!("其他应用还被按住（{reason}），最近几次操作里找不到是哪一次按住的（可能是添加应用，也可能是换设备）。先放开它们。"),
+                format!("The other applications are still held ({reason}), and none of the latest operations is the one that held them (an add, or a change of an application's device). Release them first."),
+            ),
             Self::HoldLeft { reason, .. } => Said::new(
                 format!("上一次添加停在半路，其他应用还被按住（{reason}）。先把它处理完。"),
                 format!("The last add stopped half-way and the other applications are still held ({reason}). Deal with it first."),
             ),
-            Self::FailedStopped { operation_id, .. } => Said::new(
-                format!("上一次添加没有做完（编号 {operation_id}）：新应用已经写进配置，Runtime 没在运行。先把它处理完。"),
-                format!("The last add did not finish (operation {operation_id}): the new application is in the configuration and the Runtime is not running. Deal with it first."),
-            ),
+            Self::FailedStopped { operation_id, journal } => {
+                // `read_left` names it only once the journal reads so; one that does not is said as
+                // a file left in place.
+                let left = stopped_add(journal).ok().flatten();
+                let what = match left.as_ref().map(|left| left.file) {
+                    Some(StoppedFile::PutBack) => Said::new(
+                        format!("上一次添加没有加成（编号 {operation_id}）：新配置起不来，已经退回原来的配置，Runtime 没在运行。"),
+                        format!("The last add did not succeed (operation {operation_id}): the new configuration did not start, the former one was put back, and the Runtime is not running."),
+                    ),
+                    Some(StoppedFile::NotInPlace) => Said::new(
+                        format!("上一次添加没有加成（编号 {operation_id}）：新应用不在配置里，Runtime 已经停了。"),
+                        format!("The last add did not succeed (operation {operation_id}): the new application is not in the configuration, and the Runtime was stopped."),
+                    ),
+                    Some(StoppedFile::InPlace) | None => Said::new(
+                        format!("上一次添加没有做完（编号 {operation_id}）：新应用已经写进配置，Runtime 没在运行。"),
+                        format!("The last add did not finish (operation {operation_id}): the new application is in the configuration and the Runtime is not running."),
+                    ),
+                };
+                let next = match left.and_then(|left| left.hold) {
+                    Some(reason) => Said::new(
+                        format!("按 Lab 的记录，其他应用还被按住（{reason}）：先启动 Runtime，再放开它们。"),
+                        format!("By the Lab's journal the other applications are still held ({reason}): start the Runtime, then release them."),
+                    ),
+                    None => Said::new("先把它处理完。", "Deal with it first."),
+                };
+                sentences(&[what, next])
+            }
             Self::HotLeft { operation_id, result, .. } => Said::new(
                 format!("上一次添加没有做完（编号 {operation_id}）：新应用的配置已经交给在跑的 Runtime，但没有核对通过，或者被拒后配置没能放回。Lab 记下的结果：{result}。先把它处理完。"),
                 format!("The last add did not finish (operation {operation_id}): the running Runtime was given the new application's configuration, but the checks after did not pass, or after a refusal the configuration could not be put back. What the Lab recorded: {result}. Deal with it first."),
             ),
+        }
+    }
+}
+
+impl LeftAdd {
+    /// What [`run_release`] is to release, for a hold left ([`LeftAdd::HoldLeft`]); `None` for every
+    /// other one.
+    pub fn release(&self) -> Option<Release> {
+        match self {
+            Self::HoldLeft { reason, add, .. } => Some(Release {
+                reason: reason.clone(),
+                new_alias: add.as_ref().and_then(|(_, journal)| new_alias(journal)).map(str::to_owned),
+            }),
+            Self::Running { .. }
+            | Self::Unsure { .. }
+            | Self::Interrupted { .. }
+            | Self::HotLeft { .. }
+            | Self::FailedStopped { .. } => None,
         }
     }
 }
@@ -977,6 +1037,18 @@ pub struct AddRequest {
     pub like: Option<String>,
 }
 
+/// Refuses a `value` that cannot be a word of the Lab's line, with its parameter `name`: one that is
+/// empty, or begins with `-` and so would be read as an option.
+fn check_word(name: &str, value: &str) -> Result<(), Said> {
+    if value.is_empty() || value.starts_with('-') {
+        return Err(Said::new(
+            format!("{name} 的值「{value}」不能作为 Lab 命令里的一个词（空的，或以 - 开头）"),
+            format!("the value \"{value}\" of {name} cannot be a word of the Lab's command line (empty, or beginning with -)"),
+        ));
+    }
+    Ok(())
+}
+
 /// The Lab's words for `request` after `--json`: `instance add <alias> --game <g> --server <s>
 /// --mumu-index <n> --touch-backend <b> --capture-backend <b> [--like <sibling>]`, each option its
 /// parameter's name with `_` written `-` (Runtime 396c62e6 `contracts/lab-operations.json:
@@ -995,12 +1067,7 @@ pub fn add_words(request: &AddRequest) -> Result<Vec<String>, Said> {
         given.push(("--like", like.as_str()));
     }
     for (name, value) in std::iter::once(("<alias>", request.alias.as_str())).chain(given.iter().copied()) {
-        if value.is_empty() || value.starts_with('-') {
-            return Err(Said::new(
-                format!("{name} 的值「{value}」不能作为 Lab 命令里的一个词（空的，或以 - 开头）"),
-                format!("the value \"{value}\" of {name} cannot be a word of the Lab's command line (empty, or beginning with -)"),
-            ));
-        }
+        check_word(name, value)?;
     }
     let mut words = vec!["instance".to_owned(), "add".to_owned(), request.alias.clone()];
     for (name, value) in given {
@@ -1517,8 +1584,8 @@ pub(crate) fn not_whole(answer: &Answer) -> Said {
 }
 
 /// [`lab_spec`] run, ended at `timeout`: a read-only row. An answer whose pipes another process
-/// held is taken only with its result line whole (`acui_host::child`). [`run_add`] runs the one
-/// row that changes the installation on the same spec, never ended.
+/// held is taken only with its result line whole (`acui_host::child`). The rows that change the
+/// installation run on the same spec, never ended ([`run_unended`]).
 fn run_lab(program: &Path, root: &Path, words: &[&str], timeout: Duration) -> Result<Answer, Said> {
     let spec = lab_spec(program, root, words);
     let answer = lab::answer_or_left(&spec, timeout, OnTimeout::End, OnHeld::Take).map_err(|failed| failed.reason)?;
@@ -2382,9 +2449,11 @@ pub struct NextStep {
     /// The form, verbatim.
     pub form: Value,
     /// Its words when it is one row of the root's Lab (a list of words, the first neither
-    /// `actingctl` nor `install`): what may be run through the Lab. `None` for an `actingctl` form
-    /// (`actingctl_release_hold`, `actingctl_resume`, `actingctl_resume_global`, the `pause_added`
-    /// of a hold: `rescue.rs:631-684, 2688-2699`), which no button offers.
+    /// `actingctl` nor `install`), `pause_added` and `resume_global` among them (Runtime bb1e9bdd
+    /// `rescue.rs:676-678, 2718-2720`). `None` for any other form: the `resume` of a hold's
+    /// instances, a list of rows (`rescue.rs:661-675`), and an older Lab's `actingctl` forms. No
+    /// button runs one by its key: the console puts its own rows together ([`run_release`],
+    /// [`run_finish`]).
     pub lab_words: Option<Vec<String>>,
     /// The console's plain words for it ([`next_said`]); `None` for a form that is no row of the
     /// Lab's, or a name the console does not know: the panel shows those as the Lab wrote them.
@@ -2394,8 +2463,10 @@ pub struct NextStep {
 /// The plain words of a `next` form by its name: the module's `release-hold`, the start (`start`
 /// of a hold kept, `up` of an add done with no Runtime to check it), `alive`, `undo`, an add's
 /// `selfcheck` and `instance_add` again (`crates/lab-rescue/src/install/instance_change.rs:
-/// 1022-1040, 641`), `op resume` and `op status`; `None` for any other name, `actingctl_*` among
-/// them.
+/// 1022-1040, 641`), `op resume` and `op status`; the new application's `pause_added`, the global
+/// pause's `resume_global` (Runtime bb1e9bdd `rescue.rs:649-678, 1895-1904, 2718-2720`) and the
+/// `config_replace` of a candidate the Lab staged (`crates/lab-rescue/src/install/
+/// instance_remove.rs:185-205`); `None` for any other name, `actingctl_*` among them.
 pub fn next_said(key: &str) -> Option<Said> {
     let (zh, en) = match key {
         "release_hold" => (
@@ -2412,6 +2483,12 @@ pub fn next_said(key: &str) -> Option<Said> {
         "instance_add" => ("再添加一次：这次 Runtime 要重启才加得上", "add it again: this time the Runtime restarts to take it"),
         "resume" => ("接着做完这次操作", "finish the operation"),
         "status" => ("看这次操作的记录", "look at the operation's journal"),
+        "pause_added" => ("先给新应用挂上暂停", "pause the new application first"),
+        "resume_global" => (
+            "只解除全局暂停，按住的其他应用不会放开",
+            "lift the global pause alone; the other applications stay held",
+        ),
+        "config_replace" => ("换上 Lab 备好的那份配置文件", "put the configuration file the Lab prepared in place"),
         _ => return None,
     };
     Some(Said::new(zh, en))
@@ -2484,28 +2561,38 @@ pub enum AddResult {
     Added { route: Route, fell_back: bool, operation_id: Option<String>, lab: LabWords },
     /// `post_check_failed`: the new entry is in the configuration and the Runtime took it, but a
     /// check after did not pass (`failed_checks`; `instance_change.rs:560-635`). Said in the Lab's
-    /// own words alone ([`AddResult::said`] is `None`). `hold`: the restart path's hold, when it
-    /// stays.
-    Unchecked { operation_id: Option<String>, failed_checks: Vec<String>, hold: Option<String>, lab: LabWords },
+    /// own words alone ([`AddResult::said`] is `None`), but for `new_unpaused`: `next` names
+    /// `pause_added`, the new application not paused (Runtime bb1e9bdd `rescue.rs:1916-1935`, which
+    /// answers no `failed_checks`). `hold`: the restart path's hold, when it stays.
+    Unchecked {
+        operation_id: Option<String>,
+        failed_checks: Vec<String>,
+        hold: Option<String>,
+        new_unpaused: bool,
+        lab: LabWords,
+    },
     /// The configuration changed (a `swap` or `pause_added` step, an `apply` done, or the file now
     /// the candidate) and the add stopped before its end. `hold`: the reason of the hold that stays
     /// on the other applications; `new_unpaused`: `next` names `pause_added`, the new instance not
     /// paused.
     Halfway { operation_id: Option<String>, hold: Option<String>, new_unpaused: bool, lab: LabWords },
     /// Refused, the configuration as it was. `refusal`: its `install_refusal`, when the outcome
-    /// carries one; `hold`: the reason of a hold whose hand-back failed, which stays.
-    NotAdded { refusal: Option<String>, hold: Option<String>, lab: LabWords },
+    /// carries one; `runtime_stopped`: the answer says no Runtime runs ([`runtime_stopped`]): closed
+    /// before the file changed, or the former file put back and not started either; `hold`: the
+    /// reason of a hold that stays (its hand-back failed, or the Runtime is stopped).
+    NotAdded { refusal: Option<String>, runtime_stopped: bool, hold: Option<String>, lab: LabWords },
     /// `config_rolled_back`: the new configuration did not start, and the operation put the former
     /// file back by itself. Its answer keeps the refused swap among its `steps`, the instance that
     /// was not added under `added` and the new file's `config_sha256`, so none of them is read: only
     /// `rollback`'s `config_restored`, `runtime_running` and `released` (Runtime 55c400e2
     /// `crates/lab-rescue/src/install/deploy.rs`, `config_rollback_value`). When `released` is
-    /// false, `next` names `release_hold`, shown as the Lab wrote it.
+    /// false, `next` names `release_hold`, shown as the Lab wrote it, and `hold` is its reason.
     RolledBack {
         operation_id: Option<String>,
         config_restored: Option<bool>,
         runtime_running: Option<bool>,
         released: Option<bool>,
+        hold: Option<String>,
         lab: LabWords,
     },
     /// Interrupted (`install_operation_interrupted`): its journal stays, `op status <id>` reads it
@@ -2529,8 +2616,28 @@ impl AddResult {
         }
     }
 
+    /// The reason of the hold the answer says stays on the other applications.
+    pub fn hold(&self) -> Option<&str> {
+        match self {
+            Self::Unchecked { hold, .. }
+            | Self::Halfway { hold, .. }
+            | Self::NotAdded { hold, .. }
+            | Self::RolledBack { hold, .. } => hold.as_deref(),
+            Self::Added { .. } | Self::Interrupted { .. } | Self::Unknown { .. } => None,
+        }
+    }
+
+    /// What [`run_release`] is to release after the add of `alias`; `None` when no hold stays.
+    pub fn release(&self, alias: &str) -> Option<Release> {
+        self.hold().map(|reason| Release {
+            reason: reason.to_owned(),
+            new_alias: Some(alias.to_owned()),
+        })
+    }
+
     /// The console's sentence for it; `None` for [`AddResult::Unchecked`], which the panel says in
-    /// the Lab's own words ([`AddResult::lab`]).
+    /// the Lab's own words ([`AddResult::lab`]), but when the new application is not paused, which
+    /// those words name only as a next step.
     pub fn said(&self) -> Option<Said> {
         Some(match self {
             Self::Added { route: Route::Hot, .. } => Said::new(
@@ -2555,6 +2662,16 @@ impl AddResult {
                 "加上了：Runtime 没在运行，只改了配置文件；下次启动后新应用先暂停着，恢复后才开始调度。",
                 "Added: the Runtime is not running, so only the configuration file changed; once it starts, the new application is paused until it is resumed.",
             ),
+            Self::Unchecked { new_unpaused: true, hold, .. } => {
+                let mut parts = vec![Said::new(
+                    "新应用加上了，但检查没有通过，它还没挂上暂停。",
+                    "The new application was added, but the checks did not pass and it is not paused yet.",
+                )];
+                if let Some(reason) = hold {
+                    parts.push(still_held(reason, false));
+                }
+                sentences(&parts)
+            }
             Self::Unchecked { .. } => return None,
             Self::RolledBack { config_restored, runtime_running, released, .. } => {
                 let mut said = Said::new(
@@ -2598,7 +2715,7 @@ impl AddResult {
                 }
                 said
             }
-            Self::NotAdded { refusal, hold, .. } => {
+            Self::NotAdded { refusal, runtime_stopped, hold, .. } => {
                 let (zh, en) = match refusal.as_deref() {
                     Some("config_base_changed") => (
                         "没有加上，配置没有改：配置文件在这期间被别处改过。点「重读」再试。",
@@ -2628,16 +2745,20 @@ impl AddResult {
                         "没有加上：配置文件被别处换过，Lab 没有动它。",
                         "Not added: the configuration file was replaced elsewhere, and the Lab left it alone.",
                     ),
+                    Some("runtime_start_failed") => (
+                        "没有加上：新配置起不来，已经退回原来的配置，但 Runtime 还是没有起来。",
+                        "Not added: the new configuration did not start and the former one was put back, but the Runtime did not start on it either.",
+                    ),
                     _ => ("没有加上，配置没有改。", "Not added, the configuration unchanged."),
                 };
-                let said = Said::new(zh, en);
-                match hold {
-                    Some(reason) => said.with_said(&Said::new(
-                        format!("但其他应用还被按住（{reason}）"),
-                        format!("but the other applications are still held ({reason})"),
-                    )),
-                    None => said,
+                let mut parts = vec![Said::new(zh, en)];
+                if *runtime_stopped {
+                    parts.push(Said::new("Runtime 现在没在运行。", "The Runtime is not running now."));
                 }
+                if let Some(reason) = hold {
+                    parts.push(still_held(reason, *runtime_stopped));
+                }
+                sentences(&parts)
             }
             Self::Interrupted { operation_id, .. } => {
                 let id = operation_id.as_deref().unwrap_or("?");
@@ -2652,6 +2773,29 @@ impl AddResult {
             )
             .with_said(why),
         })
+    }
+}
+
+/// Whole sentences one after another, each language's after its own.
+fn sentences(parts: &[Said]) -> Said {
+    Said::new(
+        parts.iter().map(|part| part.zh.as_str()).collect::<Vec<_>>().concat(),
+        parts.iter().map(|part| part.en.as_str()).collect::<Vec<_>>().join(" "),
+    )
+}
+
+/// The sentence for a hold that stays, and that the Runtime must run first when it does not.
+fn still_held(reason: &str, runtime_stopped: bool) -> Said {
+    if runtime_stopped {
+        Said::new(
+            format!("其他应用还被按住（{reason}）：先启动 Runtime，再放开它们。"),
+            format!("The other applications are still held ({reason}): start the Runtime, then release them."),
+        )
+    } else {
+        Said::new(
+            format!("其他应用还被按住（{reason}）。"),
+            format!("The other applications are still held ({reason})."),
+        )
     }
 }
 
@@ -2712,11 +2856,53 @@ fn kept_hold(line: &Value) -> Option<String> {
         .flatten()
 }
 
+/// Whether a refused answer says no Runtime runs (Runtime bb1e9bdd): its `rollback` says none
+/// answers (`runtime_running`, `crates/lab-rescue/src/install/deploy.rs:1140-1166, 1879-1888`), or
+/// its `next` names the `start` of a hold kept with the Runtime closed (`deploy.rs:106-120`). A close
+/// refused, `runtime_stop_failed`, names `start` too while its Runtime may still run
+/// (`deploy.rs:650-661`): not counted.
+fn runtime_stopped(line: &Value, refusal: Option<&str>) -> bool {
+    match line.pointer("/rollback/runtime_running").and_then(Value::as_bool) {
+        Some(running) => !running,
+        None => line.pointer("/next/start").is_some() && refusal != Some("runtime_stop_failed"),
+    }
+}
+
+/// The texts of the list `value`; none when it is no list.
+fn texts(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A Lab's answer as every judgment here first takes it: its result line, the Lab's words in it, and
+/// whether it passed; else why it cannot be told, with the Lab's words when it answered a line: no
+/// whole line, or an exit code that does not go with the outcome's category (exit 0 for success,
+/// info or warning, else not: `crates/lab-ops/src/cli_line.rs:171-177`).
+fn heard(code: Option<i32>, line: Option<&Value>) -> Result<(&Value, LabWords, bool), (Said, Option<LabWords>)> {
+    let Some(line) = line else {
+        return Err((Said::new("Lab 没有给出完整的一行回答", "the Lab answered no whole result line"), None));
+    };
+    let lab = lab_words(line);
+    let ok = passed(&line["outcome"]);
+    let failed = matches!(line["outcome"].get("category").and_then(Value::as_str), Some("error" | "fatal"));
+    if (ok && code == Some(0)) || (failed && code.is_some_and(|code| code != 0)) {
+        return Ok((line, lab, ok));
+    }
+    let exit = code.map_or_else(|| "(none)".to_owned(), |code| code.to_string());
+    let why = Said::new("Lab 的退出码和它回答的结果对不上", "the Lab's exit code does not go with the outcome it answered")
+        .with(format!("exit {exit}: {}", lab.outcome));
+    Err((why, Some(lab)))
+}
+
 /// Judges the Lab's answer to `instance add`: its exit `code`, its result `line` (`None` when it
 /// wrote no whole one), and the SHA-256 of the configuration file `before` the run and `after` it.
 ///
-/// - No line, or an exit code that does not go with the outcome's category (exit 0 for success,
-///   info or warning, else not: `crates/lab-ops/src/cli_line.rs:171-177`): not known.
+/// - No line, or an exit code that does not go with the outcome's category ([`heard`]): not known.
 /// - `install_operation_interrupted`: interrupted.
 /// - Done: added, by the steps: an `apply` done is the hot path, a `swap` the restart path while
 ///   `runtime_running` is true and the stopped path while it is false; done with neither is not
@@ -2728,24 +2914,11 @@ fn kept_hold(line: &Value) -> Option<String> {
 ///   swap answers no `swap` step, `rescue.rs:1856-1883`); a refusal of [`UNMOVED`], or the file as
 ///   it was before, not added; else not known.
 pub fn judge(code: Option<i32>, line: Option<&Value>, before: &Result<String, Said>, after: &Result<String, Said>) -> AddResult {
-    let Some(line) = line else {
-        return AddResult::Unknown {
-            why: Said::new("Lab 没有给出完整的一行回答", "the Lab answered no whole result line"),
-            lab: None,
-        };
+    let (line, lab, ok) = match heard(code, line) {
+        Ok(heard) => heard,
+        Err((why, lab)) => return AddResult::Unknown { why, lab },
     };
-    let lab = lab_words(line);
     let outcome = &line["outcome"];
-    let ok = passed(outcome);
-    let failed = matches!(outcome.get("category").and_then(Value::as_str), Some("error" | "fatal"));
-    if !((ok && code == Some(0)) || (failed && code.is_some_and(|code| code != 0))) {
-        let exit = code.map_or_else(|| "(none)".to_owned(), |code| code.to_string());
-        return AddResult::Unknown {
-            why: Said::new("Lab 的退出码和它回答的结果对不上", "the Lab's exit code does not go with the outcome it answered")
-                .with(format!("exit {exit}: {}", lab.outcome)),
-            lab: Some(lab),
-        };
-    }
     let top = outcome.get("code").and_then(Value::as_str);
     let operation_id = outcome
         .pointer("/values/install_operation_id")
@@ -2763,6 +2936,7 @@ pub fn judge(code: Option<i32>, line: Option<&Value>, before: &Result<String, Sa
             config_restored: flag("config_restored"),
             runtime_running: flag("runtime_running"),
             released: flag("released"),
+            hold: kept_hold(line),
             lab,
         };
     }
@@ -2798,23 +2972,13 @@ pub fn judge(code: Option<i32>, line: Option<&Value>, before: &Result<String, Sa
         .and_then(Value::as_str)
         .map(str::to_owned);
     let hold = kept_hold(line);
+    let new_unpaused = lab.next.iter().any(|step| step.key == "pause_added");
+    let runtime_stopped = runtime_stopped(line, refusal.as_deref());
     if top == Some(REFUSED) && refusal.as_deref() == Some("post_check_failed") {
-        let failed_checks = line
-            .get("failed_checks")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        return AddResult::Unchecked { operation_id, failed_checks, hold, lab };
+        let failed_checks = texts(line.get("failed_checks"));
+        return AddResult::Unchecked { operation_id, failed_checks, hold, new_unpaused, lab };
     }
-    let halfway = |operation_id, hold, lab: LabWords| AddResult::Halfway {
-        operation_id,
-        hold,
-        new_unpaused: lab.next.iter().any(|step| step.key == "pause_added"),
-        lab,
-    };
+    let halfway = |operation_id, hold, lab| AddResult::Halfway { operation_id, hold, new_unpaused, lab };
     if changed.is_some() {
         return halfway(operation_id, hold, lab);
     }
@@ -2823,14 +2987,14 @@ pub fn judge(code: Option<i32>, line: Option<&Value>, before: &Result<String, Sa
         .find(|(name, _)| *name == "check_config")
         .and_then(|(_, step)| step.pointer("/result/sha256").and_then(Value::as_str));
     let Some(candidate) = candidate else {
-        return AddResult::NotAdded { refusal, hold, lab };
+        return AddResult::NotAdded { refusal, runtime_stopped, hold, lab };
     };
     if after.as_ref().is_ok_and(|after| after.eq_ignore_ascii_case(candidate)) {
         return halfway(operation_id, hold, lab);
     }
     let as_before = matches!((before, after), (Ok(before), Ok(after)) if before.eq_ignore_ascii_case(after));
     if as_before || refusal.as_deref().is_some_and(|refusal| UNMOVED.contains(&refusal)) {
-        return AddResult::NotAdded { refusal, hold, lab };
+        return AddResult::NotAdded { refusal, runtime_stopped, hold, lab };
     }
     let shown = |sha: &Result<String, Said>| match sha {
         Ok(sha) => sha.clone(),
@@ -2855,6 +3019,46 @@ fn config_sha(root: &Path) -> Result<String, Said> {
         .map_err(|error| Said::new("配置文件读不出", "the configuration file cannot be read").with(format!("{}: {error}", path.display())))
 }
 
+/// What a row that changes the installation came to, run to its own end ([`run_unended`]).
+enum Came {
+    /// It ended: its exit code and its whole result line; `None` when it wrote none.
+    Answered { code: Option<i32>, line: Option<Value> },
+    /// It gave no answer that can be read: why.
+    Nothing(Said),
+    /// It still ran at [`ADD_TIMEOUT`] and was left running.
+    LeftRunning(Said),
+}
+
+/// The root's Lab `program` run with `words` as `Lab-救急` in the root, never ended
+/// ([`ADD_TIMEOUT`]): its command line, and what it came to. `doing` with its command line goes to
+/// `log` before it, its whole answer after it.
+fn run_unended(program: &Path, root: &Path, words: &[String], doing: Said, log: &mut dyn FnMut(Said)) -> (String, Came) {
+    let spec = lab_spec(program, root, words);
+    let command = spec.text();
+    log(doing.with(&command));
+    let answer = match lab::answer_or_left(&spec, ADD_TIMEOUT, OnTimeout::Leave, OnHeld::Take) {
+        Ok(answer) => answer,
+        Err(failed) if failed.left_running => {
+            log(Said::new("Lab 超过了监控台等的时间，还在运行，没有结束它", "the Lab outlasted the console's wait and still runs; it was not ended")
+                .with_said(&failed.reason));
+            return (command, Came::LeftRunning(failed.reason));
+        }
+        Err(failed) => {
+            log(Said::new("Lab 没有回答", "the Lab gave no answer").with_said(&failed.reason));
+            return (command, Came::Nothing(failed.reason));
+        }
+    };
+    match answer.log_stdout() {
+        Some(stdout) => log(Said::new("Lab 的回答", "the Lab's answer").with(format!("exit {:?}: {stdout}", answer.code))),
+        None => log(Said::new("Lab 没有回答任何内容", "the Lab answered nothing").with(answer.reason())),
+    }
+    let line = if answer.held { whole_line(&answer.stdout) } else { answer.line.clone() };
+    if answer.held && line.is_none() {
+        return (command, Came::Nothing(not_whole(&answer)));
+    }
+    (command, Came::Answered { code: answer.code, line })
+}
+
 /// Adds the instance `request` asks for to `root` with the root's Lab `program`: once
 /// `install_guard::clear_to_run` finds no installer operation under the root, `instance add`
 /// ([`add_words`]) as `Lab-救急` in the root, never ended ([`ADD_TIMEOUT`]), its answer judged
@@ -2874,36 +3078,747 @@ pub fn run_add(root: &Path, program: &Path, request: &AddRequest, log: &mut dyn 
         return AddRun::NotRun(state);
     }
     let before = config_sha(root);
-    let spec = lab_spec(program, root, words.as_slice());
-    let command = spec.text();
-    log(Said::new("用 Lab 添加应用", "adding an application with the Lab").with(&command));
-    let answered = lab::answer_or_left(&spec, ADD_TIMEOUT, OnTimeout::Leave, OnHeld::Take);
+    let doing = Said::new("用 Lab 添加应用", "adding an application with the Lab");
+    let (command, came) = run_unended(program, root, &words, doing, log);
     let after = config_sha(root);
-    let answer = match answered {
-        Ok(answer) => answer,
-        Err(failed) if failed.left_running => {
-            log(Said::new("Lab 的添加超过了监控台等的时间，还在运行，没有结束它", "the Lab's add outlasted the console's wait and still runs; it was not ended")
-                .with_said(&failed.reason));
-            return AddRun::LeftRunning { command, why: failed.reason };
+    let result = match came {
+        Came::Answered { code, line } => judge(code, line.as_ref(), &before, &after),
+        Came::Nothing(why) => AddResult::Unknown { why, lab: None },
+        Came::LeftRunning(why) => return AddRun::LeftRunning { command, why },
+    };
+    AddRun::Ran { command, result }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What is left to do after an add (slice E2; Runtime bb1e9bdd, v0.12.176, for every Runtime line of
+// this section).
+
+/// The answer's top code of a pause the Runtime took, whatever its links say
+/// (`crates/lab-ops/src/core_ops.rs:1690-1723`).
+const PAUSED: &str = "runtime_scheduling_paused";
+/// In such an answer's links: a person's resume lifted the pause again before the answer
+/// (`contracts/scheduling-pause.md:382`).
+const PAUSE_LIFTED: &str = "scheduling_pause_lifted_by_resume";
+/// The top code of a line the Lab could not use: `op resume` of an operation that is not the
+/// unfinished one among them (`crates/lab-rescue/src/install/mod.rs:565-568, 623-630`).
+const USAGE_INVALID: &str = "actingctl_usage_invalid";
+
+/// What [`run_release`] is to release: the hold an add left on the other applications.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    /// The hold's reason, `lab-instance-<ms>` ([`ADD_HOLD_PREFIX`]).
+    pub reason: String,
+    /// The application that add added, or was to add; `None` when no journal names it.
+    pub new_alias: Option<String>,
+}
+
+/// What the Runtime's newest `Status` shows, as the console read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenStatus {
+    /// Every application it lists, by its alias.
+    pub listed: BTreeSet<String>,
+    /// Every pause it shows.
+    pub pauses: Vec<SeenPause>,
+}
+
+impl Release {
+    /// The new application when it must be paused before the others are released, else it would be
+    /// scheduled at once: `seen` lists it and shows no pause of it, whatever the reason (the Runtime
+    /// refuses a second one, `scheduling_already_paused`: `contracts/scheduling-pause.md:853`). One
+    /// not listed is not in the running configuration.
+    pub fn pause_first(&self, seen: &SeenStatus) -> Option<&str> {
+        let alias = self.new_alias.as_deref()?;
+        let paused = seen.pauses.iter().any(|pause| pause.alias.as_deref() == Some(alias));
+        (seen.listed.contains(alias) && !paused).then_some(alias)
+    }
+}
+
+/// `pause <alias> --reason instance.added`, the pause the add itself sets
+/// (`crates/lab-rescue/src/rescue.rs:2718-2720`).
+pub fn pause_words(alias: &str) -> Result<Vec<String>, Said> {
+    check_word("<alias>", alias)?;
+    Ok(["pause", alias, "--reason", INSTANCE_ADDED_PAUSE_REASON].map(str::to_owned).to_vec())
+}
+
+/// `release-hold <reason>` (`contracts/lab-operations.json:3620-3624`).
+pub fn release_words(reason: &str) -> Result<Vec<String>, Said> {
+    check_word("<reason>", reason)?;
+    Ok(["release-hold", reason].map(str::to_owned).to_vec())
+}
+
+/// `op resume <id>` (`contracts/lab-operations.json:3571-3575`).
+pub fn finish_words(operation_id: &str) -> Result<Vec<String>, Said> {
+    check_word("<op>", operation_id)?;
+    Ok(["op", "resume", operation_id].map(str::to_owned).to_vec())
+}
+
+/// Why nothing runs under the root while `install_guard` finds it so.
+fn not_clear(state: &InstallState) -> Said {
+    match state {
+        InstallState::Idle | InstallState::Working => Said::new(
+            "安装器正在做事，Lab 没有跑。等它做完，「重读」后再试。",
+            "The installer is at work, so the Lab did not run. Once it is done, press \"Read Again\" and try again.",
+        ),
+        InstallState::Unfinished { .. } => Said::new(
+            "这个安装有一次操作没收尾，Lab 没有跑。先接着做完它。",
+            "An operation of this installation is not finished, so the Lab did not run. Finish it first.",
+        ),
+        InstallState::Unreadable(why) => Said::new(
+            "读不出安装器的写锁，Lab 没有跑",
+            "The installer's writer lock cannot be tried, so the Lab did not run",
+        )
+        .with(why),
+    }
+}
+
+/// Whether `outcome` or one of its links, at any depth, is one that `is` takes.
+fn any_outcome(outcome: &Value, is: &dyn Fn(&Value) -> bool) -> bool {
+    is(outcome)
+        || outcome
+            .get("causes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|link| any_outcome(link, is))
+}
+
+/// Judges the answer to the new application's pause: `Ok` when it is paused. The pause stands though
+/// the application is not quiet yet (`scheduling_pause_standing`, exit 0:
+/// `contracts/lab-operations.json:509`), but not one a resume lifted meanwhile ([`PAUSE_LIFTED`]);
+/// else why, with the Lab's words when it answered a line.
+fn judge_pause(code: Option<i32>, line: Option<&Value>) -> Result<(), (Said, Option<LabWords>)> {
+    let (line, lab, ok) = heard(code, line)?;
+    let outcome = &line["outcome"];
+    let is = |wanted: &str| outcome.get("code").and_then(Value::as_str) == Some(wanted);
+    let why = if !ok {
+        Said::new("Runtime 没有收下这次暂停", "the Runtime did not take the pause")
+    } else if !is(PAUSED) {
+        Said::new("回答里看不出暂停挂上没有", "the answer does not show whether the pause was set")
+    } else if any_outcome(outcome, &|link: &Value| link.get("code").and_then(Value::as_str) == Some(PAUSE_LIFTED)) {
+        Said::new("暂停刚挂上就被解除了", "the pause was lifted again as soon as it was set")
+    } else {
+        return Ok(());
+    };
+    Err((why.with(&lab.outcome), Some(lab)))
+}
+
+/// What `release-hold` came to, by its answer ([`judge_release`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReleaseResult {
+    /// Done: the hold is off. `resumed`: the applications it resumed; `held_again`: those the Runtime
+    /// held again with `instance.added` instead, which stay paused until a person resumes them
+    /// (`crates/lab-rescue/src/install/hold.rs:1166-1170`).
+    Released { resumed: Vec<String>, held_again: Vec<String>, lab: LabWords },
+    /// Refused. `refusal`: its `install_refusal`, when the outcome carries one; `resumed`: what was
+    /// released all the same (each is asked, whatever became of the one before:
+    /// `contracts/install-cli.md:674-679`); `unreleased`: every application that stays paused with
+    /// the hold's reason, as the answer names them (its `unreleased`, and the `left` the Lab did not
+    /// pause itself and so does not touch, `deploy.rs:1746-1763`); `global_left`: the hold's global
+    /// pause stays on, which `unreleased` never names ([`global_left`]).
+    StillHeld {
+        refusal: Option<String>,
+        resumed: Vec<String>,
+        unreleased: Vec<String>,
+        global_left: bool,
+        lab: LabWords,
+    },
+    /// `install_operation_interrupted`: the release itself stopped half-way, to be finished by its id
+    /// ([`run_finish`]).
+    Interrupted { operation_id: Option<String>, lab: LabWords },
+    /// Whether they were released cannot be told: why; the Lab's words when it answered a line.
+    Unknown { why: Said, lab: Option<LabWords> },
+}
+
+/// Whether a release that asked the Runtime could not lift the hold's global pause: the answer's
+/// `unreleased` names applications alone (`hold.rs:985-988`), and the global pause's own refusal, at
+/// the top or a link of it, is the one without an `alias` (`hold.rs:904-957`;
+/// `contracts/install-cli.md:3452-3454`).
+fn global_left(outcome: &Value) -> bool {
+    any_outcome(outcome, &|refused: &Value| {
+        matches!(
+            refused.pointer("/values/install_refusal").and_then(Value::as_str),
+            Some("runtime_not_running" | "hold_release_refused")
+        ) && refused.pointer("/values/alias").is_none()
+    })
+}
+
+/// Judges the answer to `release-hold`.
+///
+/// - No line, or an exit code that does not go with it ([`heard`]): not known.
+/// - `install_operation_interrupted`: interrupted.
+/// - Done: released, by the answer's `release` (`deploy.rs:2043-2053`), unless it says the hold
+///   stays, which is not known.
+/// - Refused, or failed with a `hold`: still held, by the hold's `release` (`deploy.rs:149-172`;
+///   `hold.rs:959-975`), absent when the Runtime was asked nothing.
+/// - Any other failure: not known.
+fn judge_release(code: Option<i32>, line: Option<&Value>) -> ReleaseResult {
+    let (line, lab, ok) = match heard(code, line) {
+        Ok(heard) => heard,
+        Err((why, lab)) => return ReleaseResult::Unknown { why, lab },
+    };
+    let outcome = &line["outcome"];
+    let top = outcome.get("code").and_then(Value::as_str);
+    let value = |name: &str| outcome["values"].get(name).and_then(Value::as_str).map(str::to_owned);
+    if top == Some(INTERRUPTED) {
+        return ReleaseResult::Interrupted { operation_id: value("install_operation_id"), lab };
+    }
+    if ok && top == Some(DONE) && kept_hold(line).is_none() {
+        let held_again = line
+            .pointer("/release/held_again")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row.get("alias")?.as_str().map(str::to_owned))
+            .collect();
+        return ReleaseResult::Released { resumed: texts(line.pointer("/release/resumed")), held_again, lab };
+    }
+    if !ok && (matches!(top, Some(REFUSED | USAGE_INVALID)) || line.get("hold").is_some()) {
+        let asked = line.pointer("/hold/release");
+        let mut unreleased = texts(line.pointer("/hold/release/unreleased"));
+        unreleased.extend(texts(line.pointer("/hold/release/left")));
+        return ReleaseResult::StillHeld {
+            refusal: value("install_refusal"),
+            resumed: texts(line.pointer("/hold/release/resumed")),
+            unreleased,
+            global_left: asked.is_some() && global_left(outcome),
+            lab,
+        };
+    }
+    ReleaseResult::Unknown {
+        why: Said::new("从 Lab 的回答看不出放开了没有", "the Lab's answer does not show whether they were released")
+            .with(&lab.outcome),
+        lab: Some(lab),
+    }
+}
+
+/// A sentence that names applications.
+fn naming(zh: &str, en: &str, aliases: &[String]) -> Said {
+    Said::new(format!("{zh}：{}。", aliases.join("、")), format!("{en}: {}.", aliases.join(", ")))
+}
+
+impl ReleaseResult {
+    /// The Lab's own words of the answer; `None` when it answered no line.
+    pub fn lab(&self) -> Option<&LabWords> {
+        match self {
+            Self::Released { lab, .. } | Self::StillHeld { lab, .. } | Self::Interrupted { lab, .. } => Some(lab),
+            Self::Unknown { lab, .. } => lab.as_ref(),
         }
-        Err(failed) => {
-            log(Said::new("Lab 的添加没有回答", "the Lab's add gave no answer").with_said(&failed.reason));
-            return AddRun::Ran {
-                command,
-                result: AddResult::Unknown { why: failed.reason, lab: None },
-            };
+    }
+
+    /// The console's sentences for it.
+    pub fn said(&self) -> Said {
+        match self {
+            Self::Released { resumed, held_again, .. } => {
+                let mut parts = vec![if resumed.is_empty() {
+                    Said::new("其他应用已经放开。", "The other applications are released.")
+                } else {
+                    naming("其他应用已经放开", "The other applications are released", resumed)
+                }];
+                if !held_again.is_empty() {
+                    parts.push(naming(
+                        "新加的还先暂停着，恢复后才开始调度",
+                        "Newly added and still paused until resumed",
+                        held_again,
+                    ));
+                }
+                sentences(&parts)
+            }
+            Self::StillHeld { refusal, resumed, unreleased, global_left, .. } => {
+                let refusal = refusal.as_deref();
+                let nothing = resumed.is_empty() && unreleased.is_empty();
+                let mut parts = vec![match refusal {
+                    Some("runtime_not_running") if nothing => Said::new(
+                        "没有放开：Runtime 没有回答。等它在运行了再放开一次。",
+                        "Not released: the Runtime did not answer. Release them again once it runs.",
+                    ),
+                    Some("operation_unfinished") => Said::new(
+                        "没有放开：这个安装有一次操作没收尾。先接着做完它。",
+                        "Not released: an operation of this installation is not finished. Finish it first.",
+                    ),
+                    Some("hold_not_owned") if unreleased.is_empty() => Said::new(
+                        "没有放开：Lab 的记录里没有这一次按住，它不动别人挂的暂停。",
+                        "Not released: no journal of the Lab's records this hold, and it leaves pauses it did not set alone.",
+                    ),
+                    Some("hold_not_owned") => Said::new(
+                        "Lab 自己按住的都放开了，但还有同一个理由的暂停不是它挂的，它没有动。",
+                        "What the Lab itself held is released, but pauses with the same reason that it did not set are left as they are.",
+                    ),
+                    _ if resumed.is_empty() => Said::new("没有放开。", "Not released."),
+                    _ => Said::new("没有全部放开。", "Not all were released."),
+                }];
+                if !unreleased.is_empty() {
+                    parts.push(naming("还按着", "Still held", unreleased));
+                }
+                if refusal == Some("instances_not_idle") {
+                    parts.push(Said::new(
+                        "有设备正忙，等空下来再放开一次。",
+                        "A device is busy; release again once it is free.",
+                    ));
+                }
+                if *global_left {
+                    parts.push(Said::new("全局暂停也还挂着。", "The global pause is still on too."));
+                }
+                if !resumed.is_empty() {
+                    parts.push(naming("已经放开", "Released", resumed));
+                }
+                sentences(&parts)
+            }
+            Self::Interrupted { operation_id, .. } => {
+                let id = operation_id.as_deref().unwrap_or("?");
+                Said::new(
+                    format!("放开在半路中断了（编号 {id}）。先接着做完它。"),
+                    format!("The release was interrupted half-way (operation {id}). Finish it first."),
+                )
+            }
+            Self::Unknown { why, .. } => Said::new(
+                "不知道其他应用放开了没有，先「重读」",
+                "Whether the other applications were released is not known; press \"Read Again\" first",
+            )
+            .with_said(why),
+        }
+    }
+}
+
+/// What [`run_release`] came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReleaseRun {
+    /// Nothing ran: an installer operation is under way or unfinished under the root, its writer
+    /// lock cannot be tried, or the reason or the alias cannot be a word of the Lab's line.
+    NotRun(Said),
+    /// The new application's pause failed, so `release-hold` did not run and every hold stays: the
+    /// pause's command line, why, and the Lab's words when it answered a line.
+    NotPaused { command: String, why: Said, lab: Option<LabWords> },
+    /// `release-hold` ran: its command line and what it came to; `paused`: the new application, when
+    /// it was paused first.
+    Ran { paused: Option<String>, command: String, result: ReleaseResult },
+    /// The pause or the release still ran at [`ADD_TIMEOUT`] and was left running: which, by its
+    /// command line. A pause left running is never followed by the release.
+    LeftRunning { command: String, why: Said },
+}
+
+impl ReleaseRun {
+    /// The Lab's own words; `None` when it did not run or answered no line.
+    pub fn lab(&self) -> Option<&LabWords> {
+        match self {
+            Self::NotRun(_) | Self::LeftRunning { .. } => None,
+            Self::NotPaused { lab, .. } => lab.as_ref(),
+            Self::Ran { result, .. } => result.lab(),
+        }
+    }
+
+    /// The console's sentences for it.
+    pub fn said(&self) -> Said {
+        match self {
+            Self::NotRun(why) => Said::new("没有放开其他应用", "The other applications were not released").with_said(why),
+            Self::NotPaused { why, .. } => Said::new(
+                "新应用没能先挂上暂停，放开后它会马上开始调度，所以其他应用还按着",
+                "The new application could not be paused first and would be scheduled at once, so the other applications stay held",
+            )
+            .with_said(why),
+            Self::Ran { paused: Some(alias), result, .. } => sentences(&[
+                Said::new(
+                    format!("新应用「{alias}」先暂停着，恢复后才开始调度。"),
+                    format!("The new application \"{alias}\" is paused until it is resumed."),
+                ),
+                result.said(),
+            ]),
+            Self::Ran { paused: None, result, .. } => result.said(),
+            Self::LeftRunning { why, .. } => Said::new(
+                "Lab 很久还没做完，没有停下它，它可能还在放开；「重读」能看到它还在不在做",
+                "The Lab is not done after a long wait; it was not stopped and may still be releasing them; \"Read Again\" shows whether it still runs",
+            )
+            .with_said(why),
+        }
+    }
+}
+
+/// Releases the other applications that an add still holds at `root`, with the root's Lab `program`:
+/// once `install_guard::clear_to_run` finds no installer operation under the root (`release-hold`
+/// refuses beside an unfinished one, `deploy.rs:2710`, and the pause would then be for nothing), the
+/// new application paused first when `seen` says so ([`Release::pause_first`], [`pause_words`]), and
+/// only then `release-hold` ([`release_words`]); a pause that fails ends it there. Both as
+/// `Lab-救急` in the root, never ended, their command lines and whole answers to `log`. It needs a
+/// Runtime that answers. It runs the Lab and waits for it, for minutes (the pause drains the new
+/// application's runs for up to 300 s, `contracts/lab-operations.json:497`): call it off the
+/// window's thread, with the root's add mutex held ([`add_mutex_name`]) and `seen` just read.
+pub fn run_release(root: &Path, program: &Path, release: &Release, seen: &SeenStatus, log: &mut dyn FnMut(Said)) -> ReleaseRun {
+    let first = release.pause_first(seen);
+    let words = release_words(&release.reason).and_then(|words| Ok((words, first.map(pause_words).transpose()?)));
+    let ready = words.and_then(|words| match install_guard::clear_to_run(root, GUARD_LOOKS_APART) {
+        InstallState::Idle => Ok(words),
+        state => Err(not_clear(&state)),
+    });
+    let (words, pause) = match ready {
+        Ok(ready) => ready,
+        Err(why) => {
+            log(Said::new("没有跑放开其他应用", "the release of the other applications was not run").with_said(&why));
+            return ReleaseRun::NotRun(why);
         }
     };
-    match answer.log_stdout() {
-        Some(stdout) => log(Said::new("Lab 的回答", "the Lab's answer").with(format!("exit {:?}: {stdout}", answer.code))),
-        None => log(Said::new("Lab 没有回答任何内容", "the Lab answered nothing").with(answer.reason())),
+    if let Some(pause) = pause {
+        let doing = Said::new("先用 Lab 给新应用挂上暂停", "pausing the new application first with the Lab");
+        let (command, came) = run_unended(program, root, &pause, doing, log);
+        let failed = match came {
+            Came::Answered { code, line } => judge_pause(code, line.as_ref()).err(),
+            Came::Nothing(why) => Some((why, None)),
+            Came::LeftRunning(why) => return ReleaseRun::LeftRunning { command, why },
+        };
+        if let Some((why, lab)) = failed {
+            log(Said::new("新应用没有挂上暂停，没有放开其他应用", "the new application was not paused, so the others were not released")
+                .with_said(&why));
+            return ReleaseRun::NotPaused { command, why, lab };
+        }
     }
-    let line = if answer.held { whole_line(&answer.stdout) } else { answer.line.clone() };
-    let mut result = judge(answer.code, line.as_ref(), &before, &after);
-    if answer.held && line.is_none() {
-        result = AddResult::Unknown { why: not_whole(&answer), lab: None };
+    let doing = Said::new("用 Lab 放开其他应用", "releasing the other applications with the Lab");
+    let (command, came) = run_unended(program, root, &words, doing, log);
+    let result = match came {
+        Came::Answered { code, line } => judge_release(code, line.as_ref()),
+        Came::Nothing(why) => ReleaseResult::Unknown { why, lab: None },
+        Came::LeftRunning(why) => return ReleaseRun::LeftRunning { command, why },
+    };
+    ReleaseRun::Ran { paused: first.map(str::to_owned), command, result }
+}
+
+/// Whether an operation that [`run_finish`] ran leaves its hold on the other applications.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoldAfter {
+    /// No: it took none, or the answer says it was handed back.
+    NotHeld,
+    /// Yes, by the answer: its reason, for [`run_release`].
+    Left(String),
+    /// The answer does not say (an operation that had ended before and was only wrapped up answers
+    /// its end alone, `crates/lab-rescue/src/install/mod.rs:632-648`; so does one interrupted outside
+    /// its return, `rescue.rs:434-458`): the reason its journal records, `None` when the journal did
+    /// not read.
+    Unsaid(Option<String>),
+}
+
+impl HoldAfter {
+    /// The hold's reason, when it is on or may be.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::NotHeld => None,
+            Self::Left(reason) => Some(reason),
+            Self::Unsaid(reason) => reason.as_deref(),
+        }
     }
-    AddRun::Ran { command, result }
+
+    fn said(&self, runtime_stopped: bool) -> Said {
+        match self {
+            Self::NotHeld => Said::new("它没有按住别的应用。", "It holds no other application."),
+            Self::Left(reason) => still_held(reason, runtime_stopped),
+            Self::Unsaid(Some(reason)) => Said::new(
+                format!("Lab 没说它按住的其他应用放开了没有（{reason}），「重读」看一下。"),
+                format!("The Lab does not say whether the other applications it held are released ({reason}); press \"Read Again\" to see."),
+            ),
+            Self::Unsaid(None) => Said::new(
+                "看不出它有没有按住别的应用，「重读」看一下。",
+                "Whether it holds other applications cannot be told; press \"Read Again\" to see.",
+            ),
+        }
+    }
+}
+
+/// The reason of the hold an operation's journal records (`inputs.hold`); `None` when it took none.
+/// A journal without inputs, or with one of another shape, is not known.
+fn held_by(journal: &Value) -> Result<Option<String>, Said> {
+    let inputs = journal
+        .get("inputs")
+        .filter(|inputs| inputs.is_object())
+        .ok_or_else(|| Said::new("操作记录缺少 inputs", "the operation's journal lacks inputs"))?;
+    match inputs.get("hold") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(reason)) => Ok(Some(reason.clone())),
+        Some(other) => Err(Said::new("操作记录里的 hold 看不懂", "the journal's hold has another shape").with(other)),
+    }
+}
+
+/// What `op resume` came to, by its answer ([`judge_finish`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum FinishResult {
+    /// Its steps are done. `unchecked`: with no Runtime to check the change (`next` names `up`:
+    /// `crates/lab-rescue/src/install/instance_change.rs:1003-1032`).
+    Finished { unchecked: bool, hold: HoldAfter, lab: LabWords },
+    /// `config_rolled_back`: every step of the return to the former configuration ran, an end as good
+    /// as [`FinishResult::Finished`] though the Lab answers it as a refusal (`deploy.rs:2086-2102`).
+    /// The two members as `rollback` says them; `None` when it was only wrapped up now.
+    Returned { config_restored: Option<bool>, runtime_running: Option<bool>, hold: HoldAfter, lab: LabWords },
+    /// It ended refused and is unfinished no more (`deploy.rs:1866-1905`): `refusal`, its
+    /// `install_refusal`; `failed_checks`, the checks that did not pass; `runtime_stopped`, the
+    /// answer says no Runtime runs.
+    Ended {
+        refusal: Option<String>,
+        failed_checks: Vec<String>,
+        runtime_stopped: bool,
+        hold: HoldAfter,
+        lab: LabWords,
+    },
+    /// Refused before any step: the operation is as it was, unfinished. One begun with no Runtime is
+    /// resumed only with none (`crates/lab-rescue/src/install/update.rs:955-968`).
+    NotResumed { refusal: Option<String>, lab: LabWords },
+    /// Stopped half-way again (`install_operation_interrupted`): its cause, which the Lab's words
+    /// name, has to go first.
+    Interrupted { hold: HoldAfter, lab: LabWords },
+    /// Whether it was finished cannot be told: why; the Lab's words when it answered a line.
+    Unknown { why: Said, lab: Option<LabWords> },
+}
+
+/// Judges the answer to `op resume` of `operation_id`, whose journal recorded the hold `held` before
+/// the run.
+///
+/// - No line, or an exit code that does not go with it ([`heard`]): not known.
+/// - `install_operation_interrupted`: interrupted again.
+/// - `config_rolled_back`, at the top or as the refusal: returned, whatever its exit code.
+/// - Done: finished.
+/// - Refused: ended when the refusal names this operation, which every end of one records
+///   (`deploy.rs:1891-1897`; `mod.rs:632-648`); else refused before any step, as the stopped rule's
+///   refusals are, which name none (`crates/lab-rescue/src/install/launch.rs:101-128`).
+/// - Any other failure: not known.
+///
+/// The hold is the answer's `hold` when it has one, else by the journal ([`HoldAfter`]).
+fn judge_finish(code: Option<i32>, line: Option<&Value>, operation_id: &str, held: &Result<Option<String>, Said>) -> FinishResult {
+    let (line, lab, ok) = match heard(code, line) {
+        Ok(heard) => heard,
+        Err((why, lab)) => return FinishResult::Unknown { why, lab },
+    };
+    let outcome = &line["outcome"];
+    let top = outcome.get("code").and_then(Value::as_str);
+    let refusal = outcome.pointer("/values/install_refusal").and_then(Value::as_str);
+    let hold = match (line.pointer("/hold/kept").and_then(Value::as_bool), kept_hold(line), held) {
+        (Some(false), _, _) => HoldAfter::NotHeld,
+        (_, Some(reason), _) => HoldAfter::Left(reason),
+        (_, None, Ok(None)) => HoldAfter::NotHeld,
+        (_, None, Ok(Some(reason))) => HoldAfter::Unsaid(Some(reason.clone())),
+        (_, None, Err(_)) => HoldAfter::Unsaid(None),
+    };
+    if top == Some(INTERRUPTED) {
+        return FinishResult::Interrupted { hold, lab };
+    }
+    if top == Some(ROLLED_BACK) || refusal == Some(ROLLED_BACK) {
+        let flag = |member: &str| line.get("rollback").and_then(|rollback| rollback.get(member)).and_then(Value::as_bool);
+        return FinishResult::Returned {
+            config_restored: flag("config_restored"),
+            runtime_running: flag("runtime_running"),
+            hold,
+            lab,
+        };
+    }
+    if ok && top == Some(DONE) {
+        return FinishResult::Finished { unchecked: line.pointer("/next/up").is_some(), hold, lab };
+    }
+    if !ok && matches!(top, Some(REFUSED | USAGE_INVALID)) {
+        let refusal = refusal.map(str::to_owned);
+        if outcome.pointer("/values/install_operation_id").and_then(Value::as_str) != Some(operation_id) {
+            return FinishResult::NotResumed { refusal, lab };
+        }
+        return FinishResult::Ended {
+            failed_checks: texts(line.get("failed_checks")),
+            runtime_stopped: runtime_stopped(line, refusal.as_deref()),
+            refusal,
+            hold,
+            lab,
+        };
+    }
+    FinishResult::Unknown {
+        why: Said::new("从 Lab 的回答看不出做完了没有", "the Lab's answer does not show whether it was finished").with(&lab.outcome),
+        lab: Some(lab),
+    }
+}
+
+impl FinishResult {
+    /// The Lab's own words of the answer; `None` when it answered no line.
+    pub fn lab(&self) -> Option<&LabWords> {
+        match self {
+            Self::Finished { lab, .. }
+            | Self::Returned { lab, .. }
+            | Self::Ended { lab, .. }
+            | Self::NotResumed { lab, .. }
+            | Self::Interrupted { lab, .. } => Some(lab),
+            Self::Unknown { lab, .. } => lab.as_ref(),
+        }
+    }
+
+    /// Whether a hold is left; `None` when the operation was not resumed, or that is not known.
+    pub fn hold(&self) -> Option<&HoldAfter> {
+        match self {
+            Self::Finished { hold, .. }
+            | Self::Returned { hold, .. }
+            | Self::Ended { hold, .. }
+            | Self::Interrupted { hold, .. } => Some(hold),
+            Self::NotResumed { .. } | Self::Unknown { .. } => None,
+        }
+    }
+
+    /// The console's sentences for it.
+    pub fn said(&self) -> Said {
+        let stopped_said = || Said::new("Runtime 现在没在运行。", "The Runtime is not running now.");
+        match self {
+            Self::Finished { unchecked, hold, .. } => {
+                let mut parts = vec![Said::new("这次操作做完了。", "The operation is finished.")];
+                if *unchecked {
+                    parts.push(Said::new(
+                        "Runtime 没在运行，改动还没有核对过。",
+                        "The Runtime is not running, so the change was not checked.",
+                    ));
+                }
+                parts.push(hold.said(*unchecked));
+                sentences(&parts)
+            }
+            Self::Returned { config_restored, runtime_running, hold, .. } => {
+                let mut parts = vec![Said::new(
+                    "这次操作收尾了：新配置起不来，已经退回原来的配置。",
+                    "The operation is finished: the new configuration did not start, and the former one was put back.",
+                )];
+                if *config_restored == Some(false) {
+                    parts.push(Said::new(
+                        "可 Lab 说原来的配置没有放回去。",
+                        "Yet the Lab says the former configuration is not back.",
+                    ));
+                }
+                let stopped = *runtime_running == Some(false);
+                if stopped {
+                    parts.push(stopped_said());
+                }
+                parts.push(hold.said(stopped));
+                sentences(&parts)
+            }
+            Self::Ended { refusal, runtime_stopped, hold, .. } => {
+                let mut parts = vec![match refusal.as_deref() {
+                    Some("post_check_failed") => Said::new(
+                        "这次操作收尾了，但检查没有通过，新配置留着。",
+                        "The operation has ended, but its checks did not pass; the new configuration stays.",
+                    ),
+                    _ => Said::new("这次操作收尾了，但没有做成。", "The operation has ended, but it did not succeed."),
+                }];
+                if *runtime_stopped {
+                    parts.push(stopped_said());
+                }
+                parts.push(hold.said(*runtime_stopped));
+                sentences(&parts)
+            }
+            Self::NotResumed { refusal, .. } => match refusal.as_deref() {
+                Some("runtime_running" | "owner_lock_held") => Said::new(
+                    "没有接着做：这次操作是 Runtime 停着时开始的，要等 Runtime 停下才能接着做。",
+                    "Not resumed: the operation began with the Runtime stopped, and can go on only once it is stopped again.",
+                ),
+                _ => Said::new(
+                    "没有接着做：Lab 拒绝了，什么都没有动，操作还没收尾。",
+                    "Not resumed: the Lab refused it and changed nothing; the operation is still unfinished.",
+                ),
+            },
+            Self::Interrupted { hold, .. } => sentences(&[
+                Said::new(
+                    "又停在半路了。先除掉 Lab 说的起因，再接着做一次；在那之前不要再加应用。",
+                    "It stopped half-way again. Clear the cause the Lab names, then finish it again; add no application before that.",
+                ),
+                hold.said(false),
+            ]),
+            Self::Unknown { why, .. } => Said::new(
+                "不知道这次操作做完了没有，先「重读」",
+                "Whether the operation was finished is not known; press \"Read Again\" first",
+            )
+            .with_said(why),
+        }
+    }
+}
+
+/// What [`run_finish`] came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FinishRun {
+    /// Not run: the installer's writer lock is held or cannot be tried, a fresh `op status` does not
+    /// name the operation as the unfinished one or did not read, or the id cannot be a word of the
+    /// Lab's line.
+    NotRun(Said),
+    /// `op resume` ran: its command line and what it came to.
+    Ran { command: String, result: FinishResult },
+    /// It still ran at [`ADD_TIMEOUT`] and was left running.
+    LeftRunning { command: String, why: Said },
+}
+
+impl FinishRun {
+    /// The Lab's own words; `None` when it did not run or answered no line.
+    pub fn lab(&self) -> Option<&LabWords> {
+        match self {
+            Self::NotRun(_) | Self::LeftRunning { .. } => None,
+            Self::Ran { result, .. } => result.lab(),
+        }
+    }
+
+    /// The console's sentences for it.
+    pub fn said(&self) -> Said {
+        match self {
+            Self::NotRun(why) => Said::new("没有接着做", "The operation was not resumed").with_said(why),
+            Self::Ran { result, .. } => result.said(),
+            Self::LeftRunning { why, .. } => Said::new(
+                "Lab 很久还没做完，没有停下它，它可能还在做；「重读」能看到它还在不在做",
+                "The Lab is not done after a long wait; it was not stopped and may still be working; \"Read Again\" shows whether it still runs",
+            )
+            .with_said(why),
+        }
+    }
+}
+
+/// Whether the installer's writer lock is free by `state`; why the Lab may not run otherwise.
+fn lock_free(state: &InstallState) -> Result<(), Said> {
+    match state {
+        InstallState::Idle | InstallState::Unfinished { .. } => Ok(()),
+        InstallState::Working | InstallState::Unreadable(_) => Err(not_clear(state)),
+    }
+}
+
+/// Whether `status` names `operation_id` as the unfinished operation; what it names otherwise.
+fn names_unfinished(status: &InstallStatus, operation_id: &str) -> Result<(), Said> {
+    match &status.unfinished {
+        Some(operation) if operation.operation_id == operation_id => Ok(()),
+        Some(other) => Err(Said::new(
+            format!("现在没收尾的是另一次操作（编号 {}），不是 {operation_id}。「重读」看一下。", other.operation_id),
+            format!("The unfinished operation now is another one ({}), not {operation_id}. Press \"Read Again\" to see.", other.operation_id),
+        )),
+        None => Err(Said::new(
+            format!("这次操作（编号 {operation_id}）已经不是没收尾的了。「重读」看一下。"),
+            format!("The operation {operation_id} is not unfinished any more. Press \"Read Again\" to see."),
+        )),
+    }
+}
+
+/// Whether `op resume` of `operation_id` may run at `root`: the writer lock free at two looks, a fresh
+/// `op status` naming that operation as the unfinished one, and the lock still free after it. Answers
+/// the hold the operation's journal records ([`held_by`]), read before that `op status`.
+fn clear_to_finish(root: &Path, program: &Path, operation_id: &str) -> Result<Result<Option<String>, Said>, Said> {
+    lock_free(&install_guard::lock_at_rest(root, GUARD_LOOKS_APART))?;
+    let held = op_journal(program, root, operation_id).and_then(|journal| held_by(&journal));
+    names_unfinished(&read_status(program, root)?, operation_id)?;
+    lock_free(&install_guard::install_state(root))?;
+    Ok(held)
+}
+
+/// Finishes the operation `operation_id` that stopped half-way at `root` ([`LeftAdd::Interrupted`],
+/// [`AddResult::Interrupted`]) with the root's Lab `program`: `op resume <id>` ([`finish_words`]),
+/// only when [`clear_to_finish`] allows it, as `Lab-救急` in the root, never ended, its command line
+/// and whole answer to `log`. `install_guard::clear_to_run` is not asked: it stops at the very marker
+/// this ends. It may take all of the add's restart path: call it off the window's thread, with the
+/// root's add mutex held ([`add_mutex_name`]), and read the panel again after it: the steps of the
+/// journal are all it runs, so a hold it leaves is still to be released ([`FinishResult::hold`]).
+pub fn run_finish(root: &Path, program: &Path, operation_id: &str, log: &mut dyn FnMut(Said)) -> FinishRun {
+    let ready = finish_words(operation_id).and_then(|words| Ok((words, clear_to_finish(root, program, operation_id)?)));
+    let (words, held) = match ready {
+        Ok(ready) => ready,
+        Err(why) => {
+            log(Said::new("没有跑接着做完", "the operation was not resumed").with_said(&why));
+            return FinishRun::NotRun(why);
+        }
+    };
+    if let Err(why) = &held {
+        log(Said::new("读不出这次操作按住了谁", "what the operation holds cannot be read").with_said(why));
+    }
+    let doing = Said::new("用 Lab 接着做完停在半路的操作", "finishing the operation stopped half-way with the Lab");
+    let (command, came) = run_unended(program, root, &words, doing, log);
+    let result = match came {
+        Came::Answered { code, line } => judge_finish(code, line.as_ref(), operation_id, &held),
+        Came::Nothing(why) => FinishResult::Unknown { why, lab: None },
+        Came::LeftRunning(why) => return FinishRun::LeftRunning { command, why },
+    };
+    FinishRun::Ran { command, result }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2986,10 +3901,86 @@ fn hot_left(
     }))
 }
 
+/// The alias an add's journal records (`inputs.instance_add.alias`).
+fn new_alias(journal: &Value) -> Option<&str> {
+    journal.pointer("/inputs/instance_add/alias").and_then(Value::as_str)
+}
+
+/// Whether the new application of an add's `journal` has its `instance.added` pause among `pauses`;
+/// `None` when the journal names no alias, or its file is not in place (put back, or never swapped
+/// in), so the configuration does not have it.
+fn added_paused(journal: &Value, pauses: &[SeenPause]) -> Result<Option<bool>, Said> {
+    if !journal_swapped(journal)? {
+        return Ok(None);
+    }
+    Ok(new_alias(journal).map(|alias| {
+        pauses
+            .iter()
+            .any(|pause| pause.alias.as_deref() == Some(alias) && pause.reason == INSTANCE_ADDED_PAUSE_REASON)
+    }))
+}
+
+/// Where the new configuration file is after an add that ended with the Runtime stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoppedFile {
+    /// In place: the new application is in the configuration.
+    InPlace,
+    /// It did not start, and the Lab put the former file back.
+    PutBack,
+    /// Not in place: the add stopped once the Runtime was closed and before the swap, or was undone.
+    NotInPlace,
+}
+
+/// What an add that ended leaves while the Runtime is stopped ([`stopped_add`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedAdd {
+    pub file: StoppedFile,
+    /// The reason of the hold its journal leaves on the other applications, which the Runtime's next
+    /// start restores (Runtime bb1e9bdd `contracts/install-cli.md:1659-1662`).
+    pub hold: Option<String>,
+}
+
+/// What the journal of an add that did not end done leaves while the Runtime is stopped; `None` when
+/// nothing is left. With no Runtime no `Status` shows a hold, so it is read from the journal (Runtime
+/// bb1e9bdd `crates/lab-rescue/src/install/`):
+///
+/// - its `swap_file` still done: the new file is in place;
+/// - `rollback.reversed_at_unix_ms` set: the file was put back (`deploy.rs:1078-1088`; the swap then
+///   `undone`), and something is left only while the hold is on, the former file not started either;
+/// - neither, yet the Runtime was closed: `s0.head` is read only after the close went through
+///   (`deploy.rs:680-706`), and `ledger_head_unreadable` is that read's refusal. A close refused
+///   leaves neither, and hands the hold back (`deploy.rs:650-661`).
+///
+/// The hold (`inputs.hold`) is on until a `release_hold` step of the journal `resumed` it
+/// (`deploy.rs:1146-1148`); one skipped or never begun keeps it, and so does an undo
+/// (`contracts/install-cli.md:1687-1690`). A journal without inputs or steps is not known.
+pub fn stopped_add(journal: &Value) -> Result<Option<StoppedAdd>, Said> {
+    let swapped = journal_swapped(journal)?;
+    let released = journal.get("steps").and_then(Value::as_array).into_iter().flatten().any(|step| {
+        step.get("kind").and_then(Value::as_str) == Some("release_hold")
+            && step.pointer("/evidence/resumed").is_some_and(Value::is_array)
+    });
+    let hold = held_by(journal)?.filter(|_| !released);
+    let put_back = journal.pointer("/rollback/reversed_at_unix_ms").is_some_and(Value::is_u64);
+    let closed = journal.pointer("/s0/head").is_some_and(Value::is_u64)
+        || journal.pointer("/result/values/install_refusal").and_then(Value::as_str) == Some("ledger_head_unreadable");
+    let file = if swapped {
+        StoppedFile::InPlace
+    } else if hold.is_some() && put_back {
+        StoppedFile::PutBack
+    } else if hold.is_some() && closed {
+        StoppedFile::NotInPlace
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(StoppedAdd { file, hold }))
+}
+
 /// What an earlier console left of an add: the unfinished operation when it is an add ([`Pending`]);
 /// else, while the Runtime runs, an add's hold it shows, or with none a newest operation that is an
 /// add the hot path left ([`hot_left`]); else, while it is stopped, a newest
-/// operation that is an add which swapped the file and did not end done. Wherever a Lab is at work
+/// operation that is an add which did not end done and left its file in place or its hold on
+/// ([`stopped_add`]). Wherever a Lab is at work
 /// under the root, or a rescue host runs there, the add is running or unsure, never interrupted or
 /// left. The journals are read through `op status <id>`
 /// (`crates/lab-rescue/src/install/config_swap.rs:113-117, 245-252`): `inputs.instance_add`,
@@ -3064,14 +4055,10 @@ fn read_left(
                     add = Some((operation.operation_id.clone(), journal));
                 }
             }
-            let new_paused = add
-                .as_ref()
-                .and_then(|(_, journal)| journal.pointer("/inputs/instance_add/alias").and_then(Value::as_str))
-                .map(|alias| {
-                    pauses
-                        .iter()
-                        .any(|pause| pause.alias.as_deref() == Some(alias) && pause.reason == INSTANCE_ADDED_PAUSE_REASON)
-                });
+            let new_paused = match &add {
+                Some((_, journal)) => added_paused(journal, pauses)?,
+                None => None,
+            };
             Ok(Some(LeftAdd::HoldLeft {
                 reason,
                 add,
@@ -3087,7 +4074,7 @@ fn read_left(
                 return Ok(None);
             }
             let journal = op_journal(program, root, &newest.operation_id)?;
-            if !(journal_adds(&journal)? && journal_swapped(&journal)?) {
+            if !journal_adds(&journal)? || stopped_add(&journal)?.is_none() {
                 return Ok(None);
             }
             if let Some(working) = at_work(activity)? {
@@ -3329,6 +4316,7 @@ mod tests {
                 "added": {"alias": "alpha-3"},
                 "config_sha256": CANDIDATE,
                 "rollback": {"config_restored": true, "runtime_running": true, "released": released},
+                "hold": {"reason": "lab-instance-5", "kept": !released},
                 "next": if released { json!({}) } else { json!({"release_hold": ["release-hold", "lab-instance-5"]}) },
                 "steps": [checked(), swap.clone()],
                 "outcome": outcome.clone()
@@ -3343,6 +4331,7 @@ mod tests {
                 config_restored: Some(true),
                 runtime_running: Some(true),
                 released: Some(true),
+                hold: None,
                 lab: lab_words(&whole)
             }
         );
@@ -3354,6 +4343,7 @@ mod tests {
         assert!(matches!(result, AddResult::RolledBack { released: Some(false), .. }), "{result:?}");
         assert!(result.said().expect("a sentence").zh.contains("其他应用还被按着"));
         assert!(result.lab().expect("the Lab's words").next.iter().any(|step| step.key == "release_hold"));
+        assert_eq!(result.hold(), Some("lab-instance-5"));
         // A top code of its own is read the same way.
         let mut top = answer(true);
         top["outcome"] = envelope("config_rolled_back", "error", json!({}));
@@ -3556,22 +4546,25 @@ mod tests {
                 "release_hold": ["release-hold", "lab-instance-5"],
                 "actingctl_release_hold": ["actingctl", "install", "release-hold", "--root", "R", "--reason", "lab-instance-5"],
                 "actingctl_resume": [["actingctl", "resume", "--state-root", "S", "--instance", "beta"]],
-                "pause_added": ["actingctl", "pause", "--state-root", "S", "--instance", "alpha-3", "--reason", "instance.added"],
+                "pause_added": ["pause", "alpha-3", "--reason", "instance.added"],
+                "resume_global": ["resume"],
+                "config_replace": ["config", "replace", "actingd.config.json.part-1"],
+                "resume": [["resume", "beta"]],
                 "start": ["install", "start", "--root", "R"],
                 "later": ["later"]
             }
         });
         let steps = next_steps(&line);
         let by = |key: &str| steps.iter().find(|step| step.key == key).expect(key).clone();
-        for key in ["up", "undo", "selfcheck", "instance_add", "release_hold"] {
+        for key in ["up", "undo", "selfcheck", "instance_add", "release_hold", "pause_added", "resume_global", "config_replace"] {
             let step = by(key);
             assert_eq!(step.form, line["next"][key], "{key}");
             assert!(step.lab_words.is_some() && step.said.is_some(), "{key}: {step:?}");
         }
         assert_eq!(by("undo").lab_words, Some(vec!["undo".to_owned(), "op-1".to_owned()]));
-        // actingctl's forms and an installer form the module did not translate: shown as written,
-        // no button, no plain words.
-        for key in ["actingctl_release_hold", "actingctl_resume", "pause_added", "start"] {
+        // An older Lab's actingctl forms, an installer form the module did not translate and the
+        // list of a hold's instances to resume: shown as written, without plain words.
+        for key in ["actingctl_release_hold", "actingctl_resume", "resume", "start"] {
             let step = by(key);
             assert_eq!(step.form, line["next"][key], "{key}");
             assert_eq!((step.lab_words, step.said), (None, None), "{key}");
@@ -3689,6 +4682,7 @@ mod tests {
                 operation_id: Some("op-7".to_owned()),
                 failed_checks: vec!["pauses".to_owned()],
                 hold: None,
+                new_unpaused: false,
                 lab: lab_words(&hot)
             }
         );
@@ -3727,7 +4721,7 @@ mod tests {
         let paused = json!({
             "hold": {"reason": "lab-instance-5", "kept": true},
             "next": {
-                "pause_added": ["actingctl", "pause", "--state-root", "S", "--instance", "alpha-3", "--reason", "instance.added"],
+                "pause_added": ["pause", "alpha-3", "--reason", "instance.added"],
                 "release_hold": ["release-hold", "lab-instance-5"]
             },
             "steps": [checked(), step("swap", done(), json!({})), step("pause_added", refused("runtime_not_running"), json!({}))],
@@ -3868,5 +4862,444 @@ mod tests {
         let said = left.said();
         assert!(said.zh.contains("op-7") && said.zh.contains("post_check_failed"), "{said}");
         assert!(matches!(left.gate(), Gate::Unmet(_)));
+    }
+
+    // After an add (slice E2). The sample answers and journals are of the shapes Runtime bb1e9bdd,
+    // v0.12.176, writes in its own tests under `crates/lab-rescue/src/install/`, named at each.
+
+    const HOLD: &str = "lab-instance-5";
+
+    fn linked(mut outcome: Value, relation: &str, mut link: Value) -> Value {
+        link["relation"] = json!(relation);
+        if outcome["causes"].is_null() {
+            outcome["causes"] = json!([]);
+        }
+        outcome["causes"].as_array_mut().expect("causes").push(link);
+        outcome
+    }
+
+    fn with_value(mut outcome: Value, name: &str, value: Value) -> Value {
+        outcome["values"][name] = value;
+        outcome
+    }
+
+    fn list(aliases: &[&str]) -> Vec<String> {
+        aliases.iter().map(|alias| (*alias).to_owned()).collect()
+    }
+
+    /// An add's journal on the restart path: its configuration swap's state, the ledger head read
+    /// after the close, its rollback, its return's release step and its result.
+    fn restart_journal(swap: &str, head: Value, rollback: Value, release: Value, result: Value) -> Value {
+        json!({
+            "kind": "config_replace",
+            "inputs": {"hold": HOLD, "instance_add": {"alias": "alpha-3", "start_paused": true}},
+            "s0": {"head": head, "epoch": "e-1", "pauses": [], "instructions": null},
+            "steps": [
+                {"n": 1, "kind": "pause", "state": "done"},
+                {"n": 2, "kind": "close", "state": "done"},
+                {"n": 3, "kind": "stage_file", "state": "done"},
+                {"n": 4, "kind": "swap_file", "state": swap},
+                release
+            ],
+            "undo": null,
+            "rollback": rollback,
+            "result": result,
+            "finished_at_unix_ms": 9
+        })
+    }
+
+    fn reversed() -> Value {
+        json!({"started_at_unix_ms": 5, "to": "sha256:b", "failed": ["ready"], "reversed_at_unix_ms": 6})
+    }
+
+    fn release_step(state: &str, evidence: Value) -> Value {
+        json!({"n": 5, "kind": "release_hold", "state": state, "evidence": evidence})
+    }
+
+    #[test]
+    fn an_add_whose_former_file_did_not_start_either_is_left_by_its_hold_with_the_runtime_stopped() {
+        let planned = || release_step("planned", Value::Null);
+        // gate_515_start_rollback.rs, t3: the return's start ended too; the hold stays.
+        let returned = restart_journal("undone", json!(41), reversed(), planned(), refused("runtime_start_failed"));
+        assert_eq!(
+            stopped_add(&returned),
+            Ok(Some(StoppedAdd { file: StoppedFile::PutBack, hold: Some(HOLD.to_owned()) }))
+        );
+        let said = LeftAdd::FailedStopped { operation_id: "op-7".to_owned(), journal: returned.clone() }.said();
+        assert!(said.zh.contains("已经退回原来的配置") && said.zh.contains(HOLD) && !said.zh.contains("写进配置"), "{said}");
+        // t1: every step of the return ran and the hold was handed back: nothing is left.
+        let resumed = release_step("done", json!({"reason": HOLD, "resumed": ["beta"], "global_resumed": true}));
+        let released = restart_journal("undone", json!(41), reversed(), resumed, refused("config_rolled_back"));
+        assert_eq!(stopped_add(&released), Ok(None));
+        // The return's checks did not pass: its release is skipped, the hold stays.
+        let skipped = release_step("done", json!({"reason": HOLD, "skipped": "post_check_failed"}));
+        let kept = restart_journal("undone", json!(41), reversed(), skipped, refused("config_rolled_back"));
+        assert!(matches!(stopped_add(&kept), Ok(Some(StoppedAdd { file: StoppedFile::PutBack, hold: Some(_) }))));
+
+        // Closed, then refused before the swap: the ledger's head unread, or read and the owner lock
+        // still held. The hold stays.
+        for (head, refusal) in [(Value::Null, "ledger_head_unreadable"), (json!(41), "owner_lock_held")] {
+            let closed = restart_journal("planned", head, Value::Null, planned(), refused(refusal));
+            assert_eq!(
+                stopped_add(&closed),
+                Ok(Some(StoppedAdd { file: StoppedFile::NotInPlace, hold: Some(HOLD.to_owned()) })),
+                "{refusal}"
+            );
+            let said = LeftAdd::FailedStopped { operation_id: "op-7".to_owned(), journal: closed }.said();
+            assert!(said.zh.contains("不在配置里") && said.zh.contains("先启动 Runtime"), "{said}");
+        }
+        // The close itself refused: the hold was handed back, so nothing is left.
+        let refused_close = restart_journal("planned", Value::Null, Value::Null, planned(), refused("runtime_stop_failed"));
+        assert_eq!(stopped_add(&refused_close), Ok(None));
+
+        // The new file in place, as before, now with its hold.
+        let in_place = restart_journal("done", json!(41), Value::Null, planned(), refused("writer_lock_failed"));
+        assert_eq!(
+            stopped_add(&in_place),
+            Ok(Some(StoppedAdd { file: StoppedFile::InPlace, hold: Some(HOLD.to_owned()) }))
+        );
+        let said = LeftAdd::FailedStopped { operation_id: "op-7".to_owned(), journal: in_place }.said();
+        assert!(said.zh.contains("已经写进配置") && said.zh.contains(HOLD), "{said}");
+        assert!(stopped_add(&json!({"inputs": {}})).is_err(), "no steps: not known");
+        assert!(stopped_add(&json!({"steps": []})).is_err(), "no inputs: not known");
+    }
+
+    #[test]
+    fn the_new_application_of_a_hold_left_is_looked_for_only_while_its_file_is_in_place() {
+        let pause = |alias: &str, reason: &str| SeenPause { alias: Some(alias.to_owned()), reason: reason.to_owned() };
+        let journal = |swap: &str| restart_journal(swap, json!(41), Value::Null, release_step("planned", Value::Null), done());
+        let added = [pause("beta", HOLD), pause("alpha-3", "instance.added")];
+        assert_eq!(added_paused(&journal("done"), &added), Ok(Some(true)));
+        assert_eq!(added_paused(&journal("done"), &added[..1]), Ok(Some(false)));
+        assert_eq!(added_paused(&journal("undone"), &added[..1]), Ok(None), "put back: not in the configuration");
+
+        let left = |add: Option<(String, Value)>| LeftAdd::HoldLeft { reason: HOLD.to_owned(), add, release: None, new_paused: None };
+        let known = left(Some(("op-7".to_owned(), journal("done"))));
+        assert!(known.said().zh.contains("上一次添加"));
+        assert_eq!(known.release(), Some(Release { reason: HOLD.to_owned(), new_alias: Some("alpha-3".to_owned()) }));
+        // No journal: the hold may be a device change's, so it is not called an add's.
+        let unknown = left(None);
+        assert!(!unknown.said().zh.contains("上一次添加") && unknown.said().zh.contains("换设备"), "{}", unknown.said());
+        assert!(!unknown.said().en.contains("last add"), "{}", unknown.said());
+        assert_eq!(unknown.release(), Some(Release { reason: HOLD.to_owned(), new_alias: None }));
+        assert_eq!(LeftAdd::Interrupted { operation_id: "op-7".to_owned(), journal: journal("done") }.release(), None);
+    }
+
+    #[test]
+    fn an_add_not_added_says_when_the_runtime_is_stopped() {
+        // gate_515_start_rollback.rs, t3: both starts ended, the former file back in place.
+        let both = json!({
+            "added": {"alias": "alpha-3"},
+            "hold": {"reason": HOLD, "kept": true},
+            "next": {"start": ["up"], "release_hold": ["release-hold", HOLD]},
+            "rollback": {"config_restored": true, "runtime_running": false, "released": false},
+            "steps": [checked()],
+            "outcome": refused("runtime_start_failed")
+        });
+        let result = judge(Some(1), Some(&both), &sha(OLD), &sha(OLD));
+        assert!(matches!(&result, AddResult::NotAdded { runtime_stopped: true, hold: Some(reason), .. } if reason == HOLD), "{result:?}");
+        let said = result.said().expect("said");
+        assert!(said.zh.contains("没在运行") && said.zh.contains("先启动 Runtime") && said.zh.contains("退回原来的配置"), "{said}");
+        assert_eq!(result.release("alpha-3"), Some(Release { reason: HOLD.to_owned(), new_alias: Some("alpha-3".to_owned()) }));
+
+        // Closed, then refused before the swap: `next` names the start.
+        let mut closed = both.clone();
+        closed.as_object_mut().expect("an answer").remove("rollback");
+        closed["outcome"] = refused("ledger_head_unreadable");
+        assert!(matches!(judge(Some(1), Some(&closed), &sha(OLD), &sha(OLD)), AddResult::NotAdded { runtime_stopped: true, .. }));
+        // The close refused: `next` names it too, but the Runtime may still run.
+        closed["outcome"] = refused("runtime_stop_failed");
+        closed["hold"]["kept"] = json!(false);
+        let result = judge(Some(1), Some(&closed), &sha(OLD), &sha(OLD));
+        assert!(matches!(&result, AddResult::NotAdded { runtime_stopped: false, hold: None, .. }), "{result:?}");
+        assert_eq!(result.release("alpha-3"), None);
+    }
+
+    #[test]
+    fn an_add_not_checked_says_when_the_new_application_is_not_paused() {
+        // gate_421_inst5.rs, inst5b_a_refused_pause_of_the_added_instance_keeps_the_global_pause_and_the_hold.
+        let unpaused = json!({
+            "added": {"alias": "alpha-3"},
+            "hold": {"reason": HOLD, "kept": true},
+            "next": {
+                "pause_added": ["pause", "alpha-3", "--reason", "instance.added"],
+                "release_hold": ["release-hold", HOLD],
+                "resume": [["resume", "beta"]],
+                "resume_global": ["resume"]
+            },
+            "steps": [checked(), step("swap", done(), json!({})), step("pause_added", refused("post_check_failed"), json!({"set": false}))],
+            "outcome": with_value(refused("post_check_failed"), "alias", json!("alpha-3"))
+        });
+        let result = judge(Some(1), Some(&unpaused), &sha(OLD), &sha(CANDIDATE));
+        assert!(matches!(&result, AddResult::Unchecked { new_unpaused: true, hold: Some(_), failed_checks, .. } if failed_checks.is_empty()), "{result:?}");
+        let said = result.said().expect("said");
+        assert!(said.zh.contains("还没挂上暂停") && said.zh.contains(HOLD), "{said}");
+    }
+
+    #[test]
+    fn the_new_application_is_paused_first_only_when_status_lists_it_unpaused() {
+        let release = |alias: Option<&str>| Release { reason: HOLD.to_owned(), new_alias: alias.map(str::to_owned) };
+        let seen = |listed: &[&str], paused: &[(Option<&str>, &str)]| SeenStatus {
+            listed: listed.iter().map(|alias| (*alias).to_owned()).collect(),
+            pauses: paused
+                .iter()
+                .map(|(alias, reason)| SeenPause { alias: alias.map(str::to_owned), reason: (*reason).to_owned() })
+                .collect(),
+        };
+        // The global pause and the others' holds are not its own pause.
+        let unpaused = seen(&["beta", "alpha-3"], &[(None, HOLD), (Some("beta"), HOLD)]);
+        assert_eq!(release(Some("alpha-3")).pause_first(&unpaused), Some("alpha-3"));
+        for reason in ["instance.added", "someone-else"] {
+            let paused = seen(&["beta", "alpha-3"], &[(Some("alpha-3"), reason)]);
+            assert_eq!(release(Some("alpha-3")).pause_first(&paused), None, "{reason}");
+        }
+        assert_eq!(release(Some("alpha-3")).pause_first(&seen(&["beta"], &[])), None, "not listed: not in the configuration");
+        assert_eq!(release(None).pause_first(&unpaused), None);
+
+        assert_eq!(pause_words("alpha-3").expect("words"), ["pause", "alpha-3", "--reason", "instance.added"]);
+        assert_eq!(release_words(HOLD).expect("words"), ["release-hold", HOLD]);
+        assert_eq!(finish_words("op-9").expect("words"), ["op", "resume", "op-9"]);
+        assert!(pause_words("-x").is_err() && release_words("").is_err() && finish_words("--op").is_err());
+    }
+
+    #[test]
+    fn a_pause_holds_though_not_quiet_yet_but_not_once_lifted_or_refused() {
+        let paused = envelope(PAUSED, "success", json!({}));
+        assert_eq!(judge_pause(Some(0), Some(&json!({"outcome": paused}))), Ok(()));
+        // apps/actinglab/src/tests/gate_480_pg2c.rs: the receipt's outcome, its own cause below it.
+        let because = |code: &str| {
+            let receipt = linked(
+                envelope("request_pause_scheduling_completed", "success", json!({})),
+                "caused_by",
+                envelope(code, "info", json!({"pause_stage": "paused"})),
+            );
+            json!({"outcome": linked(paused.clone(), "caused_by", receipt)})
+        };
+        assert_eq!(judge_pause(Some(0), Some(&because("scheduling_pause_standing"))), Ok(()));
+        let (why, lab) = judge_pause(Some(0), Some(&because(PAUSE_LIFTED))).expect_err("lifted again");
+        assert!(why.zh.contains("被解除") && lab.is_some(), "{why}");
+
+        let denied = json!({"outcome": envelope("scheduling_already_paused", "error", json!({}))});
+        let (why, lab) = judge_pause(Some(1), Some(&denied)).expect_err("denied");
+        assert!(why.zh.contains("scheduling_already_paused"), "{why}");
+        let run = ReleaseRun::NotPaused { command: "pause".to_owned(), why, lab };
+        assert!(run.said().zh.contains("其他应用还按着") && run.lab().is_some(), "{}", run.said());
+        assert!(judge_pause(Some(0), Some(&json!({"outcome": done()}))).is_err(), "another answer's code");
+        assert!(judge_pause(Some(0), None).is_err());
+        assert!(judge_pause(Some(1), Some(&json!({"outcome": paused}))).is_err(), "the exit code does not go with it");
+    }
+
+    #[test]
+    fn a_release_done_names_what_it_resumed_and_what_stays_paused() {
+        // gate_434_lab3.rs: two released; gate_453_s3.rs: one held again with instance.added.
+        let answer = json!({
+            "operation_id": "op-8",
+            "release": {
+                "reason": HOLD, "resumed": ["beta"], "global_resumed": true,
+                "held_again": [{"alias": "alpha-3", "reason": "instance.added", "revision": 4}],
+                "handed_back": {"instances": []}
+            },
+            "hold": {"reason": HOLD, "kept": false, "release": {"reason": HOLD, "resumed": ["beta"]}},
+            "outcome": with_value(done(), "count", json!(1))
+        });
+        let result = judge_release(Some(0), Some(&answer));
+        assert_eq!(
+            result,
+            ReleaseResult::Released { resumed: list(&["beta"]), held_again: list(&["alpha-3"]), lab: lab_words(&answer) }
+        );
+        let said = ReleaseRun::Ran { paused: Some("alpha-3".to_owned()), command: "release-hold".to_owned(), result }.said();
+        assert!(said.zh.starts_with("新应用「alpha-3」先暂停着") && said.zh.contains("已经放开：beta。"), "{said}");
+        // A done that says the hold stays is not taken for a release.
+        let mut kept = answer.clone();
+        kept["hold"]["kept"] = json!(true);
+        assert!(matches!(judge_release(Some(0), Some(&kept)), ReleaseResult::Unknown { .. }));
+        assert!(matches!(judge_release(None, Some(&answer)), ReleaseResult::Unknown { lab: Some(_), .. }));
+        assert!(matches!(judge_release(Some(0), None), ReleaseResult::Unknown { lab: None, .. }));
+    }
+
+    /// A refused `release-hold` whose hold stays.
+    fn unreleased(outcome: Value, release: Value) -> Value {
+        json!({
+            "hold": {"reason": HOLD, "kept": true, "release": release},
+            "next": {"release_hold": ["release-hold", HOLD]},
+            "outcome": outcome
+        })
+    }
+
+    #[test]
+    fn a_release_refused_names_what_unreleased_names_and_the_global_pause() {
+        // gate_install_busy.rs, ib_hr_release_hold_asks_every_instance_and_names_the_busy_one.
+        let busy = with_value(refused("instances_not_idle"), "aliases", json!(["alpha-1"]));
+        let result = judge_release(Some(1), Some(&unreleased(busy.clone(), json!({"resumed": ["beta"], "unreleased": ["alpha-1"], "global": true}))));
+        assert!(
+            matches!(&result, ReleaseResult::StillHeld { resumed, unreleased, global_left: false, .. }
+                if *resumed == list(&["beta"]) && *unreleased == list(&["alpha-1"])),
+            "{result:?}"
+        );
+        let said = result.said();
+        assert!(said.zh.contains("还按着：alpha-1。") && said.zh.contains("正忙") && said.zh.contains("已经放开：beta。"), "{said}");
+        assert!(said.en.contains("Still held: alpha-1."), "{said}");
+
+        // ib_hr_another_refusal_of_an_answering_runtime_is_hold_release_refused: one refused, one busy.
+        let both = linked(with_value(refused("hold_release_refused"), "alias", json!("alpha-1")), "related", busy.clone());
+        let result = judge_release(Some(1), Some(&unreleased(both, json!({"resumed": [], "unreleased": ["alpha-1", "alpha-2"]}))));
+        assert!(
+            matches!(&result, ReleaseResult::StillHeld { unreleased, global_left: false, .. } if *unreleased == list(&["alpha-1", "alpha-2"])),
+            "{result:?}"
+        );
+        // The global pause refused: no alias names it, at the top or in a link, and `unreleased` does not.
+        for outcome in [refused("hold_release_refused"), linked(busy, "related", refused("hold_release_refused"))] {
+            let result = judge_release(Some(1), Some(&unreleased(outcome, json!({"resumed": ["beta"], "unreleased": []}))));
+            assert!(matches!(&result, ReleaseResult::StillHeld { global_left: true, .. }), "{result:?}");
+            assert!(result.said().zh.contains("全局暂停也还挂着"), "{}", result.said());
+        }
+
+        // gate_434_lab3.rs: no Runtime answers: nothing was asked, the hold stays.
+        let mut early = unreleased(refused("runtime_not_running"), Value::Null);
+        early["hold"].as_object_mut().expect("the hold").remove("release");
+        let result = judge_release(Some(1), Some(&early));
+        assert!(matches!(&result, ReleaseResult::StillHeld { global_left: false, unreleased, .. } if unreleased.is_empty()), "{result:?}");
+        assert!(result.said().zh.contains("Runtime 没有回答"), "{}", result.said());
+        // Not the Lab's own hold; its own released and another's pause of the same reason left.
+        let result = judge_release(Some(1), Some(&json!({"outcome": refused("hold_not_owned")})));
+        assert!(result.said().zh.contains("没有这一次按住"), "{}", result.said());
+        let left = json!({
+            "hold": {"reason": HOLD, "kept": false, "release": {"resumed": ["beta"], "left": ["alpha-1"]}},
+            "outcome": refused("hold_not_owned")
+        });
+        let result = judge_release(Some(1), Some(&left));
+        assert!(matches!(&result, ReleaseResult::StillHeld { unreleased, .. } if *unreleased == list(&["alpha-1"])), "{result:?}");
+        assert!(result.said().zh.contains("不是它挂的"), "{}", result.said());
+        let interrupted = json!({"outcome": envelope(INTERRUPTED, "fatal", json!({"install_operation_id": "op-8"}))});
+        assert!(matches!(judge_release(Some(2), Some(&interrupted)), ReleaseResult::Interrupted { operation_id: Some(id), .. } if id == "op-8"));
+    }
+
+    #[test]
+    fn an_operation_is_resumed_only_with_the_lock_free_and_op_status_naming_it() {
+        assert_eq!(lock_free(&InstallState::Unfinished { kind: None }), Ok(()));
+        assert_eq!(lock_free(&InstallState::Idle), Ok(()));
+        assert!(lock_free(&InstallState::Working).is_err());
+        let unread = lock_free(&InstallState::Unreadable("denied".to_owned())).expect_err("unread");
+        assert!(unread.en.contains("denied"), "{unread}");
+
+        let status = |unfinished: Option<&str>| InstallStatus {
+            layout: "single".to_owned(),
+            adopted: true,
+            unfinished: unfinished.map(|id| Operation { operation_id: id.to_owned(), kind: "config_replace".to_owned(), result: None }),
+            last_operations: Vec::new(),
+        };
+        assert_eq!(names_unfinished(&status(Some("op-9")), "op-9"), Ok(()));
+        let other = names_unfinished(&status(Some("op-10")), "op-9").expect_err("another");
+        assert!(other.zh.contains("op-10") && other.zh.contains("op-9"), "{other}");
+        assert!(names_unfinished(&status(None), "op-9").is_err());
+    }
+
+    fn resumed_done() -> Value {
+        let done = with_value(done(), "install_operation_id", json!("op-9"));
+        linked(with_value(done.clone(), "operation", json!("install_resume")), "related", done)
+    }
+
+    fn ended(refusal: &str) -> Value {
+        with_value(refused(refusal), "install_operation_id", json!("op-9"))
+    }
+
+    #[test]
+    fn a_resumed_operation_is_finished_and_says_whether_its_hold_is_left() {
+        let held = Ok(Some(HOLD.to_owned()));
+        let finish = |code: i32, line: &Value| judge_finish(Some(code), Some(line), "op-9", &held);
+        // The restart path: the journal's steps are done, the hold stays until it is released.
+        let kept = json!({
+            "operation_id": "op-9",
+            "hold": {"reason": HOLD, "kept": true},
+            "next": {"release_hold": ["release-hold", HOLD]},
+            "outcome": resumed_done()
+        });
+        let result = finish(0, &kept);
+        assert_eq!(result, FinishResult::Finished { unchecked: false, hold: HoldAfter::Left(HOLD.to_owned()), lab: lab_words(&kept) });
+        assert!(result.said().zh.contains("做完了") && result.said().zh.contains(HOLD), "{}", result.said());
+        assert_eq!(result.hold().and_then(HoldAfter::reason), Some(HOLD));
+
+        // gate_513_b1_2.rs, b12_t5: the hot path takes no hold; with no Runtime nothing is checked.
+        let checked = json!({"post_check": {"verified": {"failed": []}}, "outcome": resumed_done()});
+        let result = judge_finish(Some(0), Some(&checked), "op-9", &Ok(None));
+        assert!(matches!(&result, FinishResult::Finished { unchecked: false, hold: HoldAfter::NotHeld, .. }), "{result:?}");
+        let unchecked = json!({"next": {"up": ["up"], "undo": ["undo", "op-9"]}, "outcome": resumed_done()});
+        let result = judge_finish(Some(0), Some(&unchecked), "op-9", &Ok(None));
+        assert!(matches!(&result, FinishResult::Finished { unchecked: true, .. }), "{result:?}");
+        assert!(result.said().zh.contains("没有核对过"), "{}", result.said());
+
+        // gate_515_start_rollback.rs, t2 and t7: the return goes on to its end, the hold handed back.
+        let mut returned = json!({
+            "rollback": {"config_restored": true, "runtime_running": true, "released": true},
+            "hold": {"reason": HOLD, "kept": false},
+            "outcome": ended("config_rolled_back")
+        });
+        let result = finish(1, &returned);
+        assert!(
+            matches!(&result, FinishResult::Returned { config_restored: Some(true), runtime_running: Some(true), hold: HoldAfter::NotHeld, .. }),
+            "{result:?}"
+        );
+        assert!(result.said().zh.contains("收尾了") && result.said().zh.contains("退回原来的配置"), "{}", result.said());
+        returned["hold"]["kept"] = json!(true);
+        assert!(matches!(finish(1, &returned), FinishResult::Returned { hold: HoldAfter::Left(_), .. }));
+        // Ended before and only wrapped up now: its end alone, so the journal names the hold.
+        let wrapped = json!({"outcome": ended("config_rolled_back")});
+        let result = finish(1, &wrapped);
+        assert!(matches!(&result, FinishResult::Returned { hold: HoldAfter::Unsaid(Some(reason)), .. } if reason == HOLD), "{result:?}");
+        let unread = judge_finish(Some(1), Some(&wrapped), "op-9", &Err(Said::new("读不出", "unread")));
+        assert_eq!(unread.hold(), Some(&HoldAfter::Unsaid(None)));
+    }
+
+    #[test]
+    fn a_resume_refused_is_told_from_an_operation_that_ended_refused() {
+        let held = Ok(Some(HOLD.to_owned()));
+        let finish = |code: i32, line: &Value| judge_finish(Some(code), Some(line), "op-9", &held);
+        // The return's own start ended too: the operation is over, the Runtime stopped, the hold on.
+        let over = json!({
+            "hold": {"reason": HOLD, "kept": true},
+            "next": {"start": ["up"], "release_hold": ["release-hold", HOLD]},
+            "rollback": {"config_restored": true, "runtime_running": false, "released": false},
+            "outcome": ended("runtime_start_failed")
+        });
+        let result = finish(1, &over);
+        assert!(
+            matches!(&result, FinishResult::Ended { refusal: Some(code), runtime_stopped: true, hold: HoldAfter::Left(_), .. } if code == "runtime_start_failed"),
+            "{result:?}"
+        );
+        assert!(result.said().zh.contains("先启动 Runtime"), "{}", result.said());
+        let unchecked = json!({"failed_checks": ["bindings"], "outcome": ended("post_check_failed")});
+        let result = judge_finish(Some(1), Some(&unchecked), "op-9", &Ok(None));
+        assert!(
+            matches!(&result, FinishResult::Ended { failed_checks, hold: HoldAfter::NotHeld, .. } if *failed_checks == list(&["bindings"])),
+            "{result:?}"
+        );
+
+        // gate_453_s3.rs, s3_fix1_resume_of_a_cold_commit_applies_the_stopped_rule: nothing moved.
+        for refusal in ["owner_lock_held", "runtime_running"] {
+            let result = finish(1, &json!({"outcome": refused(refusal)}));
+            assert!(matches!(&result, FinishResult::NotResumed { refusal: Some(code), .. } if code == refusal), "{result:?}");
+            assert!(result.said().zh.contains("等 Runtime 停下") && result.hold().is_none(), "{}", result.said());
+        }
+        // Another operation is the unfinished one: its id is not this one's.
+        let other = with_value(refused("operation_unfinished"), "install_operation_id", json!("op-10"));
+        assert!(matches!(finish(1, &json!({"outcome": other})), FinishResult::NotResumed { .. }));
+        let usage = json!({"outcome": envelope(USAGE_INVALID, "error", json!({"argument": "--operation"}))});
+        assert!(matches!(finish(1, &usage), FinishResult::NotResumed { refusal: None, .. }));
+
+        // Stopped half-way again: with the return's members, the hold kept; without them, not said.
+        let interrupted = envelope(INTERRUPTED, "fatal", json!({"install_operation_id": "op-9"}));
+        let again = json!({
+            "operation_id": "op-9",
+            "rollback": {"config_restored": false, "runtime_running": false, "stopped_at": {"n": 9, "kind": "close"}},
+            "hold": {"reason": HOLD, "kept": true},
+            "next": {"resume": ["op", "resume", "op-9"]},
+            "outcome": interrupted.clone()
+        });
+        assert!(matches!(finish(2, &again), FinishResult::Interrupted { hold: HoldAfter::Left(_), .. }));
+        let bare = finish(2, &json!({"outcome": interrupted}));
+        assert!(matches!(&bare, FinishResult::Interrupted { hold: HoldAfter::Unsaid(Some(_)), .. }), "{bare:?}");
+        assert!(bare.said().zh.contains("又停在半路"), "{}", bare.said());
+        assert!(matches!(finish(0, &json!({"outcome": refused("runtime_running")})), FinishResult::Unknown { .. }));
+        assert!(matches!(judge_finish(Some(0), None, "op-9", &held), FinishResult::Unknown { lab: None, .. }));
     }
 }
