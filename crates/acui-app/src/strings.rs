@@ -2787,6 +2787,11 @@ pub struct Labels {
     pub rules_idle_replace: &'static str,
     pub rules_idle_unread: &'static str,
     pub rules_idle_section: &'static str,
+    /// Workflow #526: the same check refused it of an application that shares its device with
+    /// others (Runtime 0e53af5a `contracts/device-group.md:1223`); and, while the action in effect
+    /// was set online, what "back to the file's setting" does to it.
+    pub rules_idle_member_refused: &'static str,
+    pub rules_idle_online: &'static str,
     /// Workflow #526: how long the account has no task before it rests at home (its name is
     /// `setting_rest_gap`), while its idle action in effect rests: the unit after the field; what
     /// it counts; the least and the most that can be typed; while the action is chosen by the idle
@@ -4871,6 +4876,8 @@ pub const ZH: Labels = Labels {
     rules_idle_replace: "选任一项就改掉它",
     rules_idle_unread: "读不到这个应用的空闲时设定，这里先不能改",
     rules_idle_section: "和自动启动模拟器的设定冲突，Runtime 没有接受，什么都没变",
+    rules_idle_member_refused: "这台设备由几个应用共用，只能选「不处理」或「回主页歇着」；Runtime 没有接受，什么都没变",
+    rules_idle_online: "现在的设定是在线改的，「回到文件设定」会丢掉它，改用配置文件里的",
     minutes_unit: "分钟",
     rules_gap_note: "按离下一个任务还有多久算，不到这么久就不回主页",
     rules_gap_bounds: "只能填整数分钟，{} 到 {}",
@@ -6937,6 +6944,8 @@ pub const EN: Labels = Labels {
     rules_idle_replace: "Picking one of these replaces it",
     rules_idle_unread: "This application's idle action cannot be read, so it cannot be changed for now",
     rules_idle_section: "This conflicts with the emulator's automatic start, so the Runtime took none of it; nothing changed",
+    rules_idle_member_refused: "Several applications share this device, so only “Do Nothing” and “Rest at Home” can be picked; the Runtime took none of it, and nothing changed",
+    rules_idle_online: "What it is set to now was set online; Back to File Setting drops that and uses the configuration file's",
     minutes_unit: "minutes",
     rules_gap_note: "Counted to the next task: with less time than this before it, the game does not go to its home page",
     rules_gap_bounds: "Takes whole minutes, {} to {}",

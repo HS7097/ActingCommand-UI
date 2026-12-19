@@ -1624,8 +1624,20 @@ fn rules_read(
     if idle.no_device {
         idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_no_device]);
     }
-    let (idle_line, idle_failed) =
+    if idle.back_to_file {
+        idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_online]);
+    }
+    let (mut idle_line, idle_failed) =
         rule_said_text(ui, labels, &view, &whose, RuleItem::Idle, idle.said.as_ref());
+    // Of a device several applications share, the same check refuses whatever closes or stops
+    // anything: it is no conflict with the emulator's start.
+    let refused_by_section = matches!(
+        idle.said,
+        Some(Said::ConfigRefused(RefusalWhy::Value { problem: ValueProblem::SectionCheck, .. }))
+    );
+    if offer.member && refused_by_section {
+        idle_line = labels.rules_idle_member_refused.to_owned();
+    }
 
     let (start_on, start_off, start_source, start_why) = match start {
         None => (false, false, String::new(), ""),
