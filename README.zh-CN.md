@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
-  <img src="https://img.shields.io/badge/release-v0.12.83%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.83 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.84%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.84 pre-release">
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -46,15 +46,15 @@
 ## 接口与兼容性
 
 <details>
-<summary><strong>UI v0.12.83（预发布 · 2026-12-19）接口修订矩阵</strong></summary>
+<summary><strong>UI v0.12.84（预发布 · 2026-12-19）接口修订矩阵</strong></summary>
 
 <br/>
 
-`v0.12.83` 基于 Runtime 主线提交 `981220b8`（Runtime `v0.12.175` 已含）构建，可与 Runtime `v0.12.175` 搭配；能读 `ledger` 18（输入意图可以写明一次普通点按是给哪个应用的窗口点的，Workflow #515 NAMED-TAP），并声明 `runtime-client` 31，监控台自己不发这种点按。写 `ledger` 18 的 Runtime 要配读得懂它的监控台：只读到 `ledger` 17 的监控台，离线账本里哪一页有这种记录，那一页就打不开。这一版起，装在用户目录、设置指向某个安装的 Runtime 和配置文件的监控台，也能打开「+ 添加应用」，不再只限从安装文件夹打开的；按面板里的「添加」会真的往 Runtime 里加一个应用，加上后先暂停着，恢复了才开始调度。兼容性取决于各自声明的接口修订范围，不要求 UI 与 Runtime 版本号字面一致：
+`v0.12.84` 基于 Runtime 主线提交 `981220b8`（Runtime `v0.12.175` 起已含）构建，可与 Runtime `v0.12.177` 搭配；能读 `ledger` 18（输入意图可以写明一次普通点按是给哪个应用的窗口点的，Workflow #515 NAMED-TAP），并声明 `runtime-client` 31，监控台自己不发这种点按。写 `ledger` 18 的 Runtime 要配读得懂它的监控台：只读到 `ledger` 17 的监控台，离线账本里哪一页有这种记录，那一页就打不开。按「+ 添加应用」面板里的「添加」会真的往 Runtime 里加一个应用，加上后先暂停着，恢复了才开始调度。这一版起，面板也能收拾添加留下的事：「接着做完」把停在半路的操作做完，「放开其他应用」放开还被它按住的应用，都是按一次就做。兼容性取决于各自声明的接口修订范围，不要求 UI 与 Runtime 版本号字面一致：
 
-| 接口 | UI `v0.12.83` 声明修订 | 搭配基线（Runtime `v0.12.175`） |
+| 接口 | UI `v0.12.84` 声明修订 | 搭配基线（Runtime `v0.12.177`） |
 |---|---|---|
-| `actingd-config` | `[5, 32]` | `[5, 56]` |
+| `actingd-config` | `[5, 32]` | `[5, 57]` |
 | `ledger` | `[3, 18]` | `[3, 18]` |
 | `runtime-client` | `[12, 31]` | `[18, 31]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
