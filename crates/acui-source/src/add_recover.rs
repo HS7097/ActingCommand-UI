@@ -354,7 +354,7 @@ mod tests {
         let read = panel(online(), Err(untold()), Err(untold()));
         let state = Recovery { hold: Some(&known), ..on(Some(&read)) };
         assert_eq!(state.offered(), Some(Act::Release(known.clone())));
-        assert_eq!(state.ready(&Act::Release(known), &online()), Err(RecoverOff::Untold));
+        assert_eq!(state.ready(&Act::Release(known.clone()), &online()), Err(RecoverOff::Untold));
         let state = Recovery { interrupted: Some("op-9"), ..on(Some(&read)) };
         assert_eq!(state.offered(), Some(act.clone()));
         assert_eq!(state.ready(&act, &online()), Err(RecoverOff::Untold));
