@@ -1128,7 +1128,7 @@ least and the most are those of the pinned Runtime's own key table. Under "choos
 the time after which the game is closed (`idle.min_gap_ms`), which the panel says beforehand with how long that is:
 one that is longer, or outside the range, is not sent, and one the Runtime refuses all the same is said in words. It
 can be changed only when the Runtime declares `actingd-config` 57 or later; else the panel shows it and says why not.
-The settings page has it as a row of each application under Everyday, whatever its idle action. The section's own
+The settings page has it, under Everyday, as a row of each application whose idle action uses it. The section's own
 key (`idle.return_home_min_gap_ms`) is never shown nor sent.
 
 Everyday starts with the quiet times of all applications (`scheduling.blackout.host`): one line per

@@ -251,6 +251,13 @@ pub fn view(
         if row.name == SettingName::QuietTimesHost {
             continue;
         }
+        // Every instance has a row of it, and it counts only while its idle action uses it: of any
+        // other it would say something of a rest that never comes.
+        if row.name == SettingName::RestGap
+            && row.instance.as_deref().is_some_and(|id| read.rest_gap(id).is_none())
+        {
+            continue;
+        }
         let days = match row.value {
             ShownValue::Number(days) => Some(Some(days)),
             ShownValue::Unset => Some(None),
