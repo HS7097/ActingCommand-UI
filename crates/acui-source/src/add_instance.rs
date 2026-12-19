@@ -3544,8 +3544,10 @@ fn held_by(journal: &Value) -> Result<Option<String>, Said> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FinishResult {
     /// Its steps are done. `unchecked`: with no Runtime to check the change (`next` names `up`:
-    /// `crates/lab-rescue/src/install/instance_change.rs:1003-1032`).
-    Finished { unchecked: bool, hold: HoldAfter, lab: LabWords },
+    /// `crates/lab-rescue/src/install/instance_change.rs:1003-1032`). `added`: when the operation is
+    /// an add, the application its journal names, now in the configuration ([`FinishResult::naming`]);
+    /// the answer names none.
+    Finished { unchecked: bool, added: Option<String>, hold: HoldAfter, lab: LabWords },
     /// `config_rolled_back`: every step of the return to the former configuration ran, an end as good
     /// as [`FinishResult::Finished`] though the Lab answers it as a refusal (`deploy.rs:2086-2102`).
     /// The two members as `rollback` says them; `None` when it was only wrapped up now.
@@ -3611,7 +3613,7 @@ fn judge_finish(code: Option<i32>, line: Option<&Value>, operation_id: &str, hel
         };
     }
     if ok && top == Some(DONE) {
-        return FinishResult::Finished { unchecked: line.pointer("/next/up").is_some(), hold, lab };
+        return FinishResult::Finished { unchecked: line.pointer("/next/up").is_some(), added: None, hold, lab };
     }
     if !ok && matches!(top, Some(REFUSED | USAGE_INVALID)) {
         let refusal = refusal.map(str::to_owned);
@@ -3633,6 +3635,16 @@ fn judge_finish(code: Option<i32>, line: Option<&Value>, operation_id: &str, hel
 }
 
 impl FinishResult {
+    /// The result, naming the application `added` by the operation's journal ([`new_alias`]) when it
+    /// is an add and is finished; every other end says itself that the application is not in, or
+    /// that it is not known.
+    fn naming(mut self, alias: Option<&str>) -> Self {
+        if let Self::Finished { added, .. } = &mut self {
+            *added = alias.map(str::to_owned);
+        }
+        self
+    }
+
     /// The Lab's own words of the answer; `None` when it answered no line.
     pub fn lab(&self) -> Option<&LabWords> {
         match self {
@@ -3660,8 +3672,14 @@ impl FinishResult {
     pub fn said(&self) -> Said {
         let stopped_said = || Said::new("Runtime 现在没在运行。", "The Runtime is not running now.");
         match self {
-            Self::Finished { unchecked, hold, .. } => {
-                let mut parts = vec![Said::new("这次操作做完了。", "The operation is finished.")];
+            Self::Finished { unchecked, added, hold, .. } => {
+                let mut parts = vec![match added {
+                    Some(alias) => Said::new(
+                        format!("添加做完了：新应用「{alias}」已经写进配置。"),
+                        format!("The add is finished: the new application \"{alias}\" is in the configuration."),
+                    ),
+                    None => Said::new("这次操作做完了。", "The operation is finished."),
+                }];
                 if *unchecked {
                     parts.push(Said::new(
                         "Runtime 没在运行，改动还没有核对过。",
@@ -3790,13 +3808,13 @@ fn names_unfinished(status: &InstallStatus, operation_id: &str) -> Result<(), Sa
 
 /// Whether `op resume` of `operation_id` may run at `root`: the writer lock free at two looks, a fresh
 /// `op status` naming that operation as the unfinished one, and the lock still free after it. Answers
-/// the hold the operation's journal records ([`held_by`]), read before that `op status`.
-fn clear_to_finish(root: &Path, program: &Path, operation_id: &str) -> Result<Result<Option<String>, Said>, Said> {
+/// the operation's journal, read before that `op status`.
+fn clear_to_finish(root: &Path, program: &Path, operation_id: &str) -> Result<Result<Value, Said>, Said> {
     lock_free(&install_guard::lock_at_rest(root, GUARD_LOOKS_APART))?;
-    let held = op_journal(program, root, operation_id).and_then(|journal| held_by(&journal));
+    let journal = op_journal(program, root, operation_id);
     names_unfinished(&read_status(program, root)?, operation_id)?;
     lock_free(&install_guard::install_state(root))?;
-    Ok(held)
+    Ok(journal)
 }
 
 /// Finishes the operation `operation_id` that stopped half-way at `root` ([`LeftAdd::Interrupted`],
@@ -3808,20 +3826,22 @@ fn clear_to_finish(root: &Path, program: &Path, operation_id: &str) -> Result<Re
 /// journal are all it runs, so a hold it leaves is still to be released ([`FinishResult::hold`]).
 pub fn run_finish(root: &Path, program: &Path, operation_id: &str, log: &mut dyn FnMut(Said)) -> FinishRun {
     let ready = finish_words(operation_id).and_then(|words| Ok((words, clear_to_finish(root, program, operation_id)?)));
-    let (words, held) = match ready {
+    let (words, journal) = match ready {
         Ok(ready) => ready,
         Err(why) => {
             log(Said::new("没有跑接着做完", "the operation was not resumed").with_said(&why));
             return FinishRun::NotRun(why);
         }
     };
+    let held = journal.as_ref().map_err(Said::clone).and_then(held_by);
+    let alias = journal.as_ref().ok().and_then(new_alias);
     if let Err(why) = &held {
         log(Said::new("读不出这次操作按住了谁", "what the operation holds cannot be read").with_said(why));
     }
     let doing = Said::new("用 Lab 接着做完停在半路的操作", "finishing the operation stopped half-way with the Lab");
     let (command, came) = run_unended(program, root, &words, doing, log);
     let result = match came {
-        Came::Answered { code, line } => judge_finish(code, line.as_ref(), operation_id, &held),
+        Came::Answered { code, line } => judge_finish(code, line.as_ref(), operation_id, &held).naming(alias),
         Came::Nothing(why) => FinishResult::Unknown { why, lab: None },
         Came::LeftRunning(why) => return FinishRun::LeftRunning { command, why },
     };
@@ -5223,7 +5243,10 @@ mod tests {
             "outcome": resumed_done()
         });
         let result = finish(0, &kept);
-        assert_eq!(result, FinishResult::Finished { unchecked: false, hold: HoldAfter::Left(HOLD.to_owned()), lab: lab_words(&kept) });
+        assert_eq!(
+            result,
+            FinishResult::Finished { unchecked: false, added: None, hold: HoldAfter::Left(HOLD.to_owned()), lab: lab_words(&kept) }
+        );
         assert!(result.said().zh.contains("做完了") && result.said().zh.contains(HOLD), "{}", result.said());
         assert_eq!(result.hold().and_then(HoldAfter::reason), Some(HOLD));
 
@@ -5235,6 +5258,17 @@ mod tests {
         let result = judge_finish(Some(0), Some(&unchecked), "op-9", &Ok(None));
         assert!(matches!(&result, FinishResult::Finished { unchecked: true, .. }), "{result:?}");
         assert!(result.said().zh.contains("没有核对过"), "{}", result.said());
+        assert!(result.said().zh.starts_with("这次操作做完了。"), "{}", result.said());
+
+        // The walk of 12-19 on an installation with no Runtime: the answer names no application, the
+        // journal does; a finished add says which is in, and no other end does.
+        let stopped = json!({"operation_id": "op-9", "backup": null, "outcome": resumed_done()});
+        let named = judge_finish(Some(0), Some(&stopped), "op-9", &Ok(None)).naming(Some("alpha-3"));
+        assert!(matches!(&named, FinishResult::Finished { added: Some(alias), .. } if alias == "alpha-3"), "{named:?}");
+        assert!(named.said().zh.starts_with("添加做完了：新应用「alpha-3」已经写进配置。"), "{}", named.said());
+        assert!(named.said().en.contains("\"alpha-3\" is in the configuration"), "{}", named.said());
+        let back = finish(1, &json!({"outcome": ended("config_rolled_back")})).naming(Some("alpha-3"));
+        assert!(!back.said().zh.contains("alpha-3"), "{}", back.said());
 
         // gate_515_start_rollback.rs, t2 and t7: the return goes on to its end, the hold handed back.
         let mut returned = json!({
