@@ -1191,6 +1191,21 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::idle_back_to_file(&ui);
         }
     });
+    window.on_rest_gap_edited(|text| {
+        if let Some(ui) = current() {
+            workbench::actions::gap_edited(&ui, &text);
+        }
+    });
+    window.on_rest_gap_save(|| {
+        if let Some(ui) = current() {
+            workbench::actions::gap_save(&ui);
+        }
+    });
+    window.on_rest_gap_back_to_file(|| {
+        if let Some(ui) = current() {
+            workbench::actions::gap_back_to_file(&ui);
+        }
+    });
     window.on_start_picked(|on| {
         if let Some(ui) = current() {
             workbench::actions::start_picked(&ui, on);
@@ -1658,6 +1673,8 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_rules_idle_nothing(labels.rules_idle_nothing.into());
     global.set_rules_idle_close(labels.rules_idle_close.into());
     global.set_rules_idle_rest(labels.rules_idle_rest.into());
+    global.set_rules_gap(labels.setting_rest_gap.into());
+    global.set_minutes(labels.minutes_unit.into());
     global.set_rules_start(labels.setting_start_emulator.into());
     global.set_rules_on(labels.rules_on.into());
     global.set_rules_off(labels.rules_off.into());

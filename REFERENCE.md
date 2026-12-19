@@ -1116,9 +1116,20 @@ say so beside its name. When the kind of device cannot be read, "Close the Game"
 says why. "Rest at Home" is offered only when the Runtime's
 `BUILD-MANIFEST.json`, beside its programs, declares `actingd-config` 57 or later (58 for an application that
 shares its device); else the panel says that the Runtime does not take it yet, or that the manifest cannot be
-read. "Stop the emulator" and "choose by the idle time" are only shown, never offered. How long an application
-has no task before it rests (`idle.return_home_min_gap_ms`) is not shown here yet, though the Runtime tiers it
-everyday. The console declares `actingd-config` [5, 58] since then.
+read. "Stop the emulator" and "choose by the idle time" are only shown, never offered. The console declares
+`actingd-config` [5, 58] since then.
+
+While the idle action in effect rests ("Rest at Home", or "choose by the idle time" on an emulator), the panel has
+under it "Rest at home when free for at least" (`instance.<instance id>.idle.return_home_min_gap_ms`): the least
+time to the next task at which the application goes to its home page. Type whole minutes and press Save, or press
+Back to File Setting (an empty field saved does the same); each press sends once, with no question. A value that is
+no whole number of minutes is shown as it is, such as "1 min 30 s", never rounded, and the field is then empty. The
+least and the most are those of the pinned Runtime's own key table. Under "choose by the idle time" it cannot be longer than
+the time after which the game is closed (`idle.min_gap_ms`), which the panel says beforehand with how long that is:
+one that is longer, or outside the range, is not sent, and one the Runtime refuses all the same is said in words. It
+can be changed only when the Runtime declares `actingd-config` 57 or later; else the panel shows it and says why not.
+The settings page has it as a row of each application under Everyday, whatever its idle action. The section's own
+key (`idle.return_home_min_gap_ms`) is never shown nor sent.
 
 Everyday starts with the quiet times of all applications (`scheduling.blackout.host`): one line per
 time, each with Delete, then Add a Time…, Delete All (asked once) and Back to File Setting, the same

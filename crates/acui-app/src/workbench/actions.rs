@@ -111,7 +111,11 @@
 //! Stopping the emulator when idle cannot be picked here (the owner's ruling 157), and the emulator's
 //! start is not turned off, nor gone back to the file's value, while the idle action in effect
 //! stops the emulator, which the Runtime takes only with it on: the person changes the idle action
-//! first.
+//! first. While the idle action in effect rests at home, how long the account has no task before it
+//! does (Workflow #526) is a field in whole minutes with "save", a draft of that account's own as
+//! the evidence days' field has one (`GapDraft`), and "back to the file's setting"; what it asks for
+//! is checked by the pinned crate before it goes (`rest_gap`), and one that will not do is said on
+//! its line and not sent.
 //!
 //! The quiet times of every account (UI-3e1-c), first in the settings page's everyday group, are
 //! changed as an account's own are, by the same form and the same presses (`QuietTarget` says
@@ -141,6 +145,7 @@ use acui_source::workbench::backends::{
     UnconfirmedSwitch,
 };
 use acui_source::workbench::groups::Place;
+use acui_source::workbench::rest_gap::{GapProblem, GapTyped, RestGap};
 use acui_source::workbench::rules::{
     IdleChoice, IdleNow, IdleOffer, NewWeekly, QuietNotSent, QuietOf, QuietRead, RuleSetting,
 };
@@ -225,6 +230,8 @@ pub enum RuleItem {
     Quiet,
     /// What is done with it when it has no task soon.
     Idle,
+    /// How long it has no task before it rests at home.
+    RestGap,
     /// Whether the Runtime starts and watches its emulator.
     Start,
 }
@@ -594,6 +601,9 @@ pub enum Said {
     /// A quiet time's "delete" left a list still longer than one value of a setting may be:
     /// nothing was sent. "Add" says the same in its form (`FormProblem::TooBig`).
     QuietTooBig,
+    /// "Save" of how long an account has no task before it rests at home found what it holds would
+    /// not do: nothing was sent.
+    GapNotSent(GapProblem),
     /// The Runtime refused a change of a device's backends, and said more of it than its class.
     BackendRefused(BackendRefusal),
     /// A device's "use the file's value" changed the settings as asked: the file's value is in
@@ -684,6 +694,14 @@ struct Draft {
     applied: bool,
 }
 
+/// What the field of how long an account has no task before it rests at home holds that is not yet
+/// in effect, with the account's instance: it is of no other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GapDraft {
+    owner: String,
+    draft: Draft,
+}
+
 /// What a draft asks for.
 enum Typed {
     /// The configuration file's value.
@@ -720,6 +738,8 @@ pub struct Actions {
     draft: Option<Draft>,
     /// The settings page's, of the evidence days.
     evidence_draft: Option<Draft>,
+    /// The rules panel's, of how long its account has no task before it rests at home.
+    gap_draft: Option<GapDraft>,
     /// The settings page's, of each device's backends, by instance id.
     backend_drafts: BTreeMap<String, BackendDraft>,
     /// The switch of backends out: what it was sent to, and when it was pressed, which an
@@ -967,9 +987,36 @@ impl Actions {
             Field::EvidenceDays => self.evidence_draft.as_mut(),
             // Each device's own, by its instance (`backends_settled`).
             Field::Backends => None,
-            // A rule's change is sent as it is pressed, from no draft, and so is one of every
-            // account's quiet times.
+            // Of the account the change was sent for, not of one whose panel was opened since.
+            Field::Rules(RuleItem::RestGap) => {
+                let target = self.rules_target.as_deref();
+                self.gap_draft
+                    .as_mut()
+                    .filter(|held| Some(held.owner.as_str()) == target)
+                    .map(|held| &mut held.draft)
+            }
+            // Any other rule's change is sent as it is pressed, from no draft, and so is one of
+            // every account's quiet times.
             Field::Rules(_) | Field::HostQuiet => None,
+        }
+    }
+
+    /// Whether the field of how long an account has no task before it rests holds a draft.
+    pub fn gap_drafted(&self) -> bool {
+        self.gap_draft.is_some()
+    }
+
+    /// That draft goes, and with it why it was not sent, if its line says so.
+    pub fn gap_undraft(&mut self) {
+        self.gap_draft = None;
+        self.gap_unsaid();
+    }
+
+    /// Its line no longer says why what the field held was not sent: it holds something else.
+    fn gap_unsaid(&mut self) {
+        let at = SaidAt::Settings(Field::Rules(RuleItem::RestGap));
+        if matches!(self.said.get(&at), Some(Said::GapNotSent(_))) {
+            self.said.remove(&at);
         }
     }
 
@@ -1000,6 +1047,7 @@ impl Actions {
         self.flow = ConfigFlow::Idle;
         self.draft = None;
         self.evidence_draft = None;
+        self.gap_draft = None;
         self.backend_drafts.clear();
         self.backend_out = None;
         self.switch = None;
@@ -1020,18 +1068,23 @@ impl Actions {
     }
 
     /// Another account's picture shown, another page gone to, or the rules panel closed: the form
-    /// of a quiet time to add goes, whatever it held and whichever list it was of, and so do the
-    /// confirmations "delete all" asked, an account's and every account's (UI-3e1-c).
+    /// of a quiet time to add goes, whatever it held and whichever list it was of, and so do what
+    /// was typed of how long an account has no task before it rests, and the confirmations "delete
+    /// all" asked, an account's and every account's (UI-3e1-c).
     pub fn rules_reset(&mut self) {
         self.quiet_form = QuietForm::default();
+        self.gap_undraft();
         self.rules_confirm = None;
         self.host_confirm = false;
     }
 
     /// The rules panel shows the account of `instance`, if any, as a `Status` read leaves it: a
-    /// form or a confirmation of another account goes, as when another is picked. A form of
-    /// every account's quiet times, which is of no account, stays.
+    /// form, a draft or a confirmation of another account goes, as when another is picked. A form
+    /// of every account's quiet times, which is of no account, stays.
     pub fn rules_follow(&mut self, instance: Option<&str>) {
+        if self.gap_draft.as_ref().is_some_and(|held| Some(held.owner.as_str()) != instance) {
+            self.gap_undraft();
+        }
         let other = matches!(
             &self.quiet_form.owner,
             Some(QuietOf::Instance(owner)) if Some(owner.as_str()) != instance
@@ -1126,6 +1179,9 @@ impl Actions {
                 *draft = None;
             }
         }
+        if self.gap_draft.as_ref().is_some_and(|held| held.draft.applied) {
+            self.gap_draft = None;
+        }
         // A device's draft goes with the switch taken, and with the device's group.
         self.backend_drafts
             .retain(|instance, draft| !draft.applied && read.backends.contains_key(instance));
@@ -1161,6 +1217,11 @@ impl Actions {
                             if self.quiet_form.adding =>
                         {
                             self.quiet_form = QuietForm::default();
+                        }
+                        Field::Rules(RuleItem::RestGap) => {
+                            if self.draft_mut(field).is_some() {
+                                self.gap_draft = None;
+                            }
                         }
                         Field::Rules(_) | Field::HostQuiet => {}
                     }
@@ -2190,6 +2251,9 @@ pub struct AccountRules {
     /// read (why, for the log once).
     pub host_quiet: QuietRead,
     pub idle: IdleRule,
+    /// How long it has no task before it rests at home, while the idle action in effect uses it
+    /// (Workflow #526): none otherwise.
+    pub gap: Option<GapRule>,
     /// Of an account whose emulator the Runtime starts, which only a discovery-bound MuMu
     /// instance's is (`InstanceLive::emulator_controls`): none of any other, which cannot have it
     /// on.
@@ -2330,6 +2394,24 @@ pub struct IdleRule {
     pub said: Option<Said>,
 }
 
+/// How long an account has no task before it rests at home, as its field offers it. "Save" goes by
+/// the same rules as the evidence days'.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GapRule {
+    /// The value in effect, why it cannot be changed here when it cannot, and what it cannot exceed.
+    pub gap: RestGap,
+    /// What the field holds instead of the value, as typed.
+    pub draft: Option<String>,
+    /// A change can be sent now: nothing holds the rules, and the Runtime takes one.
+    pub can_write: bool,
+    /// Whether "save" would change anything, or say why not (`RestGap::changes`).
+    pub can_save: bool,
+    /// "Back to the file's setting", while the value in effect is an online one.
+    pub back_to_file: bool,
+    /// What the last change of it from here came to, as of `QuietRule::said`.
+    pub said: Option<Said>,
+}
+
 /// Whether the Runtime starts and watches an account's emulator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartRule {
@@ -2398,6 +2480,18 @@ pub fn rules_view(
         said: said(RuleItem::Idle),
         now: idle_now,
     };
+    let gap = read.rest_gap(id).map(|gap| {
+        let held = actions.gap_draft.as_ref().filter(|held| held.owner == id);
+        let draft = held.map(|held| &held.draft);
+        GapRule {
+            can_write: open && gap.changeable(),
+            can_save: draft.is_some_and(|draft| !draft.applied && gap.changes(&draft.text)),
+            back_to_file: gap.online(),
+            draft: draft.map(|draft| draft.text.clone()),
+            said: said(RuleItem::RestGap),
+            gap,
+        }
+    });
     let start = instance.emulator_controls.start.then(|| {
         let now = settings.start_row(id);
         StartRule {
@@ -2414,6 +2508,7 @@ pub fn rules_view(
         quiet,
         host_quiet: settings.host_quiet(),
         idle,
+        gap,
         start,
     })
 }
@@ -3810,6 +3905,68 @@ pub fn idle_back_to_file(ui: &Ui) {
         Some(rules) => {
             let id = rules.instance_id.as_str();
             send_rules(ui, id, RuleItem::Idle, ConfigEdit::idle_action_back_to_file(id));
+        }
+        None => paint::rescue(ui),
+    }
+}
+
+/// The field of how long the account has no task before it rests at home as the person typed it:
+/// the account's draft, whatever it says. What the last "save" found in it goes from its line.
+pub fn gap_edited(ui: &Ui, text: &str) {
+    if let Some(rules) = rules_pressed(ui).filter(|rules| rules.gap.is_some()) {
+        let mut model = ui.model.borrow_mut();
+        let actions = model.actions_mut();
+        let draft = Draft { text: text.to_owned(), applied: false };
+        actions.gap_draft = Some(GapDraft { owner: rules.instance_id, draft });
+        actions.gap_unsaid();
+    }
+    paint::rescue(ui);
+}
+
+/// Its "save": what the draft asks for, once, checked by the pinned crate first (`RestGap::typed`);
+/// an empty draft goes back to the file's setting. One that will not do sends nothing, and its line
+/// says why.
+pub fn gap_save(ui: &Ui) {
+    let pressed = rules_pressed(ui).and_then(|rules| {
+        let rule = rules.gap.filter(|rule| rule.can_write && rule.can_save)?;
+        let typed = rule.gap.typed(rule.draft.as_deref()?);
+        Some((rules.instance_id, typed))
+    });
+    let Some((instance, typed)) = pressed else {
+        paint::rescue(ui);
+        return;
+    };
+    let id = instance.as_str();
+    match typed {
+        GapTyped::Empty => {
+            send_rules(ui, id, RuleItem::RestGap, ConfigEdit::rest_gap_back_to_file(id));
+        }
+        GapTyped::Whole(ms) => {
+            send_rules(ui, id, RuleItem::RestGap, ConfigEdit::rest_gap(id, ms));
+        }
+        GapTyped::Not(problem) => {
+            {
+                let mut model = ui.model.borrow_mut();
+                let actions = model.actions_mut();
+                actions.rules_speak_of(id);
+                let at = SaidAt::Settings(Field::Rules(RuleItem::RestGap));
+                actions.said.insert(at, Said::GapNotSent(problem));
+            }
+            paint::rescue(ui);
+        }
+    }
+}
+
+/// Its "back to the file's setting", once: the file's value, or the section's when the file names
+/// none of the account's own.
+pub fn gap_back_to_file(ui: &Ui) {
+    let pressed = rules_pressed(ui).filter(|rules| {
+        rules.gap.as_ref().is_some_and(|rule| rule.can_write && rule.back_to_file)
+    });
+    match pressed {
+        Some(rules) => {
+            let id = rules.instance_id.as_str();
+            send_rules(ui, id, RuleItem::RestGap, ConfigEdit::rest_gap_back_to_file(id));
         }
         None => paint::rescue(ui),
     }

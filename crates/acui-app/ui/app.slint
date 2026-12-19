@@ -525,6 +525,11 @@ export enum QuietEditor { account, host }
 // pressed, where it comes from and when a change takes effect, what it is in effect when it is none
 // offered, why it cannot be changed, what it does; "back to the file's setting"; what the last
 // change came to.
+// How long it has no task before it rests at home, which shows while its idle action uses it: where
+// the value comes from and when a change takes effect, what its field says empty, whether it can be
+// changed and "save" pressed, "back to the file's setting", the value in effect where the field
+// does not say it, why it cannot be changed, what it counts and can be; what the last change came
+// to. What the field holds is the window's own.
 // Whether the Runtime starts and watches its emulator, of a discovery-bound MuMu instance only:
 // on or off in effect, whether each can be pressed, where it comes from and when a change takes
 // effect, why it cannot be changed or turned off; "back to the file's setting", and whether it
@@ -549,6 +554,17 @@ export struct RulesData {
     idle-back: bool,
     idle-line: string,
     idle-failed: bool,
+    gap-shown: bool,
+    gap-source: string,
+    gap-placeholder: string,
+    gap-can-write: bool,
+    gap-can-save: bool,
+    gap-back: bool,
+    gap-now: string,
+    gap-why: string,
+    gap-note: string,
+    gap-line: string,
+    gap-failed: bool,
     start-shown: bool,
     start-on: bool,
     start-off: bool,
@@ -944,6 +960,10 @@ export global Strings {
     in property <string> rules-idle-nothing;
     in property <string> rules-idle-close;
     in property <string> rules-idle-rest;
+    // How long an account has no task before it rests at home, which also names its field for a
+    // screen reader, and the unit after it.
+    in property <string> rules-gap;
+    in property <string> minutes;
     in property <string> rules-start;
     in property <string> rules-on;
     in property <string> rules-off;
@@ -2506,7 +2526,9 @@ component QuietTimes {
 // rule under its name, with where its value comes from beside it and what the last change of it
 // came to under it, red when it failed. Its own quiet times, in the editor every account's have
 // on the settings page too (`QuietTimes`), its form's boxes and fields the window's own both
-// ways; what every account's own add. Its idle action's two choices, the one in effect marked.
+// ways; what every account's own add. Its idle action's choices, the one in effect marked, and
+// while that rests at home, the field of how long it has no task before it does, the window's own
+// both ways too, with "save".
 // Whether the Runtime starts and watches its emulator, of a discovery-bound MuMu instance only.
 // Every press is reported to the window; nothing here changes a rule by itself.
 component RulesPanel {
@@ -2522,6 +2544,7 @@ component RulesPanel {
     in-out property <string> start-text;
     in-out property <string> end-text;
     in-out property <bool> whole-day;
+    in-out property <string> gap-text;
     callback rules-toggled();
     callback quiet-form-opened();
     callback quiet-day-toggled(int, bool);
@@ -2536,6 +2559,9 @@ component RulesPanel {
     callback quiet-back-to-file();
     callback idle-picked(IdlePick);
     callback idle-back-to-file();
+    callback gap-edited(string);
+    callback gap-save();
+    callback gap-back-to-file();
     callback start-picked(bool);
     callback start-back-to-file();
     vertical-stretch: 0;
@@ -2690,6 +2716,79 @@ component RulesPanel {
             if root.rules.idle-line != "": Notice {
                 text: root.rules.idle-line;
                 failed: root.rules.idle-failed;
+            }
+            // How long it has no task before it rests at home, while its idle action uses it.
+            if root.rules.gap-shown: VerticalLayout {
+                spacing: 6px;
+                vertical-stretch: 0;
+                HorizontalLayout {
+                    spacing: 8px;
+                    vertical-stretch: 0;
+                    Text {
+                        text: Strings.rules-gap;
+                        font-size: Scale.body-font;
+                        font-weight: 700;
+                        color: Look.text;
+                        vertical-alignment: center;
+                        min-width: self.preferred-width;
+                        horizontal-stretch: 0;
+                    }
+                    Caption {
+                        text: root.rules.gap-source;
+                        overflow: elide;
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    vertical-stretch: 0;
+                    LineEdit {
+                        text <=> root.gap-text;
+                        placeholder-text: root.rules.gap-placeholder;
+                        enabled: root.rules.gap-can-write;
+                        accessible-label: Strings.rules-gap;
+                        font-size: Scale.body-font;
+                        // As the evidence days' field: a number needs far less than the std 160px.
+                        min-width: 64px * Scale.factor;
+                        preferred-width: 80px * Scale.factor;
+                        horizontal-stretch: 0;
+                        edited(text) => {
+                            root.gap-edited(text);
+                        }
+                    }
+                    Caption { text: Strings.minutes; }
+                    SkinButton {
+                        text: Strings.save;
+                        enabled: root.rules.gap-can-save;
+                        clicked => {
+                            root.gap-save();
+                        }
+                    }
+                    if root.rules.gap-back: SkinButton {
+                        text: Strings.back-to-file;
+                        enabled: root.rules.gap-can-write;
+                        clicked => {
+                            root.gap-back-to-file();
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                if root.rules.gap-now != "": Notice {
+                    text: root.rules.gap-now;
+                }
+                if root.rules.gap-why != "": Notice {
+                    text: root.rules.gap-why;
+                    warning: true;
+                }
+                Notice {
+                    text: root.rules.gap-note;
+                    font-size: Scale.grey-font;
+                }
+                if root.rules.gap-line != "": Notice {
+                    text: root.rules.gap-line;
+                    failed: root.rules.gap-failed;
+                }
             }
             // Whether the Runtime starts and watches its emulator.
             if root.rules.start-shown: VerticalLayout {
@@ -5284,6 +5383,9 @@ export component WorkbenchWindow inherits Window {
     in-out property <string> quiet-start;
     in-out property <string> quiet-end;
     in-out property <bool> quiet-whole-day;
+    // What the rules panel's field of how long its account has no task before it rests at home
+    // holds, both ways: what is typed, else the value in effect in whole minutes.
+    in-out property <string> rest-gap-text;
     // The Runtime's configuration file an instance is added to by hand,
     // selectable so it can be copied; or why there is none.
     in property <string> config-path;
@@ -5445,8 +5547,9 @@ export component WorkbenchWindow inherits Window {
     // names first: the form opened, a day's box ticked or not (0 Monday through 6 Sunday), its two
     // fields as typed, "whole day" ticked or not, "add"; a time's "delete" (its index); "delete
     // all", its confirmation and "cancel"; "back to the file's setting". On the panel: the idle
-    // action's choice, and its "back to the file's setting". The emulator's start on or off, and
-    // its "back to the file's setting".
+    // action's choice, and its "back to the file's setting". The field of how long the account has
+    // no task before it rests at home as typed, its "save" and its "back to the file's setting".
+    // The emulator's start on or off, and its "back to the file's setting".
     callback rules-toggled();
     callback quiet-form-opened(QuietEditor);
     callback quiet-day-toggled(QuietEditor, int, bool);
@@ -5461,6 +5564,9 @@ export component WorkbenchWindow inherits Window {
     callback quiet-back-to-file(QuietEditor);
     callback idle-picked(IdlePick);
     callback idle-back-to-file();
+    callback rest-gap-edited(string);
+    callback rest-gap-save();
+    callback rest-gap-back-to-file();
     callback start-picked(bool);
     callback start-back-to-file();
     callback start-runtime();
@@ -6352,6 +6458,7 @@ export component WorkbenchWindow inherits Window {
                                         start-text <=> root.quiet-start;
                                         end-text <=> root.quiet-end;
                                         whole-day <=> root.quiet-whole-day;
+                                        gap-text <=> root.rest-gap-text;
                                         rules-toggled => {
                                             root.rules-toggled();
                                         }
@@ -6393,6 +6500,15 @@ export component WorkbenchWindow inherits Window {
                                         }
                                         idle-back-to-file => {
                                             root.idle-back-to-file();
+                                        }
+                                        gap-edited(text) => {
+                                            root.rest-gap-edited(text);
+                                        }
+                                        gap-save => {
+                                            root.rest-gap-save();
+                                        }
+                                        gap-back-to-file => {
+                                            root.rest-gap-back-to-file();
                                         }
                                         start-picked(on) => {
                                             root.start-picked(on);

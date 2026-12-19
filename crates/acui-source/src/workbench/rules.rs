@@ -17,6 +17,7 @@
 //!   row (the file names none and no online value is set) the list is empty, from its default:
 //!   the instance has none of its own, and the host's default is none at all;
 //! - its idle action (`instance.<instance id>.idle.action`), which every instance has a row of;
+//!   how long it has no task before that rests it at home is [`super::rest_gap`]'s;
 //! - its emulator start (`instance.<instance id>.start_emulator`), reported only of an instance
 //!   that names it or that an online value sets: with no row it is off. Settable since 0.12.39
 //!   (Workflow #429 R-3), and `true` only on an instance bound by discovery
@@ -320,13 +321,14 @@ impl IdleChoice {
     }
 }
 
-/// The first `actingd-config` revision that has `return_home`, and the first that takes it of a
-/// member of a device group of several (Runtime 0e53af5a `contracts/component-interfaces.md:158,
-/// 159`): a Runtime that declares less refuses the change (`out_of_range`, `section_check`).
-const REST_REVISION: u64 = 57;
+/// The first `actingd-config` revision that has `return_home`, from which a console may set the
+/// rest's gap too ([`super::rest_gap`]), and the first that takes the action of a member of a device
+/// group of several (Runtime 0e53af5a `contracts/component-interfaces.md:158, 159`): a Runtime that
+/// declares less refuses the change (`out_of_range`, `channel_request_refused`, `section_check`).
+pub(super) const REST_REVISION: u64 = 57;
 const MEMBER_REST_REVISION: u64 = 58;
 
-/// Whether resting at home is offered, or why not.
+/// Whether resting at home is offered, or a change of its gap, or why not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestOffer {
     Offered,
@@ -334,6 +336,18 @@ pub enum RestOffer {
     RuntimeBefore,
     /// What the Runtime declares does not read.
     Unknown,
+}
+
+impl RestOffer {
+    /// What a Runtime that declares `declared` at most, `None` when that does not read, offers of
+    /// what came with the revision `needed`.
+    pub(super) fn of(declared: Option<u64>, needed: u64) -> Self {
+        match declared {
+            Some(revision) if revision >= needed => Self::Offered,
+            Some(_) => Self::RuntimeBefore,
+            None => Self::Unknown,
+        }
+    }
 }
 
 /// Which idle actions an instance is offered (Workflow #526).
@@ -356,12 +370,7 @@ impl IdleOffer {
     /// Runtime declares, `None` when that does not read.
     pub fn of(drives: Option<Drives>, member: bool, declared: Option<u64>) -> Self {
         let needed = if member { MEMBER_REST_REVISION } else { REST_REVISION };
-        let rest = match declared {
-            Some(revision) if revision >= needed => RestOffer::Offered,
-            Some(_) => RestOffer::RuntimeBefore,
-            None => RestOffer::Unknown,
-        };
-        Self { drives, member, rest }
+        Self { drives, member, rest: RestOffer::of(declared, needed) }
     }
 
     /// Whether `choice` can be picked: closing the game only of an emulator of its own, where it
@@ -518,7 +527,7 @@ impl SettingsRead {
 
     /// Whether the row of `key` may be among those that do not read: one of that key is, or one
     /// that names no key, or a section that is no list of rows.
-    fn may_be_unread(&self, key: &str) -> bool {
+    pub(super) fn may_be_unread(&self, key: &str) -> bool {
         self.unread.iter().any(|row| row.key().map_or(true, |unread| unread == key))
     }
 }

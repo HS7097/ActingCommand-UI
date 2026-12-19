@@ -79,7 +79,8 @@
 //! An account's automatic rules (UI-3e1-b), its quiet times, its idle action and its emulator's
 //! start, are rows of the page's tiers that the main page changes: [`rules`] reads them out of the
 //! same snapshot, a blackout list's entries through the Runtime's own parser (BX-1, 0.12.39), and
-//! spells their changes, a list's in the shape that parser reads.
+//! spells their changes, a list's in the shape that parser reads. How long it has no task before
+//! it rests at home (Workflow #526) is one more, read and checked by [`rest_gap`].
 //!
 //! What a ledger record of a pause's life says (Runtime 0.12.74, #480 PG-2d) is read here too,
 //! as what a pause's receipt says is ([`pause_moment`], beside `pause_answer`); and so is what the
@@ -143,6 +144,7 @@ pub mod lab_answers;
 pub mod matrix;
 pub mod pack;
 pub mod preview;
+pub mod rest_gap;
 pub mod rules;
 pub mod stop;
 
@@ -2144,6 +2146,10 @@ pub enum ValueProblem {
     WrongType,
     OutOfRange,
     SectionCheck,
+    /// The section's check of how long an instance has no task before it rests at home: under
+    /// `auto` it is longer than the gap from which the game is closed ([`rest_gap`]). A change of
+    /// that gap meets it, and one of the idle action that brings `auto` back.
+    RestPastClose,
     RepeatedKey,
     /// `start_emulator` on for an instance whose emulator the Runtime cannot start: one not bound
     /// by discovery (Workflow #429 R-3, 0.12.39).
@@ -2236,10 +2242,7 @@ fn configure_failed(error: RuntimeClientError, switches_backends: bool) -> Confi
         return ConfigOutcome::Conflict { current };
     }
     let why = why_of(top, answer);
-    let key = answer
-        .and_then(|outcome| outcome.value(CONFIG_KEY))
-        .and_then(|value| value.as_str())
-        .map(str::to_owned);
+    let key = refused_key(answer).map(str::to_owned);
     let backend = if switches_backends { backends::refusal(top, answer) } else { None };
     ConfigOutcome::Refused(ConfigRefusal { why, failure: ClientFailure::from(error), key, backend })
 }
@@ -2278,6 +2281,11 @@ fn limit_record(answer: Option<&Outcome>) -> LimitRecord {
     }
 }
 
+/// The key a refusal names.
+fn refused_key(answer: Option<&Outcome>) -> Option<&str> {
+    answer?.value(CONFIG_KEY)?.as_str()
+}
+
 fn value_problem(answer: Option<&Outcome>) -> ValueProblem {
     let problem = answer
         .and_then(|outcome| outcome.value(VALUE_PROBLEM))
@@ -2285,6 +2293,9 @@ fn value_problem(answer: Option<&Outcome>) -> ValueProblem {
     match problem {
         Some(WRONG_TYPE) => ValueProblem::WrongType,
         Some(OUT_OF_RANGE) => ValueProblem::OutOfRange,
+        Some(SECTION_CHECK) if refused_key(answer).is_some_and(rest_gap::is_gap_key) => {
+            ValueProblem::RestPastClose
+        }
         Some(SECTION_CHECK) => ValueProblem::SectionCheck,
         Some(REPEATED_KEY) => ValueProblem::RepeatedKey,
         Some(DISCOVERY_BINDING_REQUIRED) => ValueProblem::DiscoveryBindingRequired,
@@ -2745,6 +2756,9 @@ pub struct ConfigRead {
     /// Workflow #526: what each instance that says so drives, an emulator or a phone
     /// ([`backends::drives`]): asked by [`ConfigRead::drives`].
     device_kinds: BTreeMap<String, Result<backends::Drives, String>>,
+    /// Workflow #526: each instance's own idle keys in effect, the hidden ones too, by instance id
+    /// ([`rest_gap::idle_rows`]): what [`ConfigRead::rest_gap`] checks by.
+    idle_rows: BTreeMap<String, Vec<ConfigParameter>>,
     /// Workflow #526: the highest `actingd-config` revision the Runtime declares, which says
     /// whether it takes [`rules::IdleChoice::RestAtHome`] ([`ConfigRead::idle_offer`]). `Err` when
     /// its build manifest does not read: why, for the log.
@@ -3005,6 +3019,8 @@ pub enum SettingName {
     StartEmulator,
     /// What the Runtime does with an instance that has no task soon.
     IdleAction,
+    /// How long an instance has no task before it rests at home (Workflow #526).
+    RestGap,
     /// Where the MuMu emulator is.
     MumuRoot,
     /// How many days an evidence frame nobody confirmed reading is kept.
@@ -3046,21 +3062,17 @@ pub enum ShownValue {
     Set,
     Flag(bool),
     Number(i64),
+    /// A length of time, in milliseconds.
+    Duration(u64),
     /// A word of the key's range, a path, or a number of another type, as written.
     Word(String),
 }
 
 /// The page's tier of `key`: the Runtime's own, but none for the settings of the
 /// performance panel, which are all exact keys: the preset's members, and where the emulators
-/// run (#524 509z, the panel's own row). Nor, for now, for how long an instance has no task
-/// before it rests at home (`instance.<instance id>.idle.return_home_min_gap_ms`, daily since
-/// Workflow #526 A1): every instance has a row of it, which this console has no words for yet.
+/// run (#524 509z, the panel's own row).
 fn shown_tier(key: &str) -> Option<SettingTier> {
     if presets::MEMBERS.iter().any(|member| member.key == key) || key == HOST_NEXT_START {
-        return None;
-    }
-    let rest_gap = KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS);
-    if find_row(key).is_some_and(|(row, _)| row.name == rest_gap) {
         return None;
     }
     match ui_tier(key) {
@@ -3076,6 +3088,7 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::PerInstance(scheduling::INSTANCE_BLACKOUT) => SettingName::QuietTimes,
         KeyName::PerInstance(START_EMULATOR) => SettingName::StartEmulator,
         KeyName::PerInstance(idle::ACTION) => SettingName::IdleAction,
+        KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS) => SettingName::RestGap,
         KeyName::Exact(MUMU_ROOT) => SettingName::MumuRoot,
         KeyName::Exact(EVIDENCE_MAX_AGE_DAYS) => SettingName::EvidenceMaxAgeDays,
         KeyName::Exact(PROCESS_MEMORY_PRIORITY) => SettingName::MemoryPriority,
@@ -3112,9 +3125,8 @@ fn shown_value(value_type: ValueType, value: &FactScalar) -> Option<ShownValue> 
         (None, FactScalar::Boolean(flag)) => ShownValue::Flag(*flag),
         (None, FactScalar::Integer(number)) => ShownValue::Number(*number),
         (None, FactScalar::String(word)) => ShownValue::Word(word.clone()),
-        (None, FactScalar::TimestampMs(ms) | FactScalar::DurationMs(ms)) => {
-            ShownValue::Word(ms.to_string())
-        }
+        (None, FactScalar::DurationMs(ms)) => ShownValue::Duration(*ms),
+        (None, FactScalar::TimestampMs(ms)) => ShownValue::Word(ms.to_string()),
     };
     Some(shown)
 }
@@ -3291,6 +3303,7 @@ fn config_read(
         idle_action: idle_action_read(&snapshot.records),
         device_groups: groups::read(&snapshot.records),
         device_kinds: backends::drives(&snapshot.records),
+        idle_rows: rest_gap::idle_rows(&snapshot.records),
         config_revision,
     }
 }
@@ -3582,7 +3595,7 @@ mod tests {
     };
 
     use super::{
-        why_of, LimitRecord, RefusalWhy, acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
+        why_of, LimitRecord, RefusalWhy, ValueProblem, acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
         lab_record_started, moment_of, named_tap_of, notice_of, pause_answer, pause_verdict,
         NamedTapRefusal,
         ConfigParameterSource, EventType, FactScalar, FactValue, FailedPause, Obstacle,
@@ -4678,8 +4691,33 @@ mod tests {
         );
     }
 
+    /// A change refused by the section's check is told apart by the key it names: the rest's gap,
+    /// an instance's own or the section's, under `auto` longer than the gap the game is closed
+    /// from; any other key of the section is another conflict.
+    #[test]
+    fn a_rest_later_than_the_close_is_told_apart_by_its_key() {
+        let why = |problem: &str, key: &str| {
+            let refused: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "config_value_invalid",
+                "category": "error",
+                "values": {"config_key": key, "config_value_problem": problem},
+            }))
+            .expect("a refusal's form");
+            why_of("config_value_invalid", Some(&refused))
+        };
+        for (problem, key, read) in [
+            ("section_check", "instance.i1.idle.return_home_min_gap_ms", ValueProblem::RestPastClose),
+            ("section_check", "idle.return_home_min_gap_ms", ValueProblem::RestPastClose),
+            ("section_check", "instance.i1.idle.action", ValueProblem::SectionCheck),
+            ("out_of_range", "instance.i1.idle.return_home_min_gap_ms", ValueProblem::OutOfRange),
+        ] {
+            let expected = RefusalWhy::Value { problem: read, range: None };
+            assert_eq!(why(problem, key), expected, "{problem} on {key}");
+        }
+    }
+
     /// A `config.parameters` row `{key, value, source, settable}`.
-    fn parameter(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
+    pub(super) fn parameter(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
         let source = ConfigParameterSource::Default.as_str().to_owned();
         BTreeMap::from([
             ("key".to_owned(), FactScalar::String(key.to_owned())),
@@ -4690,7 +4728,10 @@ mod tests {
     }
 
     /// The snapshot's record of `config.parameters.<section>`.
-    fn parameters(section: &str, rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
+    pub(super) fn parameters(
+        section: &str,
+        rows: Vec<BTreeMap<String, FactScalar>>,
+    ) -> RuntimeFactRecord {
         RuntimeFactRecord {
             scope: RuntimeFactScope::Runtime,
             key: config_parameters_fact_key(section),
@@ -4698,6 +4739,23 @@ mod tests {
             observed_at_unix_ms: 1,
             source: OriginModule::RuntimeFacts,
             ttl_ms: None,
+        }
+    }
+
+    /// What the settings' read makes of `records`, of a Runtime that declares `actingd-config` 58.
+    pub(super) fn read_of(records: Vec<RuntimeFactRecord>) -> super::ConfigRead {
+        super::ConfigRead {
+            epoch: "epoch".to_owned(),
+            version: None,
+            preset: Err(super::PresetProblem::TableMissing),
+            servers: Ok(BTreeMap::new()),
+            settings: super::settings_read(&records),
+            backends: BTreeMap::new(),
+            idle_action: None,
+            device_groups: BTreeMap::new(),
+            device_kinds: super::backends::drives(&records),
+            idle_rows: super::rest_gap::idle_rows(&records),
+            config_revision: Ok(58),
         }
     }
 
@@ -4719,19 +4777,25 @@ mod tests {
     }
 
     /// Workflow #526: an instance's idle action shows on the settings page, its word with it, and
-    /// how long it has no task before it rests, which has no words here yet, does not.
+    /// so does how long it has no task before it rests, as the time it is. The gap from which its
+    /// game is closed and the section's own keys, which the tiers hide, do not.
     #[test]
-    fn the_rest_is_shown_and_its_gap_is_not() {
-        let records = vec![parameters(
-            "instance",
-            vec![
-                parameter("instance.i1.idle.action", FactScalar::String("return_home".to_owned())),
-                parameter(
-                    "instance.i1.idle.return_home_min_gap_ms",
-                    FactScalar::DurationMs(600_000),
-                ),
-            ],
-        )];
+    fn the_rest_is_shown_and_so_is_its_gap() {
+        let gap = |key: &str| parameter(key, FactScalar::DurationMs(600_000));
+        let records = vec![
+            parameters(
+                "instance",
+                vec![
+                    parameter(
+                        "instance.i1.idle.action",
+                        FactScalar::String("return_home".to_owned()),
+                    ),
+                    gap("instance.i1.idle.return_home_min_gap_ms"),
+                    gap("instance.i1.idle.min_gap_ms"),
+                ],
+            ),
+            parameters(idle::SECTION, vec![gap(idle::RETURN_HOME_MIN_GAP_MS)]),
+        ];
         let settings = super::settings_read(&records).expect("a section of the configuration");
         assert!(settings.unread().is_empty());
         let rows = settings.rows(&["i1"]);
@@ -4740,6 +4804,11 @@ mod tests {
             idle_row.map(|row| &row.value),
             Some(&super::ShownValue::Word(super::IDLE_RETURN_HOME.to_owned()))
         );
+        let gaps: Vec<_> =
+            rows.iter().filter(|row| row.name == super::SettingName::RestGap).collect();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0].instance.as_deref(), Some("i1"));
+        assert_eq!(gaps[0].value, super::ShownValue::Duration(600_000));
         assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
     }
 
@@ -4765,18 +4834,6 @@ mod tests {
                 parameter("instance.i5.idle.action", word("close_app")),
             ],
         )];
-        let read_of = |records: Vec<RuntimeFactRecord>| super::ConfigRead {
-            epoch: "epoch".to_owned(),
-            version: None,
-            preset: Err(super::PresetProblem::TableMissing),
-            servers: Ok(BTreeMap::new()),
-            settings: super::settings_read(&records),
-            backends: BTreeMap::new(),
-            idle_action: None,
-            device_groups: BTreeMap::new(),
-            device_kinds: super::backends::drives(&records),
-            config_revision: Ok(58),
-        };
         let read = read_of(records.clone());
         for (instance, drives) in [
             ("i1", Some(Drives::Phone)),

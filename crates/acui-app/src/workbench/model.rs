@@ -2337,13 +2337,25 @@ impl Model {
     /// `Status` may have changed: those of another go. The confirmation goes for good, too, once
     /// "delete all" cannot be pressed, as a read leaves it: one that came back later would ask
     /// about what may no longer hold. So does that of every account's quiet times on the settings
-    /// page (UI-3e1-c), once its own "delete all" cannot be pressed.
+    /// page (UI-3e1-c), once its own "delete all" cannot be pressed. And so does what was typed of
+    /// how long the account has no task before it rests at home, once a read shows that its idle
+    /// action no longer uses it (Workflow #526).
     fn rules_reviewed(&mut self) {
         let shown = self
             .picture_account()
             .and_then(|alias| self.instances.iter().find(|instance| instance.alias == alias))
             .map(|instance| (instance.alias.clone(), instance.instance_id.clone()));
         self.actions.rules_follow(shown.as_ref().map(|(_, id)| id.as_str()));
+        let gap_unused = self.actions.gap_drafted()
+            && shown.as_ref().is_some_and(|(alias, _)| {
+                matches!(
+                    self.rules_view(alias),
+                    Some(RulesView::Read(rules)) if rules.gap.is_none()
+                )
+            });
+        if gap_unused {
+            self.actions.gap_undraft();
+        }
         if self.actions.host_confirm() {
             let offered = matches!(
                 self.settings_view(),
