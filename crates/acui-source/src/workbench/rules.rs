@@ -33,9 +33,9 @@
 //! back by the same parser, and its size is held against the contract's bound on one value, which
 //! the client would otherwise refuse to send at all. The idle action is set only to nothing, to
 //! closing the game or, since Workflow #526, to resting at home ([`IdleChoice`]), of which an
-//! instance is offered what its device and its Runtime take ([`IdleOffer`]): stopping the emulator
-//! cannot be spelled here (the owner's ruling 157), and an instance set to it in the file is shown
-//! so until a person picks another. Each goes once, whatever comes back.
+//! instance is offered what does something on its device and what its Runtime takes ([`IdleOffer`]):
+//! stopping the emulator cannot be spelled here (the owner's ruling 157), and an instance set to it
+//! in the file is shown so until a person picks another. Each goes once, whatever comes back.
 
 use std::fmt;
 
@@ -43,9 +43,10 @@ use actingcommand_contract::{ConfigSettingChange, FactScalar, MAX_CONFIG_SETTING
 use actingcommand_runtime_config::scheduling::{BLACKOUT_HOST, INSTANCE_BLACKOUT};
 use actingcommand_runtime_config::{
     idle, instance_key, scalar_json, BlackoutEntry, BlackoutListKey, BlackoutWindow,
-    ConfigFailure, IdleAction, KeyName, ValueType, START_EMULATOR,
+    ConfigFailure, IdleAction, KeyName, ValueType, DEVICE_KIND, START_EMULATOR,
 };
 
+use super::backends::Drives;
 use super::{
     groups, ConfigEdit, ConfigRead, SettingSource, SettingsRead, ShownParameter, ShownValue,
     IDLE_AUTO, IDLE_CLOSE_APP, IDLE_NONE, IDLE_RETURN_HOME, IDLE_STOP_EMULATOR,
@@ -338,6 +339,10 @@ pub enum RestOffer {
 /// Which idle actions an instance is offered (Workflow #526).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleOffer {
+    /// What it drives; `None` when that is not known. On a phone only resting at home does
+    /// anything: `close_app`, the default, and `auto` are taken there and take no idle step
+    /// (Runtime 0e53af5a `contracts/runtime-config.md:1574-1577`).
+    pub drives: Option<Drives>,
     /// It is a member of a device group of several, whose device rests by the member in front and
     /// takes no action that closes or stops anything: the Runtime refuses each of a member
     /// (Runtime 0e53af5a `contracts/device-group.md:1223`).
@@ -346,25 +351,35 @@ pub struct IdleOffer {
 }
 
 impl IdleOffer {
-    /// What an instance is offered, `member` when it is one of a device group of several, by the
-    /// highest `actingd-config` revision its Runtime declares, `None` when that does not read.
-    pub fn of(member: bool, declared: Option<u64>) -> Self {
+    /// What an instance is offered by what it drives, `None` when that is not known, `member` when
+    /// it is one of a device group of several, and by the highest `actingd-config` revision its
+    /// Runtime declares, `None` when that does not read.
+    pub fn of(drives: Option<Drives>, member: bool, declared: Option<u64>) -> Self {
         let needed = if member { MEMBER_REST_REVISION } else { REST_REVISION };
         let rest = match declared {
             Some(revision) if revision >= needed => RestOffer::Offered,
             Some(_) => RestOffer::RuntimeBefore,
             None => RestOffer::Unknown,
         };
-        Self { member, rest }
+        Self { drives, member, rest }
     }
 
-    /// Whether `choice` can be picked.
+    /// Whether `choice` can be picked: closing the game only of an emulator of its own, where it
+    /// is known to do something.
     pub fn offers(self, choice: IdleChoice) -> bool {
         match choice {
             IdleChoice::Nothing => true,
-            IdleChoice::CloseGame => !self.member,
+            IdleChoice::CloseGame => !self.member && self.drives == Some(Drives::Emulator),
             IdleChoice::RestAtHome => self.rest == RestOffer::Offered,
         }
+    }
+
+    /// Whether `now`, the action in effect, does nothing here though its word says otherwise: one
+    /// that closes the game, always or by the idle time, of an application alone on a phone.
+    pub fn inert(self, now: &IdleNow) -> bool {
+        !self.member
+            && self.drives == Some(Drives::Phone)
+            && matches!(now, IdleNow::CloseGame | IdleNow::Auto)
     }
 }
 
@@ -509,11 +524,34 @@ impl SettingsRead {
 }
 
 impl ConfigRead {
-    /// Which idle actions the instance of `instance_id` is offered, by the device groups the
-    /// configuration names and what the Runtime declares.
+    /// What the instance of `instance_id` drives: its `device_kind` row's word, and an emulator
+    /// with no such row (Runtime 0e53af5a `contracts/runtime-config.md:3243-3244`). Why it is not
+    /// known, for the log: the row's word or value, or a row or a section that does not read and
+    /// may be it.
+    pub fn drives(&self, instance_id: &str) -> Result<Drives, String> {
+        if let Some(read) = self.device_kinds.get(instance_id) {
+            return read.clone();
+        }
+        let key = instance_key(instance_id, DEVICE_KIND);
+        match &self.settings {
+            Some(settings) if !settings.may_be_unread(&key) => Ok(Drives::Emulator),
+            _ => Err("no such row, and some of the settings do not read".to_owned()),
+        }
+    }
+
+    /// Which idle actions the instance of `instance_id` is offered, by what it drives, the device
+    /// groups the configuration names and what the Runtime declares.
     pub fn idle_offer(&self, instance_id: &str) -> IdleOffer {
         let member = groups::of_several(&self.device_groups, instance_id);
-        IdleOffer::of(member, self.config_revision.as_ref().ok().copied())
+        let declared = self.config_revision.as_ref().ok().copied();
+        IdleOffer::of(self.drives(instance_id).ok(), member, declared)
+    }
+
+    /// Whether the idle action in effect of the instance of `instance_id` does nothing on its
+    /// device ([`IdleOffer::inert`]); not when it does not read.
+    pub fn idle_inert(&self, instance_id: &str) -> bool {
+        let now = self.settings.as_ref().and_then(|settings| settings.idle(instance_id));
+        now.is_some_and(|now| self.idle_offer(instance_id).inert(&now.value))
     }
 }
 
@@ -594,45 +632,63 @@ impl ConfigEdit {
 mod tests {
     use actingcommand_runtime_config::idle;
 
-    use super::{IdleChoice, IdleNow, IdleOffer, RestOffer};
+    use super::{Drives, IdleChoice, IdleNow, IdleOffer, RestOffer};
 
+    /// The words `offer` lets a person pick, in the panel's order.
+    fn offered(offer: IdleOffer) -> Vec<&'static str> {
+        IdleChoice::ALL
+            .into_iter()
+            .filter(|choice| offer.offers(*choice))
+            .map(|choice| choice.action().as_str())
+            .collect()
+    }
+
+    /// One row for each kind of device, alone or shared: whether closing the game is offered, the
+    /// first revision resting is offered from, and the words in effect that do nothing there.
     #[test]
-    fn resting_is_offered_by_the_revision_the_runtime_declares() {
-        for (member, declared, rest) in [
-            (false, None, RestOffer::Unknown),
-            (false, Some(0), RestOffer::RuntimeBefore),
-            (false, Some(56), RestOffer::RuntimeBefore),
-            (false, Some(57), RestOffer::Offered),
-            (false, Some(58), RestOffer::Offered),
-            (false, Some(70), RestOffer::Offered),
-            (true, None, RestOffer::Unknown),
-            (true, Some(56), RestOffer::RuntimeBefore),
-            (true, Some(57), RestOffer::RuntimeBefore),
-            (true, Some(58), RestOffer::Offered),
-            (true, Some(70), RestOffer::Offered),
+    fn what_is_offered_goes_by_the_device_its_group_and_the_runtime() {
+        let none: &[&str] = &[];
+        let closing: &[&str] = &["close_app", "auto"];
+        for (drives, member, closes, rests_from, inert) in [
+            (Some(Drives::Emulator), false, true, 57, none),
+            (Some(Drives::Emulator), true, false, 58, none),
+            (Some(Drives::Phone), false, false, 57, closing),
+            (Some(Drives::Phone), true, false, 58, none),
+            (None, false, false, 57, none),
+            (None, true, false, 58, none),
         ] {
-            let offer = IdleOffer::of(member, declared);
-            assert_eq!(offer, IdleOffer { member, rest }, "member {member}, {declared:?}");
-            assert!(offer.offers(IdleChoice::Nothing), "member {member}, {declared:?}");
-            assert_eq!(offer.offers(IdleChoice::CloseGame), !member, "{declared:?}");
-            assert_eq!(
-                offer.offers(IdleChoice::RestAtHome),
-                rest == RestOffer::Offered,
-                "member {member}, {declared:?}"
-            );
+            for declared in [None, Some(0), Some(56), Some(57), Some(58), Some(70)] {
+                let case = format!("{drives:?}, member {member}, {declared:?}");
+                let rest = match declared {
+                    None => RestOffer::Unknown,
+                    Some(revision) if revision < rests_from => RestOffer::RuntimeBefore,
+                    Some(_) => RestOffer::Offered,
+                };
+                let offer = IdleOffer::of(drives, member, declared);
+                assert_eq!(offer, IdleOffer { drives, member, rest }, "{case}");
+                let mut words = vec!["none"];
+                if closes {
+                    words.push("close_app");
+                }
+                if rest == RestOffer::Offered {
+                    words.push("return_home");
+                }
+                assert_eq!(offered(offer), words, "{case}");
+                let does_nothing: Vec<&str> = idle::ACTION_TOKENS
+                    .iter()
+                    .copied()
+                    .filter(|word| offer.inert(&IdleNow::of(word)))
+                    .collect();
+                assert_eq!(does_nothing, inert, "{case}");
+            }
         }
     }
 
     /// What a member of several is offered is what the pinned Runtime takes of one.
     #[test]
     fn a_member_is_offered_only_what_closes_nothing() {
-        let offer = IdleOffer::of(true, Some(58));
-        let offered: Vec<&str> = IdleChoice::ALL
-            .into_iter()
-            .filter(|choice| offer.offers(*choice))
-            .map(|choice| choice.action().as_str())
-            .collect();
-        assert_eq!(offered, idle::NEVER_CLOSING_TOKENS);
+        let offer = IdleOffer::of(Some(Drives::Emulator), true, Some(58));
+        assert_eq!(offered(offer), idle::NEVER_CLOSING_TOKENS);
     }
 
     #[test]

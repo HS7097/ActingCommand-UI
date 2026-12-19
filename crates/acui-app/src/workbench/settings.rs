@@ -168,6 +168,8 @@ pub struct SettingLine {
     pub value: ShownValue,
     pub source: SettingSource,
     pub change: Change,
+    /// An idle action that does nothing on its device (`ConfigRead::idle_inert`).
+    pub inert: bool,
 }
 
 /// How a value is changed.
@@ -261,7 +263,7 @@ pub fn view(
             continue;
         }
         let tier = row.tier;
-        let line = line_of(row, instances);
+        let line = line_of(row, read, instances);
         match tier {
             SettingTier::Daily => daily.push(line),
             SettingTier::Advanced if evidence.is_some() => advanced_after.push(line),
@@ -285,7 +287,9 @@ pub fn view(
 /// A row of the page as a line: with its account, and how it is changed. An account the newest
 /// `Status` lists has a rules panel, fixtures' included; only one bound by discovery has its
 /// emulator started by the Runtime, which no other may have on.
-fn line_of(row: SettingRow, instances: &[InstanceLive]) -> SettingLine {
+fn line_of(row: SettingRow, read: &ConfigRead, instances: &[InstanceLive]) -> SettingLine {
+    let inert = row.name == SettingName::IdleAction
+        && row.instance.as_deref().is_some_and(|id| read.idle_inert(id));
     let on_main_page = row.instance.as_deref().is_some_and(|id| {
         instances.iter().any(|instance| {
             instance.instance_id == id
@@ -298,7 +302,7 @@ fn line_of(row: SettingRow, instances: &[InstanceLive]) -> SettingLine {
     });
     let account = row.instance.map(|id| account_of(instances, id));
     let change = change_of(&row.name, row.settable, on_main_page);
-    SettingLine { name: row.name, account, value: row.value, source: row.source, change }
+    SettingLine { name: row.name, account, value: row.value, source: row.source, change, inert }
 }
 
 /// `item`'s row of the table: its three cells as lines, its backends' group by what else of its
@@ -320,7 +324,7 @@ fn table_row(
     let reading = instance.map_or(Reading::None, |found| {
         Reading::of(found.emulator_on, found.emulator_off)
     });
-    let line = |row: Option<SettingRow>| row.map(|row| line_of(row, instances));
+    let line = |row: Option<SettingRow>| row.map(|row| line_of(row, read, instances));
     TableRow {
         quiet: line(item.quiet),
         start_emulator: line(item.start_emulator),

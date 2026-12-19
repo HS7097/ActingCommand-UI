@@ -2742,9 +2742,9 @@ pub struct ConfigRead {
     /// #524 509d: the device group each instance's entry names, by instance id ([`groups`]);
     /// empty when no entry names one.
     pub device_groups: BTreeMap<String, String>,
-    /// Workflow #526: the instance ids of the phones, Android and iOS alike
-    /// ([`backends::handsets`]).
-    pub handsets: BTreeSet<String>,
+    /// Workflow #526: what each instance that says so drives, an emulator or a phone
+    /// ([`backends::drives`]): asked by [`ConfigRead::drives`].
+    device_kinds: BTreeMap<String, Result<backends::Drives, String>>,
     /// Workflow #526: the highest `actingd-config` revision the Runtime declares, which says
     /// whether it takes [`rules::IdleChoice::RestAtHome`] ([`ConfigRead::idle_offer`]). `Err` when
     /// its build manifest does not read: why, for the log.
@@ -3290,7 +3290,7 @@ fn config_read(
         backends: backends::read(&snapshot.records),
         idle_action: idle_action_read(&snapshot.records),
         device_groups: groups::read(&snapshot.records),
-        handsets: backends::handsets(&snapshot.records),
+        device_kinds: backends::drives(&snapshot.records),
         config_revision,
     }
 }
@@ -4743,10 +4743,13 @@ mod tests {
         assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
     }
 
-    /// Workflow #526: the phones are the instances whose `device_kind` row says so, an iOS one,
-    /// which names no backend, among them; an emulator is none, with the row or without.
+    /// Workflow #526: what an instance drives is its `device_kind` row's word: a phone of either
+    /// system, an iOS one, which names no backend, too; an emulator, with the row or without; and
+    /// not known by a word this console does not know, a value that is no word, or rows among
+    /// which one names no key. A phone set to close its game, as it is by default, is inert.
     #[test]
-    fn phones_are_told_by_the_kind_of_their_device() {
+    fn what_an_instance_drives_is_its_rows_word() {
+        use super::backends::Drives;
         let word = |text: &str| FactScalar::String(text.to_owned());
         let records = vec![parameters(
             "instance",
@@ -4755,11 +4758,42 @@ mod tests {
                 parameter("instance.i2.device_kind", word("handset")),
                 parameter("instance.i2.device_system", word("ios")),
                 parameter("instance.i3.device_kind", word("emulator")),
-                parameter("instance.i4.idle.action", word("none")),
+                parameter("instance.i5.device_kind", word("tablet")),
+                parameter("instance.i6.device_kind", FactScalar::Integer(1)),
+                parameter("instance.i1.idle.action", word("close_app")),
+                parameter("instance.i3.idle.action", word("close_app")),
+                parameter("instance.i5.idle.action", word("close_app")),
             ],
         )];
-        let phones = super::backends::handsets(&records);
-        assert_eq!(phones, std::collections::BTreeSet::from(["i1", "i2"].map(str::to_owned)));
+        let read_of = |records: Vec<RuntimeFactRecord>| super::ConfigRead {
+            epoch: "epoch".to_owned(),
+            version: None,
+            preset: Err(super::PresetProblem::TableMissing),
+            servers: Ok(BTreeMap::new()),
+            settings: super::settings_read(&records),
+            backends: BTreeMap::new(),
+            idle_action: None,
+            device_groups: BTreeMap::new(),
+            device_kinds: super::backends::drives(&records),
+            config_revision: Ok(58),
+        };
+        let read = read_of(records.clone());
+        for (instance, drives) in [
+            ("i1", Some(Drives::Phone)),
+            ("i2", Some(Drives::Phone)),
+            ("i3", Some(Drives::Emulator)),
+            ("i4", Some(Drives::Emulator)),
+            ("i5", None),
+            ("i6", None),
+        ] {
+            assert_eq!(read.drives(instance).ok(), drives, "{instance}");
+        }
+        for (instance, inert) in [("i1", true), ("i3", false), ("i5", false)] {
+            assert_eq!(read.idle_inert(instance), inert, "{instance}");
+        }
+        let mut keyless = records;
+        keyless.push(parameters("other", vec![BTreeMap::new()]));
+        assert!(read_of(keyless).drives("i4").is_err());
     }
 
     /// #524 509d: the device group each instance's entry names is its row's value; another key of

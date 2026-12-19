@@ -1108,9 +1108,12 @@ What an application does when idle (`idle.action`, under its Auto Rules) is pick
 "Close the Game" and, since Workflow #526, "Rest at Home" (`return_home`): with no task near, it goes to the
 game's home page, and never closes the game or the emulator. An application that shares its device with others
 (a `device_group` of several) is offered only "Do Nothing" and "Rest at Home", and its device rests or not by
-the setting of the application in front. On a phone of its own, "Rest at Home" neither wakes nor unlocks the
-phone, and when the phone cannot be used at that moment the application does not rest, nor tries again until it
-has had work; "Close the Game" does nothing there. "Rest at Home" is offered only when the Runtime's
+the setting of the application in front. An application on a phone of its own is offered the same two:
+"Rest at Home" neither wakes nor unlocks the phone, and when the phone cannot be used at that moment the
+application does not rest, nor tries again until it has had work. "Close the Game", which is the Runtime's
+default, and "choose by the idle time" do nothing on a phone: where one is set, the panel and the settings page
+say so beside its name. When the kind of device cannot be read, "Close the Game" is not offered, and the panel
+says why. "Rest at Home" is offered only when the Runtime's
 `BUILD-MANIFEST.json`, beside its programs, declares `actingd-config` 57 or later (58 for an application that
 shares its device); else the panel says that the Runtime does not take it yet, or that the manifest cannot be
 read. "Stop the emulator" and "choose by the idle time" are only shown, never offered. How long an application

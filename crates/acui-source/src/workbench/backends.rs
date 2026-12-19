@@ -34,7 +34,7 @@
 //! Runtime may still be switching the device, and the settings' version stays as it was until
 //! the switch commits at its end, so only a snapshot read once the switch is over tells.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use acui_rows::code;
@@ -665,9 +665,18 @@ pub(super) fn read(records: &[RuntimeFactRecord]) -> BTreeMap<String, InstanceBa
     groups
 }
 
-/// Workflow #526: the instance ids of the handsets, whatever their system: every instance whose
-/// `device_kind` row says `handset`. An iOS one names no backend, so [`read`] has none of it.
-pub(super) fn handsets(records: &[RuntimeFactRecord]) -> BTreeSet<String> {
+/// What an instance drives, by its `device_kind` row alone (Workflow #526): a phone whatever its
+/// system, where [`DeviceKind`] tells the two systems' backends apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drives {
+    Emulator,
+    Phone,
+}
+
+/// Workflow #526: what each instance with a `device_kind` row drives, by instance id; a word this
+/// file does not know, or a row that does not read, as the wire states it. An iOS handset names no
+/// backend, so [`read`] has none of it.
+pub(super) fn drives(records: &[RuntimeFactRecord]) -> BTreeMap<String, Result<Drives, String>> {
     records
         .iter()
         .filter(|record| {
@@ -684,10 +693,14 @@ pub(super) fn handsets(records: &[RuntimeFactRecord]) -> BTreeSet<String> {
                 return None;
             };
             let (key_row, instance) = find_row(key)?;
-            (key_row.name == KeyName::PerInstance(DEVICE_KIND)
-                && device_kind(row) == Ok(DeviceKind::Handset))
-            .then(|| instance.map(str::to_owned))
-            .flatten()
+            if key_row.name != KeyName::PerInstance(DEVICE_KIND) {
+                return None;
+            }
+            let drives = device_kind(row).map(|kind| match kind {
+                DeviceKind::Emulator => Drives::Emulator,
+                DeviceKind::Handset | DeviceKind::IosHandset => Drives::Phone,
+            });
+            Some((instance?.to_owned(), drives))
         })
         .collect()
 }

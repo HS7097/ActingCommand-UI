@@ -2314,8 +2314,8 @@ pub struct IdleRule {
     pub offer: IdleOffer,
     /// Why what the Runtime declares does not read, while it does not: for the log.
     pub declared_unread: Option<String>,
-    /// It is on a phone it shares with no other application.
-    pub lone_phone: bool,
+    /// Why what it drives is not known, while it is not: for the log.
+    pub drives_unread: Option<String>,
     /// A change can be sent now: nothing holds the rules, and it reads and is settable. Any
     /// choice offered replaces stopping the emulator, which is not one here.
     pub can_write: bool,
@@ -2390,7 +2390,7 @@ pub fn rules_view(
     let idle = IdleRule {
         offer,
         declared_unread: read.config_revision.as_ref().err().cloned(),
-        lone_phone: !offer.member && read.handsets.contains(id),
+        drives_unread: read.drives(id).err(),
         can_write: open && idle_now.as_ref().is_some_and(|now| now.settable),
         back_to_file: idle_now.as_ref().is_some_and(|now| now.source == SettingSource::Online),
         no_device: !instance.physical,

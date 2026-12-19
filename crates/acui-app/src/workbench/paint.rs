@@ -23,8 +23,8 @@ use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
     unnamed_backend_words, AppIndexProblem, BackendRefusal, BackendRow, BackendWhy, CaptureCause,
-    CheckStatus, FailedStep, Holder, InEffect, InstanceBackends, OpenFailure, SwitchRefusal,
-    SwitchVersion,
+    CheckStatus, Drives, FailedStep, Holder, InEffect, InstanceBackends, OpenFailure,
+    SwitchRefusal, SwitchVersion,
 };
 use acui_source::workbench::device::{DeviceDone, DeviceOp, Startup};
 use acui_source::workbench::groups::Place;
@@ -1547,8 +1547,16 @@ fn rules_read(
     let idle_chosen = idle.now.as_ref().and_then(|now| now.value.choice());
     let (idle_source, idle_now, idle_why) = match &idle.now {
         Some(now) => {
-            // A choice offered shows as its button; what is none, or is not offered, in words.
+            // A choice offered shows as its button; what is none, or is not offered, in words, and
+            // on a phone that it does nothing: nobody is to read there that the game is closed.
+            let inert = offer.inert(&now.value);
             let words = match &now.value {
+                IdleNow::CloseGame if inert => {
+                    Some(fill(labels.rules_idle_inert, &[labels.rules_idle_close]))
+                }
+                IdleNow::Auto if inert => {
+                    Some(fill(labels.rules_idle_inert, &[labels.setting_idle_auto]))
+                }
                 IdleNow::Nothing => None,
                 IdleNow::CloseGame => (!offer.offers(IdleChoice::CloseGame))
                     .then(|| fill(labels.rules_idle_now, &[labels.rules_idle_close])),
@@ -1579,7 +1587,7 @@ fn rules_read(
     // Workflow #526: what resting at home does here, or why it is not offered.
     let idle_rest_note = match offer.rest {
         RestOffer::Offered if offer.member => labels.rules_idle_rest_member,
-        RestOffer::Offered if idle.lone_phone => labels.rules_idle_rest_phone,
+        RestOffer::Offered if offer.drives == Some(Drives::Phone) => labels.rules_idle_rest_phone,
         RestOffer::Offered => labels.rules_idle_rest_note,
         RestOffer::RuntimeBefore => labels.rules_idle_rest_before,
         RestOffer::Unknown => {
@@ -1590,14 +1598,17 @@ fn rules_read(
             labels.rules_idle_rest_unknown
         }
     };
-    let idle_note = if offer.member {
-        labels.rules_idle_note_member
-    } else if idle.lone_phone {
-        labels.rules_idle_note_phone
+    let mut idle_note = if offer.offers(IdleChoice::CloseGame) {
+        labels.rules_idle_note.to_owned()
     } else {
-        labels.rules_idle_note
+        labels.rules_idle_note_plain.to_owned()
     };
-    let mut idle_note = idle_note.to_owned();
+    // Not known to be an emulator: closing the game is not offered, and the panel says why.
+    if let (Some(why), false) = (&idle.drives_unread, offer.member) {
+        let line = format!("instance {id}: its kind of device is not known: {why}");
+        tell_once(ui, &line, true);
+        idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_kind_unknown]);
+    }
     if idle.paused {
         idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_paused]);
     }
@@ -2881,9 +2892,13 @@ fn setting_item(ui: &Ui, labels: &Labels, line: &SettingLine) -> SettingItem {
     let settable =
         matches!(line.change, settings::Change::ViewOnly | settings::Change::OnMainPage);
     note.extend(settings::effect_words(labels, &line.name, settable).map(str::to_owned));
+    let mut value = settings::value_words(labels, &line.name, &line.value);
+    if line.inert {
+        value = fill(labels.setting_idle_inert, &[&value]);
+    }
     SettingItem {
         name: name.into(),
-        value: settings::value_words(labels, &line.name, &line.value).into(),
+        value: value.into(),
         note: note.join(" · ").into(),
     }
 }
