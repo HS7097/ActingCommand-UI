@@ -56,6 +56,14 @@ pub(super) fn read(records: &[RuntimeFactRecord]) -> BTreeMap<String, String> {
     named
 }
 
+/// Whether the instance of `instance_id` is a member of a device group of several, by the group
+/// each instance names ([`read`]): another instance names the same one.
+pub fn of_several(named: &BTreeMap<String, String>, instance_id: &str) -> bool {
+    named
+        .get(instance_id)
+        .is_some_and(|group| named.values().filter(|other| *other == group).count() >= 2)
+}
+
 /// One place on the left rail: an instance on its own, or a device that serves several.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place<T> {
@@ -127,6 +135,17 @@ mod tests {
     fn a_group_of_one_shows_on_its_own() {
         let items = [item("alpha", Some("solo")), item("bravo", None)];
         assert_eq!(places(&items), vec![Place::Alone("alpha"), Place::Alone("bravo")]);
+    }
+
+    #[test]
+    fn a_member_of_several_shares_its_device_with_another() {
+        let named: BTreeMap<String, String> = [("i1", "phone"), ("i2", "phone"), ("i3", "solo")]
+            .into_iter()
+            .map(|(instance, group)| (instance.to_owned(), group.to_owned()))
+            .collect();
+        for (instance, several) in [("i1", true), ("i2", true), ("i3", false), ("i4", false)] {
+            assert_eq!(of_several(&named, instance), several, "{instance}");
+        }
     }
 
     #[test]

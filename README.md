@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
-  <img src="https://img.shields.io/badge/release-v0.12.84%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.84 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.85%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.85 pre-release">
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -46,15 +46,15 @@ Directory layout (PowerShell): `.\ui\` contains the extracted `acui-windows-<sha
 ## Interfaces and compatibility
 
 <details>
-<summary><strong>UI v0.12.84 (pre-release · 2026-12-19) interface revision matrix</strong></summary>
+<summary><strong>UI v0.12.85 (pre-release · 2026-12-19) interface revision matrix</strong></summary>
 
 <br/>
 
-`v0.12.84` is built on Runtime `main` commit `981220b8` (contained in Runtime `v0.12.175` and later) and pairs with Runtime `v0.12.177`. It reads `ledger` 18, in which an input intent may name the application whose window a plain tap was for (Workflow #515 NAMED-TAP), and speaks `runtime-client` 31; the console itself sends no such tap. A Runtime that writes `ledger` 18 needs a console that reads it: one that reads only up to `ledger` 17 cannot open an offline ledger page holding such a record. Pressing **Add** in the **+ Add Application** panel really adds an application to the Runtime, which stays paused until it is resumed. From this version the panel also deals with what an add leaves: **Finish the Operation** goes on with one stopped half-way, and **Release the Other Applications** releases those it still holds; each acts at one press. Compatibility depends on declared interface revision ranges rather than matching version numbers:
+`v0.12.85` is built on Runtime `main` commit `0e53af5a` (contained in Runtime `v0.12.178`) and pairs with Runtime `v0.12.178`. It reads `ledger` 18, in which an input intent may name the application whose window a plain tap was for (Workflow #515 NAMED-TAP), and speaks `runtime-client` 31; the console itself sends no such tap. A Runtime that writes `ledger` 18 needs a console that reads it: one that reads only up to `ledger` 17 cannot open an offline ledger page holding such a record. Pressing **Add** in the **+ Add Application** panel really adds an application to the Runtime, which stays paused until it is resumed. The panel also deals with what an add leaves: **Finish the Operation** goes on with one stopped half-way, and **Release the Other Applications** releases those it still holds; each acts at one press. From this version an application's Auto Rules offer **Rest at Home** (`return_home`) as what to do when idle, and how long it must be free before it does: it goes to the game's home page and never closes the game or the emulator. The Runtime must declare `actingd-config` 57, or 58 for an application that shares its device; with an older one the choice is not offered, and the panel says why. Compatibility depends on declared interface revision ranges rather than matching version numbers:
 
-| Interface | UI `v0.12.84` revisions | Pairing baseline (Runtime `v0.12.177`) |
+| Interface | UI `v0.12.85` revisions | Pairing baseline (Runtime `v0.12.178`) |
 |---|---|---|
-| `actingd-config` | `[5, 32]` | `[5, 57]` |
+| `actingd-config` | `[5, 58]` | `[5, 58]` |
 | `ledger` | `[3, 18]` | `[3, 18]` |
 | `runtime-client` | `[12, 31]` | `[18, 31]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |

@@ -23,8 +23,8 @@ use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
     unnamed_backend_words, AppIndexProblem, BackendRefusal, BackendRow, BackendWhy, CaptureCause,
-    CheckStatus, FailedStep, Holder, InEffect, InstanceBackends, OpenFailure, SwitchRefusal,
-    SwitchVersion,
+    CheckStatus, Drives, FailedStep, Holder, InEffect, InstanceBackends, OpenFailure,
+    SwitchRefusal, SwitchVersion,
 };
 use acui_source::workbench::device::{DeviceDone, DeviceOp, Startup};
 use acui_source::workbench::groups::Place;
@@ -46,7 +46,10 @@ use acui_source::workbench::goals::{
 use acui_source::workbench::inventory::{self, Amount, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
 use acui_source::workbench::preview::Overlay;
-use acui_source::workbench::rules::{IdleChoice, IdleNow, QuietOf, QuietRead, QuietShown};
+use acui_source::workbench::rest_gap::{gap_bounds, gap_shown, whole_minutes, GapProblem};
+use acui_source::workbench::rules::{
+    IdleChoice, IdleNow, QuietOf, QuietRead, QuietShown, RestOffer,
+};
 use acui_source::workbench::stop::{stop_time, Origin as RunOrigin, Refusal, Reset, StopTime};
 use acui_source::workbench::{
     LimitRecord, Obstacle, PresetMember, PresetSetting, RecordNote, RecordNotes, RefusalWhy, ReportedName,
@@ -60,8 +63,8 @@ use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedStr
 
 use super::actions::{
     AccountEntry, AccountRules, AccountSaid, AccountWrite, ActionsView, Choice, EvidenceView,
-    Field, FormProblem, GroupState, HostQuiet, PresetState, PresetView, QuietFormView, QuietRule,
-    QuietTarget, Reread, ResumeEntry, RowEdit, RuleItem, RulesHold, RulesView, Said, StartRule,
+    Field, FormProblem, GapRule, GroupState, HostQuiet, PresetState, PresetView, QuietFormView,
+    QuietRule, QuietTarget, Reread, ResumeEntry, RowEdit, RuleItem, RulesHold, RulesView, Said, StartRule,
     StepperView, Write, PRESET_ADAPTIVE, PRESET_LIGHT, PRESET_STANDARD,
 };
 use super::card::{
@@ -188,6 +191,7 @@ pub fn idle_picked(pick: IdlePick) -> IdleChoice {
     match pick {
         IdlePick::DoNothing => IdleChoice::Nothing,
         IdlePick::CloseGame => IdleChoice::CloseGame,
+        IdlePick::RestAtHome => IdleChoice::RestAtHome,
     }
 }
 
@@ -1452,9 +1456,10 @@ fn rescue_told(ui: &Ui, alias: &str, rows: &RescueRows) {
 }
 
 /// The rules panel of `alias` (UI-3e1-b) while it is open (`view`): its words, its own quiet
-/// times, and its form's boxes and fields, each set only when it says otherwise, so that a paint
-/// every few seconds neither moves a row nor takes a field from the person typing in it. Closed,
-/// it holds nothing, and its boxes and fields are as empty as the form is then.
+/// times, its form's boxes and fields, and the field of how long it has no task before it rests at
+/// home, each set only when it says otherwise, so that a paint every few seconds neither moves a
+/// row nor takes a field from the person typing in it. Closed, it holds nothing, and its boxes and
+/// fields are as empty as the form is then.
 fn rules_panel(
     ui: &Ui,
     window: &WorkbenchWindow,
@@ -1468,6 +1473,12 @@ fn rules_panel(
     };
     sync(window.get_quiet_lines(), lines, |rows| window.set_quiet_lines(rows));
     quiet_form_fields(window, QuietTarget::Account, form.as_ref());
+    let gap = match view {
+        Some(RulesView::Read(rules)) => rules.gap.as_ref(),
+        _ => None,
+    };
+    let gap_text = gap.map_or_else(String::new, |rule| rule.gap.field(rule.draft.as_deref()).text);
+    put_text(window.get_rest_gap_text(), &gap_text, |text| window.set_rest_gap_text(text));
     if window.get_rules() != data {
         window.set_rules(data);
     }
@@ -1519,7 +1530,8 @@ fn rules_read(
     let idle = &rules.idle;
     let start = rules.start.as_ref();
     let start_said = start.and_then(|start| start.said.as_ref());
-    let saved = [quiet.said.as_ref(), idle.said.as_ref(), start_said]
+    let gap_said = rules.gap.as_ref().and_then(|rule| rule.said.as_ref());
+    let saved = [quiet.said.as_ref(), idle.said.as_ref(), gap_said, start_said]
         .into_iter()
         .flatten()
         .any(|said| matches!(said, Said::ConfigApplied | Said::BackToFile));
@@ -1540,42 +1552,92 @@ fn rules_read(
     };
     let quiet_words = QuietData { other: host.into(), ..quiet_words };
 
-    let (idle_nothing, idle_close, idle_source, idle_now, idle_why) = match &idle.now {
+    let offer = idle.offer;
+    let idle_chosen = idle.now.as_ref().and_then(|now| now.value.choice());
+    let (idle_source, idle_now, idle_why) = match &idle.now {
         Some(now) => {
-            let (nothing, close, words) = match &now.value {
-                IdleNow::Nothing => (true, false, None),
-                IdleNow::CloseGame => (false, true, None),
-                IdleNow::StopEmulator => (false, false, Some(labels.rules_idle_stop)),
-                IdleNow::Auto => (false, false, Some(labels.rules_idle_auto)),
+            // A choice offered shows as its button; what is none, or is not offered, in words, and
+            // on a phone that it does nothing: nobody is to read there that the game is closed.
+            let inert = offer.inert(&now.value);
+            let words = match &now.value {
+                IdleNow::CloseGame if inert => {
+                    Some(fill(labels.rules_idle_inert, &[labels.rules_idle_close]))
+                }
+                IdleNow::Auto if inert => {
+                    Some(fill(labels.rules_idle_inert, &[labels.setting_idle_auto]))
+                }
+                IdleNow::Nothing => None,
+                IdleNow::CloseGame => (!offer.offers(IdleChoice::CloseGame))
+                    .then(|| fill(labels.rules_idle_now, &[labels.rules_idle_close])),
+                IdleNow::RestAtHome => (!offer.offers(IdleChoice::RestAtHome))
+                    .then(|| fill(labels.rules_idle_now, &[labels.rules_idle_rest])),
+                IdleNow::StopEmulator => Some(labels.rules_idle_stop.to_owned()),
+                IdleNow::Auto => Some(labels.rules_idle_auto.to_owned()),
                 IdleNow::Other(word) => {
                     let line = format!("instance {id}: no words for idle action {word:?}");
                     tell_once(ui, &line, false);
-                    (false, false, Some(labels.rules_idle_other))
+                    Some(labels.rules_idle_other.to_owned())
                 }
             };
-            // Either choice replaces it, while the Runtime takes a change.
+            // Any choice offered replaces it, while the Runtime takes a change.
             let now_text = match words {
                 Some(words) if now.settable => {
-                    fill(labels.rescue_then, &[words, labels.rules_idle_replace])
+                    fill(labels.rescue_then, &[&words, labels.rules_idle_replace])
                 }
-                Some(words) => words.to_owned(),
+                Some(words) => words,
                 None => String::new(),
             };
             let why = if now.settable { "" } else { labels.rules_file_restart };
             let source = source_effect(labels, now.source, labels.setting_effect_idle);
-            (nothing, close, source, now_text, why)
+            (source, now_text, why)
         }
-        None => (false, false, String::new(), String::new(), labels.rules_idle_unread),
+        None => (String::new(), String::new(), labels.rules_idle_unread),
     };
-    let mut idle_note = labels.rules_idle_note.to_owned();
+    // Workflow #526: what resting at home does here, or why it is not offered.
+    let idle_rest_note = match offer.rest {
+        RestOffer::Offered if offer.member => labels.rules_idle_rest_member,
+        RestOffer::Offered if offer.drives == Some(Drives::Phone) => labels.rules_idle_rest_phone,
+        RestOffer::Offered => labels.rules_idle_rest_note,
+        RestOffer::RuntimeBefore => labels.rules_idle_rest_before,
+        RestOffer::Unknown => {
+            if let Some(why) = &idle.declared_unread {
+                let line = format!("what idle actions the Runtime takes is not known: {why}");
+                tell_once(ui, &line, true);
+            }
+            labels.rules_idle_rest_unknown
+        }
+    };
+    let mut idle_note = if offer.offers(IdleChoice::CloseGame) {
+        labels.rules_idle_note.to_owned()
+    } else {
+        labels.rules_idle_note_plain.to_owned()
+    };
+    // Not known to be an emulator: closing the game is not offered, and the panel says why.
+    if let (Some(why), false) = (&idle.drives_unread, offer.member) {
+        let line = format!("instance {id}: its kind of device is not known: {why}");
+        tell_once(ui, &line, true);
+        idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_kind_unknown]);
+    }
     if idle.paused {
         idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_paused]);
     }
     if idle.no_device {
         idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_no_device]);
     }
-    let (idle_line, idle_failed) =
+    if idle.back_to_file {
+        idle_note = fill(labels.rescue_then, &[&idle_note, labels.rules_idle_online]);
+    }
+    let (mut idle_line, idle_failed) =
         rule_said_text(ui, labels, &view, &whose, RuleItem::Idle, idle.said.as_ref());
+    // Of a device several applications share, the same check refuses whatever closes or stops
+    // anything: it is no conflict with the emulator's start.
+    let refused_by_section = matches!(
+        idle.said,
+        Some(Said::ConfigRefused(RefusalWhy::Value { problem: ValueProblem::SectionCheck, .. }))
+    );
+    if offer.member && refused_by_section {
+        idle_line = labels.rules_idle_member_refused.to_owned();
+    }
 
     let (start_on, start_off, start_source, start_why) = match start {
         None => (false, false, String::new(), ""),
@@ -1610,8 +1672,12 @@ fn rules_read(
         hold_failed: false,
         shown: true,
         quiet: quiet_words,
-        idle_nothing,
-        idle_close,
+        idle_nothing: idle_chosen == Some(IdleChoice::Nothing),
+        idle_close: idle_chosen == Some(IdleChoice::CloseGame),
+        idle_close_offered: offer.offers(IdleChoice::CloseGame),
+        idle_rest: idle_chosen == Some(IdleChoice::RestAtHome),
+        idle_rest_offered: offer.offers(IdleChoice::RestAtHome),
+        idle_rest_note: idle_rest_note.into(),
         idle_can_write: idle.can_write,
         idle_source: idle_source.into(),
         idle_now: idle_now.into(),
@@ -1631,8 +1697,98 @@ fn rules_read(
         start_back_offered: start_can_off,
         start_line: start_line.into(),
         start_failed,
+        ..RulesData::default()
+    };
+    let data = match &rules.gap {
+        Some(rule) => gap_data(ui, labels, &view, &whose, rule, data),
+        None => data,
     };
     (data, lines, form)
+}
+
+/// `data` with how long the account has no task before it rests at home, which shows while the idle
+/// action in effect uses it (Workflow #526); `whose` names its instance for the log. Where the value
+/// comes from and when a change takes effect; the value in effect where the field does not say it,
+/// exactly; why it cannot be changed when it cannot; what it counts, what can be typed, and under
+/// `auto` what it cannot exceed, the time after which the game is closed (to the log once, when that
+/// does not read); what the last change of it came to.
+fn gap_data(
+    ui: &Ui,
+    labels: &Labels,
+    view: &ActionsView,
+    whose: &str,
+    rule: &GapRule,
+    data: RulesData,
+) -> RulesData {
+    let gap = &rule.gap;
+    let source = gap.now.as_ref().map_or_else(String::new, |now| {
+        source_effect(labels, now.source, labels.setting_effect_idle)
+    });
+    let now = gap.field(rule.draft.as_deref()).now.map_or_else(String::new, |now| {
+        fill(labels.rules_gap_now, &[&settings::gap_words(labels, &now)])
+    });
+    let why = match (&gap.now, gap.takes) {
+        (None, _) => labels.rules_gap_unread,
+        (Some(_), RestOffer::RuntimeBefore) => labels.rules_gap_before,
+        // Why its manifest does not read is in the log already, by the idle action's own line.
+        (Some(_), RestOffer::Unknown) => labels.rules_gap_unknown,
+        (Some(now), RestOffer::Offered) if !now.settable => labels.rules_file_restart,
+        (Some(_), RestOffer::Offered) => "",
+    };
+    let mut note = labels.rules_gap_note.to_owned();
+    if let Some((least, most)) = gap_bounds() {
+        let bounds = fill(labels.rules_gap_bounds, &[&least.to_string(), &most.to_string()]);
+        note = fill(labels.rescue_then, &[&note, &bounds]);
+    }
+    let close = match &gap.close {
+        None => None,
+        Some(Ok(ms)) => {
+            Some(fill(labels.rules_gap_close, &[&settings::gap_words(labels, &gap_shown(*ms))]))
+        }
+        Some(Err(why)) => {
+            let line = format!("{whose}: the gap from which its game is closed is not known: {why}");
+            tell_once(ui, &line, true);
+            Some(labels.rules_gap_close_unread.to_owned())
+        }
+    };
+    if let Some(close) = close {
+        note = fill(labels.rescue_then, &[&note, &close]);
+    }
+    // What "save" with nothing typed goes back to.
+    let placeholder = if rule.draft.is_some() { labels.concurrency_empty } else { "" };
+    let (line, failed) =
+        rule_said_text(ui, labels, view, whose, RuleItem::RestGap, rule.said.as_ref());
+    RulesData {
+        gap_shown: true,
+        gap_source: source.into(),
+        gap_placeholder: placeholder.into(),
+        gap_can_write: rule.can_write,
+        gap_can_save: rule.can_write && rule.can_save,
+        gap_back: rule.back_to_file,
+        gap_now: now.into(),
+        gap_why: why.into(),
+        gap_note: note.into(),
+        gap_line: line.into(),
+        gap_failed: failed,
+        ..data
+    }
+}
+
+/// Why what was typed of how long an account has no task before it rests at home was not sent.
+fn gap_problem_text(labels: &Labels, problem: GapProblem) -> String {
+    match problem {
+        GapProblem::NotWhole => labels.rules_gap_not_whole.to_owned(),
+        GapProblem::OutOfRange => match gap_bounds() {
+            Some((least, most)) => {
+                fill(labels.rules_gap_out_of_range, &[&least.to_string(), &most.to_string()])
+            }
+            None => labels.config_problem_out_of_range.to_owned(),
+        },
+        GapProblem::PastClose { close_ms } => {
+            let close = settings::gap_words(labels, &gap_shown(close_ms));
+            fill(labels.rules_gap_past_close, &[&close])
+        }
+    }
 }
 
 /// Why no rule of an account, or none of every account's quiet times, can be changed now: nothing
@@ -1835,7 +1991,9 @@ fn form_problem_text(labels: &Labels, problem: FormProblem) -> &'static str {
 /// instance's, or the host's for every account's quiet times (UI-3e1-c). Saved, that the newest
 /// settings are being read, until they show it (D-28). The refusals only these rules meet in their
 /// own words: an emulator's start on for an instance not bound by discovery; the check that holds
-/// the emulator's start on while the idle action stops the emulator, from either side; and the
+/// the emulator's start on while the idle action stops the emulator, from either side; the check
+/// that holds how long an account has no task before it rests at home within the time after which
+/// its game is closed, from either side too, and that setting's own range, in minutes; and the
 /// whole section's check of quiet times, which the console's own check of them passed, so the log
 /// hears of it as the problem it is. Anything else as any change of settings is said.
 fn rule_said_text(
@@ -1853,10 +2011,21 @@ fn rule_said_text(
         Said::ConfigApplied | Said::BackToFile => {
             return (labels.rules_saved_reading.to_owned(), false);
         }
-        Said::ConfigRefused(RefusalWhy::Value { problem, .. }) => Some(*problem),
+        Said::ConfigRefused(RefusalWhy::Value { problem, range }) => {
+            // The range comes in milliseconds, which nobody typed.
+            let minutes = range.and_then(whole_minutes);
+            if let (RuleItem::RestGap, ValueProblem::OutOfRange, Some((least, most))) =
+                (item, *problem, minutes)
+            {
+                let range = [least.to_string(), most.to_string()];
+                return (fill(labels.rules_gap_range_refused, &[&range[0], &range[1]]), true);
+            }
+            Some(*problem)
+        }
         _ => None,
     };
     let own = match (item, problem) {
+        (_, Some(ValueProblem::RestPastClose)) => Some(labels.rules_gap_refused),
         (RuleItem::Start, Some(ValueProblem::DiscoveryBindingRequired)) => {
             Some(labels.rules_start_not_discovered)
         }
@@ -2847,9 +3016,13 @@ fn setting_item(ui: &Ui, labels: &Labels, line: &SettingLine) -> SettingItem {
     let settable =
         matches!(line.change, settings::Change::ViewOnly | settings::Change::OnMainPage);
     note.extend(settings::effect_words(labels, &line.name, settable).map(str::to_owned));
+    let mut value = settings::value_words(labels, &line.name, &line.value);
+    if line.inert {
+        value = fill(labels.setting_idle_inert, &[&value]);
+    }
     SettingItem {
         name: name.into(),
-        value: settings::value_words(labels, &line.name, &line.value).into(),
+        value: value.into(),
         note: note.join(" · ").into(),
     }
 }
@@ -3067,6 +3240,7 @@ fn said_text(labels: &Labels, view: &ActionsView, said: &Said) -> (String, bool)
         Said::NotWhole => (labels.concurrency_not_whole.to_owned(), true),
         // Only the quiet times' line says it: only their "delete" comes to it.
         Said::QuietTooBig => (labels.rules_delete_too_big.to_owned(), true),
+        Said::GapNotSent(problem) => (gap_problem_text(labels, *problem), true),
         Said::Rereading(Reread::Switch) => (labels.backend_unconfirmed.to_owned(), true),
         Said::BackendRefused(refusal) => (backend_refusal_text(labels, refusal), true),
         Said::SwitchOver { version, now } => {
@@ -3221,7 +3395,9 @@ fn refusal_text(labels: &Labels, why: &RefusalWhy) -> String {
             let problem = match problem {
                 ValueProblem::WrongType => labels.config_problem_wrong_type,
                 ValueProblem::OutOfRange => labels.config_problem_out_of_range,
-                ValueProblem::SectionCheck => labels.config_problem_section,
+                ValueProblem::SectionCheck | ValueProblem::RestPastClose => {
+                    labels.config_problem_section
+                }
                 ValueProblem::RepeatedKey => labels.config_problem_repeated,
                 ValueProblem::DiscoveryBindingRequired => labels.config_problem_other,
                 ValueProblem::Other => labels.config_problem_other,

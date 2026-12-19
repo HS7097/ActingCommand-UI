@@ -665,6 +665,46 @@ pub(super) fn read(records: &[RuntimeFactRecord]) -> BTreeMap<String, InstanceBa
     groups
 }
 
+/// What an instance drives, by its `device_kind` row alone (Workflow #526): a phone whatever its
+/// system, where [`DeviceKind`] tells the two systems' backends apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drives {
+    Emulator,
+    Phone,
+}
+
+/// Workflow #526: what each instance with a `device_kind` row drives, by instance id; a word this
+/// file does not know, or a row that does not read, as the wire states it. An iOS handset names no
+/// backend, so [`read`] has none of it.
+pub(super) fn drives(records: &[RuntimeFactRecord]) -> BTreeMap<String, Result<Drives, String>> {
+    records
+        .iter()
+        .filter(|record| {
+            record.scope == RuntimeFactScope::Runtime
+                && record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX)
+        })
+        .filter_map(|record| match &record.value {
+            FactValue::RecordList(rows) => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|row| {
+            let Some(FactScalar::String(key)) = row.get(ROW_KEY) else {
+                return None;
+            };
+            let (key_row, instance) = find_row(key)?;
+            if key_row.name != KeyName::PerInstance(DEVICE_KIND) {
+                return None;
+            }
+            let drives = device_kind(row).map(|kind| match kind {
+                DeviceKind::Emulator => Drives::Emulator,
+                DeviceKind::Handset | DeviceKind::IosHandset => Drives::Phone,
+            });
+            Some((instance?.to_owned(), drives))
+        })
+        .collect()
+}
+
 /// A handset's kind by its system: an iOS one by `ios`, an Android one by `android` or no row
 /// (Runtime ed6d713b `contracts/device-binding.md:40-43`); a system word this file does not know,
 /// or a row that does not read, as the kind's own error. An emulator names no system.
