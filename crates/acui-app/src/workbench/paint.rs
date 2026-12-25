@@ -335,8 +335,8 @@ pub fn picture(ui: &Ui) {
     };
     window.set_picture_empty(empty.into());
     window.set_picture_empty_failed(empty_failed);
-    if let PictureView::Live { status, frame } = &view {
-        live_picture(ui, &window, labels, status.as_ref(), frame);
+    if let PictureView::Live { status, frame, age } = &view {
+        live_picture(ui, &window, labels, status.as_ref(), frame, *age);
         return;
     }
     let PictureView::Frame { captured_at_ms, age, origin, dim, overlay, aspect } = &view else {
@@ -434,15 +434,10 @@ fn live_picture(
     labels: &Labels,
     status: Option<&LiveStatus>,
     frame: &LiveFrameSeen,
+    age: Option<u64>,
 ) {
     let account = ui.model.borrow().picture_account().map(str::to_owned);
-    let (corner, warn) = match status.map(|status| (status.state, status.fps_cap)) {
-        None => (labels.live_corner_opening.to_owned(), false),
-        Some((LiveState::Live, cap)) => (fill(labels.live_corner, &[&cap.to_string()]), false),
-        Some((LiveState::FollowingWork { .. }, _)) => (labels.live_corner_work.to_owned(), false),
-        Some((LiveState::Paused { .. }, _)) => (labels.live_corner_paused.to_owned(), true),
-        Some((LiveState::Ended { .. }, _)) => (labels.live_corner_ended.to_owned(), true),
-    };
+    let (corner, warn) = live_corner(labels, status, frame, age);
     window.set_picture_corner(corner.into());
     window.set_picture_corner_warn(warn);
     window.set_picture_dimmed(false);
@@ -458,6 +453,28 @@ fn live_picture(
     window.set_picture_overlays_offered(false);
     window.set_picture_hint(live_state_words(labels, status).into());
     window.set_picture_ready(true);
+}
+
+/// A live frame's corner: once the frame is older than `STALE_AFTER` (a task that ended, a
+/// device idle: the view keeps its last frame), the old picture's words, as of a stored frame,
+/// whatever the view's state; else that it is live at its cap, follows a task's captures, is
+/// paused or ended.
+fn live_corner(
+    labels: &Labels,
+    status: Option<&LiveStatus>,
+    frame: &LiveFrameSeen,
+    age: Option<u64>,
+) -> (String, bool) {
+    if age.is_some() {
+        return corner_text(labels, &format_second(frame.captured_at_ms), age);
+    }
+    match status.map(|status| (status.state, status.fps_cap)) {
+        None => (labels.live_corner_opening.to_owned(), false),
+        Some((LiveState::Live, cap)) => (fill(labels.live_corner, &[&cap.to_string()]), false),
+        Some((LiveState::FollowingWork { .. }, _)) => (labels.live_corner_work.to_owned(), false),
+        Some((LiveState::Paused { .. }, _)) => (labels.live_corner_paused.to_owned(), true),
+        Some((LiveState::Ended { .. }, _)) => (labels.live_corner_ended.to_owned(), true),
+    }
 }
 
 /// Why a live view's frame may not move, by its state: while it follows a task's captures, or is
@@ -582,10 +599,16 @@ pub fn picture_age(ui: &Ui) {
         }
         model.picture_view(now_ms())
     };
-    let PictureView::Frame { captured_at_ms, age, .. } = view else {
-        return;
+    let (corner, warn) = match view {
+        PictureView::Frame { captured_at_ms, age, .. } => {
+            corner_text(ui.labels(), &format_second(captured_at_ms), age)
+        }
+        // A live frame that stopped coming turns old as a stored one does.
+        PictureView::Live { status, frame, age } => {
+            live_corner(ui.labels(), status.as_ref(), &frame, age)
+        }
+        PictureView::NoAccount | PictureView::Withdrawn | PictureView::Empty { .. } => return,
     };
-    let (corner, warn) = corner_text(ui.labels(), &format_second(captured_at_ms), age);
     if window.get_picture_corner() != corner.as_str() {
         window.set_picture_corner(corner.into());
     }

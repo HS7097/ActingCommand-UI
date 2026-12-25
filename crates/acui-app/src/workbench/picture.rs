@@ -409,7 +409,10 @@ pub enum PictureView {
     },
     /// The live view shows a frame: its latest status, if read yet, and the frame. Nothing is
     /// drawn on it: a live frame names no run whose recognition it could be matched to.
-    Live { status: Option<LiveStatus>, frame: LiveFrameSeen },
+    /// `age`: how long ago the frame was taken, in seconds, once that is longer than
+    /// `STALE_AFTER`, as of a stored frame: a live view whose source gives no frame now (a task
+    /// that ended, a device idle) keeps the last one, which is no longer the device now.
+    Live { status: Option<LiveStatus>, frame: LiveFrameSeen, age: Option<u64> },
 }
 
 /// What is drawn on the frame shown.
@@ -973,7 +976,9 @@ impl Pictures {
             (&link, &self.live.now)
         {
             if self.live.alias.as_deref() == Some(alias) {
-                return PictureView::Live { status: *status, frame: frame.clone() };
+                let age_ms = now_ms.saturating_sub(frame.captured_at_ms);
+                let age = (u128::from(age_ms) > STALE_AFTER.as_millis()).then_some(age_ms / 1000);
+                return PictureView::Live { status: *status, frame: frame.clone(), age };
             }
         }
         let known = self.known.get(alias);
