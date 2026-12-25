@@ -153,63 +153,92 @@ export component SkinSegment inherits Rectangle {
 // look sits in a layout of its own, which hands its size out to the caller
 // even though each look is shown by `if`: a plain element passes on none of
 // an `if` child's size.
+//
+// A key presses it only when the caller says it writes nothing (`by-keys`). Neither look takes the
+// focus on a click, and a click elsewhere does not take it off: Tab may bring the focus onto a
+// button, and there it stays while the mouse is used, so Return or Space pressed long after would
+// press a button that writes (a pause, an emulator's start). The coordinator's ruling of 12-25: no
+// button that writes is pressed by the keyboard through a focus it holds. Such a button is pressed
+// by a click, or by a screen reader's default action, as before.
 export component SkinButton {
     in property <string> text;
     in property <bool> enabled: true;
+    // Return and Space press it while it has the focus: only for a button that writes nothing.
+    in property <bool> by-keys: false;
     callback clicked();
-    HorizontalLayout {
-        padding: 0;
-        if !Look.aero: Button {
-            text: root.text;
-            enabled: root.enabled;
-            clicked => {
-                root.clicked();
+    // Takes no focus itself. A key on its way to the button that has the focus passes here first,
+    // from the window down (`capture-key-pressed`, i-slint-core 1.17.1 `window.rs:1096-1104`,
+    // which asks a scope whether or not it is enabled, `items/input_items.rs:556-580`), and Return
+    // and Space stop here unless `by-keys`. A FocusScope fills its parent and takes its size from the
+    // layout it holds.
+    FocusScope {
+        enabled: false;
+        capture-key-pressed(event) => {
+            if (!root.by-keys && (event.text == Key.Return || event.text == Key.Space)) {
+                return accept;
             }
+            return reject;
         }
-        // One height whatever the row, centred in a taller one. Tab reaches
-        // it and Return or Space presses it, as a click does; a click does
-        // not take the focus.
-        if Look.aero: VerticalLayout {
-            alignment: center;
-            AeroButtonFace {
+        capture-key-released(event) => {
+            if (!root.by-keys && (event.text == Key.Return || event.text == Key.Space)) {
+                return accept;
+            }
+            return reject;
+        }
+        HorizontalLayout {
+            padding: 0;
+            if !Look.aero: Button {
                 text: root.text;
                 enabled: root.enabled;
-                hover: touch.has-hover;
-                pressed: touch.pressed;
-                font-size: Scale.body-font;
-                height: 23px * Scale.factor;
-                accessible-role: button;
-                accessible-label: root.text;
-                accessible-enabled: root.enabled;
-                accessible-action-default => {
-                    if (root.enabled) {
-                        root.clicked();
-                    }
+                clicked => {
+                    root.clicked();
                 }
-                touch := TouchArea {
+            }
+            // One height whatever the row, centred in a taller one. Tab reaches
+            // it, and Return or Space presses it as a click does while `by-keys`;
+            // a click does not take the focus.
+            if Look.aero: VerticalLayout {
+                alignment: center;
+                AeroButtonFace {
+                    text: root.text;
                     enabled: root.enabled;
-                    clicked => {
-                        root.clicked();
-                    }
-                }
-                focus-scope := FocusScope {
-                    enabled: root.enabled;
-                    focus-on-click: false;
-                    key-pressed(event) => {
-                        if (root.enabled && (event.text == Key.Return || event.text == Key.Space)) {
+                    hover: touch.has-hover;
+                    pressed: touch.pressed;
+                    font-size: Scale.body-font;
+                    height: 23px * Scale.factor;
+                    accessible-role: button;
+                    accessible-label: root.text;
+                    accessible-enabled: root.enabled;
+                    accessible-action-default => {
+                        if (root.enabled) {
                             root.clicked();
-                            return accept;
                         }
-                        return reject;
                     }
-                }
-                // Inside the button's two edges.
-                if focus-scope.has-focus && root.enabled: FocusRing {
-                    x: 2px;
-                    y: 2px;
-                    width: parent.width - 4px;
-                    height: parent.height - 4px;
-                    border-radius: max(0px, Look.radius - 2px);
+                    touch := TouchArea {
+                        enabled: root.enabled;
+                        clicked => {
+                            root.clicked();
+                        }
+                    }
+                    focus-scope := FocusScope {
+                        enabled: root.enabled;
+                        focus-on-click: false;
+                        key-pressed(event) => {
+                            if (root.enabled && (event.text == Key.Return || event.text == Key.Space)) {
+                                root.clicked();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    // Inside the button's two edges.
+                    if focus-scope.has-focus && root.enabled: FocusRing {
+                        x: 2px;
+                        y: 2px;
+                        width: parent.width - 4px;
+                        height: parent.height - 4px;
+                        border-radius: max(0px, Look.radius - 2px);
+                    }
                 }
             }
         }
@@ -217,14 +246,18 @@ export component SkinButton {
 }
 
 // A button that acts only when held (#524, Workflow #509 section 3.1): pressed and kept down for
-// `hold`, by the pointer or by Return or Space while it has the focus, it fires `held` once; let go
-// sooner and nothing happens. A bar along its foot fills while it is held, so a press that is
-// not long enough is seen to fall short. It looks as the skin's button does; the face takes no
-// click of its own, the area over it does. A screen reader's default action fires it at once.
+// `hold`, by the pointer, or by Return or Space while it has the focus when the caller says it
+// writes nothing (`by-keys`, as a skin button's), it fires `held` once; let go sooner and nothing
+// happens. A bar along its foot fills while it is held, so a press that is not long enough is seen
+// to fall short. It looks as the skin's button does; the face takes no click of its own, the area
+// over it does. A screen reader's default action fires it at once.
 export component HoldButton {
     in property <string> text;
     in property <bool> enabled: true;
     in property <duration> hold: 800ms;
+    // Return and Space held press it while it has the focus: only for a button that writes
+    // nothing (the coordinator's ruling of 12-25, as at `SkinButton`).
+    in property <bool> by-keys: false;
     callback held();
     property <bool> keys-down: false;
     property <bool> holding: root.enabled && (area.pressed || root.keys-down);
@@ -275,7 +308,7 @@ export component HoldButton {
         enabled: root.enabled;
         focus-on-click: false;
         key-pressed(event) => {
-            if (root.enabled && (event.text == Key.Return || event.text == Key.Space)) {
+            if (root.by-keys && root.enabled && (event.text == Key.Return || event.text == Key.Space)) {
                 root.keys-down = true;
                 return accept;
             }
