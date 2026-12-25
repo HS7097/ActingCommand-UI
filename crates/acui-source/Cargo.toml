@@ -19,3 +19,8 @@ actingcommand-runtime-config = { workspace = true }
 anyhow = { workspace = true }
 # runtime-info.json, read as the client reads it, before a console in root mode connects.
 serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# The live view's surface (`live_view`), mapped read-only by name; on another platform no view
+# opens and the picture keeps to the stored frames.
+actingcommand-live-view-surface = { workspace = true }

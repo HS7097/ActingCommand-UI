@@ -157,6 +157,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "actingcommand-host-metrics"
+version = "0.1.0"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+dependencies = [
+ "actingcommand-contract",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "actingcommand-ledger"
 version = "0.1.0"
 source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
@@ -182,6 +191,16 @@ dependencies = [
  "actingcommand-ledger",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "actingcommand-live-view-surface"
+version = "0.1.0"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+dependencies = [
+ "actingcommand-contract",
+ "actingcommand-host-metrics",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -319,6 +338,7 @@ dependencies = [
  "actingcommand-contract",
  "actingcommand-ledger",
  "actingcommand-ledger-forensics",
+ "actingcommand-live-view-surface",
  "actingcommand-runtime-client",
  "actingcommand-runtime-config",
  "acui-host",

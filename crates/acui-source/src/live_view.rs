@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The console's live view, its source half (Runtime 0.12.182 on, `runtime-client` 34; Runtime
+//! b621056f `contracts/live-view.md` and `contracts/live-view-surface.md`; the coordinator's
+//! rulings of 12-20). A view is a device's: it is opened naming any application of the device,
+//! and shows the device whichever application's session took the frame.
+//!
+//! One view lives on a connection of its own (actor `ui`, source `ui`, channel `ui`): the four
+//! requests are general reads that record nothing, on the UI list, and only the connection that
+//! opened a view may renew or close it; when that connection closes, the view ends
+//! (`connection_closed`). The pixels never come through the door: the open names a shared memory
+//! surface the Runtime writes and this side maps read-only ([`LiveView`], Windows only, as the
+//! surface's crate is), the newest frame copied whole under the slot's seqlock or not at all.
+//! Nothing here writes, records, or touches a file.
+//!
+//! What follows a view is the caller's: its pace, and what it does with a frame or a status. What
+//! this file decides, as plain functions the tests pin, is what a view's words mean to the
+//! console: when a lease is due for renewal ([`LeaseClock`]), when a writer has stopped
+//! ([`HeartbeatWatch`]), whether a frame is new ([`wants_frame`]), what an end leads to
+//! ([`LiveEnd::after`]) and how soon a view is opened again ([`ReopenPace`]).
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use acui_rows::{EventActor, EventSource};
+use actingcommand_contract::{LiveViewEdge, LiveViewFpsCapReason, LiveViewRequest, LiveViewSource};
+use actingcommand_runtime_client::{RuntimeChannel, RuntimeClientConfig};
+
+use crate::{runtime_client_revision, runtime_connection, ClientFailure, NoConnection};
+
+/// The first `runtime-client` revision whose Runtime takes the four requests (Runtime b621056f
+/// `contracts/live-view.md`, S0). A Runtime that declares less cannot decode them and drops the
+/// connection, so none is sent to it (`NotOpened::RuntimeTooOld`).
+pub const LIVE_VIEW_REVISION: u64 = 34;
+/// The view's connection's io timeout and connect bound: one request and its receipt.
+pub const LIVE_VIEW_IO: Duration = Duration::from_secs(10);
+/// The pictures' longest edge, the most the contract allows of the scaled tier
+/// (`MAX_LIVE_VIEW_MAX_EDGE`), never scaled up; the most frames a second it allows
+/// (`MAX_LIVE_VIEW_FPS`), the owner's sixty; the lease, the contract's default
+/// (`DEFAULT_LIVE_VIEW_TTL_MS`), renewed every third of it.
+pub const MAX_EDGE: u32 = 1280;
+pub const MAX_FPS: u32 = 60;
+pub const TTL_MS: u64 = 6_000;
+/// How long the surface's heartbeat may stand still before the console takes its writer for
+/// stopped: the Runtime moves it about every 250 ms with or without a frame
+/// (`contracts/live-view.md`, "Lease and heartbeat"), so eight beats missed.
+pub const HEARTBEAT_STALE: Duration = Duration::from_secs(2);
+/// How soon after an open a view of the same device is opened again, and how many opens within
+/// `REOPEN_WINDOW` the console makes before it keeps to the stored picture.
+pub const REOPEN_GAP: Duration = Duration::from_secs(5);
+pub const REOPEN_WINDOW: Duration = Duration::from_secs(60);
+pub const REOPEN_MOST: usize = 3;
+
+/// The view the console asks for: pictures of at most `MAX_EDGE` on their longest edge, at most
+/// `MAX_FPS` a second, leased `TTL_MS`.
+pub fn request() -> LiveViewRequest {
+    LiveViewRequest {
+        edge: LiveViewEdge::Scaled { max_edge: MAX_EDGE },
+        max_fps: MAX_FPS,
+        ttl_ms: TTL_MS,
+    }
+}
+
+/// Where a view's frames come from as it opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveSource {
+    /// Frames the device's work takes, handed to the view as well.
+    Work,
+    /// The newest picture of the backend's continuous stream.
+    Stream,
+    /// Frames taken for the view while no work holds the device.
+    Idle,
+}
+
+impl LiveSource {
+    pub(crate) fn of(source: LiveViewSource) -> Self {
+        match source {
+            LiveViewSource::Work => Self::Work,
+            LiveViewSource::Stream => Self::Stream,
+            LiveViewSource::Idle => Self::Idle,
+        }
+    }
+}
+
+/// Why a view is held to fewer frames a second than asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapReason {
+    Requested,
+    Backend,
+    PerformanceLevel,
+    WorkCadence,
+}
+
+impl CapReason {
+    pub(crate) fn of(reason: LiveViewFpsCapReason) -> Self {
+        match reason {
+            LiveViewFpsCapReason::Requested => Self::Requested,
+            LiveViewFpsCapReason::Backend => Self::Backend,
+            LiveViewFpsCapReason::PerformanceLevel => Self::PerformanceLevel,
+            LiveViewFpsCapReason::WorkCadence => Self::WorkCadence,
+        }
+    }
+}
+
+/// Why a view's own source gives no frame now; a frame another reader takes of the device
+/// meanwhile is still shown, but under `HostBusy`, whose cap is 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LivePause {
+    HostBusy,
+    InstanceFenced,
+    DeviceLent,
+    SessionClosed,
+    BackendNotStreaming,
+    CaptureFailed,
+}
+
+/// Why a view is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveEnd {
+    Closed,
+    Expired,
+    ConnectionClosed,
+    InstanceRemoved,
+    RuntimeStopping,
+    StreamFailed,
+    GeometryOutgrew,
+    InternalFailure,
+}
+
+/// What an end leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterEnd {
+    /// Open a new view of the device: the old one lapsed, lost its connection, or its frames
+    /// grew past its surface (`geometry_outgrew`: "open a new view").
+    Reopen,
+    /// Keep to the stored picture: the view was closed, its application removed, the Runtime is
+    /// stopping, or the view failed.
+    FallBack,
+}
+
+impl LiveEnd {
+    pub fn after(self) -> AfterEnd {
+        match self {
+            Self::Expired | Self::ConnectionClosed | Self::GeometryOutgrew => AfterEnd::Reopen,
+            Self::Closed
+            | Self::InstanceRemoved
+            | Self::RuntimeStopping
+            | Self::StreamFailed
+            | Self::InternalFailure => AfterEnd::FallBack,
+        }
+    }
+}
+
+/// A view's state with what it carries, as its surface's header says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveState {
+    /// Frames come at the cap.
+    Live,
+    /// Work holds the device and its backend gives no second reader: frames come only when the
+    /// work takes one. `until_unix_ms`: the work's host deadline, an upper bound, never an
+    /// estimate of when it ends.
+    FollowingWork { until_unix_ms: Option<u64> },
+    /// `until_unix_ms`: for `CaptureFailed`, the next try.
+    Paused { pause: LivePause, until_unix_ms: Option<u64> },
+    Ended { end: LiveEnd },
+}
+
+/// What one read of the header found besides the frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveStatus {
+    pub state: LiveState,
+    /// Frames a second the view is held to now, 0 to 60.
+    pub fps_cap: u32,
+    pub cap_reason: CapReason,
+    pub frames_delivered: u64,
+    pub frames_dropped: u64,
+}
+
+/// A view as its open answered it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub view_id: u64,
+    pub source: LiveSource,
+    /// The capture backend the named application's session uses, as the wire spells it.
+    pub capture_backend: String,
+    pub fps_cap: u32,
+    pub cap_reason: CapReason,
+    /// The bytes the surface maps.
+    pub surface_bytes: u64,
+}
+
+/// One frame read whole off the surface: its picture RGBA8, top row first, `width × 4` bytes a
+/// row, the same byte order the console's pictures take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveFrameRead {
+    /// The surface's own number of the frame, from 1.
+    pub frame_seq: u64,
+    /// One more whenever the sizes, scale or geometry differ from the frame before.
+    pub geometry_seq: u64,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+    pub captured_at_unix_ms: u64,
+    /// The frame the backend gave, device pixels.
+    pub device_width: u32,
+    pub device_height: u32,
+    /// The application whose session took the frame, when the surface names it: any
+    /// application of the device may have.
+    pub session_alias: Option<String>,
+    pub from_stream: bool,
+}
+
+/// Why no view was opened, or why an open view stopped: the console keeps to its stored picture
+/// and says why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotOpened {
+    /// The Runtime declares a `runtime-client` revision below `LIVE_VIEW_REVISION`: nothing sent.
+    RuntimeTooOld(u64),
+    /// The Runtime's declared revision could not be read: nothing sent.
+    RevisionUnread(String),
+    /// No connection: none was made, or the guard kept it.
+    NoConnection(String),
+    /// The Runtime answered a request with a refusal, or the request failed.
+    Refused(ClientFailure),
+    /// The surface could not be opened or read: the step and the system's words.
+    Surface(String),
+    /// This console's platform maps no surface (the surface's crate is Windows only).
+    Platform,
+}
+
+impl NotOpened {
+    /// The Runtime's refusal code, when there is one.
+    pub fn runtime_code(&self) -> Option<&str> {
+        match self {
+            Self::Refused(failure) => failure.runtime_code.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the Runtime may be asked for a view, by its declared `runtime-client` revision.
+pub fn runtime_takes_views() -> Result<(), NotOpened> {
+    match runtime_client_revision() {
+        Ok(revision) if revision >= LIVE_VIEW_REVISION => Ok(()),
+        Ok(revision) => Err(NotOpened::RuntimeTooOld(revision)),
+        Err(why) => Err(NotOpened::RevisionUnread(why)),
+    }
+}
+
+/// The view's own connection (actor `ui`, source `ui`, channel `ui`), through the console's one
+/// way to connect (`runtime_connection`), so a console in root mode connects only to its root's
+/// Runtime. Only Windows maps a surface, so only it opens a view.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn connect(
+    root: &Path,
+) -> Result<actingcommand_runtime_client::RuntimeClient, NotOpened> {
+    runtime_connection(
+        RuntimeClientConfig::new(root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
+            .with_io_timeout(LIVE_VIEW_IO),
+    )
+    .map_err(|failure| match failure {
+        NoConnection::Failed(error) => NotOpened::Refused(ClientFailure::from(error)),
+        other => NotOpened::NoConnection(other.console_code().unwrap_or("no_connection").to_owned()),
+    })
+}
+
+/// When a view's lease wants renewing: every third of it, counted from the open and each renewal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeaseClock {
+    ttl: Duration,
+    renewed: Instant,
+}
+
+impl LeaseClock {
+    pub fn new(ttl_ms: u64, opened: Instant) -> Self {
+        Self { ttl: Duration::from_millis(ttl_ms), renewed: opened }
+    }
+
+    pub fn due(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.renewed) >= self.ttl / 3
+    }
+
+    pub fn renewed(&mut self, now: Instant) {
+        self.renewed = now;
+    }
+}
+
+/// Whether the surface's writer still beats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beat {
+    Moving,
+    /// The heartbeat stood still for `HEARTBEAT_STALE`: the writer is taken for stopped.
+    Stopped,
+}
+
+/// Watches the surface's heartbeat by this side's own clock: a value that moves is a writer at
+/// work, a still picture included; one that stands still past `HEARTBEAT_STALE` is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeartbeatWatch {
+    last: Option<u64>,
+    since: Instant,
+}
+
+impl HeartbeatWatch {
+    pub fn new(now: Instant) -> Self {
+        Self { last: None, since: now }
+    }
+
+    pub fn see(&mut self, heartbeat_unix_ms: u64, now: Instant) -> Beat {
+        if self.last != Some(heartbeat_unix_ms) {
+            self.last = Some(heartbeat_unix_ms);
+            self.since = now;
+            return Beat::Moving;
+        }
+        if now.saturating_duration_since(self.since) >= HEARTBEAT_STALE {
+            Beat::Stopped
+        } else {
+            Beat::Moving
+        }
+    }
+}
+
+/// Whether the surface's newest whole frame (`latest`, its `frame_seq`, none before the first)
+/// is one the console has not shown (`shown`).
+pub fn wants_frame(latest: Option<u64>, shown: Option<u64>) -> bool {
+    match (latest, shown) {
+        (Some(latest), Some(shown)) => latest > shown,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+/// How soon a device's view is opened again after the last open: not within `REOPEN_GAP`, and
+/// not again once `REOPEN_MOST` opens fell within `REOPEN_WINDOW`; a view that shows frames for a
+/// whole window lets the count go.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReopenPace {
+    opens: Vec<Instant>,
+}
+
+/// What the pace allows now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reopen {
+    Now,
+    /// Not before this long from now.
+    After(Duration),
+    /// Too many opens in the window: keep to the stored picture until the device is chosen again.
+    GiveUp,
+}
+
+impl ReopenPace {
+    /// What the pace allows at `now`.
+    pub fn allows(&self, now: Instant) -> Reopen {
+        let recent: Vec<&Instant> = self
+            .opens
+            .iter()
+            .filter(|at| now.saturating_duration_since(**at) < REOPEN_WINDOW)
+            .collect();
+        if recent.len() >= REOPEN_MOST {
+            return Reopen::GiveUp;
+        }
+        match recent.last() {
+            Some(last) if now.saturating_duration_since(**last) < REOPEN_GAP => {
+                Reopen::After(REOPEN_GAP - now.saturating_duration_since(**last))
+            }
+            _ => Reopen::Now,
+        }
+    }
+
+    /// An open was made at `now`.
+    pub fn opened(&mut self, now: Instant) {
+        self.opens.retain(|at| now.saturating_duration_since(*at) < REOPEN_WINDOW);
+        self.opens.push(now);
+    }
+
+    /// The view showed frames for a whole window: the opens before are forgiven.
+    pub fn settled(&mut self) {
+        self.opens.clear();
+    }
+}
+
+#[cfg(windows)]
+mod surface;
+#[cfg(windows)]
+pub use surface::{LiveView, Tick};
+
+#[cfg(not(windows))]
+mod elsewhere;
+#[cfg(not(windows))]
+pub use elsewhere::{LiveView, Tick};
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! A platform the surface's crate is empty on (it is Windows only): no view opens, and the
+//! console keeps to its stored picture (`NotOpened::Platform`). The types are those of Windows,
+//! so the caller is the same everywhere.
+
+use std::convert::Infallible;
+use std::path::Path;
+use std::time::Instant;
+
+use super::{Beat, LiveFrameRead, LiveStatus, NotOpened, Opened};
+use crate::ClientFailure;
+
+/// No view is ever open here.
+pub struct LiveView {
+    never: Infallible,
+}
+
+/// What one beat of a view found (as on Windows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tick {
+    Read { status: LiveStatus, beat: Beat, frame: Option<LiveFrameRead> },
+    NotRead,
+}
+
+impl LiveView {
+    pub fn open(_root: &Path, _alias: &str, _now: Instant) -> Result<Self, NotOpened> {
+        Err(NotOpened::Platform)
+    }
+
+    pub fn opened(&self) -> &Opened {
+        match self.never {}
+    }
+
+    pub fn renew_if_due(&mut self, _now: Instant) -> Result<bool, ClientFailure> {
+        match self.never {}
+    }
+
+    pub fn tick(&mut self, _now: Instant) -> Result<Tick, NotOpened> {
+        match self.never {}
+    }
+
+    pub fn close(self) -> Result<(u64, u64), ClientFailure> {
+        match self.never {}
+    }
+}
