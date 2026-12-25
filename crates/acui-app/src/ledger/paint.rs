@@ -1058,6 +1058,10 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::RuleOutcomeUndeclared => labels.notice_rule_outcome_undeclared,
         RuntimeNotice::RuleMaximumNotOptedIn => labels.notice_rule_maximum_not_opted_in,
         RuntimeNotice::PlacementHeld { .. } => labels.notice_placement_held,
+        RuntimeNotice::RestWithheld { .. } => labels.notice_rest_withheld,
+        RuntimeNotice::ChannelSlow { .. } => labels.notice_channel_slow,
+        RuntimeNotice::ChannelSlowAfterRestart { .. } => labels.notice_channel_slow_restart,
+        RuntimeNotice::ChannelRecovered { .. } => labels.notice_channel_recovered,
         RuntimeNotice::PauseHeld { .. } => labels.notice_pause_held,
         RuntimeNotice::ReadingUnresolved { .. } => labels.notice_reading_unresolved,
         RuntimeNotice::ReadingRecovered { .. } => labels.notice_reading_recovered,
@@ -1156,6 +1160,12 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
             (labels.notice_rule_maximum_not_opted_in_detail, None)
         }
         RuntimeNotice::PlacementHeld { .. } => (labels.notice_placement_held_detail, None),
+        RuntimeNotice::RestWithheld { .. } => (labels.notice_rest_withheld_detail, None),
+        RuntimeNotice::ChannelSlow { .. } => (labels.notice_channel_slow_detail, None),
+        RuntimeNotice::ChannelSlowAfterRestart { .. } => {
+            (labels.notice_channel_slow_restart_detail, None)
+        }
+        RuntimeNotice::ChannelRecovered { .. } => (labels.notice_channel_recovered_detail, None),
         RuntimeNotice::PauseHeld { failure, .. } => {
             (labels.notice_pause_held_detail, failure.as_deref())
         }
@@ -1171,6 +1181,19 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
     if let RuntimeNotice::PlacementHeld { hold: Some(hold) } = notice {
         let words = labels.placement_hold(hold).to_owned();
         lines.push(field(labels, "placement_hold", words, hold.clone()));
+    }
+    // A rest withheld (Runtime 0.12.181) names what held it; a channel judged slow or back
+    // (0.12.181) names which channel.
+    if let RuntimeNotice::RestWithheld { hold: Some(hold) } = notice {
+        let words = labels.idle_hold(hold).to_owned();
+        lines.push(field(labels, "idle_hold", words, hold.clone()));
+    }
+    if let RuntimeNotice::ChannelSlow { signal: Some(signal) }
+    | RuntimeNotice::ChannelSlowAfterRestart { signal: Some(signal) }
+    | RuntimeNotice::ChannelRecovered { signal: Some(signal) } = notice
+    {
+        let words = labels.signal_kind(signal).to_owned();
+        lines.push(field(labels, "signal_kind", words, signal.clone()));
     }
     // #524 509y: why a task is held paused (Runtime 0.12.163), and what a reading's last miss was
     // (0.12.161).
