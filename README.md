@@ -11,7 +11,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/ui-Rust%20%2F%20Slint-3b434b?style=flat-square&labelColor=0d1117" alt="Rust / Slint">
-  <img src="https://img.shields.io/badge/release-v0.12.86%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.86 pre-release">
+  <img src="https://img.shields.io/badge/release-v0.12.87%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.87 pre-release">
   <img src="https://img.shields.io/badge/license-GPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="GPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-UI/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-UI/build.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
@@ -46,17 +46,17 @@ Directory layout (PowerShell): `.\ui\` contains the extracted `acui-windows-<sha
 ## Interfaces and compatibility
 
 <details>
-<summary><strong>UI v0.12.86 (pre-release · 2026-12-26) interface revision matrix</strong></summary>
+<summary><strong>UI v0.12.87 (pre-release · 2026-12-26) interface revision matrix</strong></summary>
 
 <br/>
 
-`v0.12.86` is built on Runtime commit `b621056f`, the one tagged `v0.12.183`, and pairs with Runtime `v0.12.183`. It reads `ledger` 18, in which an input intent may name the application whose window a plain tap was for (Workflow #515 NAMED-TAP), and speaks `runtime-client` 36; the console itself sends no such tap, nor yet any request that came with `runtime-client` 32 to 36 (runs in pages, a realtime step, the live view, lifting a held task). A Runtime that writes `ledger` 18 needs a console that reads it: one that reads only up to `ledger` 17 cannot open an offline ledger page holding such a record. Pressing **Add** in the **+ Add Application** panel really adds an application to the Runtime, which stays paused until it is resumed. The panel also deals with what an add leaves: **Finish the Operation** goes on with one stopped half-way, and **Release the Other Applications** releases those it still holds; each acts at one press. From v0.12.85 an application's Auto Rules offer **Rest at Home** (`return_home`) as what to do when idle, and how long it must be free before it does: it goes to the game's home page and never closes the game or the emulator. The Runtime must declare `actingd-config` 57, or 58 for an application that shares its device; with an older one the choice is not offered, and the panel says why. From this version the ledger window also says in words when an application that was free long enough to rest was not rested, and why, and when an emulator's touch or capture stays slow, is still slow after the emulator started again, or is back to normal. Compatibility depends on declared interface revision ranges rather than matching version numbers:
+`v0.12.87` is built on Runtime commit `b621056f`, the one tagged `v0.12.183`, and pairs with Runtime `v0.12.186`. It reads `ledger` 18, in which an input intent may name the application whose window a plain tap was for (Workflow #515 NAMED-TAP), and speaks `runtime-client` 36; the console itself sends no such tap. Of the requests that came with `runtime-client` 32 to 36 it sends the live view's four (34) and none of the others (runs in pages, a realtime step, lifting a held task). A Runtime that writes `ledger` 18 needs a console that reads it: one that reads only up to `ledger` 17 cannot open an offline ledger page holding such a record. Pressing **Add** in the **+ Add Application** panel really adds an application to the Runtime, which stays paused until it is resumed. The panel also deals with what an add leaves: **Finish the Operation** goes on with one stopped half-way, and **Release the Other Applications** releases those it still holds; each acts at one press. From v0.12.85 an application's Auto Rules offer **Rest at Home** (`return_home`) as what to do when idle, and how long it must be free before it does: it goes to the game's home page and never closes the game or the emulator. The Runtime must declare `actingd-config` 57, or 58 for an application that shares its device; with an older one the choice is not offered, and the panel says why. From v0.12.86 the ledger window also says in words when an application that was free long enough to rest was not rested, and why, and when an emulator's touch or capture stays slow, is still slow after the emulator started again, or is back to normal; and Return or Space presses no button or choice that writes, a click does. From this version the picture shows the device's live view once it gives a frame (Runtime `v0.12.182` or later): read straight from memory the Runtime shares, never through the disk, at up to 60 frames a second while the device streams, or as often as its work takes a frame. Until then, or when it cannot open, the stored picture shows as before, with a line saying why; a live frame that stopped coming is said to be an old picture after half a minute, unless the view follows a stream, whose still screen is the screen now. Nothing is drawn on a live frame. Compatibility depends on declared interface revision ranges rather than matching version numbers:
 
-| Interface | UI `v0.12.86` revisions | Pairing baseline (Runtime `v0.12.183`) |
+| Interface | UI `v0.12.87` revisions | Pairing baseline (Runtime `v0.12.186`) |
 |---|---|---|
-| `actingd-config` | `[5, 62]` | `[5, 62]` |
+| `actingd-config` | `[5, 62]` | `[5, 64]` |
 | `ledger` | `[3, 18]` | `[3, 18]` |
-| `runtime-client` | `[12, 36]` | `[18, 36]` |
+| `runtime-client` | `[12, 36]` | `[18, 37]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
 </details>
