@@ -89,6 +89,9 @@ pub mod add_recover;
 pub mod host_desk;
 /// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).
 pub mod install_guard;
+/// The console's live view (Runtime 0.12.182 on, `runtime-client` 34): a device's frames through
+/// a shared memory surface, never the disk.
+pub mod live_view;
 pub mod place;
 /// Workflow #467 UI-RPT-1: the ledger window's problem report, through the root's Lab's `report export`.
 pub mod report_export;

@@ -43,6 +43,9 @@ actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtim
 actingcommand-display-adapter = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
 actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
 actingcommand-ledger-forensics = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
+# The console's live view (Runtime 0.12.182 on): the shared memory surface a view's frames come
+# through, mapped read-only by name. Windows only, as the crate is.
+actingcommand-live-view-surface = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
 actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
 actingcommand-runtime-config = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
 # Only what the console needs: the trim drops the renderers and backends this
