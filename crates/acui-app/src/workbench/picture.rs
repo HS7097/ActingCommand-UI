@@ -992,8 +992,17 @@ impl Pictures {
             return PictureView::Withdrawn;
         }
         if let (LinkNow::Online(_), Some((status, frame))) = (&link, self.live_frame_of(alias)) {
+            // `live` is only ever a view that follows its device's stream (Runtime b621056f
+            // `contracts/live-view.md:185-188`: while the device has a live stream, `live`;
+            // without one, never), and a still screen sends no picture while the stream lives
+            // (`:85-86`, the heartbeat moving all the while): its frame is the screen now,
+            // however long ago it was taken. Only a view that follows work, or is paused or
+            // ended, keeps a frame that may no longer be the screen (the walk of 12-26 03:32: a
+            // news dialog standing still on a streaming emulator read "old picture").
+            let streaming = status.is_some_and(|status| status.state == LiveState::Live);
             let age_ms = now_ms.saturating_sub(frame.captured_at_ms);
-            let age = (u128::from(age_ms) > STALE_AFTER.as_millis()).then_some(age_ms / 1000);
+            let age = (!streaming && u128::from(age_ms) > STALE_AFTER.as_millis())
+                .then_some(age_ms / 1000);
             return PictureView::Live { status, frame: frame.clone(), age };
         }
         let known = self.known.get(alias);
