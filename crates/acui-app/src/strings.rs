@@ -2423,6 +2423,8 @@ pub struct Labels {
     pub live_down_ended: &'static str,
     pub live_down_gave_up: &'static str,
     pub live_down_no_thread: &'static str,
+    pub live_waiting: &'static str,
+    pub live_waiting_first: &'static str,
     /// Across a dimmed frame, why it is not the newest, mostly with when it was captured
     /// (time): no Runtime runs; it cannot be reached; it started again; following paused;
     /// a capture failed (time, words of its code; the words when there are none); a newer
@@ -4722,6 +4724,8 @@ pub const ZH: Labels = Labels {
     live_down_ended: "已经结束（{}）",
     live_down_gave_up: "一分钟里重开了三次都没稳住，先不开了；重新点一下这个应用再试",
     live_down_no_thread: "实时画面的线程没了，详情见技术日志",
+    live_waiting: "实时画面开着，还没来新的一帧：{}；先显示存下的画面",
+    live_waiting_first: "等第一帧",
     picture_not_running: "Runtime 没有运行，画面停在 {}",
     picture_unreachable: "暂时连不上 Runtime，画面停在 {}",
     picture_not_running_empty: "Runtime 没有运行，看不到画面",
@@ -6853,6 +6857,8 @@ pub const EN: Labels = Labels {
     live_down_ended: "it ended ({})",
     live_down_gave_up: "it was opened three times in a minute without holding, so not again for now; pick this application again to try",
     live_down_no_thread: "the live view's thread is gone; see the technical log",
+    live_waiting: "The live view is open with no new frame yet: {}; the stored picture shows",
+    live_waiting_first: "waiting for the first frame",
     picture_not_running: "The Runtime is not running; the picture stopped at {}",
     picture_unreachable: "The Runtime cannot be reached for now; the picture stopped at {}",
     picture_not_running_empty: "The Runtime is not running; no picture to show",

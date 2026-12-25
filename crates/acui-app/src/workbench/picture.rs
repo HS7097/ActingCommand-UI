@@ -922,9 +922,25 @@ impl Pictures {
         self.live.now = LiveNow::Down(LiveDown::NoThread(why));
     }
 
-    /// Whether the live view of `alias` is open: then the picture thread follows nothing.
+    /// Whether the live view of `alias` shows a frame: then the picture thread follows nothing.
+    /// Not while it is open with none yet (a device that is idle, whose backend keeps no stream,
+    /// gives none until something takes one): the stored picture shows until then (the walk of
+    /// 12-26: an idle device's picture otherwise stayed on "looking" for good).
     pub fn live_shows(&self, alias: &str) -> bool {
-        self.live.alias.as_deref() == Some(alias) && matches!(self.live.now, LiveNow::Showing { .. })
+        self.live.alias.as_deref() == Some(alias)
+            && matches!(self.live.now, LiveNow::Showing { frame: Some(_), .. })
+    }
+
+    /// While the live view of `alias` is open with no frame yet: its latest status, if read.
+    pub fn live_waiting(&self, alias: &str) -> Option<Option<LiveStatus>> {
+        match &self.live.now {
+            LiveNow::Showing { status, frame: None, .. }
+                if self.live.alias.as_deref() == Some(alias) =>
+            {
+                Some(*status)
+            }
+            _ => None,
+        }
     }
 
     /// Why the live view of `alias` is down, while it is.

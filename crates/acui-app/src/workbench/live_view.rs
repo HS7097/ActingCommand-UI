@@ -371,6 +371,8 @@ fn landed(generation: u64, seen: Seen) {
             if let Some(first) = shown {
                 paint::picture_pixels(&ui, pixels);
                 if first {
+                    // The first frame of the view: the picture thread lets go of it now.
+                    super::preview::sync(&ui);
                     paint::picture(&ui);
                 }
             }

@@ -400,13 +400,25 @@ pub fn picture(ui: &Ui) {
     if let Some((width, height)) = aspect {
         hint.push(fill(labels.picture_aspect_undeclared, &[&format!("{width}:{height}")]));
     }
-    // The live view is down: the stored picture shows, and why it is not live.
-    let down = {
+    // The live view is down, or open with no frame yet: the stored picture shows, and why it is
+    // not live.
+    let (down, waiting) = {
         let model = ui.model.borrow();
-        model.picture_account().and_then(|alias| model.pictures().live_down_for(alias).cloned())
+        let alias = model.picture_account();
+        (
+            alias.and_then(|alias| model.pictures().live_down_for(alias).cloned()),
+            alias.and_then(|alias| model.pictures().live_waiting(alias)),
+        )
     };
     if let Some(why) = down {
         hint.push(live_down_text(labels, &why));
+    }
+    if let Some(status) = waiting {
+        let why = match live_state_words(labels, status.as_ref()) {
+            "" => labels.live_waiting_first,
+            words => words,
+        };
+        hint.push(fill(labels.live_waiting, &[why]));
     }
     window.set_picture_hint(hint.join("\n").into());
     window.set_picture_ready(true);
@@ -444,7 +456,14 @@ fn live_picture(
     window.set_picture_origin(origin.into());
     picture_overlay(window, None);
     window.set_picture_overlays_offered(false);
-    let hint = match status.map(|status| status.state) {
+    window.set_picture_hint(live_state_words(labels, status).into());
+    window.set_picture_ready(true);
+}
+
+/// Why a live view's frame may not move, by its state: while it follows a task's captures, or is
+/// paused, by the pause's word; nothing while live, ended, or not read yet.
+fn live_state_words(labels: &Labels, status: Option<&LiveStatus>) -> &'static str {
+    match status.map(|status| status.state) {
         Some(LiveState::FollowingWork { .. }) => labels.live_hint_work,
         Some(LiveState::Paused { pause, .. }) => match pause {
             LivePause::HostBusy => labels.live_pause_host_busy,
@@ -455,9 +474,7 @@ fn live_picture(
             LivePause::CaptureFailed => labels.live_pause_capture_failed,
         },
         Some(LiveState::Live | LiveState::Ended { .. }) | None => "",
-    };
-    window.set_picture_hint(hint.into());
-    window.set_picture_ready(true);
+    }
 }
 
 /// Why the stored picture shows in place of the live view, in a line under it.
