@@ -990,6 +990,11 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::switch::toggled(&ui, &package, on);
         }
     });
+    window.on_task_lift_held(|package| {
+        if let Some(ui) = current() {
+            workbench::lift::pressed(&ui, &package);
+        }
+    });
     window.on_goal_amount_edited(|key, text| {
         if let Some(ui) = current() {
             workbench::goals::amount_edited(&ui, &key, &text);
@@ -1610,6 +1615,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_tasks_fold_note(labels.tasks_fold_note.into());
     global.set_tasks_irreversible(labels.tasks_irreversible.into());
     global.set_tasks_risky(labels.tasks_risky.into());
+    global.set_tasks_lift(labels.tasks_lift.into());
     global.set_goals_tab(labels.goals_tab.into());
     global.set_goals_later(labels.goals_later.into());
     global.set_goals_set(labels.goals_set.into());

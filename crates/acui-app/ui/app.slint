@@ -166,7 +166,8 @@ export enum TaskTone { plain, accent, warning }
 // press names (never shown), whether the switch shows, ticked while the Runtime schedules it, and
 // whether it can be pressed; in grey under the name where its state comes from, or that it has no
 // switch here; what its last press came to, red when that failed and amber when it asks to look
-// again.
+// again. "Release (Checked)" of its held tasks (Runtime 0.12.183): whether it shows, whether it
+// can be held, and what its last press came to, coloured as a switch's.
 export struct TaskRowData {
     heading: string,
     name: string,
@@ -188,6 +189,11 @@ export struct TaskRowData {
     switch-said: string,
     switch-failed: bool,
     switch-warning: bool,
+    lift-shown: bool,
+    lift-enabled: bool,
+    lift-said: string,
+    lift-failed: bool,
+    lift-warning: bool,
 }
 
 // Above the list's rows, in words: what it says instead of them, red or amber when that says a
@@ -871,6 +877,7 @@ export global Strings {
     in property <string> tasks-fold;
     in property <string> tasks-fold-note;
     in property <string> tasks-irreversible;
+    in property <string> tasks-lift;
     in property <string> tasks-risky;
     // The right column's third tab, the account's goals (Workflow #455), and on it, in grey, what
     // can be changed there; the buttons of its lines: "set" beside an amount or a number, "confirm"
@@ -3047,6 +3054,7 @@ component TableCell {
 component TaskLineView {
     in property <TaskRowData> line;
     callback switch-toggled(bool);
+    callback lift-held();
     vertical-stretch: 0;
     VerticalLayout {
         spacing: 2px;
@@ -3115,6 +3123,23 @@ component TaskLineView {
             failed: root.line.switch-failed;
             warning: root.line.switch-warning;
         }
+        // Held, not clicked: it writes (Runtime 0.12.183).
+        if root.line.lift-shown: HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            HoldButton {
+                text: Strings.tasks-lift;
+                enabled: root.line.lift-enabled;
+                held => {
+                    root.lift-held();
+                }
+            }
+        }
+        if root.line.lift-said != "": Notice {
+            text: root.line.lift-said;
+            failed: root.line.lift-failed;
+            warning: root.line.lift-warning;
+        }
         if root.line.also != "": Text {
             text: root.line.also;
             font-size: Scale.grey-font;
@@ -3156,6 +3181,7 @@ component TaskList {
     in property <[TaskRowData]> fold-lines;
     callback fold-toggled();
     callback switch-toggled(string, bool);
+    callback lift-held(string);
     vertical-stretch: 0;
     VerticalLayout {
         spacing: 6px;
@@ -3229,6 +3255,9 @@ component TaskList {
             line: item;
             switch-toggled(pressed) => {
                 root.switch-toggled(item.package, pressed);
+            }
+            lift-held => {
+                root.lift-held(item.package);
             }
         }
     }
@@ -5498,6 +5527,7 @@ export component WorkbenchWindow inherits Window {
     callback right-tab-picked(WorkbenchTab);
     callback tasks-fold-toggled();
     callback task-switch-toggled(string, bool);
+    callback task-lift-held(string);
     // On the Goals tab (Workflow #455 G2), each by its line's key: an amount typed (as typed), its
     // "set", a choice's option picked (its index), a switch turned, a clear; the question's
     // "confirm" and "cancel".
@@ -6637,6 +6667,9 @@ export component WorkbenchWindow inherits Window {
                                         }
                                         switch-toggled(package, pressed) => {
                                             root.task-switch-toggled(package, pressed);
+                                        }
+                                        lift-held(package) => {
+                                            root.task-lift-held(package);
                                         }
                                     }
                                     if root.right-tab == WorkbenchTab.goals: GoalList {
