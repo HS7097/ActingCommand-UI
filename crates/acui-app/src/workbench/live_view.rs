@@ -356,7 +356,7 @@ fn landed(generation: u64, seen: Seen) {
     match seen {
         Seen::Opened { alias, opened } => {
             if ui.model.borrow_mut().pictures_mut().live_opened(&alias, generation, opened) {
-                // The picture thread lets go of it now.
+                // The picture thread lets go of it once the first frame lands (`Seen::Frame`).
                 super::preview::sync(&ui);
                 paint::picture(&ui);
             }

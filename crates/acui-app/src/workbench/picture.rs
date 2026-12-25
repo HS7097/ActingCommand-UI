@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use acui_source::live_view::{LiveEnd, LiveStatus, NotOpened, Opened};
+use acui_source::live_view::{LiveEnd, LivePause, LiveState, LiveStatus, NotOpened, Opened};
 use acui_source::workbench::preview::{
     CaptureFailure, FrameFailure, FrameKey, FrameOrigin, FrameSeen, Overlay,
 };
@@ -930,8 +930,27 @@ impl Pictures {
     /// gives none until something takes one): the stored picture shows until then (the walk of
     /// 12-26: an idle device's picture otherwise stayed on "looking" for good).
     pub fn live_shows(&self, alias: &str) -> bool {
-        self.live.alias.as_deref() == Some(alias)
-            && matches!(self.live.now, LiveNow::Showing { frame: Some(_), .. })
+        self.live_frame_of(alias).is_some()
+    }
+
+    /// The live view's frame of `alias` to show, with the view's latest status: while it is open
+    /// with a frame, and gives frames at all. Not while it is paused `host_busy`, whose cap is 0:
+    /// then no frame reaches it, a person's refresh's neither (Runtime b621056f
+    /// `contracts/live-view.md:190-195`; any other pause shows a frame another reader takes, the
+    /// refresh's included, `:18-21`), and the stored picture, which a refresh's frame does reach,
+    /// is followed and shows instead.
+    fn live_frame_of(&self, alias: &str) -> Option<(Option<LiveStatus>, &LiveFrameSeen)> {
+        if self.live.alias.as_deref() != Some(alias) {
+            return None;
+        }
+        let LiveNow::Showing { status, frame: Some(frame), .. } = &self.live.now else {
+            return None;
+        };
+        let host_busy = matches!(
+            status.map(|status| status.state),
+            Some(LiveState::Paused { pause: LivePause::HostBusy, .. })
+        );
+        (!host_busy).then_some((*status, frame))
     }
 
     /// While the live view of `alias` is open with no frame yet: its latest status, if read.
@@ -972,14 +991,10 @@ impl Pictures {
         if gate == PreviewGate::Withdrawn {
             return PictureView::Withdrawn;
         }
-        if let (LinkNow::Online(_), LiveNow::Showing { status, frame: Some(frame), .. }) =
-            (&link, &self.live.now)
-        {
-            if self.live.alias.as_deref() == Some(alias) {
-                let age_ms = now_ms.saturating_sub(frame.captured_at_ms);
-                let age = (u128::from(age_ms) > STALE_AFTER.as_millis()).then_some(age_ms / 1000);
-                return PictureView::Live { status: *status, frame: frame.clone(), age };
-            }
+        if let (LinkNow::Online(_), Some((status, frame))) = (&link, self.live_frame_of(alias)) {
+            let age_ms = now_ms.saturating_sub(frame.captured_at_ms);
+            let age = (u128::from(age_ms) > STALE_AFTER.as_millis()).then_some(age_ms / 1000);
+            return PictureView::Live { status, frame: frame.clone(), age };
         }
         let known = self.known.get(alias);
         let offline = match link {
