@@ -5643,6 +5643,11 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         switch_failed,
         switch_warning,
         lift_shown: row.lift.shown,
+        lift_text: if row.lift.count > 1 {
+            fill(labels.tasks_lift_many, &[&row.lift.count.to_string()]).into()
+        } else {
+            labels.tasks_lift.into()
+        },
         lift_enabled: row.lift.enabled,
         lift_said: lift_said.into(),
         lift_failed,

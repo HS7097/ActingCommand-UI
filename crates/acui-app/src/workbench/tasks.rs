@@ -159,10 +159,12 @@ pub struct PackRow {
 /// their candidate rows' reason (`policy_task_paused`), the Runtime's own reading task never; the
 /// button shows while there is one, but not while the list's evaluation is from before an answer
 /// that lifted one or found one held no more (`LiftSaid::stale_before`). It can be pressed but
-/// while a press of the account is out. What its last press came to shows either way.
+/// while a press of the account is out. What its last press came to shows either way. `count`:
+/// how many held tasks a press releases, which the button says when it is more than one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiftSlot {
     pub shown: bool,
+    pub count: usize,
     pub enabled: bool,
     pub said: Option<LiftSaid>,
 }
@@ -445,9 +447,9 @@ fn switch_slot(switches: SwitchesNow<'_>, package: &str) -> SwitchSlot {
 /// `evaluated_at` ([`LiftSlot`]).
 fn lift_slot(lifts: LiftsNow<'_>, package: &str, tasks: &[&TaskRow], evaluated_at: u64) -> LiftSlot {
     let said = lifts.said.and_then(|said| said.get(package)).cloned();
-    let held = tasks.iter().any(|row| pause_lift::offered(&row.task_id, &row.why));
+    let count = tasks.iter().filter(|row| pause_lift::offered(&row.task_id, &row.why)).count();
     let stale = said.as_ref().is_some_and(|said| said.stale_before(evaluated_at));
-    LiftSlot { shown: held && !stale, enabled: !lifts.busy, said }
+    LiftSlot { shown: count > 0 && !stale, count, enabled: !lifts.busy, said }
 }
 
 /// Where `package` is in `found`, put at its end the first time.

@@ -1615,7 +1615,6 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_tasks_fold_note(labels.tasks_fold_note.into());
     global.set_tasks_irreversible(labels.tasks_irreversible.into());
     global.set_tasks_risky(labels.tasks_risky.into());
-    global.set_tasks_lift(labels.tasks_lift.into());
     global.set_goals_tab(labels.goals_tab.into());
     global.set_goals_later(labels.goals_later.into());
     global.set_goals_set(labels.goals_set.into());
