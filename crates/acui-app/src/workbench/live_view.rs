@@ -363,6 +363,10 @@ fn landed(generation: u64, seen: Seen) {
         }
         Seen::Status { alias, status } => {
             if ui.model.borrow_mut().pictures_mut().live_status(&alias, generation, status) {
+                // Into or out of `host_busy` the live frame or the stored picture shows
+                // (`Pictures::live_frame_of`): the picture thread follows by it now, not at the
+                // next `Status` read's landing, which syncs it too, every 3 s.
+                super::preview::sync(&ui);
                 paint::picture(&ui);
             }
         }
