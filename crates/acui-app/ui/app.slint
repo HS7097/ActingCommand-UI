@@ -3051,7 +3051,8 @@ component TableCell {
 // one (UI-3f2), its name, cut short before its badges are, the badges after it in amber; under it
 // in grey where the switch's state comes from, or that it has none here, which wraps; what its last
 // press came to, which wraps; why it runs or not now, which wraps; the other reasons of its tasks
-// in grey, which wrap; its summary in grey, cut short.
+// in grey, which wrap; its summary in grey, cut short; last, "Release (Checked)" of its held tasks
+// and what its last press came to.
 component TaskLineView {
     in property <TaskRowData> line;
     callback switch-toggled(bool);
@@ -3124,23 +3125,6 @@ component TaskLineView {
             failed: root.line.switch-failed;
             warning: root.line.switch-warning;
         }
-        // Held, not clicked: it writes (Runtime 0.12.183).
-        if root.line.lift-shown: HorizontalLayout {
-            alignment: start;
-            vertical-stretch: 0;
-            HoldButton {
-                text: root.line.lift-text;
-                enabled: root.line.lift-enabled;
-                held => {
-                    root.lift-held();
-                }
-            }
-        }
-        if root.line.lift-said != "": Notice {
-            text: root.line.lift-said;
-            failed: root.line.lift-failed;
-            warning: root.line.lift-warning;
-        }
         if root.line.also != "": Text {
             text: root.line.also;
             font-size: Scale.grey-font;
@@ -3164,6 +3148,24 @@ component TaskLineView {
             overflow: elide;
             min-width: 0px;
             vertical-stretch: 0;
+        }
+        // Last, under all the row says of its package: "Release (Checked)", held, not clicked,
+        // since it writes (Runtime 0.12.183), and what its last press came to.
+        if root.line.lift-shown: HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            HoldButton {
+                text: root.line.lift-text;
+                enabled: root.line.lift-enabled;
+                held => {
+                    root.lift-held();
+                }
+            }
+        }
+        if root.line.lift-said != "": Notice {
+            text: root.line.lift-said;
+            failed: root.line.lift-failed;
+            warning: root.line.lift-warning;
         }
     }
 }
