@@ -313,6 +313,9 @@ pub struct ReadLane {
     /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
     /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
     config_revision: Option<(String, u64)>,
+    /// The steps of the last goal read on this lane, each with how long it took in ms and how
+    /// many pages it asked for, for the log ([`Self::goal_steps_line`]).
+    goal_steps: Vec<(&'static str, u64, u64)>,
 }
 
 /// The part `items` as read for the evaluation of one account's needs in one owner epoch:
@@ -360,6 +363,7 @@ impl ReadLane {
             fact_prefixes: None,
             pending_move: None,
             config_revision: None,
+            goal_steps: Vec::new(),
         }
     }
 
@@ -531,17 +535,25 @@ impl ReadLane {
     }
 
     fn ask_goals(&mut self, alias: &str) -> Result<goals::GoalsRead, NoConnection> {
+        self.goal_steps.clear();
+        let (mut at, mut pages) = (std::time::Instant::now(), goal_records::pages_asked());
         let client = self.connection()?;
+        self.goal_step("connection", &mut at, &mut pages);
         let epoch = code(&client.runtime_info().owner_epoch());
         match client.goal_view(alias) {
             Ok(view) => {
+                self.goal_step("view", &mut at, &mut pages);
                 let records = self.ask_records(&client, &epoch, alias);
+                self.goal_step("records", &mut at, &mut pages);
                 // #524 509j: the two layers of each pool's need, and how each line stands.
                 let needs = self.ask_part(&client, &epoch, alias, goal_records::read_needs);
+                self.goal_step("needs", &mut at, &mut pages);
                 let lines = self.ask_part(&client, &epoch, alias, goal_records::read_lines);
+                self.goal_step("lines", &mut at, &mut pages);
                 // #524 509k: and what names the pools no entry of the page shows; #524 509l:
                 // read again only for another evaluation.
                 let items = self.ask_items(&client, &epoch, alias, &needs);
+                self.goal_step("items", &mut at, &mut pages);
                 Ok(goals::goals_read(epoch, alias, view, records, needs, lines, items))
             }
             Err(error) => match pack::view_unsupported(&error) {
@@ -552,6 +564,34 @@ impl ReadLane {
                 None => Err(NoConnection::Failed(self.settled(error))),
             },
         }
+    }
+
+    /// One step of a goal read ended now: how long it took since `at` and how many pages of
+    /// `GoalPageView` were asked for since `pages`, both then moved on to now.
+    fn goal_step(&mut self, step: &'static str, at: &mut std::time::Instant, pages: &mut u64) {
+        let now = std::time::Instant::now();
+        let asked = goal_records::pages_asked();
+        let ms = u64::try_from(now.duration_since(*at).as_millis()).unwrap_or(u64::MAX);
+        self.goal_steps.push((step, ms, asked.saturating_sub(*pages)));
+        (*at, *pages) = (now, asked);
+    }
+
+    /// Where the last goal read on this lane spent its time, for the log after its line of how
+    /// long it took: each step done, in ms, and the pages each part asked for (an account: another
+    /// thread's pages asked meanwhile count too). Empty when no step was.
+    pub fn goal_steps_line(&self) -> String {
+        if self.goal_steps.is_empty() {
+            return String::new();
+        }
+        let steps: Vec<String> = self
+            .goal_steps
+            .iter()
+            .map(|(step, ms, pages)| match pages {
+                0 => format!("{step} {ms} ms"),
+                _ => format!("{step} {ms} ms / {pages} pages"),
+            })
+            .collect();
+        format!(" ({})", steps.join(", "))
     }
 
     /// The part `records` of `alias` on `client`, of owner epoch `epoch`: not asked in an epoch
