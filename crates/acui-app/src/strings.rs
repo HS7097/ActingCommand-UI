@@ -1238,24 +1238,6 @@ pub struct Labels {
     pub notice_acipb_frame_required_detail: &'static str,
     pub notice_acipb_unsupported: &'static str,
     pub notice_acipb_unsupported_detail: &'static str,
-    /// Workflow #515 NAMED-TAP (Runtime 981220b8): a client's plain tap that named the application
-    /// whose window it was for, refused with nothing pressed, each short on its record's row and
-    /// in detail. The host's two, recorded on `command.rejected` and `runtime.failed` (runtime-host
-    /// `codes.rs:4050-4068`, `host/foreground_gate.rs:142-151, 262-291`):
-    /// `application_named_tap_not_allowed`, an application `named_tap.allowed_application_ids`
-    /// does not list, and `application_named_tap_not_android_handset`, an instance that is no
-    /// Android phone. The contract's two, answered in the receipt alone (contract
-    /// `codes.rs:772-775`, `runtime.rs:5255-5268`; runtime-host `host/requests.rs:134-146`):
-    /// `invalid_input_named_action`, another input than a plain tap naming one, and
-    /// `invalid_input_named_application`, a name that is no Android package name.
-    pub notice_named_tap_not_allowed: &'static str,
-    pub notice_named_tap_not_allowed_detail: &'static str,
-    pub notice_named_tap_not_android_handset: &'static str,
-    pub notice_named_tap_not_android_handset_detail: &'static str,
-    pub notice_named_tap_not_a_tap: &'static str,
-    pub notice_named_tap_not_a_tap_detail: &'static str,
-    pub notice_named_tap_not_a_package: &'static str,
-    pub notice_named_tap_not_a_package_detail: &'static str,
     /// The same of "pause this account": watched, confirmed late, did not hold, held and was
     /// lifted later by a resume; and still on its way, its runs finishing up or its device being
     /// handed back, once it has been watched for its longest, which is neither confirmed nor
@@ -3890,14 +3872,6 @@ pub const ZH: Labels = Labels {
     notice_acipb_frame_required_detail: "这台手机用 ACIPB 触控，它只在 Runtime 存下的一帧画面上按。这次输入没有指明是照哪一帧定的，所以什么都没按。这个码不会启动恢复步骤；正在跑的任务到这里就结束了。先截一帧，再照那一帧发输入",
     notice_acipb_unsupported: "没按：ACIPB 触控不做这种输入",
     notice_acipb_unsupported_detail: "这台手机用 ACIPB 触控，这次的输入它不做，什么都没按，原因见下一行。这个码不会启动恢复步骤，所以任务包里有这种输入时，每次运行到这里都会结束：按住的时间要比手机会话的空闲时间少一秒以上，返回用返回键，别的按键和文字改成按画面上的按钮，要按的点落在定它的那一帧里",
-    notice_named_tap_not_allowed: "没按：指名的应用不在允许名单里",
-    notice_named_tap_not_allowed_detail: "有个客户端（不是这个监控台）发来一次点按，指明它是给某个应用的窗口（比如弹出的对话框）点的，但 Runtime 设置里的 named_tap.allowed_application_ids 没有列这个应用，所以前台都没读，什么都没按，租约还在。账本的公开记录里不带是哪个应用。要允许，就在配置文件的这个名单里加上它的包名，再重启 Runtime（运行中改不了）；否则点按时别指名应用，或者指名名单里有的",
-    notice_named_tap_not_android_handset: "没按：只有安卓手机能接指名应用的点按",
-    notice_named_tap_not_android_handset_detail: "有个客户端发来一次指名应用的点按，但这个实例不是安卓手机（是模拟器、iPhone 或测试用的假实例），只有安卓手机能接这种点按。还没读这台设备的任何东西就拒了，什么都没按，租约还在。在这个实例上点按时别指名应用，或者把这次点按发给对话框所在的那台安卓手机",
-    notice_named_tap_not_a_tap: "没按：只有单击能指名应用",
-    notice_named_tap_not_a_tap_detail: "一个输入请求在长按、滑动、拖动、按键、文字或复位上指名了应用，Runtime 检查请求时就拒了，什么都没按。只有普通单击能指明它是给哪个应用的窗口点的，别的输入都不能带。这种拒绝只回给发请求的那一方，账本里不记",
-    notice_named_tap_not_a_package: "没按：指名的不是安卓包名",
-    notice_named_tap_not_a_package_detail: "一次点按指名的应用不是合格的安卓包名（至少两段、用点隔开，每段字母开头，后面只有字母、数字或下划线，最长 256 字节），Runtime 检查请求时就拒了，什么都没按。要写窗口所属应用的安卓包名，和 named_tap.allowed_application_ids 里写的一样。这种拒绝只回给发请求的那一方，账本里不记",
     notice_placement_held_detail: "这个应用的模拟器要启动前，本该把模拟器的主程序搬到设置里定的桌面（后台或前台），这次有东西挡着，没搬，也没有因此启动或关掉任何程序；启动照常进行，主程序在厂商的命令行把它拉起的地方。挡着的原因见下一行。同一个原因在一段间隔里只记一次（emulator_host.placement_spacing_ms）",
     notice_rest_withheld: "空了够久，却没回主页歇着",
     notice_rest_withheld_detail: "这个应用的空闲时设定会让它回主页歇着，它也已经空了够久，这次空闲检查还是没让它歇，原因见下一行。同一段空闲里只记一次，原因变了再记一次。这一条只说为什么没歇，不改变歇不歇",
@@ -6017,14 +5991,6 @@ pub const EN: Labels = Labels {
     notice_acipb_frame_required_detail: "This phone's touch is ACIPB, which presses only on a frame the Runtime kept. This input named no such frame, so nothing was pressed. The code starts no recovery; a run that sent it ends there. Capture a frame first, then send the input with that frame",
     notice_acipb_unsupported: "Not Pressed: ACIPB Does Not Do This Input",
     notice_acipb_unsupported_detail: "This phone's touch is ACIPB, and it does not do this input: nothing was pressed, and why is on the next line. The code starts no recovery, so a package with such an input ends each run there: hold a press for less than the phone session's idle time less a second, press back with the back key, press the screen's own button instead of another key or a text, and press within the frame the input was decided on",
-    notice_named_tap_not_allowed: "Not Pressed: Named Application Not Allowed",
-    notice_named_tap_not_allowed_detail: "A client (not this console) sent a tap naming the application whose window it is for (a dialog, say), and named_tap.allowed_application_ids in the Runtime's configuration does not list it: the foreground was not read and nothing was pressed; the lease stays. The ledger's public record does not say which application. To allow it, add its package to that list in the configuration file and restart the Runtime (it cannot be set while running); otherwise send the tap without naming an application, or name one the list holds",
-    notice_named_tap_not_android_handset: "Not Pressed: Only an Android Phone Takes a Named Tap",
-    notice_named_tap_not_android_handset_detail: "A client sent a tap naming an application, and this instance is no Android phone (an emulator, an iPhone or a test instance); only an Android phone takes such a tap. It was refused before anything of the device was read: nothing was pressed, and the lease stays. On this instance, send the tap without naming an application, or send it to the Android phone whose dialog it is for",
-    notice_named_tap_not_a_tap: "Not Pressed: Only a Plain Tap Names an Application",
-    notice_named_tap_not_a_tap_detail: "An input request named an application on a long tap, a swipe, a drag, a key, a text or a reset, and the Runtime's check of the request refused it: nothing was pressed. Only a plain tap may name the application whose window it is for; every other input goes without it. This refusal is answered to the sender alone and is not recorded in the ledger",
-    notice_named_tap_not_a_package: "Not Pressed: Not an Android Package Name",
-    notice_named_tap_not_a_package_detail: "A tap named an application by something that is no Android package name (two or more parts joined by dots, each a letter followed by letters, digits or underscores, at most 256 bytes), and the Runtime's check of the request refused it: nothing was pressed. Name the Android package of the window's application, as named_tap.allowed_application_ids lists it. This refusal is answered to the sender alone and is not recorded in the ledger",
     notice_placement_held_detail: "Before this application's emulator started, the emulator host program was to be put on the desktop the settings name (background or foreground), and something held it: it was not moved, and nothing was started or ended for it. The start went on, the host program where the vendor's command line brings it up. What held it is on the next line. One reason is told once within a spacing (emulator_host.placement_spacing_ms)",
     notice_rest_withheld: "Free Long Enough, Yet Not Rested at Home",
     notice_rest_withheld_detail: "This application's idle setting rests it at home, and it had been free long enough, yet this idle check did not rest it; why is on the next line. Told once in a stretch of idle time, and again when the reason changes. It only says why; it changes nothing",

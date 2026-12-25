@@ -1707,86 +1707,6 @@ fn acipb_of(outcome: &Outcome) -> Option<AcipbRefusal> {
     Some(AcipbRefusal { frame_required, problem })
 }
 
-/// Workflow #515 NAMED-TAP (Runtime 981220b8, `contracts/application-lifecycle.md`, "The
-/// foreground gate"): a client's plain tap may name the application whose window it is for (a
-/// dialog's), and four codes refuse such a tap with nothing pressed. The host's two (runtime-host
-/// `codes.rs:4050-4068`) are recorded, each on a `command.rejected` and a `runtime.failed` record
-/// (`host/foreground_gate.rs:17-19, 262-266`), with `alias` and `application_id`, names the
-/// public projection drops (contract `outcome/keys.rs:15, 304`, `outcome.rs:931-940`). The
-/// contract's two refuse the request at its check (contract `codes.rs:772-775`,
-/// `runtime.rs:5255-5268`), which the request door answers in the denied receipt alone, recording
-/// nothing (runtime-host `host/requests.rs:134-146`). This console sends no input, so no named
-/// tap, and no `ForegroundView` either.
-const NAMED_TAP_NOT_ALLOWED: &str = "application_named_tap_not_allowed";
-const NAMED_TAP_NOT_ANDROID_HANDSET: &str = "application_named_tap_not_android_handset";
-const NAMED_TAP_NOT_A_TAP: &str = "invalid_input_named_action";
-const NAMED_TAP_NOT_A_PACKAGE: &str = "invalid_input_named_application";
-
-/// A plain tap that named an application, refused with nothing pressed (Workflow #515 NAMED-TAP,
-/// Runtime 981220b8), by its code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NamedTapRefusal {
-    /// `application_named_tap_not_allowed`: `named_tap.allowed_application_ids` does not list the
-    /// named application; refused before the foreground is read (runtime-host
-    /// `host/foreground_gate.rs:142-151`).
-    NotAllowed,
-    /// `application_named_tap_not_android_handset`: the instance is no Android handset (an
-    /// emulator, an iOS handset, a fixture); refused at the input's admission, before anything of
-    /// the device is read (`host/foreground_gate.rs:262-291`).
-    NotAndroidHandset,
-    /// `invalid_input_named_action`: an input other than a plain tap named an application
-    /// (contract `runtime.rs:5258-5262`).
-    NotATap,
-    /// `invalid_input_named_application`: the named application is no Android package name
-    /// (contract `runtime.rs:5263-5267`).
-    NotAPackage,
-}
-
-impl NamedTapRefusal {
-    pub const ALL: [Self; 4] =
-        [Self::NotAllowed, Self::NotAndroidHandset, Self::NotATap, Self::NotAPackage];
-
-    /// The refusal's code, as the wire spells it.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::NotAllowed => NAMED_TAP_NOT_ALLOWED,
-            Self::NotAndroidHandset => NAMED_TAP_NOT_ANDROID_HANDSET,
-            Self::NotATap => NAMED_TAP_NOT_A_TAP,
-            Self::NotAPackage => NAMED_TAP_NOT_A_PACKAGE,
-        }
-    }
-
-    /// The refusal `code` is; `None` for any other code.
-    pub fn of_code(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|refusal| refusal.code() == code)
-    }
-}
-
-/// The refusal of a named tap `event` records ([`NamedTapRefusal`]): a `command.rejected` or
-/// `runtime.failed` record whose public projection's outcome has one of the four codes, on top or
-/// under it. Any other record is none.
-pub fn named_tap_refusal(event: &ProjectedEvent) -> Option<NamedTapRefusal> {
-    if event.event_type != EventType::CommandRejected && event.event_type != EventType::RuntimeFailed
-    {
-        return None;
-    }
-    let ProjectionPayload::Public(payload) = &event.payload else {
-        return None;
-    };
-    let (PublicEventPayload::Command(payload) | PublicEventPayload::Runtime(payload)) =
-        payload.as_ref()
-    else {
-        return None;
-    };
-    named_tap_of(payload.outcome()?)
-}
-
-/// The first node of `outcome`, it or one it links, depth first, with one of the four codes.
-fn named_tap_of(outcome: &Outcome) -> Option<NamedTapRefusal> {
-    NamedTapRefusal::of_code(outcome.code().as_str())
-        .or_else(|| outcome.causes().iter().find_map(|link| named_tap_of(link.outcome())))
-}
-
 /// What a pause's failure says of it, by the Runtime's own receipt of it the client kept
 /// ([`RuntimeClientError::received_receipt`]), as the Lab tells its own apart (Runtime
 /// `crates/lab-ops/src/scheduling.rs` 207-234, `failed_pause`, at 1067dfaf).
@@ -3647,8 +3567,7 @@ mod tests {
 
     use super::{
         why_of, LimitRecord, RefusalWhy, ValueProblem, acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
-        lab_record_started, moment_of, named_tap_of, notice_of, pause_answer, pause_verdict,
-        NamedTapRefusal,
+        lab_record_started, moment_of, notice_of, pause_answer, pause_verdict,
         ConfigParameterSource, EventType, FactScalar, FactValue, FailedPause, Obstacle,
         AcipbRefusal, PauseMoment, PauseOutcome, PauseSeen, PauseStage, PauseVerdict, RuntimeFactRecord,
         RuntimeFactScope, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
@@ -4019,61 +3938,6 @@ mod tests {
         }))
         .expect("a record outcome's form");
         assert_eq!(acipb_of(&other), None);
-    }
-
-    #[test]
-    fn a_named_taps_refusal_says_which_by_its_code_after_the_projection() {
-        // As the gate writes the host's two (Runtime 981220b8 runtime-host
-        // `host/foreground_gate.rs:739-756`): the code on top, with `alias` and `application_id`,
-        // names the projection drops. The contract's two, as the receipt carries them, with none.
-        let refused = |refusal: NamedTapRefusal| -> Outcome {
-            let values = match refusal {
-                NamedTapRefusal::NotAllowed | NamedTapRefusal::NotAndroidHandset => {
-                    serde_json::json!({
-                        "alias": "neutral.handset",
-                        "application_id": "com.example.dialog",
-                    })
-                }
-                NamedTapRefusal::NotATap | NamedTapRefusal::NotAPackage => serde_json::json!({}),
-            };
-            serde_json::from_value(serde_json::json!({
-                "code": refusal.code(),
-                "category": "error",
-                "values": values,
-            }))
-            .expect("a record outcome's form")
-        };
-        for refusal in NamedTapRefusal::ALL {
-            let projected = refused(refusal).codes_only();
-            assert_eq!(named_tap_of(&projected), Some(refusal), "{}", refusal.code());
-            assert!(projected.value("application_id").is_none(), "{}", refusal.code());
-            assert_eq!(NamedTapRefusal::of_code(refusal.code()), Some(refusal));
-        }
-        // Under another code, as a cause: found there.
-        let under: Outcome = serde_json::from_value(serde_json::json!({
-            "code": "contained_task_page_unknown",
-            "category": "error",
-            "values": {},
-            "causes": [{
-                "code": "application_named_tap_not_allowed",
-                "category": "error",
-                "relation": "caused_by",
-                "values": {},
-            }],
-        }))
-        .expect("a record outcome's form");
-        assert_eq!(named_tap_of(&under.codes_only()), Some(NamedTapRefusal::NotAllowed));
-        // The gate's other refusals, and an ACIPB one, are none.
-        for code in ["application_not_foreground", "application_foreground_unknown"] {
-            let other: Outcome = serde_json::from_value(serde_json::json!({
-                "code": code,
-                "category": "error",
-                "values": {},
-            }))
-            .expect("a record outcome's form");
-            assert_eq!(named_tap_of(&other), None, "{code}");
-        }
-        assert_eq!(NamedTapRefusal::of_code("input_acipb_unsupported"), None);
     }
 
     /// A `runtime.failed` record's outcome as the Runtime 0.12.76 writes it, with values the

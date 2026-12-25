@@ -2937,13 +2937,11 @@ mod tests {
         assert!(!wire.contains("named_application"), "{wire}");
         assert!(!wire.contains("com.example.dialog"), "{wire}");
 
-        // Shown as every input intent is: its name in the list, its payload in the detail pane,
-        // and no refusal of a named tap.
+        // Shown as every input intent is: its name in the list, its payload in the detail pane.
         assert_eq!(
             acui_rows::event_type_names(&acui_rows::code(&read.event_type)),
             Some(("输入意图", "Input Intent"))
         );
         assert_eq!(acui_rows::payload_value(&read)["payload"]["family"], "input");
-        assert_eq!(crate::workbench::named_tap_refusal(&read), None);
     }
 }
