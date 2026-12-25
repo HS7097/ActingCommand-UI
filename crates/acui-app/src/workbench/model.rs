@@ -2049,11 +2049,18 @@ impl Model {
         }
     }
 
-    /// The account the picture thread is to follow now, if any: the one whose picture shows,
-    /// on the main page of a window not minimized under the live view's tab, while the Runtime
-    /// answers and lists it, and its gate is open. Fast while it runs a task or its recovery
-    /// ladder climbs.
+    /// The account the picture thread is to follow now, if any: the one `picture_target` names,
+    /// unless the console's live view shows frames of it: then the stored picture, whose frames
+    /// are on the disk, is not followed (the coordinator's rulings of 12-20, item 6).
     pub fn preview_target(&self) -> Option<Target> {
+        self.picture_target().filter(|target| !self.pictures.live_shows(&target.alias))
+    }
+
+    /// The account whose picture is to be read now, if any: the one whose picture shows, on the
+    /// main page of a window not minimized under the live view's tab, while the Runtime answers
+    /// and lists it, and its gate is open. Fast while it runs a task or its recovery ladder climbs.
+    /// A refresh goes by this, live view or not.
+    fn picture_target(&self) -> Option<Target> {
         if !self.picture_tab_shows() {
             return None;
         }
@@ -2082,6 +2089,21 @@ impl Model {
             head: self.ledger_head,
             fast,
         })
+    }
+
+    /// The application whose device's live view is to show now, if any: as for the picture
+    /// thread (`preview_target`), the one whose picture shows, on the main page of a window not
+    /// minimized, while the Runtime answers and lists it and its gate is open.
+    pub fn live_target(&self) -> Option<String> {
+        if !self.picture_tab_shows() {
+            return None;
+        }
+        let Link::Online { .. } = &self.link else {
+            return None;
+        };
+        let alias = self.picture_account()?;
+        self.instances.iter().find(|instance| instance.alias == alias)?;
+        (self.preview_gate(alias) == PreviewGate::Open).then(|| alias.to_owned())
     }
 
     /// What the picture thread is to do now (`preview::sync`).
@@ -2130,7 +2152,7 @@ impl Model {
     /// `off` may be stale. It is not fenced, and its ladder does not hold. A pause holds nothing
     /// back: a refresh under one takes the device a moment, which the cost under the button says.
     fn refresh_hold(&self, alias: &str) -> Option<RefreshHold> {
-        if self.preview_target().is_none() {
+        if self.picture_target().is_none() {
             let hold = if !self.picture_tab_shows() {
                 RefreshHold::Hidden
             } else if self.online_epoch().is_none() {

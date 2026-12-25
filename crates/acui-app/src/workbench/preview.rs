@@ -1127,6 +1127,8 @@ fn hand_over(waiting: &Waiting, generation: u64, seen: Seen) {
 /// (`Model::preview_target`). The only way an order to follow, or to stop, goes to the thread
 /// (`offer` hands it a frame). Painting is the caller's.
 pub fn sync(ui: &Ui) {
+    // The live view first: once it shows the application, the picture thread lets go of it.
+    super::live_view::sync(ui);
     let order = ui.model.borrow_mut().preview_sync(Instant::now());
     let Some(order) = order else {
         return;
