@@ -1104,6 +1104,33 @@ reports no port of an application, so there is no port column. The three setting
 were, under the application's Auto Rules on the main page, and the two backends in the row, as below. Those
 three of an application the `Status` does not list stay rows of their groups.
 
+What an application does when idle (`idle.action`, under its Auto Rules) is picked among "Do Nothing",
+"Close the Game" and, since Workflow #526, "Rest at Home" (`return_home`): with no task near, it goes to the
+game's home page, and never closes the game or the emulator. An application that shares its device with others
+(a `device_group` of several) is offered only "Do Nothing" and "Rest at Home", and its device rests or not by
+the setting of the application in front. An application on a phone of its own is offered the same two:
+"Rest at Home" neither wakes nor unlocks the phone, and when the phone cannot be used at that moment the
+application does not rest, nor tries again until it has had work. "Close the Game", which is the Runtime's
+default, and "choose by the idle time" do nothing on a phone: where one is set, the panel and the settings page
+say so beside its name. When the kind of device cannot be read, "Close the Game" is not offered, and the panel
+says why. "Rest at Home" is offered only when the Runtime's
+`BUILD-MANIFEST.json`, beside its programs, declares `actingd-config` 57 or later (58 for an application that
+shares its device); else the panel says that the Runtime does not take it yet, or that the manifest cannot be
+read. "Stop the emulator" and "choose by the idle time" are only shown, never offered. The console declares
+`actingd-config` [5, 58] since then.
+
+While the idle action in effect rests ("Rest at Home", or "choose by the idle time" on an emulator), the panel has
+under it "Rest at home when free for at least" (`instance.<instance id>.idle.return_home_min_gap_ms`): the least
+time to the next task at which the application goes to its home page. Type whole minutes and press Save, or press
+Back to File Setting (an empty field saved does the same); each press sends once, with no question. A value that is
+no whole number of minutes is shown as it is, such as "1 min 30 s", never rounded, and the field is then empty. The
+least and the most are those of the pinned Runtime's own key table. Under "choose by the idle time" it cannot be longer than
+the time after which the game is closed (`idle.min_gap_ms`), which the panel says beforehand with how long that is:
+one that is longer, or outside the range, is not sent, and one the Runtime refuses all the same is said in words. It
+can be changed only when the Runtime declares `actingd-config` 57 or later; else the panel shows it and says why not.
+The settings page has it, under Everyday, as a row of each application whose idle action uses it. The section's own
+key (`idle.return_home_min_gap_ms`) is never shown nor sent.
+
 Everyday starts with the quiet times of all applications (`scheduling.blackout.host`): one line per
 time, each with Delete, then Add a Time…, Delete All (asked once) and Back to File Setting, the same
 form as an application's own under its Auto Rules on the main page; each change sends the whole list online

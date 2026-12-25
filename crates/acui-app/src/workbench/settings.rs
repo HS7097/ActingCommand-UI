@@ -20,9 +20,10 @@
 //! takes while it runs: its row is a field and "save" (`actions::evidence_view`), in its place
 //! among the others. Every other row says how its value is changed: in the configuration file
 //! with a restart, by the installer, on the main page's rules panel of its account (UI-3e1-b: an
-//! account's own quiet times and idle action, and whether the Runtime starts and watches the
-//! emulator of one bound by discovery), or not on this page for now. Each device's backends are
-//! changed in its group, below the rows.
+//! account's own quiet times and idle action, how long it has no task before that rests it at home,
+//! while it does, and whether the Runtime starts and watches the emulator of one bound by
+//! discovery), or not on this page for now. Each device's backends are changed in its group, below
+//! the rows.
 //!
 //! And what the start report of this owner epoch says of the settings changed while a Runtime
 //! ran: which this start did not restore, and which it kept over a default that changed.
@@ -51,10 +52,11 @@ use acui_source::workbench::backends::{
 };
 use acui_source::workbench::groups::Place;
 use acui_source::workbench::matrix::{self, InstanceSettings, Reading};
+use acui_source::workbench::rest_gap::{gap_shown, GapShown};
 use acui_source::workbench::{
     ConfigRead, InstanceLive, ReportedName, ReportedSetting, SettingName, SettingRow,
     SettingSource, SettingTier, ShownValue, StartRead, UnreadRow, IDLE_AUTO, IDLE_CLOSE_APP,
-    IDLE_NONE, IDLE_STOP_EMULATOR, PRIORITY_LOW, PRIORITY_NORMAL,
+    IDLE_NONE, IDLE_RETURN_HOME, IDLE_STOP_EMULATOR, PRIORITY_LOW, PRIORITY_NORMAL,
 };
 
 use super::actions::{self, Actions, BackendEdit, EvidenceView, HostQuiet};
@@ -168,6 +170,8 @@ pub struct SettingLine {
     pub value: ShownValue,
     pub source: SettingSource,
     pub change: Change,
+    /// An idle action that does nothing on its device (`ConfigRead::idle_inert`).
+    pub inert: bool,
 }
 
 /// How a value is changed.
@@ -247,10 +251,20 @@ pub fn view(
         if row.name == SettingName::QuietTimesHost {
             continue;
         }
+        // Every instance has a row of it, and it counts only while its idle action uses it: of any
+        // other it would say something of a rest that never comes.
+        if row.name == SettingName::RestGap
+            && row.instance.as_deref().is_some_and(|id| read.rest_gap(id).is_none())
+        {
+            continue;
+        }
         let days = match row.value {
             ShownValue::Number(days) => Some(Some(days)),
             ShownValue::Unset => Some(None),
-            ShownValue::Set | ShownValue::Flag(_) | ShownValue::Word(_) => None,
+            ShownValue::Set
+            | ShownValue::Flag(_)
+            | ShownValue::Duration(_)
+            | ShownValue::Word(_) => None,
         };
         let editable = row.name == SettingName::EvidenceMaxAgeDays
             && row.tier == SettingTier::Advanced
@@ -261,7 +275,7 @@ pub fn view(
             continue;
         }
         let tier = row.tier;
-        let line = line_of(row, instances);
+        let line = line_of(row, read, instances);
         match tier {
             SettingTier::Daily => daily.push(line),
             SettingTier::Advanced if evidence.is_some() => advanced_after.push(line),
@@ -285,12 +299,16 @@ pub fn view(
 /// A row of the page as a line: with its account, and how it is changed. An account the newest
 /// `Status` lists has a rules panel, fixtures' included; only one bound by discovery has its
 /// emulator started by the Runtime, which no other may have on.
-fn line_of(row: SettingRow, instances: &[InstanceLive]) -> SettingLine {
+fn line_of(row: SettingRow, read: &ConfigRead, instances: &[InstanceLive]) -> SettingLine {
+    let inert = row.name == SettingName::IdleAction
+        && row.instance.as_deref().is_some_and(|id| read.idle_inert(id));
     let on_main_page = row.instance.as_deref().is_some_and(|id| {
         instances.iter().any(|instance| {
             instance.instance_id == id
                 && match &row.name {
                     SettingName::QuietTimes | SettingName::IdleAction => true,
+                    // Its panel has the field only while the idle action in effect uses it.
+                    SettingName::RestGap => read.rest_gap(id).is_some_and(|gap| gap.changeable()),
                     SettingName::StartEmulator => instance.emulator_controls.start,
                     _ => false,
                 }
@@ -298,7 +316,7 @@ fn line_of(row: SettingRow, instances: &[InstanceLive]) -> SettingLine {
     });
     let account = row.instance.map(|id| account_of(instances, id));
     let change = change_of(&row.name, row.settable, on_main_page);
-    SettingLine { name: row.name, account, value: row.value, source: row.source, change }
+    SettingLine { name: row.name, account, value: row.value, source: row.source, change, inert }
 }
 
 /// `item`'s row of the table: its three cells as lines, its backends' group by what else of its
@@ -320,7 +338,7 @@ fn table_row(
     let reading = instance.map_or(Reading::None, |found| {
         Reading::of(found.emulator_on, found.emulator_off)
     });
-    let line = |row: Option<SettingRow>| row.map(|row| line_of(row, instances));
+    let line = |row: Option<SettingRow>| row.map(|row| line_of(row, read, instances));
     TableRow {
         quiet: line(item.quiet),
         start_emulator: line(item.start_emulator),
@@ -482,6 +500,7 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::QuietTimes => labels.setting_quiet,
         SettingName::StartEmulator => labels.setting_start_emulator,
         SettingName::IdleAction => labels.setting_idle_action,
+        SettingName::RestGap => labels.setting_rest_gap,
         SettingName::MumuRoot => labels.setting_mumu_root,
         SettingName::EvidenceMaxAgeDays => labels.setting_evidence_days,
         SettingName::MemoryPriority => labels.setting_memory_priority,
@@ -555,8 +574,18 @@ pub fn through_words(labels: &Labels, through: Through) -> &'static str {
     }
 }
 
-/// A value in words: a list by whether it has entries, a key's own words by what they mean,
-/// and any other word as written.
+/// A length of time in words, as it is: in whole minutes, or with the seconds over them.
+pub fn gap_words(labels: &Labels, shown: &GapShown) -> String {
+    match shown {
+        GapShown::Minutes(minutes) => fill(labels.gap_minutes, &[&minutes.to_string()]),
+        GapShown::Exact { minutes, seconds } => {
+            fill(labels.gap_exact, &[&minutes.to_string(), seconds])
+        }
+    }
+}
+
+/// A value in words: a list by whether it has entries, a length of time as it is, a key's own
+/// words by what they mean, and any other word as written.
 pub fn value_words(labels: &Labels, name: &SettingName, value: &ShownValue) -> String {
     match value {
         ShownValue::Unset => labels.setting_unset.to_owned(),
@@ -567,6 +596,7 @@ pub fn value_words(labels: &Labels, name: &SettingName, value: &ShownValue) -> S
             fill(labels.setting_days, &[&days.to_string()])
         }
         ShownValue::Number(number) => number.to_string(),
+        ShownValue::Duration(ms) => gap_words(labels, &gap_shown(*ms)),
         ShownValue::Word(word) => match (name, word.as_str()) {
             (SettingName::IdleAction, IDLE_NONE) => labels.setting_idle_none.to_owned(),
             (SettingName::IdleAction, IDLE_CLOSE_APP) => labels.setting_idle_close_app.to_owned(),
@@ -574,6 +604,9 @@ pub fn value_words(labels: &Labels, name: &SettingName, value: &ShownValue) -> S
                 labels.setting_idle_stop_emulator.to_owned()
             }
             (SettingName::IdleAction, IDLE_AUTO) => labels.setting_idle_auto.to_owned(),
+            (SettingName::IdleAction, IDLE_RETURN_HOME) => {
+                labels.setting_idle_return_home.to_owned()
+            }
             (SettingName::MemoryPriority | SettingName::IoPriority, PRIORITY_NORMAL) => {
                 labels.setting_priority_normal.to_owned()
             }
@@ -603,7 +636,7 @@ pub fn change_words(labels: &Labels, change: Change) -> &'static str {
 pub fn effect_words(labels: &Labels, name: &SettingName, settable: bool) -> Option<&'static str> {
     match name {
         SettingName::QuietTimesHost | SettingName::QuietTimes => Some(labels.setting_effect_round),
-        SettingName::IdleAction => Some(labels.setting_effect_idle),
+        SettingName::IdleAction | SettingName::RestGap => Some(labels.setting_effect_idle),
         SettingName::EvidenceMaxAgeDays => Some(labels.setting_effect_frames),
         SettingName::TouchBackend | SettingName::CaptureBackend | SettingName::HostNextStart => None,
         SettingName::StartEmulator if settable => Some(labels.setting_effect_autostart),

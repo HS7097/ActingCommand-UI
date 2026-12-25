@@ -79,7 +79,8 @@
 //! An account's automatic rules (UI-3e1-b), its quiet times, its idle action and its emulator's
 //! start, are rows of the page's tiers that the main page changes: [`rules`] reads them out of the
 //! same snapshot, a blackout list's entries through the Runtime's own parser (BX-1, 0.12.39), and
-//! spells their changes, a list's in the shape that parser reads.
+//! spells their changes, a list's in the shape that parser reads. How long it has no task before
+//! it rests at home (Workflow #526) is one more, read and checked by [`rest_gap`].
 //!
 //! What a ledger record of a pause's life says (Runtime 0.12.74, #480 PG-2d) is read here too,
 //! as what a pause's receipt says is ([`pause_moment`], beside `pause_answer`); and so is what the
@@ -143,6 +144,7 @@ pub mod lab_answers;
 pub mod matrix;
 pub mod pack;
 pub mod preview;
+pub mod rest_gap;
 pub mod rules;
 pub mod stop;
 
@@ -222,6 +224,8 @@ pub const IDLE_STOP_EMULATOR: &str = IdleAction::StopEmulator.as_str();
 /// IDLE-2's `auto`: only its word, which the thresholds it is built with here do not change.
 pub const IDLE_AUTO: &str =
     IdleAction::Auto(AutoGaps { return_home_min_gap_ms: 0, stop_emulator_min_gap_ms: 0 }).as_str();
+/// Workflow #526 A1's `return_home`, likewise only its word.
+pub const IDLE_RETURN_HOME: &str = IdleAction::ReturnHome(0).as_str();
 
 /// The words of the Runtime process's two priorities (`host.*`), likewise.
 pub const PRIORITY_NORMAL: &str = ProcessPriorityLevel::Normal.token();
@@ -306,6 +310,9 @@ pub struct ReadLane {
     /// owner epoch: the manifest beside the Runtime's programs declares `runtime-client` 25 or
     /// later, and the Runtime of that epoch did not say it has no such member.
     pending_move: Option<(String, bool)>,
+    /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
+    /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
+    config_revision: Option<(String, u64)>,
 }
 
 /// The part `items` as read for the evaluation of one account's needs in one owner epoch:
@@ -352,6 +359,7 @@ impl ReadLane {
             pools_last: None,
             fact_prefixes: None,
             pending_move: None,
+            config_revision: None,
         }
     }
 
@@ -407,6 +415,20 @@ impl ReadLane {
             .is_ok_and(|revision| revision >= crate::host_desk::PENDING_MOVE_REVISION);
         self.pending_move = Some((epoch.to_owned(), asks));
         asks
+    }
+
+    /// Workflow #526: the highest `actingd-config` revision the Runtime of `epoch` declares, by the
+    /// manifest beside its programs, kept for the epoch once read. One that does not read is asked
+    /// again at the next read of the settings.
+    fn config_revision(&mut self, epoch: &str) -> Result<u64, String> {
+        if let Some((read_in, revision)) = &self.config_revision {
+            if read_in == epoch {
+                return Ok(*revision);
+            }
+        }
+        let revision = crate::actingd_config_revision()?;
+        self.config_revision = Some((epoch.to_owned(), revision));
+        Ok(revision)
     }
 
     /// One `ScheduleExplanation` of every instance, without candidate rows.
@@ -639,7 +661,8 @@ impl ReadLane {
                 let version = read.config_version;
                 // #524 509k: beside it, on the same connection, the servers not read yet.
                 let servers = self.ask_servers(&client, &epoch, version);
-                Ok(config_read(epoch, &read.snapshot, version, servers))
+                let revision = self.config_revision(&epoch);
+                Ok(config_read(epoch, &read.snapshot, version, servers, revision))
             }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }
@@ -2123,6 +2146,10 @@ pub enum ValueProblem {
     WrongType,
     OutOfRange,
     SectionCheck,
+    /// The section's check of how long an instance has no task before it rests at home: under
+    /// `auto` it is longer than the gap from which the game is closed ([`rest_gap`]). A change of
+    /// that gap meets it, and one of the idle action that brings `auto` back.
+    RestPastClose,
     RepeatedKey,
     /// `start_emulator` on for an instance whose emulator the Runtime cannot start: one not bound
     /// by discovery (Workflow #429 R-3, 0.12.39).
@@ -2215,10 +2242,7 @@ fn configure_failed(error: RuntimeClientError, switches_backends: bool) -> Confi
         return ConfigOutcome::Conflict { current };
     }
     let why = why_of(top, answer);
-    let key = answer
-        .and_then(|outcome| outcome.value(CONFIG_KEY))
-        .and_then(|value| value.as_str())
-        .map(str::to_owned);
+    let key = refused_key(answer).map(str::to_owned);
     let backend = if switches_backends { backends::refusal(top, answer) } else { None };
     ConfigOutcome::Refused(ConfigRefusal { why, failure: ClientFailure::from(error), key, backend })
 }
@@ -2257,6 +2281,11 @@ fn limit_record(answer: Option<&Outcome>) -> LimitRecord {
     }
 }
 
+/// The key a refusal names.
+fn refused_key(answer: Option<&Outcome>) -> Option<&str> {
+    answer?.value(CONFIG_KEY)?.as_str()
+}
+
 fn value_problem(answer: Option<&Outcome>) -> ValueProblem {
     let problem = answer
         .and_then(|outcome| outcome.value(VALUE_PROBLEM))
@@ -2264,6 +2293,9 @@ fn value_problem(answer: Option<&Outcome>) -> ValueProblem {
     match problem {
         Some(WRONG_TYPE) => ValueProblem::WrongType,
         Some(OUT_OF_RANGE) => ValueProblem::OutOfRange,
+        Some(SECTION_CHECK) if refused_key(answer).is_some_and(rest_gap::is_gap_key) => {
+            ValueProblem::RestPastClose
+        }
         Some(SECTION_CHECK) => ValueProblem::SectionCheck,
         Some(REPEATED_KEY) => ValueProblem::RepeatedKey,
         Some(DISCOVERY_BINDING_REQUIRED) => ValueProblem::DiscoveryBindingRequired,
@@ -2721,6 +2753,16 @@ pub struct ConfigRead {
     /// #524 509d: the device group each instance's entry names, by instance id ([`groups`]);
     /// empty when no entry names one.
     pub device_groups: BTreeMap<String, String>,
+    /// Workflow #526: what each instance that says so drives, an emulator or a phone
+    /// ([`backends::drives`]): asked by [`ConfigRead::drives`].
+    device_kinds: BTreeMap<String, Result<backends::Drives, String>>,
+    /// Workflow #526: each instance's own idle keys in effect, the hidden ones too, by instance id
+    /// ([`rest_gap::idle_rows`]): what [`ConfigRead::rest_gap`] checks by.
+    idle_rows: BTreeMap<String, Vec<ConfigParameter>>,
+    /// Workflow #526: the highest `actingd-config` revision the Runtime declares, which says
+    /// whether it takes [`rules::IdleChoice::RestAtHome`] ([`ConfigRead::idle_offer`]). `Err` when
+    /// its build manifest does not read: why, for the log.
+    pub config_revision: Result<u64, String>,
 }
 
 /// What a snapshot says of the settings the console shows, by the Runtime's own tiers of
@@ -2977,6 +3019,8 @@ pub enum SettingName {
     StartEmulator,
     /// What the Runtime does with an instance that has no task soon.
     IdleAction,
+    /// How long an instance has no task before it rests at home (Workflow #526).
+    RestGap,
     /// Where the MuMu emulator is.
     MumuRoot,
     /// How many days an evidence frame nobody confirmed reading is kept.
@@ -3018,6 +3062,8 @@ pub enum ShownValue {
     Set,
     Flag(bool),
     Number(i64),
+    /// A length of time, in milliseconds.
+    Duration(u64),
     /// A word of the key's range, a path, or a number of another type, as written.
     Word(String),
 }
@@ -3042,6 +3088,7 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::PerInstance(scheduling::INSTANCE_BLACKOUT) => SettingName::QuietTimes,
         KeyName::PerInstance(START_EMULATOR) => SettingName::StartEmulator,
         KeyName::PerInstance(idle::ACTION) => SettingName::IdleAction,
+        KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS) => SettingName::RestGap,
         KeyName::Exact(MUMU_ROOT) => SettingName::MumuRoot,
         KeyName::Exact(EVIDENCE_MAX_AGE_DAYS) => SettingName::EvidenceMaxAgeDays,
         KeyName::Exact(PROCESS_MEMORY_PRIORITY) => SettingName::MemoryPriority,
@@ -3078,9 +3125,8 @@ fn shown_value(value_type: ValueType, value: &FactScalar) -> Option<ShownValue> 
         (None, FactScalar::Boolean(flag)) => ShownValue::Flag(*flag),
         (None, FactScalar::Integer(number)) => ShownValue::Number(*number),
         (None, FactScalar::String(word)) => ShownValue::Word(word.clone()),
-        (None, FactScalar::TimestampMs(ms) | FactScalar::DurationMs(ms)) => {
-            ShownValue::Word(ms.to_string())
-        }
+        (None, FactScalar::DurationMs(ms)) => ShownValue::Duration(*ms),
+        (None, FactScalar::TimestampMs(ms)) => ShownValue::Word(ms.to_string()),
     };
     Some(shown)
 }
@@ -3245,6 +3291,7 @@ fn config_read(
     snapshot: &RuntimeFactSnapshot,
     version: Option<u64>,
     servers: Result<BTreeMap<String, String>, ClientFailure>,
+    config_revision: Result<u64, String>,
 ) -> ConfigRead {
     ConfigRead {
         epoch,
@@ -3255,6 +3302,9 @@ fn config_read(
         backends: backends::read(&snapshot.records),
         idle_action: idle_action_read(&snapshot.records),
         device_groups: groups::read(&snapshot.records),
+        device_kinds: backends::drives(&snapshot.records),
+        idle_rows: rest_gap::idle_rows(&snapshot.records),
+        config_revision,
     }
 }
 
@@ -3545,7 +3595,7 @@ mod tests {
     };
 
     use super::{
-        why_of, LimitRecord, RefusalWhy, acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
+        why_of, LimitRecord, RefusalWhy, ValueProblem, acipb_of, carries_notice, config_parameters_fact_key, failed_pause, idle, idle_action_read,
         lab_record_started, moment_of, named_tap_of, notice_of, pause_answer, pause_verdict,
         NamedTapRefusal,
         ConfigParameterSource, EventType, FactScalar, FactValue, FailedPause, Obstacle,
@@ -4641,8 +4691,33 @@ mod tests {
         );
     }
 
+    /// A change refused by the section's check is told apart by the key it names: the rest's gap,
+    /// an instance's own or the section's, under `auto` longer than the gap the game is closed
+    /// from; any other key of the section is another conflict.
+    #[test]
+    fn a_rest_later_than_the_close_is_told_apart_by_its_key() {
+        let why = |problem: &str, key: &str| {
+            let refused: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "config_value_invalid",
+                "category": "error",
+                "values": {"config_key": key, "config_value_problem": problem},
+            }))
+            .expect("a refusal's form");
+            why_of("config_value_invalid", Some(&refused))
+        };
+        for (problem, key, read) in [
+            ("section_check", "instance.i1.idle.return_home_min_gap_ms", ValueProblem::RestPastClose),
+            ("section_check", "idle.return_home_min_gap_ms", ValueProblem::RestPastClose),
+            ("section_check", "instance.i1.idle.action", ValueProblem::SectionCheck),
+            ("out_of_range", "instance.i1.idle.return_home_min_gap_ms", ValueProblem::OutOfRange),
+        ] {
+            let expected = RefusalWhy::Value { problem: read, range: None };
+            assert_eq!(why(problem, key), expected, "{problem} on {key}");
+        }
+    }
+
     /// A `config.parameters` row `{key, value, source, settable}`.
-    fn parameter(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
+    pub(super) fn parameter(key: &str, value: FactScalar) -> BTreeMap<String, FactScalar> {
         let source = ConfigParameterSource::Default.as_str().to_owned();
         BTreeMap::from([
             ("key".to_owned(), FactScalar::String(key.to_owned())),
@@ -4653,7 +4728,10 @@ mod tests {
     }
 
     /// The snapshot's record of `config.parameters.<section>`.
-    fn parameters(section: &str, rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
+    pub(super) fn parameters(
+        section: &str,
+        rows: Vec<BTreeMap<String, FactScalar>>,
+    ) -> RuntimeFactRecord {
         RuntimeFactRecord {
             scope: RuntimeFactScope::Runtime,
             key: config_parameters_fact_key(section),
@@ -4661,6 +4739,23 @@ mod tests {
             observed_at_unix_ms: 1,
             source: OriginModule::RuntimeFacts,
             ttl_ms: None,
+        }
+    }
+
+    /// What the settings' read makes of `records`, of a Runtime that declares `actingd-config` 58.
+    pub(super) fn read_of(records: Vec<RuntimeFactRecord>) -> super::ConfigRead {
+        super::ConfigRead {
+            epoch: "epoch".to_owned(),
+            version: None,
+            preset: Err(super::PresetProblem::TableMissing),
+            servers: Ok(BTreeMap::new()),
+            settings: super::settings_read(&records),
+            backends: BTreeMap::new(),
+            idle_action: None,
+            device_groups: BTreeMap::new(),
+            device_kinds: super::backends::drives(&records),
+            idle_rows: super::rest_gap::idle_rows(&records),
+            config_revision: Ok(58),
         }
     }
 
@@ -4679,6 +4774,83 @@ mod tests {
         assert_eq!(idle_action_read(&[parameters(idle::SECTION, vec![gap()])]), None);
         let number = parameters(idle::SECTION, vec![parameter(idle::ACTION, FactScalar::Integer(1))]);
         assert_eq!(idle_action_read(&[number]), None);
+    }
+
+    /// Workflow #526: an instance's idle action shows on the settings page, its word with it, and
+    /// so does how long it has no task before it rests, as the time it is. The gap from which its
+    /// game is closed and the section's own keys, which the tiers hide, do not.
+    #[test]
+    fn the_rest_is_shown_and_so_is_its_gap() {
+        let gap = |key: &str| parameter(key, FactScalar::DurationMs(600_000));
+        let records = vec![
+            parameters(
+                "instance",
+                vec![
+                    parameter(
+                        "instance.i1.idle.action",
+                        FactScalar::String("return_home".to_owned()),
+                    ),
+                    gap("instance.i1.idle.return_home_min_gap_ms"),
+                    gap("instance.i1.idle.min_gap_ms"),
+                ],
+            ),
+            parameters(idle::SECTION, vec![gap(idle::RETURN_HOME_MIN_GAP_MS)]),
+        ];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty());
+        let rows = settings.rows(&["i1"]);
+        let idle_row = rows.iter().find(|row| row.name == super::SettingName::IdleAction);
+        assert_eq!(
+            idle_row.map(|row| &row.value),
+            Some(&super::ShownValue::Word(super::IDLE_RETURN_HOME.to_owned()))
+        );
+        let gaps: Vec<_> =
+            rows.iter().filter(|row| row.name == super::SettingName::RestGap).collect();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0].instance.as_deref(), Some("i1"));
+        assert_eq!(gaps[0].value, super::ShownValue::Duration(600_000));
+        assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
+    }
+
+    /// Workflow #526: what an instance drives is its `device_kind` row's word: a phone of either
+    /// system, an iOS one, which names no backend, too; an emulator, with the row or without; and
+    /// not known by a word this console does not know, a value that is no word, or rows among
+    /// which one names no key. A phone set to close its game, as it is by default, is inert.
+    #[test]
+    fn what_an_instance_drives_is_its_rows_word() {
+        use super::backends::Drives;
+        let word = |text: &str| FactScalar::String(text.to_owned());
+        let records = vec![parameters(
+            "instance",
+            vec![
+                parameter("instance.i1.device_kind", word("handset")),
+                parameter("instance.i2.device_kind", word("handset")),
+                parameter("instance.i2.device_system", word("ios")),
+                parameter("instance.i3.device_kind", word("emulator")),
+                parameter("instance.i5.device_kind", word("tablet")),
+                parameter("instance.i6.device_kind", FactScalar::Integer(1)),
+                parameter("instance.i1.idle.action", word("close_app")),
+                parameter("instance.i3.idle.action", word("close_app")),
+                parameter("instance.i5.idle.action", word("close_app")),
+            ],
+        )];
+        let read = read_of(records.clone());
+        for (instance, drives) in [
+            ("i1", Some(Drives::Phone)),
+            ("i2", Some(Drives::Phone)),
+            ("i3", Some(Drives::Emulator)),
+            ("i4", Some(Drives::Emulator)),
+            ("i5", None),
+            ("i6", None),
+        ] {
+            assert_eq!(read.drives(instance).ok(), drives, "{instance}");
+        }
+        for (instance, inert) in [("i1", true), ("i3", false), ("i5", false)] {
+            assert_eq!(read.idle_inert(instance), inert, "{instance}");
+        }
+        let mut keyless = records;
+        keyless.push(parameters("other", vec![BTreeMap::new()]));
+        assert!(read_of(keyless).drives("i4").is_err());
     }
 
     /// #524 509d: the device group each instance's entry names is its row's value; another key of

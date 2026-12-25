@@ -1640,24 +1640,40 @@ pub fn name_runtime_programs(folder: PathBuf) -> bool {
     RUNTIME_PROGRAMS.set(folder).is_ok()
 }
 
-/// The highest `runtime-client` revision the Runtime declares: the second number of
-/// `interfaces.speaks.runtime-client` in the `BUILD-MANIFEST.json` beside its programs
-/// (`RUNTIME_PROGRAMS`). Why not, with the file, when this run named no such folder, or the file
-/// cannot be read, does not parse or declares none.
+/// The highest `runtime-client` revision the Runtime declares (`declared_revision`).
 pub fn runtime_client_revision() -> Result<u64, String> {
+    declared_revision("runtime-client")
+}
+
+/// Workflow #526: the highest `actingd-config` revision the Runtime declares
+/// (`declared_revision`): which values of a setting it takes.
+pub fn actingd_config_revision() -> Result<u64, String> {
+    declared_revision("actingd-config")
+}
+
+/// The highest revision of `interface` the Runtime declares, by the `BUILD-MANIFEST.json` beside
+/// its programs (`RUNTIME_PROGRAMS`, `declared_max`). Why not, with the file, when this run named
+/// no such folder, or the file cannot be read, does not parse or declares none.
+fn declared_revision(interface: &str) -> Result<u64, String> {
     let folder = RUNTIME_PROGRAMS.get().ok_or_else(|| {
         "this run names no folder of the Runtime's programs (no actingd_exe), so no build manifest is read"
             .to_owned()
     })?;
     let path = folder.join("BUILD-MANIFEST.json");
     let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    declared_max(&bytes, interface).map_err(|why| format!("{}: {why}", path.display()))
+}
+
+/// The second number of `interfaces.speaks.<interface>` of the build manifest `bytes`, with or
+/// without a byte order mark; why not, when it does not parse or declares none.
+fn declared_max(bytes: &[u8], interface: &str) -> Result<u64, String> {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let manifest: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     manifest
-        .pointer("/interfaces/speaks/runtime-client/1")
+        .pointer(&format!("/interfaces/speaks/{interface}/1"))
         .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| format!("{}: no interfaces.speaks.runtime-client", path.display()))
+        .ok_or_else(|| format!("no interfaces.speaks.{interface}"))
 }
 
 /// What the guard of a console in root mode (`guard_connections`) says of the Runtime a
@@ -2652,6 +2668,24 @@ mod tests {
         match cause {
             Some(cause) => success.caused_by(cause),
             None => success,
+        }
+    }
+
+    /// The highest revision a build manifest declares of an interface, or why not.
+    #[test]
+    fn a_manifest_declares_the_second_number_of_its_range() {
+        let manifest = br#"{"interfaces": {"speaks": {"actingd-config": [5, 58], "ledger": 3}}}"#;
+        assert_eq!(super::declared_max(manifest, "actingd-config"), Ok(58));
+        let marked = [b"\xef\xbb\xbf".as_slice(), manifest.as_slice()].concat();
+        assert_eq!(super::declared_max(&marked, "actingd-config"), Ok(58));
+        // No range, no such interface, no declaration at all, and no manifest.
+        for (bytes, interface) in [
+            (manifest.as_slice(), "ledger"),
+            (manifest.as_slice(), "runtime-client"),
+            (b"{}".as_slice(), "actingd-config"),
+            (b"".as_slice(), "actingd-config"),
+        ] {
+            assert!(super::declared_max(bytes, interface).is_err(), "{interface}");
         }
     }
 
