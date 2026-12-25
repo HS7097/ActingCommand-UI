@@ -1279,6 +1279,26 @@ const RULE_MAXIMUM_NOT_OPTED_IN: &str = "standard_pack_rule_maximum_not_opted_in
 /// the public projection keeps); the projection drops the alias, both desktops and the images.
 const PLACEMENT_HELD: &str = "emulator_host_placement_held";
 const PLACEMENT_HOLD: &str = "placement_hold";
+/// Workflow #526 rest withheld (Runtime 0.12.181; runtime-host `codes.rs:4024` at b621056f): an
+/// instance whose idle action rests it, free long enough for its rest, that the idle check did
+/// not rest, a `runtime.lifecycle_observed` record (phase `device_state_observed`) at warning
+/// under the instance (`host/idle.rs:532-556, 982-990, 3164-3175`), once per idle stretch and again
+/// when its word changes. Of its values the public projection keeps the vocabulary token
+/// `idle_hold` (contract `outcome/keys.rs:1034`; its words runtime-host `codes.rs:4646-4694`); the
+/// aliases, the task and the times it drops.
+const REST_WITHHELD: &str = "instance_idle_rest_withheld";
+const IDLE_HOLD: &str = "idle_hold";
+/// The shadow measurement's judgment of an emulator instance's touch or capture channel
+/// (Runtime 0.12.181; runtime-host `codes.rs:3755-3763` at b621056f, judged at
+/// `performance/pacing.rs:753, 767, 796`, written at `host/performance.rs:140-176`): a
+/// `runtime.failed` record under the instance, slow
+/// (warning), still slow after its emulator started again (warning), back to normal (info). Of
+/// their values the public projection keeps `signal_kind` (contract `outcome/keys.rs:634`,
+/// `touch_response` or `capture_acquire`); the instance and the microseconds it drops.
+const SIGNAL_SLOW: &str = "perf_signal_slow";
+const SIGNAL_SLOW_UNRESOLVED: &str = "perf_signal_slow_unresolved";
+const SIGNAL_RECOVERED: &str = "perf_signal_recovered";
+const SIGNAL_KIND: &str = "signal_kind";
 /// #524 509y: the records the Runtime writes of a task a settlement holds paused (0.12.163,
 /// PAUSE-LOUD), and of a reading a successful run left unresolved or read again (0.12.161,
 /// MARK-LOUD), each a `runtime.failed` record (`contracts/outcome-codes/runtime-host.json` at
@@ -1443,6 +1463,20 @@ pub enum RuntimeNotice {
     /// `service_twice`, `host_ambiguous` or `changed_meanwhile`). Which desktops, and which
     /// programs ran, the projection drops.
     PlacementHeld { hold: Option<String> },
+    /// `instance_idle_rest_withheld` (warning, Runtime 0.12.181, Workflow #526): the instance's
+    /// idle action rests it, it was free long enough, and the idle check did not rest it. `hold`:
+    /// what held it, the record's `idle_hold`. The record only says why; it changes nothing.
+    RestWithheld { hold: Option<String> },
+    /// `perf_signal_slow` (warning, Runtime 0.12.181): one channel of an emulator instance
+    /// (`signal`, the record's `signal_kind`) stayed at or above its slow limit for its
+    /// sustain time.
+    ChannelSlow { signal: Option<String> },
+    /// `perf_signal_slow_unresolved` (warning): the same channel still slow after the
+    /// instance's emulator started again.
+    ChannelSlowAfterRestart { signal: Option<String> },
+    /// `perf_signal_recovered` (info): the channel judged slow stayed below its limit for its
+    /// recover time; that episode ends.
+    ChannelRecovered { signal: Option<String> },
     /// `policy_task_pause_held` (warning, Runtime 0.12.163, PAUSE-LOUD): a settlement held a task
     /// of the instance paused, so it waits for a person; once per paused dispatch, also across
     /// restarts. `cause`: why, its `pause_cause`; `failure`: the failure, its `failure_code`.
@@ -1482,6 +1516,10 @@ impl RuntimeNotice {
             Self::RuleOutcomeUndeclared => RULE_OUTCOME_UNDECLARED,
             Self::RuleMaximumNotOptedIn => RULE_MAXIMUM_NOT_OPTED_IN,
             Self::PlacementHeld { .. } => PLACEMENT_HELD,
+            Self::RestWithheld { .. } => REST_WITHHELD,
+            Self::ChannelSlow { .. } => SIGNAL_SLOW,
+            Self::ChannelSlowAfterRestart { .. } => SIGNAL_SLOW_UNRESOLVED,
+            Self::ChannelRecovered { .. } => SIGNAL_RECOVERED,
             Self::PauseHeld { .. } => PAUSE_HELD,
             Self::ReadingUnresolved { .. } => READING_UNRESOLVED,
             Self::ReadingRecovered { .. } => READING_RECOVERED,
@@ -1498,7 +1536,7 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the twenty-five codes on top. Any other
+/// family whose public projection's outcome has one of the twenty-nine codes on top. Any other
 /// record is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1557,6 +1595,19 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
         PLACEMENT_HELD => {
             let hold = outcome.value(PLACEMENT_HOLD).and_then(|value| value.as_str());
             RuntimeNotice::PlacementHeld { hold: hold.map(str::to_owned) }
+        }
+        REST_WITHHELD => {
+            let hold = outcome.value(IDLE_HOLD).and_then(|value| value.as_str());
+            RuntimeNotice::RestWithheld { hold: hold.map(str::to_owned) }
+        }
+        SIGNAL_SLOW | SIGNAL_SLOW_UNRESOLVED | SIGNAL_RECOVERED => {
+            let signal =
+                outcome.value(SIGNAL_KIND).and_then(|value| value.as_str()).map(str::to_owned);
+            match outcome.code().as_str() {
+                SIGNAL_SLOW => RuntimeNotice::ChannelSlow { signal },
+                SIGNAL_SLOW_UNRESOLVED => RuntimeNotice::ChannelSlowAfterRestart { signal },
+                _ => RuntimeNotice::ChannelRecovered { signal },
+            }
         }
         PAUSE_HELD => {
             let why = outcome.value(PAUSE_CAUSE).and_then(|value| value.as_str());
@@ -4359,6 +4410,38 @@ mod tests {
         }))
         .expect("a record outcome's form");
         assert_eq!(notice_of(&bare), Some(RuntimeNotice::PlacementHeld { hold: None }));
+        // A rest withheld (0.12.181) and a channel judged slow, still slow, back (0.12.181), as
+        // the public projection hands them on: only `idle_hold`, `signal_kind`.
+        for hold in ["next_work_close", "other_in_front", "handset_unready"] {
+            let projected: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "instance_idle_rest_withheld",
+                "category": "warning",
+                "values": {"idle_hold": hold},
+            }))
+            .expect("a record outcome's form");
+            let notice = RuntimeNotice::RestWithheld { hold: Some(hold.to_owned()) };
+            assert_eq!(notice.code(), "instance_idle_rest_withheld");
+            assert_eq!(notice_of(&projected), Some(notice), "{hold}");
+        }
+        let signal = || Some("capture_acquire".to_owned());
+        for (code, category, notice) in [
+            ("perf_signal_slow", "warning", RuntimeNotice::ChannelSlow { signal: signal() }),
+            (
+                "perf_signal_slow_unresolved",
+                "warning",
+                RuntimeNotice::ChannelSlowAfterRestart { signal: signal() },
+            ),
+            ("perf_signal_recovered", "info", RuntimeNotice::ChannelRecovered { signal: signal() }),
+        ] {
+            let projected: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": {"signal_kind": "capture_acquire"},
+            }))
+            .expect("a record outcome's form");
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
         // #524 509y: a task held paused, with why and the failure; a reading left unresolved and
         // read again, with its problem; as projected, the task and the reading's id dropped.
         let held: Outcome = serde_json::from_value(serde_json::json!({

@@ -268,7 +268,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 61],
+    pub fields: [(&'static str, &'static str); 63],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -282,6 +282,12 @@ pub struct Labels {
     /// `contracts/outcome-codes/runtime-host.json` at 1f15b562): what held a placement of the
     /// emulator host program on the desktop its setting names, as the Runtime says it, no more.
     pub placement_holds: [(&'static str, &'static str); 5],
+    /// `idle_hold`, by wire value (Runtime 0.12.181, Workflow #526 rest withheld; runtime-host
+    /// `codes.rs:4646-4694` at b621056f): what held a rest an instance was free long enough for.
+    pub idle_holds: [(&'static str, &'static str); 18],
+    /// `signal_kind`, by wire value (runtime-host `codes.rs:3796-3806` at b621056f): which channel
+    /// the shadow measurement judged.
+    pub signal_kinds: [(&'static str, &'static str); 4],
     /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
@@ -1205,6 +1211,16 @@ pub struct Labels {
     /// as the Runtime says it; nothing of what may come of it.
     pub notice_placement_held: &'static str,
     pub notice_placement_held_detail: &'static str,
+    /// A rest withheld, a channel slow, still slow after a restart, back (Runtime 0.12.181):
+    /// each short and in detail, only what is and why.
+    pub notice_rest_withheld: &'static str,
+    pub notice_rest_withheld_detail: &'static str,
+    pub notice_channel_slow: &'static str,
+    pub notice_channel_slow_detail: &'static str,
+    pub notice_channel_slow_restart: &'static str,
+    pub notice_channel_slow_restart_detail: &'static str,
+    pub notice_channel_recovered: &'static str,
+    pub notice_channel_recovered_detail: &'static str,
     /// #524 509y: a task held paused (Runtime 0.12.163), and a reading a successful run left
     /// unresolved or read again (0.12.161), each short and in detail.
     pub notice_pause_held: &'static str,
@@ -3103,6 +3119,8 @@ pub const ZH: Labels = Labels {
         ("cause_code", "原因码"),
         ("switch_step", "卡在哪一步"),
         ("placement_hold", "挡着的原因"),
+        ("idle_hold", "没歇的原因"),
+        ("signal_kind", "哪条通道"),
         ("pause_cause", "挂住的原因"),
         ("reading_problem", "读数的问题"),
         ("acipb_problem", "没按的原因"),
@@ -3194,6 +3212,32 @@ pub const ZH: Labels = Labels {
         ("service_twice", "模拟器的服务起了两份"),
         ("host_ambiguous", "主程序不止一个，分不清是哪个"),
         ("changed_meanwhile", "读的时候和动手前情况变了"),
+    ],
+    idle_holds: [
+        ("paused", "调度暂停着（这个应用的、全部的，或恢复以后的重连还在排队）"),
+        ("player_held", "有人在上号（这个应用，或同一台设备上的另一个应用）"),
+        ("person_wait", "在等人处理（这个应用，或同一台设备上的另一个应用）"),
+        ("fenced", "被围住了（这个应用，或同一台设备上的另一个应用）"),
+        ("blackout", "在免打扰时段里"),
+        ("emulator_off", "模拟器没开着"),
+        ("front_unknown", "不知道这台设备前台是哪个应用"),
+        ("other_in_front", "前台是同一台设备上的另一个应用，它的空闲时设定不歇"),
+        ("no_plan", "调度还没排出计划"),
+        ("run_uncounted", "计划还没算上刚跑完的那次任务"),
+        ("plan_outdated", "计划是在设备上次被用之前排的"),
+        ("task_due", "有任务到点了"),
+        ("reading_due", "有读数到点要刷新"),
+        ("next_work_close", "下一个任务或读数离得太近，不到「至少空多久才回主页歇着」"),
+        ("device_cannot_rest", "手机在「按空闲时长自动选」下不歇，只有选「回主页歇着」才歇"),
+        ("handset_unready", "手机这会儿不能歇（没绑好、被占着、自检没过、被围住，或不知道屏幕亮着没有）"),
+        ("failed_stop_hold", "上次空闲时关模拟器没成功，空闲动作被扣着"),
+        ("abandoned_on_key", "定下要歇的那一刻情况变了（暂停、排队的请求、新的计划或前台换了），下次检查再定"),
+    ],
+    signal_kinds: [
+        ("touch_response", "触控"),
+        ("capture_acquire", "截图"),
+        ("timer", "主机的计时探针"),
+        ("message", "主机的消息探针"),
     ],
     pause_causes: [
         ("severe_failure", "严重失败"),
@@ -3822,6 +3866,14 @@ pub const ZH: Labels = Labels {
     notice_named_tap_not_a_package: "没按：指名的不是安卓包名",
     notice_named_tap_not_a_package_detail: "一次点按指名的应用不是合格的安卓包名（至少两段、用点隔开，每段字母开头，后面只有字母、数字或下划线，最长 256 字节），Runtime 检查请求时就拒了，什么都没按。要写窗口所属应用的安卓包名，和 named_tap.allowed_application_ids 里写的一样。这种拒绝只回给发请求的那一方，账本里不记",
     notice_placement_held_detail: "这个应用的模拟器要启动前，本该把模拟器的主程序搬到设置里定的桌面（后台或前台），这次有东西挡着，没搬，也没有因此启动或关掉任何程序；启动照常进行，主程序在厂商的命令行把它拉起的地方。挡着的原因见下一行。同一个原因在一段间隔里只记一次（emulator_host.placement_spacing_ms）",
+    notice_rest_withheld: "空了够久，却没回主页歇着",
+    notice_rest_withheld_detail: "这个应用的空闲时设定会让它回主页歇着，它也已经空了够久，这次空闲检查还是没让它歇，原因见下一行。同一段空闲里只记一次，原因变了再记一次。这一条只说为什么没歇，不改变歇不歇",
+    notice_channel_slow: "这台的触控或截图一直慢",
+    notice_channel_slow_detail: "Runtime 测速发现这个模拟器的一条通道（见下一行）一直超过它的慢线，持续够了设定的时长。通道恢复正常以后会再记一条",
+    notice_channel_slow_restart: "模拟器重启以后还是慢",
+    notice_channel_slow_restart_detail: "记下变慢以后，这个模拟器又被启动过（不管是谁启动的），启动以后同一条通道（见下一行）还是一直慢。每次变慢只记一次",
+    notice_channel_recovered: "触控或截图不慢了",
+    notice_channel_recovered_detail: "之前记下变慢的那条通道（见下一行）在设定的时长里一直正常，这次变慢到此结束，不用处理",
     account_pause_watching: "还没收到确认，正在看它立住没有…",
     account_pause_late: "确认得晚：这个应用已暂停调度",
     account_pause_not_held: "这次暂停没有立住：现在这个应用没有暂停，可以再按一次",
@@ -5165,6 +5217,8 @@ pub const EN: Labels = Labels {
         ("cause_code", "Cause Code"),
         ("switch_step", "Step That Failed"),
         ("placement_hold", "What Held It"),
+        ("idle_hold", "Why It Did Not Rest"),
+        ("signal_kind", "Which Channel"),
         ("pause_cause", "Why It Is Held"),
         ("reading_problem", "Reading Problem"),
         ("acipb_problem", "Why Not Pressed"),
@@ -5256,6 +5310,32 @@ pub const EN: Labels = Labels {
         ("service_twice", "The emulator's service was running twice"),
         ("host_ambiguous", "More than one host program ran, and which one could not be told"),
         ("changed_meanwhile", "What was read changed before anything was done"),
+    ],
+    idle_holds: [
+        ("paused", "Scheduling is paused (this application's, all of it, or the resume's reconnect still queued)"),
+        ("player_held", "A player holds it (this application, or another one on the same device)"),
+        ("person_wait", "It waits for a person (this application, or another one on the same device)"),
+        ("fenced", "It is fenced (this application, or another one on the same device)"),
+        ("blackout", "A quiet time covers it"),
+        ("emulator_off", "Its emulator is not running"),
+        ("front_unknown", "Which application is in front on the device is not known"),
+        ("other_in_front", "Another application of the device is in front, and its idle setting rests nothing"),
+        ("no_plan", "The scheduler has made no plan yet"),
+        ("run_uncounted", "The plan does not count the run that just ended"),
+        ("plan_outdated", "The plan was made before the device was last in use"),
+        ("task_due", "A task is due"),
+        ("reading_due", "A reading is due to be refreshed"),
+        ("next_work_close", "The next task or reading is closer than “Rest at home when free for at least” allows"),
+        ("device_cannot_rest", "A phone does not rest under “choose by the idle time”; only “Rest at Home” rests it"),
+        ("handset_unready", "The phone cannot rest now (not bound, held, its self-check failed, fenced, or its screen not known awake)"),
+        ("failed_stop_hold", "An idle stop of the emulator failed, and its idle actions are held back"),
+        ("abandoned_on_key", "Things changed as the rest was about to begin (a pause, a queued request, a new plan, another application in front); the next check decides again"),
+    ],
+    signal_kinds: [
+        ("touch_response", "Touch"),
+        ("capture_acquire", "Capture"),
+        ("timer", "The host's timer probe"),
+        ("message", "The host's message probe"),
     ],
     pause_causes: [
         ("severe_failure", "a severe failure"),
@@ -5884,6 +5964,14 @@ pub const EN: Labels = Labels {
     notice_named_tap_not_a_package: "Not Pressed: Not an Android Package Name",
     notice_named_tap_not_a_package_detail: "A tap named an application by something that is no Android package name (two or more parts joined by dots, each a letter followed by letters, digits or underscores, at most 256 bytes), and the Runtime's check of the request refused it: nothing was pressed. Name the Android package of the window's application, as named_tap.allowed_application_ids lists it. This refusal is answered to the sender alone and is not recorded in the ledger",
     notice_placement_held_detail: "Before this application's emulator started, the emulator host program was to be put on the desktop the settings name (background or foreground), and something held it: it was not moved, and nothing was started or ended for it. The start went on, the host program where the vendor's command line brings it up. What held it is on the next line. One reason is told once within a spacing (emulator_host.placement_spacing_ms)",
+    notice_rest_withheld: "Free Long Enough, Yet Not Rested at Home",
+    notice_rest_withheld_detail: "This application's idle setting rests it at home, and it had been free long enough, yet this idle check did not rest it; why is on the next line. Told once in a stretch of idle time, and again when the reason changes. It only says why; it changes nothing",
+    notice_channel_slow: "Touch or Capture Stays Slow",
+    notice_channel_slow_detail: "The Runtime's measurement found one channel of this emulator (on the next line) at or above its slow limit for the time set. Another record follows when it is back to normal",
+    notice_channel_slow_restart: "Still Slow After the Emulator Restarted",
+    notice_channel_slow_restart_detail: "Since it was found slow, this emulator was started again (by whoever), and the same channel (on the next line) stayed slow after the start. Told once each time it turns slow",
+    notice_channel_recovered: "Touch or Capture Is No Longer Slow",
+    notice_channel_recovered_detail: "The channel found slow (on the next line) stayed normal for the time set; that slow spell is over, and nothing needs doing",
     account_pause_watching: "Not confirmed yet: watching whether the pause took hold…",
     account_pause_late: "Confirmed late: this application's scheduling is paused",
     account_pause_not_held: "This pause did not take hold: this application is not paused now. You can press it again",
@@ -7003,6 +7091,16 @@ impl Labels {
     /// itself.
     pub fn placement_hold<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.placement_holds, wire).unwrap_or(wire)
+    }
+
+    /// The words of what held a rest (`idle_hold`), or the wire token itself.
+    pub fn idle_hold<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.idle_holds, wire).unwrap_or(wire)
+    }
+
+    /// The words of a judged channel (`signal_kind`), or the wire token itself.
+    pub fn signal_kind<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.signal_kinds, wire).unwrap_or(wire)
     }
 
     /// #524 509y: the words of why a task is held paused, or the wire token itself.
