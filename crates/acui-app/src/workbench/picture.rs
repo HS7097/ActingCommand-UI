@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use acui_source::live_view::{LiveEnd, LiveStatus, NotOpened, Opened};
 use acui_source::workbench::preview::{
     CaptureFailure, FrameFailure, FrameKey, FrameOrigin, FrameSeen, Overlay,
 };
@@ -72,6 +73,55 @@ pub struct Pictures {
     overlays_on: bool,
     /// How many refreshes were pressed this run: the last one's ticket.
     refreshes_issued: u64,
+    /// The console's live view of the device whose picture shows (Runtime 0.12.182 on;
+    /// `live_view`): while it shows frames the picture thread follows nothing (the coordinator's
+    /// rulings of 12-20, item 6), and once it is down the stored picture comes back, with why.
+    live: Live,
+}
+
+/// The live view asked for, under a generation of its own.
+#[derive(Default)]
+struct Live {
+    /// The application it was asked for: any application of a device shows that device.
+    alias: Option<String>,
+    generation: u64,
+    now: LiveNow,
+}
+
+/// How the live view goes.
+#[derive(Debug, Clone, Default)]
+pub enum LiveNow {
+    #[default]
+    Off,
+    Opening,
+    /// Open, as its open answered; the latest status its surface said, and the frame shown.
+    Showing { opened: Opened, status: Option<LiveStatus>, frame: Option<LiveFrameSeen> },
+    Down(LiveDown),
+}
+
+/// The frame of the live view shown: when it was taken, which application's session took it
+/// (any of the device's may have), and its size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveFrameSeen {
+    pub captured_at_ms: u64,
+    pub session_alias: Option<String>,
+    pub size: (u32, u32),
+}
+
+/// Why the live view is down, and the stored picture shows instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveDown {
+    NotOpened(NotOpened),
+    /// It lapsed, lost its connection, outgrew its surface or its writer stopped beating: it is
+    /// opened again in a moment (`ReopenPace`).
+    Reopening,
+    /// It ended, by its end's word, and does not open again (`LiveEnd::after`).
+    Ended(LiveEnd),
+    /// It was opened too often in a minute (`ReopenPace`): tried again when the device is picked
+    /// again.
+    GaveUp,
+    /// The live view's thread is gone.
+    NoThread(String),
 }
 
 /// The frame the window shows.
@@ -357,6 +407,9 @@ pub enum PictureView {
         overlay: OverlayView,
         aspect: Option<(u32, u32)>,
     },
+    /// The live view shows a frame: its latest status, if read yet, and the frame. Nothing is
+    /// drawn on it: a live frame names no run whose recognition it could be matched to.
+    Live { status: Option<LiveStatus>, frame: LiveFrameSeen },
 }
 
 /// What is drawn on the frame shown.
@@ -797,9 +850,95 @@ impl Pictures {
         self.shown.as_ref().filter(|shown| shown.alias == alias).map(|shown| shown.frame.sequence)
     }
 
+    /// The live view to follow now that the window would show `target`'s live view, if anything:
+    /// another application, or none, is a new generation, and a view that is down for the same one
+    /// is not asked again (it is when the device is picked again). `None` when nothing changes.
+    pub fn live_sync(&mut self, target: Option<&str>) -> Option<(u64, Option<String>)> {
+        if self.live.alias.as_deref() == target {
+            return None;
+        }
+        self.live.generation += 1;
+        self.live.alias = target.map(str::to_owned);
+        self.live.now = if target.is_some() { LiveNow::Opening } else { LiveNow::Off };
+        Some((self.live.generation, self.live.alias.clone()))
+    }
+
+    /// Whether what the live view's thread says of `alias` under `generation` is for the view
+    /// asked for now.
+    fn live_is(&self, alias: &str, generation: u64) -> bool {
+        self.live.generation == generation && self.live.alias.as_deref() == Some(alias)
+    }
+
+    /// The view opened: the stored picture stops being followed (`Model::preview_target`).
+    pub fn live_opened(&mut self, alias: &str, generation: u64, opened: Opened) -> bool {
+        if !self.live_is(alias, generation) {
+            return false;
+        }
+        self.live.now = LiveNow::Showing { opened, status: None, frame: None };
+        true
+    }
+
+    /// The latest status of the view: whether it is another than the one held.
+    pub fn live_status(&mut self, alias: &str, generation: u64, status: LiveStatus) -> bool {
+        if !self.live_is(alias, generation) {
+            return false;
+        }
+        match &mut self.live.now {
+            LiveNow::Showing { status: held, .. } if *held != Some(status) => {
+                *held = Some(status);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A frame of the view landed: `Some(first)` when it is to be shown, `first` when no frame
+    /// of this view showed before.
+    pub fn live_frame(&mut self, alias: &str, generation: u64, seen: LiveFrameSeen) -> Option<bool> {
+        if !self.live_is(alias, generation) {
+            return None;
+        }
+        match &mut self.live.now {
+            LiveNow::Showing { frame, .. } => {
+                let first = frame.as_ref().is_none_or(|held| held.size != seen.size);
+                *frame = Some(seen);
+                Some(first)
+            }
+            _ => None,
+        }
+    }
+
+    /// The view is down, and why: the stored picture comes back.
+    pub fn live_down(&mut self, alias: &str, generation: u64, why: LiveDown) -> bool {
+        if !self.live_is(alias, generation) {
+            return false;
+        }
+        self.live.now = LiveNow::Down(why);
+        true
+    }
+
+    /// The live view's thread is gone: nothing asks for a view again this run.
+    pub fn live_lost(&mut self, why: String) {
+        self.live.now = LiveNow::Down(LiveDown::NoThread(why));
+    }
+
+    /// Whether the live view of `alias` is open: then the picture thread follows nothing.
+    pub fn live_shows(&self, alias: &str) -> bool {
+        self.live.alias.as_deref() == Some(alias) && matches!(self.live.now, LiveNow::Showing { .. })
+    }
+
+    /// Why the live view of `alias` is down, while it is.
+    pub fn live_down_for(&self, alias: &str) -> Option<&LiveDown> {
+        match &self.live.now {
+            LiveNow::Down(why) if self.live.alias.as_deref() == Some(alias) => Some(why),
+            _ => None,
+        }
+    }
+
     /// The picture area of `account`, the one `account` gave, or of none, with the Runtime as
     /// `link` tells it and its gate, at `now_ms`; `ratios`, the picture proportions its game's
-    /// standard pack declares, if it declares any.
+    /// standard pack declares, if it declares any. The live view's frame, while it shows one of
+    /// `account` and the Runtime answers.
     pub fn view(
         &self,
         account: Option<&str>,
@@ -813,6 +952,13 @@ impl Pictures {
         };
         if gate == PreviewGate::Withdrawn {
             return PictureView::Withdrawn;
+        }
+        if let (LinkNow::Online(_), LiveNow::Showing { status, frame: Some(frame), .. }) =
+            (&link, &self.live.now)
+        {
+            if self.live.alias.as_deref() == Some(alias) {
+                return PictureView::Live { status: *status, frame: frame.clone() };
+            }
         }
         let known = self.known.get(alias);
         let offline = match link {

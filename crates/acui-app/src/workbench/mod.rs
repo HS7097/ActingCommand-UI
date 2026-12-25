@@ -87,6 +87,7 @@ pub mod actions;
 pub mod add;
 pub mod card;
 pub mod goals;
+pub mod live_view;
 pub mod model;
 pub mod paint;
 pub mod panel;
@@ -146,6 +147,8 @@ pub struct Reading {
     tools: Result<Sender<Job>, String>,
     /// The picture's thread, or why there is none; and what it read.
     preview: Result<Sender<Order>, String>,
+    /// The live view's thread (`live_view`), or why there is none.
+    live_view: Result<Sender<live_view::Order>, String>,
     preview_tally: Arc<PreviewTally>,
     /// A run of `packs` was asked for while minimized: it runs when the window is back.
     names_owed: bool,
@@ -211,6 +214,19 @@ impl Reading {
         }
         Ok(())
     }
+
+    /// `order` to the live view's thread, as `send_preview` to the picture's.
+    fn send_live_view(&mut self, order: live_view::Order) -> Result<(), String> {
+        let Ok(sender) = &self.live_view else {
+            return Ok(());
+        };
+        if sender.send(order).is_err() {
+            let why = format!("{} ended", live_view::THREAD);
+            self.live_view = Err(why.clone());
+            return Err(why);
+        }
+        Ok(())
+    }
 }
 
 /// The reading threads, once the workbench is up, the picture's reading a frame at most every
@@ -252,6 +268,12 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
     if let Err(why) = &preview {
         preview::thread_failed(ui, why.clone());
     }
+    let live_view =
+        live_view::spawn(launcher.state_root.clone()).map_err(|error| error.to_string());
+    if let Err(why) = &live_view {
+        report::log(live_view::THREAD, &format!("no live view thread: {why}"));
+        ui.model.borrow_mut().pictures_mut().live_lost(why.clone());
+    }
     let shown_check = Timer::default();
     shown_check.start(TimerMode::Repeated, SHOWN_CHECK, check_shown);
     *ui.reading.borrow_mut() = Some(Reading {
@@ -263,6 +285,7 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
         tools,
         preview,
         preview_tally,
+        live_view,
         names_owed: false,
         autostart_owed: false,
         shown,

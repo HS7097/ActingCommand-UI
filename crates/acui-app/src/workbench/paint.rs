@@ -19,6 +19,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::device_resume::{miss_lines, MissWords, ResumeLanded};
 use acui_source::host_desk::{HeldBy, HostDesk, HostMismatch, HostNow};
+use acui_source::live_view::{LiveEnd, LivePause, LiveState, LiveStatus, NotOpened};
 use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
@@ -75,8 +76,8 @@ use super::goals::{GoalBars, GoalSaid, GoalsView, OtherNeed, PickSaid, PickerVie
 use super::model::{Fault, PanelAccount, PanelView, Page, RightTab};
 use super::panel::Readings;
 use super::picture::{
-    DimWhy, Doing, EmptyWhy, Offline, Origin, OverlayView, PictureView, RefreshHold, RefreshWhyNot,
-    Refreshed, Unread,
+    DimWhy, Doing, EmptyWhy, LiveDown, LiveFrameSeen, Offline, Origin, OverlayView, PictureView,
+    RefreshHold, RefreshWhyNot, Refreshed, Unread,
 };
 use super::preview;
 use super::rescue::{Button, ButtonWhy, RescueHold, RescueRows, RescueView, Rescued, Watch};
@@ -327,11 +328,17 @@ pub fn picture(ui: &Ui) {
     let (empty, empty_failed) = match &view {
         PictureView::NoAccount => (labels.picture_no_account.to_owned(), false),
         // UI-3d says why it was taken down.
-        PictureView::Withdrawn | PictureView::Frame { .. } => (String::new(), false),
+        PictureView::Withdrawn | PictureView::Frame { .. } | PictureView::Live { .. } => {
+            (String::new(), false)
+        }
         PictureView::Empty { why } => empty_text(labels, why),
     };
     window.set_picture_empty(empty.into());
     window.set_picture_empty_failed(empty_failed);
+    if let PictureView::Live { status, frame } = &view {
+        live_picture(ui, &window, labels, status.as_ref(), frame);
+        return;
+    }
     let PictureView::Frame { captured_at_ms, age, origin, dim, overlay, aspect } = &view else {
         if window.get_picture_ready() {
             window.set_picture_ready(false);
@@ -393,8 +400,106 @@ pub fn picture(ui: &Ui) {
     if let Some((width, height)) = aspect {
         hint.push(fill(labels.picture_aspect_undeclared, &[&format!("{width}:{height}")]));
     }
+    // The live view is down: the stored picture shows, and why it is not live.
+    let down = {
+        let model = ui.model.borrow();
+        model.picture_account().and_then(|alias| model.pictures().live_down_for(alias).cloned())
+    };
+    if let Some(why) = down {
+        hint.push(live_down_text(labels, &why));
+    }
     window.set_picture_hint(hint.join("\n").into());
     window.set_picture_ready(true);
+}
+
+/// A frame of the live view (Runtime 0.12.182 on): in the corner that it is live and at what
+/// rate, or that it follows the device's work or is paused; under it that it is the device's,
+/// naming the application whose session took it when that is another; nothing drawn on it, a live
+/// frame naming no run; and under it why it may not move.
+fn live_picture(
+    ui: &Ui,
+    window: &WorkbenchWindow,
+    labels: &Labels,
+    status: Option<&LiveStatus>,
+    frame: &LiveFrameSeen,
+) {
+    let account = ui.model.borrow().picture_account().map(str::to_owned);
+    let (corner, warn) = match status.map(|status| (status.state, status.fps_cap)) {
+        None => (labels.live_corner_opening.to_owned(), false),
+        Some((LiveState::Live, cap)) => (fill(labels.live_corner, &[&cap.to_string()]), false),
+        Some((LiveState::FollowingWork { .. }, _)) => (labels.live_corner_work.to_owned(), false),
+        Some((LiveState::Paused { .. }, _)) => (labels.live_corner_paused.to_owned(), true),
+        Some((LiveState::Ended { .. }, _)) => (labels.live_corner_ended.to_owned(), true),
+    };
+    window.set_picture_corner(corner.into());
+    window.set_picture_corner_warn(warn);
+    window.set_picture_dimmed(false);
+    window.set_picture_banner(SharedString::new());
+    let origin = match &frame.session_alias {
+        Some(member) if account.as_deref() != Some(member.as_str()) => {
+            fill(labels.live_origin_member, &[member])
+        }
+        _ => labels.live_origin.to_owned(),
+    };
+    window.set_picture_origin(origin.into());
+    picture_overlay(window, None);
+    window.set_picture_overlays_offered(false);
+    let hint = match status.map(|status| status.state) {
+        Some(LiveState::FollowingWork { .. }) => labels.live_hint_work,
+        Some(LiveState::Paused { pause, .. }) => match pause {
+            LivePause::HostBusy => labels.live_pause_host_busy,
+            LivePause::InstanceFenced => labels.live_pause_fenced,
+            LivePause::DeviceLent => labels.live_pause_lent,
+            LivePause::SessionClosed => labels.live_pause_session_closed,
+            LivePause::BackendNotStreaming => labels.live_pause_not_streaming,
+            LivePause::CaptureFailed => labels.live_pause_capture_failed,
+        },
+        Some(LiveState::Live | LiveState::Ended { .. }) | None => "",
+    };
+    window.set_picture_hint(hint.into());
+    window.set_picture_ready(true);
+}
+
+/// Why the stored picture shows in place of the live view, in a line under it.
+fn live_down_text(labels: &Labels, why: &LiveDown) -> String {
+    let reason = match why {
+        LiveDown::NotOpened(NotOpened::RuntimeTooOld(revision)) => {
+            fill(labels.live_down_too_old, &[&revision.to_string()])
+        }
+        LiveDown::NotOpened(NotOpened::RevisionUnread(_)) => labels.live_down_unread.to_owned(),
+        LiveDown::NotOpened(NotOpened::NoConnection(_)) => {
+            labels.live_down_no_connection.to_owned()
+        }
+        LiveDown::NotOpened(NotOpened::Refused(failure)) => {
+            match failure.runtime_code.as_deref() {
+                Some("live_view_streams_exhausted") => labels.live_down_exhausted.to_owned(),
+                Some("live_view_unsupported") => labels.live_down_unsupported.to_owned(),
+                Some(code) => fill(labels.live_down_refused, &[code]),
+                None => fill(labels.live_down_refused, &[failure.code]),
+            }
+        }
+        LiveDown::NotOpened(NotOpened::Surface(_)) => labels.live_down_surface.to_owned(),
+        LiveDown::NotOpened(NotOpened::Platform) => labels.live_down_platform.to_owned(),
+        LiveDown::Reopening => labels.live_down_reopening.to_owned(),
+        LiveDown::Ended(end) => fill(labels.live_down_ended, &[end_word(*end)]),
+        LiveDown::GaveUp => labels.live_down_gave_up.to_owned(),
+        LiveDown::NoThread(_) => labels.live_down_no_thread.to_owned(),
+    };
+    fill(labels.live_down, &[&reason])
+}
+
+/// A live view's end, as the wire spells it.
+fn end_word(end: LiveEnd) -> &'static str {
+    match end {
+        LiveEnd::Closed => "closed",
+        LiveEnd::Expired => "expired",
+        LiveEnd::ConnectionClosed => "connection_closed",
+        LiveEnd::InstanceRemoved => "instance_removed",
+        LiveEnd::RuntimeStopping => "runtime_stopping",
+        LiveEnd::StreamFailed => "stream_failed",
+        LiveEnd::GeometryOutgrew => "geometry_outgrew",
+        LiveEnd::InternalFailure => "internal_failure",
+    }
 }
 
 /// What is drawn on the frame: its targets' boxes, without words, and its inputs' points as

@@ -2065,6 +2065,11 @@ impl Model {
         if self.preview_gate(alias) != PreviewGate::Open {
             return None;
         }
+        // The console's live view: once it is open the stored picture, whose frames are on the
+        // disk, is not followed (the coordinator's rulings of 12-20, item 6).
+        if self.pictures.live_shows(alias) {
+            return None;
+        }
         let fast = instance.activity.as_ref().is_some_and(|activity| {
             matches!(
                 activity.kind,
@@ -2082,6 +2087,21 @@ impl Model {
             head: self.ledger_head,
             fast,
         })
+    }
+
+    /// The application whose device's live view is to show now, if any: as for the picture
+    /// thread (`preview_target`), the one whose picture shows, on the main page of a window not
+    /// minimized, while the Runtime answers and lists it and its gate is open.
+    pub fn live_target(&self) -> Option<String> {
+        if !self.picture_tab_shows() {
+            return None;
+        }
+        let Link::Online { .. } = &self.link else {
+            return None;
+        };
+        let alias = self.picture_account()?;
+        self.instances.iter().find(|instance| instance.alias == alias)?;
+        (self.preview_gate(alias) == PreviewGate::Open).then(|| alias.to_owned())
     }
 
     /// What the picture thread is to do now (`preview::sync`).
