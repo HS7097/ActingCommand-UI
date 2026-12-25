@@ -233,12 +233,15 @@ impl Lane {
         }
     }
 
-    /// The connection's io timeout.
+    /// The connection's io timeout. The resource readings' is the picture's (`PREVIEW_IO`): on
+    /// 12-25 a handset's `PoolView` took 10 to 14 s nine times while the Runtime answered slowly,
+    /// and at 10 s each was cut off as `runtime_receipt_header_failed`, its socket's read timing
+    /// out before the receipt's deadline (runtime-client b621056f `ipc.rs:245-272`).
     fn io(self) -> Duration {
         match self {
             Self::Live => secs(5),
             Self::Slow => secs(20),
-            Self::Panel => secs(10),
+            Self::Panel => secs(20),
         }
     }
 }
