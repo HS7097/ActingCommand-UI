@@ -926,6 +926,9 @@ pub struct Labels {
     /// effect); a warning of the Runtime (the Lab's words).
     pub runners_title: &'static str,
     pub runners_reread: &'static str,
+    /// Under the title, in grey: which programs these are, by the names a person looks for, and
+    /// what this section does for now.
+    pub runners_hint: &'static str,
     pub runners_reading: &'static str,
     pub runners_no_settings: &'static str,
     pub runners_no_root: &'static str,
@@ -3823,6 +3826,7 @@ pub const ZH: Labels = Labels {
     add_idle_unreported: "Runtime 报来的设置里没有它",
     runners_title: "外部程序",
     runners_reread: "重读",
+    runners_hint: "MAA、MaaFramework 这类外部程序都在这一节：现在能看登记了哪些、文件好不好；加、减、更新随后加上",
     runners_reading: "正在读取：要问这个安装的 Lab，并核对每个程序的文件，可能要一会儿",
     runners_no_settings: "读不了：监控台的设置读不出，找不到安装文件夹（原因见上方红条）",
     runners_no_root: "读不了：这个监控台找不到它的安装文件夹（{}）",
@@ -6038,6 +6042,7 @@ pub const EN: Labels = Labels {
     add_idle_unreported: "the Runtime's settings do not report it",
     runners_title: "External Runners",
     runners_reread: "Read Again",
+    runners_hint: "External programs such as MAA and MaaFramework are here: which are registered and whether their files are sound, for now; adding, removing and updating come next",
     runners_reading: "Reading: this asks the installation's Lab and checks every program's files, which can take a while",
     runners_no_settings: "Not read: the console's settings cannot be read, so there is no installation folder (the red bar above says why)",
     runners_no_root: "Not read: this console cannot find its installation folder ({})",

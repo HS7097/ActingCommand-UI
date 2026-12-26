@@ -888,6 +888,7 @@ export global Strings {
     // again", and a runner's toggle of every file's line.
     in property <string> runners-title;
     in property <string> runners-reread;
+    in property <string> runners-hint;
     in property <string> runners-files-show;
     in property <string> runners-files-hide;
     in property <string> config-file;
@@ -7316,6 +7317,16 @@ export component WorkbenchWindow inherits Window {
                                                 root.runners-reread();
                                             }
                                         }
+                                    }
+                                    // Which programs these are, in grey: a person looks for them by
+                                    // the names they know.
+                                    Text {
+                                        text: Strings.runners-hint;
+                                        font-size: Scale.grey-font;
+                                        color: Look.text-caption;
+                                        wrap: word-wrap;
+                                        min-height: self.preferred-height;
+                                        vertical-stretch: 0;
                                     }
                                     if root.runners.status != "": Notice {
                                         text: root.runners.status;

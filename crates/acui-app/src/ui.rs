@@ -1612,6 +1612,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_add_reread_operation(labels.add_reread_operation.into());
     global.set_runners_title(labels.runners_title.into());
     global.set_runners_reread(labels.runners_reread.into());
+    global.set_runners_hint(labels.runners_hint.into());
     global.set_runners_files_show(labels.runners_files_show.into());
     global.set_runners_files_hide(labels.runners_files_hide.into());
     global.set_config_file(labels.config_file.into());
