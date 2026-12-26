@@ -1408,6 +1408,12 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::add::recover_pressed(&ui);
         }
     });
+    // Slice E4: "Hold to Undo This Add", sent once held.
+    window.on_add_undo_held(|| {
+        if let Some(ui) = current() {
+            workbench::add::undo_held(&ui);
+        }
+    });
     // External runners E2: the Settings page's section of the external runners, "read again", and
     // a runner's every file shown or hidden (by its identifier).
     window.on_runners_reread(|| {
@@ -1613,6 +1619,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_add_confirm(labels.add_confirm.into());
     global.set_add_left_title(labels.add_left_title.into());
     global.set_add_reread_operation(labels.add_reread_operation.into());
+    global.set_add_undo(labels.add_undo.into());
     global.set_runners_title(labels.runners_title.into());
     global.set_runners_reread(labels.runners_reread.into());
     global.set_runners_hint(labels.runners_hint.into());

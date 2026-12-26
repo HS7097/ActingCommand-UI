@@ -6,12 +6,18 @@
 //!
 //! One thing is offered at a time ([`Recovery::offered`]): the operation stopped half-way finished
 //! first, since the Lab refuses to release a hold beside one, else the other applications released.
-//! It can be pressed only on the newest read, with nothing out and nothing pressed since
-//! ([`Recovery::ready`]).
+//! A fresh read alone is enough to offer either, whoever pressed before and whether this console
+//! ran since: an operation of the panel's own it finds unfinished (`add_instance::panel_runs`: an
+//! add, or a release of an add's hold), or an add's hold it finds left. It can be pressed only on
+//! the newest read, with nothing out and nothing pressed since ([`Recovery::ready`]).
+//!
+//! Beside them, slice E4: "Hold to Undo This Add", `add_instance::run_remove` of the application
+//! the last add of this console wrote into the configuration, which the console itself keeps; when
+//! it can be held is [`Recovery::undo_ready`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::add_instance::{stopped_add, LeftAdd, Panel, Pending, Release, RuntimeNow};
+use crate::add_instance::{panel_runs, stopped_add, LeftAdd, Panel, Pending, Release, RuntimeNow};
 
 /// What the console holds of the panel as it decides.
 #[derive(Debug, Clone, Copy)]
@@ -62,6 +68,11 @@ pub enum RecoverOff {
     Changed,
     /// The newest read could not tell what is left.
     Untold,
+    /// The undo, and the newest read found an installer operation not wrapped up, or one that may
+    /// still run: the Lab removes nothing beside one.
+    Unfinished,
+    /// The undo, and the newest read's configuration no longer has the application.
+    Gone,
 }
 
 impl<'a> Recovery<'a> {
@@ -76,10 +87,14 @@ impl<'a> Recovery<'a> {
         self.read.filter(|_| !self.stale)
     }
 
-    /// The operation to finish: the add the newest read found interrupted, or the one a run here
-    /// answered interrupted while that read finds it stopped half-way, or ended and not wrapped up,
-    /// which the Lab's `op resume` does. One that runs or may run is not offered. With something
-    /// pressed since that read, or a read that cannot tell, the one a run here answered interrupted.
+    /// The operation to finish: the add the newest read found interrupted; else what that read finds
+    /// stopped half-way, or ended and not wrapped up, which the Lab's `op resume` does, when it is an
+    /// operation of the panel's own (`panel_runs`: an add, or a release of an add's hold, whoever ran
+    /// it and whether this console was opened again since; `read_left` names no add left beside an
+    /// unfinished release, and the Lab releases nothing beside one, so it is offered by the read
+    /// alone) or the one a run here answered interrupted. One that runs or may run is not offered.
+    /// With something pressed since that read, or a read that cannot tell, the one a run here
+    /// answered interrupted.
     fn finish_offer(&self) -> Option<String> {
         let known = self.interrupted.map(str::to_owned);
         let Some(panel) = self.fresh() else {
@@ -89,7 +104,10 @@ impl<'a> Recovery<'a> {
             return Some(operation_id.clone());
         }
         match &panel.pending {
-            Ok(Pending::StoppedHalfway { operation, .. } | Pending::Ended { operation, .. }) => {
+            Ok(Pending::StoppedHalfway { operation, journal } | Pending::Ended { operation, journal }) => {
+                if panel_runs(operation, journal) {
+                    return Some(operation.operation_id.clone());
+                }
                 known.filter(|id| *id == operation.operation_id)
             }
             Ok(Pending::None | Pending::Running { .. } | Pending::MaybeRunning { .. } | Pending::Changing) => None,
@@ -163,12 +181,57 @@ impl<'a> Recovery<'a> {
             _ => Err(RecoverOff::Untold),
         }
     }
+
+    /// Whether "Hold to Undo This Add" of `alias` can be held now, with the Runtime as `runtime`
+    /// says, and the root's Lab that runs it. As a release: on the newest read, with no read and no
+    /// run out and nothing pressed since, and only while the Runtime answers and answered at that
+    /// read, since the Lab removes an application only from a running Runtime and without a restart.
+    /// And that read must show the configuration still having `alias` (once removed, or once a
+    /// removal interrupted swapped the file, there is nothing left to undo) and no installer
+    /// operation not wrapped up or under way (the Lab refuses beside one). A read that could not
+    /// tell either, or did not find the root's Lab, lets nothing be held.
+    pub fn undo_ready(&self, alias: &str, runtime: &RuntimeNow) -> Result<PathBuf, RecoverOff> {
+        if self.running {
+            return Err(RecoverOff::Running);
+        }
+        if self.reading {
+            return Err(RecoverOff::Reading);
+        }
+        match runtime {
+            RuntimeNow::Online(_) => {}
+            RuntimeNow::Starting => return Err(RecoverOff::Starting),
+            RuntimeNow::NotThisRoot => return Err(RecoverOff::OtherRoot),
+            RuntimeNow::Stopped => return Err(RecoverOff::Stopped),
+            RuntimeNow::Unknown | RuntimeNow::NoAnswer | RuntimeNow::Trouble | RuntimeNow::ThreadFailed => {
+                return Err(RecoverOff::Silent)
+            }
+        }
+        if self.stale {
+            return Err(RecoverOff::Stale);
+        }
+        let Some(panel) = self.read else {
+            return Err(RecoverOff::Unread);
+        };
+        if !matches!(panel.runtime, RuntimeNow::Online(_)) {
+            return Err(RecoverOff::Changed);
+        }
+        let config = panel.config.as_ref().map_err(|_| RecoverOff::Untold)?;
+        if !config.taken.contains(alias) {
+            return Err(RecoverOff::Gone);
+        }
+        match &panel.pending {
+            Ok(Pending::None) => {}
+            Ok(_) => return Err(RecoverOff::Unfinished),
+            Err(_) => return Err(RecoverOff::Untold),
+        }
+        panel.lab.program().map(Path::to_path_buf).ok_or(RecoverOff::Untold)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::add_instance::{LabFound, LabLook, Online, Operation, Said, SeenPause};
+    use crate::add_instance::{LabFound, LabLook, Online, Operation, RootConfig, Said, SeenPause};
     use serde_json::{json, Value};
 
     const HOLD: &str = "lab-instance-5";
@@ -419,6 +482,139 @@ mod tests {
             ] {
                 assert_eq!(state.ready(act, &runtime), Err(off), "{act:?}");
             }
+        }
+    }
+
+    /// `read` with a configuration that has the aliases `aliases`.
+    fn with_config(mut read: Panel, aliases: &[&str]) -> Panel {
+        read.config = Ok(RootConfig {
+            document: Value::Null,
+            taken: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+            bindings: Vec::new(),
+            packs_root: None,
+            idle_action: Ok("none".to_owned()),
+            unfit: None,
+        });
+        read
+    }
+
+    #[test]
+    fn the_undo_is_held_only_on_a_fresh_read_with_the_runtime_answering_and_the_application_still_there() {
+        const ADDED: &str = "alpha-3";
+        let read = with_config(panel(online(), Ok(None), Ok(Pending::None)), &["beta", ADDED]);
+        let idle = on(Some(&read));
+        assert_eq!(idle.undo_ready(ADDED, &online()), program());
+        // Nothing out, nothing pressed since, the Runtime answering now.
+        for (state, runtime, off) in [
+            (Recovery { running: true, ..idle }, online(), RecoverOff::Running),
+            (Recovery { reading: true, ..idle }, online(), RecoverOff::Reading),
+            (Recovery { stale: true, ..idle }, online(), RecoverOff::Stale),
+            (idle, RuntimeNow::Starting, RecoverOff::Starting),
+            (idle, RuntimeNow::NotThisRoot, RecoverOff::OtherRoot),
+            (idle, RuntimeNow::Stopped, RecoverOff::Stopped),
+        ] {
+            assert_eq!(state.undo_ready(ADDED, &runtime), Err(off), "{off:?}");
+        }
+        for runtime in silent() {
+            assert_eq!(idle.undo_ready(ADDED, &runtime), Err(RecoverOff::Silent), "{runtime:?}");
+        }
+
+        // Gone from the configuration: removed, or its file swapped by an undo stopped half-way.
+        assert_eq!(idle.undo_ready("alpha-4", &online()), Err(RecoverOff::Gone));
+        let swapped = with_config(panel(online(), Ok(None), Ok(halfway("op-9"))), &["beta"]);
+        assert_eq!(on(Some(&swapped)).undo_ready(ADDED, &online()), Err(RecoverOff::Gone));
+        // An operation not wrapped up, under way or that may be: the Lab removes nothing beside one.
+        let running = Pending::Running { operation: operation("op-9"), journal: Value::Null };
+        let unsure = Pending::MaybeRunning { operation: operation("op-9"), journal: Value::Null, hosts: vec![8] };
+        let ended = Pending::Ended { operation: operation("op-9"), journal: Value::Null };
+        for pending in [halfway("op-9"), running, unsure, ended, Pending::Changing] {
+            let read = with_config(panel(online(), Ok(None), Ok(pending.clone())), &[ADDED]);
+            assert_eq!(on(Some(&read)).undo_ready(ADDED, &online()), Err(RecoverOff::Unfinished), "{pending:?}");
+        }
+
+        // A read that failed, found the Runtime silent or stopped, could not tell, or found no Lab.
+        assert_eq!(on(None).undo_ready(ADDED, &online()), Err(RecoverOff::Unread));
+        for runtime in [RuntimeNow::Stopped, RuntimeNow::NoAnswer] {
+            let read = with_config(panel(runtime.clone(), Ok(None), Ok(Pending::None)), &[ADDED]);
+            assert_eq!(on(Some(&read)).undo_ready(ADDED, &online()), Err(RecoverOff::Changed), "{runtime:?}");
+        }
+        let unread = panel(online(), Ok(None), Ok(Pending::None));
+        assert_eq!(on(Some(&unread)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no configuration read");
+        let unread = with_config(panel(online(), Ok(None), Err(untold())), &[ADDED]);
+        assert_eq!(on(Some(&unread)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no op status read");
+        let mut lost = with_config(panel(online(), Ok(None), Ok(Pending::None)), &[ADDED]);
+        lost.lab = LabLook::Missing(Vec::new());
+        assert_eq!(on(Some(&lost)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no Lab found");
+    }
+
+    /// `release-hold <reason>` as the Lab journals it (Runtime 8be4a82e
+    /// `crates/lab-rescue/src/install/deploy.rs:3052-3074`): its own operation, the hold its input,
+    /// its one step begun and not ended.
+    fn release_journal(reason: &str) -> Value {
+        json!({
+            "kind": "release_hold",
+            "inputs": {"hold": reason},
+            "steps": [{"n": 1, "kind": "release_hold", "state": "started", "evidence": null}],
+            "undo": null,
+            "finished_at_unix_ms": null
+        })
+    }
+
+    fn release_operation(id: &str) -> Operation {
+        Operation { operation_id: id.to_owned(), kind: "release_hold".to_owned(), result: None }
+    }
+
+    #[test]
+    fn a_fresh_read_alone_offers_to_finish_a_release_left_unfinished_whoever_pressed_it() {
+        // The console that pressed "Release the Other Applications" is gone, or never was this one:
+        // nothing is known of a run here. The read finds the release stopped half-way (or ended and
+        // not wrapped up) and the Runtime still showing the hold, which `read_left` does not name
+        // beside an unfinished operation that is no add.
+        let act = Act::Finish("op-8".to_owned());
+        for pending in [
+            Pending::StoppedHalfway { operation: release_operation("op-8"), journal: release_journal(HOLD) },
+            Pending::Ended { operation: release_operation("op-8"), journal: release_journal(HOLD) },
+        ] {
+            let read = panel(online(), Ok(None), Ok(pending.clone()));
+            assert_eq!(on(Some(&read)).offered(), Some(act.clone()), "{pending:?}");
+            assert_eq!(on(Some(&read)).ready(&act, &online()), program(), "{pending:?}");
+            // Finished before any release: a hold the console still remembers waits behind it.
+            let known = release(Some("alpha-3"));
+            assert_eq!(Recovery { hold: Some(&known), ..on(Some(&read)) }.offered(), Some(act.clone()), "{pending:?}");
+            // Pressed since that read: nothing known here, nothing offered until another read.
+            assert_eq!(Recovery { stale: true, ..on(Some(&read)) }.offered(), None, "{pending:?}");
+        }
+        // With the Runtime stopped too: the Lab decides by the operation.
+        let stopped = Pending::StoppedHalfway { operation: release_operation("op-8"), journal: release_journal(HOLD) };
+        let read = panel(RuntimeNow::Stopped, Ok(None), Ok(stopped));
+        assert_eq!(on(Some(&read)).offered(), Some(act.clone()));
+        assert_eq!(on(Some(&read)).ready(&act, &RuntimeNow::Stopped), program());
+        // Once it is finished, a hold the read still shows is offered to be released, by the read
+        // alone as well.
+        let read = panel(online(), Ok(Some(hold_left())), Ok(Pending::None));
+        assert_eq!(on(Some(&read)).offered(), Some(Act::Release(release(None))));
+
+        // An add's operation ended and not wrapped up is the panel's own too.
+        let add = json!({"kind": "config_replace", "inputs": {"hold": HOLD, "instance_add": {"alias": "alpha-3"}}});
+        let read = panel(online(), Ok(None), Ok(Pending::Ended { operation: operation("op-9"), journal: add }));
+        assert_eq!(on(Some(&read)).offered(), Some(Act::Finish("op-9".to_owned())));
+        // So is an undo of an add stopped half-way ("Hold to Undo This Add", an `instance remove`).
+        let removal = json!({"kind": "config_replace", "inputs": {"hold": "instance.removing", "instance_remove": {"alias": "alpha-3"}}});
+        let read = panel(online(), Ok(None), Ok(Pending::StoppedHalfway { operation: operation("op-10"), journal: removal }));
+        assert_eq!(on(Some(&read)).offered(), Some(Act::Finish("op-10".to_owned())));
+
+        // Not the panel's, or not settled: another hold's release, an operation of another kind, one
+        // whose journal does not read, and a release that runs or may run.
+        let update = Operation { operation_id: "op-8".to_owned(), kind: "update".to_owned(), result: None };
+        for pending in [
+            Pending::StoppedHalfway { operation: release_operation("op-8"), journal: release_journal("lab-deploy-5") },
+            Pending::StoppedHalfway { operation: update, journal: release_journal(HOLD) },
+            Pending::StoppedHalfway { operation: release_operation("op-8"), journal: json!({"kind": "release_hold"}) },
+            Pending::Running { operation: release_operation("op-8"), journal: release_journal(HOLD) },
+            Pending::MaybeRunning { operation: release_operation("op-8"), journal: release_journal(HOLD), hosts: vec![8] },
+        ] {
+            let read = panel(online(), Ok(None), Ok(pending.clone()));
+            assert_eq!(on(Some(&read)).offered(), None, "{pending:?}");
         }
     }
 }

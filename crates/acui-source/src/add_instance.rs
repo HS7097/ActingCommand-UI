@@ -2,9 +2,10 @@
 //! The console's panel "add an instance" (Workflow #492): its read-only part (slice C1), one
 //! function, [`read_panel`], that reads everything the panel shows, and the console draws it
 //! (slice C2, whose "Read Again" reads it once more); the add itself (slice D1), [`run_add`], the
-//! root's Lab's `instance add` run as `Lab-救急`; and what is left to do after one (slice E2),
-//! [`run_release`] and [`run_finish`]. These three are all that changes the installation here:
-//! [`read_panel`] writes no file and starts or stops no program of the installation.
+//! root's Lab's `instance add` run as `Lab-救急`; what is left to do after one (slice E2),
+//! [`run_release`] and [`run_finish`]; and the undo of an add this console made (slice E4),
+//! [`run_remove`]. These four are all that changes the installation here: [`read_panel`] writes no
+//! file and starts or stops no program of the installation.
 //!
 //! **The add** ([`run_add`]; Runtime 396c62e6, v0.12.167, for every Runtime line of this
 //! paragraph and of the add's items below): `instance add <alias> --game <g> --server <s>
@@ -38,6 +39,17 @@
 //! 3571-3585`), only with the installer's writer lock free and a fresh `op status` naming that
 //! operation as the unfinished one, the only one the Lab resumes (`crates/lab-rescue/src/install/
 //! mod.rs:619-630`). Each runs as the add does, never ended, and is judged by rules of its own.
+//!
+//! **Undoing an add** (Runtime 8be4a82e, after v0.12.189, for every Runtime line of this paragraph
+//! and of its items below; `contracts/install-cli.md:1376-1418`, "Removing an instance"):
+//! [`run_remove`] takes the application an add of this console wrote into the configuration
+//! ([`AddResult::in_configuration`]) out again, `instance remove <alias>`
+//! (`contracts/lab-operations.json:4130-4146`), as the add runs, never ended. The Lab removes one
+//! only from a running Runtime that takes it without a restart and has no restart path of its own
+//! (`crates/lab-rescue/src/rescue.rs:2300-2344`); every refusal is told by its code in plain words
+//! with the code beside them ([`judge_remove`], [`RemoveResult::said`]), and the way the Lab names
+//! instead (`config replace` of its candidate, `op resume` of an apply with no answer) is shown,
+//! never taken: nothing here runs `config replace`, `undo`, a retry or any other step after it.
 //!
 //! What is read, each read only (Runtime 5afab469, v0.12.108, for every Runtime line below but the
 //! add's, which are 396c62e6's):
@@ -3850,11 +3862,434 @@ pub fn run_finish(root: &Path, program: &Path, operation_id: &str, log: &mut dyn
 }
 
 // ---------------------------------------------------------------------------------------------
+// Undoing an add (slice E4; Runtime 8be4a82e, after v0.12.189, for every Runtime line of this
+// section: `contracts/install-cli.md:1376-1418`, "Removing an instance", whose answers the Lab's own
+// gate `crates/lab-rescue/src/install/gate_513_b1_3b.rs` holds).
+
+/// The problems of the Runtime's refusal of a change that only the restart path answers
+/// (`crates/lab-rescue/src/install/instance_change.rs:103-107`): the removal, which has none, is
+/// refused then, naming `config replace` of its candidate (`rescue.rs:2416-2429`;
+/// `instance_change.rs:756-777`).
+pub const RESTART_PROBLEMS: [&str; 3] = ["not_single_instance", "subsystems_changed", "unsupported_change"];
+/// The value of the Runtime's refusal of a change that says why
+/// (`instance_change.rs:112`).
+const CHANGE_PROBLEM: &str = "instance_change_problem";
+/// The client's code of a Runtime that does not know the request, refused as those problems are
+/// (`instance_change.rs:271-272`).
+const REQUEST_UNKNOWN: &str = "runtime_operation_unsupported";
+/// The refusal linked to a refused apply whose configuration file another hand replaced since the
+/// swap, left as it is (`crates/lab-rescue/src/install/config_swap.rs:935`).
+const NOT_REVERSED: &str = "swap_not_reversed";
+/// The reason the removal's hold pauses the application with until the apply takes it away
+/// (`crates/lab-rescue/src/install/instance_remove.rs:43`).
+pub const REMOVING_PAUSE_REASON: &str = "instance.removing";
+
+impl AddResult {
+    /// Whether the add ended with the new application in the configuration: added, or added and not
+    /// checked (`post_check_failed`, the file kept). Only such an add is offered to be undone
+    /// ([`run_remove`]); one half-way, interrupted or not known is not.
+    pub fn in_configuration(&self) -> bool {
+        matches!(self, Self::Added { .. } | Self::Unchecked { .. })
+    }
+}
+
+/// `instance remove <alias>` (`contracts/lab-operations.json:4130-4134`).
+pub fn remove_words(alias: &str) -> Result<Vec<String>, Said> {
+    check_word("<alias>", alias)?;
+    Ok(["instance", "remove", alias].map(str::to_owned).to_vec())
+}
+
+/// What became of the pause the removal's hold set on the application, by the answer's `hold`
+/// (`crates/lab-rescue/src/install/deploy.rs:1841-1884`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoveHold {
+    /// The answer has no `hold`: none was set, or none is said.
+    Unsaid,
+    /// Handed back (`kept: false`): the application is as it was before the press.
+    HandedBack,
+    /// It stays (`kept: true`), with its reason: the Lab's `next` names its `release-hold`.
+    Kept(String),
+}
+
+/// The [`RemoveHold`] of a removal's answer.
+fn remove_hold(line: &Value) -> RemoveHold {
+    match line.pointer("/hold/kept").and_then(Value::as_bool) {
+        Some(true) => RemoveHold::Kept(
+            line.pointer("/hold/reason").and_then(Value::as_str).unwrap_or(REMOVING_PAUSE_REASON).to_owned(),
+        ),
+        Some(false) => RemoveHold::HandedBack,
+        None => RemoveHold::Unsaid,
+    }
+}
+
+/// What `instance remove` came to, by its answer ([`judge_remove`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoveResult {
+    /// Done: the application is out of the configuration and out of the running Runtime, which did
+    /// not restart, and the Lab's three checks after the apply passed; no hold stays, its pause gone
+    /// with the application (`rescue.rs:2497-2516`; `instance_change.rs:557-631`).
+    Removed { operation_id: Option<String>, lab: LabWords },
+    /// `post_check_failed`: the Runtime applied the new file, which is kept, but a check after did
+    /// not pass (`failed_checks`: `bindings`, `pauses`, `config`; `instance_change.rs:576-631`).
+    Unchecked { operation_id: Option<String>, failed_checks: Vec<String>, lab: LabWords },
+    /// Refused. `code`: its `install_refusal`, else the top code; `problem`: the Runtime's
+    /// `instance_change_problem` in the outcome or a link of it; `unknown_request`: a link says the
+    /// Runtime does not know the request; `not_reversed`: a link says the configuration file was
+    /// replaced by another hand and left as it is; `way_out`: `next` names `config replace` of the
+    /// Lab's candidate (`instance_remove.rs:183-208`); `hold`: the pause the removal set.
+    Refused {
+        code: String,
+        problem: Option<String>,
+        unknown_request: bool,
+        not_reversed: bool,
+        way_out: bool,
+        hold: RemoveHold,
+        lab: LabWords,
+    },
+    /// `install_operation_interrupted`: a step had no answer that settles it, an apply with no
+    /// answer among them; the file and the pause may stay, the journal unfinished. `resume`: the
+    /// words of `op resume` as the Lab's `next` names them (`rescue.rs:2474-2488`).
+    Interrupted { operation_id: Option<String>, resume: Option<String>, lab: LabWords },
+    /// Whether it was undone cannot be told: why; the Lab's words when it answered a line.
+    Unknown { why: Said, lab: Option<LabWords> },
+}
+
+/// The first value `name` of `outcome` or of a link of it, at any depth.
+fn any_value<'a>(outcome: &'a Value, name: &str) -> Option<&'a str> {
+    outcome["values"].get(name).and_then(Value::as_str).or_else(|| {
+        outcome
+            .get("causes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find_map(|link| any_value(link, name))
+    })
+}
+
+/// Judges the answer to `instance remove`.
+///
+/// - No line, or an exit code that does not go with it ([`heard`]): not known.
+/// - `install_operation_interrupted`: interrupted.
+/// - Done, with no hold said to stay: removed.
+/// - Refused `post_check_failed`: removed and not checked.
+/// - Any other refusal, or a line the Lab could not use: refused, by its code and its links.
+/// - Any other answer: not known.
+pub fn judge_remove(code: Option<i32>, line: Option<&Value>) -> RemoveResult {
+    let (line, lab, ok) = match heard(code, line) {
+        Ok(heard) => heard,
+        Err((why, lab)) => return RemoveResult::Unknown { why, lab },
+    };
+    let outcome = &line["outcome"];
+    let top = outcome.get("code").and_then(Value::as_str);
+    let refusal = outcome.pointer("/values/install_refusal").and_then(Value::as_str);
+    let operation_id = outcome
+        .pointer("/values/install_operation_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if top == Some(INTERRUPTED) {
+        let resume = lab
+            .next
+            .iter()
+            .find(|step| step.key == "resume")
+            .and_then(|step| step.lab_words.as_ref())
+            .map(|words| words.join(" "));
+        return RemoveResult::Interrupted { operation_id, resume, lab };
+    }
+    if ok && top == Some(DONE) && kept_hold(line).is_none() {
+        return RemoveResult::Removed { operation_id, lab };
+    }
+    if !ok && top == Some(REFUSED) && refusal == Some("post_check_failed") {
+        return RemoveResult::Unchecked { operation_id, failed_checks: texts(line.get("failed_checks")), lab };
+    }
+    if !ok {
+        if let Some(code) = refusal.or(top.filter(|top| *top == USAGE_INVALID)) {
+            let unknown_request = any_outcome(outcome, &|link: &Value| {
+                link.get("code").and_then(Value::as_str) == Some(REQUEST_UNKNOWN)
+            });
+            let not_reversed = any_outcome(outcome, &|link: &Value| {
+                link.pointer("/values/install_refusal").and_then(Value::as_str) == Some(NOT_REVERSED)
+            });
+            return RemoveResult::Refused {
+                code: code.to_owned(),
+                problem: any_value(outcome, CHANGE_PROBLEM).map(str::to_owned),
+                unknown_request,
+                not_reversed,
+                way_out: line.pointer("/next/config_replace").is_some(),
+                hold: remove_hold(line),
+                lab,
+            };
+        }
+    }
+    RemoveResult::Unknown {
+        why: Said::new("从 Lab 的回答看不出撤回了没有", "the Lab's answer does not show whether it was undone").with(&lab.outcome),
+        lab: Some(lab),
+    }
+}
+
+/// The plain words of a check after a removal's apply that did not pass, by its name
+/// (`instance_change.rs:576-582`).
+fn removal_check_said(name: &str) -> Said {
+    let (zh, en) = match name {
+        "bindings" => ("Runtime 还登记着它", "the Runtime still registers it"),
+        "pauses" => ("还看得到它的暂停，或者读不出暂停", "a pause of it still shows, or the pauses could not be read"),
+        "config" => ("Runtime 用的还不是新配置", "the Runtime does not use the new configuration"),
+        _ => return Said::new(name, name),
+    };
+    Said::new(format!("{name}（{zh}）"), format!("{name} ({en})"))
+}
+
+impl RemoveResult {
+    /// The Lab's own words of the answer; `None` when it answered no line.
+    pub fn lab(&self) -> Option<&LabWords> {
+        match self {
+            Self::Removed { lab, .. }
+            | Self::Unchecked { lab, .. }
+            | Self::Refused { lab, .. }
+            | Self::Interrupted { lab, .. } => Some(lab),
+            Self::Unknown { lab, .. } => lab.as_ref(),
+        }
+    }
+
+    /// The console's sentences for it, of the application `alias`: every refusal in words with its
+    /// code beside them, and the way the Lab names instead, which the console never takes.
+    pub fn said(&self, alias: &str) -> Said {
+        match self {
+            Self::Removed { .. } => Said::new(
+                format!("撤回了：「{alias}」已经从配置里拿掉，在跑的 Runtime 也放下了它；Runtime 没有重启，其他应用照常运行。"),
+                format!("Undone: \"{alias}\" is out of the configuration and the running Runtime let it go; the Runtime did not restart and the other applications ran on."),
+            ),
+            Self::Unchecked { failed_checks, .. } => {
+                let mut parts = vec![Said::new(
+                    format!("「{alias}」已经从配置文件里拿掉，新配置留着，但之后的检查没有通过（post_check_failed）。"),
+                    format!("\"{alias}\" is out of the configuration file and the new configuration stays, but the checks after did not pass (post_check_failed)."),
+                )];
+                if !failed_checks.is_empty() {
+                    let named: Vec<Said> = failed_checks.iter().map(|name| removal_check_said(name)).collect();
+                    parts.push(Said::new(
+                        format!("没通过的：{}。", named.iter().map(|said| said.zh.as_str()).collect::<Vec<_>>().join("、")),
+                        format!("Not passed: {}.", named.iter().map(|said| said.en.as_str()).collect::<Vec<_>>().join(", ")),
+                    ));
+                }
+                sentences(&parts)
+            }
+            Self::Refused { code, problem, unknown_request, not_reversed, way_out, hold, .. } => {
+                refused_removal_said(alias, code, problem.as_deref(), *unknown_request, *not_reversed, *way_out, hold)
+            }
+            Self::Interrupted { operation_id, resume, .. } => {
+                let id = operation_id.as_deref().unwrap_or("?");
+                let next = match resume {
+                    Some(words) => Said::new(
+                        format!("Lab 给的下一步是 {words}，监控台不会自己接着做；「重读」以后可以在这里按「接着做完」。"),
+                        format!("The next step the Lab gives is {words}; the console does not take it by itself. After \"Read Again\", \"Finish the Operation\" can be pressed here."),
+                    ),
+                    None => Said::new("Lab 没有给出接着做的命令。", "The Lab gives no command to finish it."),
+                };
+                let reason = REMOVING_PAUSE_REASON;
+                sentences(&[
+                    Said::new(
+                        format!("撤回停在半路（install_operation_interrupted，编号 {id}）：配置文件可能已经换成没有「{alias}」的那份，它也可能还被暂停着（{reason}）。"),
+                        format!("The undo stopped half-way (install_operation_interrupted, operation {id}): the configuration file may already be the one without \"{alias}\", and it may still be paused ({reason})."),
+                    ),
+                    next,
+                ])
+            }
+            Self::Unknown { why, .. } => Said::new(
+                "不知道撤回了没有，弄清楚之前不要再按",
+                "Whether it was undone is not known; press nothing until it is clear",
+            )
+            .with_said(why),
+        }
+    }
+}
+
+/// The sentences of a refused removal of `alias` (`contracts/install-cli.md:1376-1418`): what was
+/// refused, by its code; what became of the configuration file and of the removal's pause; and the
+/// way out the Lab names, `config replace` of its candidate, which the console never takes.
+fn refused_removal_said(
+    alias: &str,
+    code: &str,
+    problem: Option<&str>,
+    unknown_request: bool,
+    not_reversed: bool,
+    way_out: bool,
+    hold: &RemoveHold,
+) -> Said {
+    let restart = problem.filter(|problem| RESTART_PROBLEMS.contains(problem)).or(unknown_request.then_some(REQUEST_UNKNOWN));
+    let mut parts = vec![match (code, restart) {
+        ("runtime_not_running", _) => Said::new(
+            "没有撤回，配置没有改：Runtime 没有回答（runtime_not_running）。",
+            "Not undone, the configuration unchanged: the Runtime did not answer (runtime_not_running).",
+        ),
+        ("interface_edge", _) => Said::new(
+            "没有撤回，配置没有改：这个安装的 Runtime 不支持不重启就移除应用，Lab 没有去问它（interface_edge）。",
+            "Not undone, the configuration unchanged: this installation's Runtime cannot remove an application without a restart, so the Lab did not ask it (interface_edge).",
+        ),
+        ("config_refused_by_target", Some(why)) => Said::new(
+            format!("没有撤回：Runtime 不重启就移除不了「{alias}」（{why}）。这里的撤回从不重启 Runtime，要移除它得走重启的路。"),
+            format!("Not undone: the Runtime cannot remove \"{alias}\" without a restart ({why}). The undo here never restarts the Runtime; removing it takes the restart's way."),
+        ),
+        ("config_refused_by_target", None) if problem == Some("instance_not_quiet") => Said::new(
+            format!("没有撤回：「{alias}」手上的事还没停下来，Runtime 没有收这次移除（instance_not_quiet）。"),
+            format!("Not undone: \"{alias}\" had not gone quiet, so the Runtime did not take the removal (instance_not_quiet)."),
+        ),
+        ("config_refused_by_target", None) => {
+            let named = problem.map(|problem| format!("，{problem}")).unwrap_or_default();
+            let named_en = problem.map(|problem| format!(", {problem}")).unwrap_or_default();
+            Said::new(
+                format!("没有撤回：Runtime 不收这次移除（config_refused_by_target{named}）。"),
+                format!("Not undone: the Runtime does not take the removal (config_refused_by_target{named_en})."),
+            )
+        }
+        ("config_base_changed", restart) => {
+            let also = restart.map(|why| format!("Runtime 也说不重启移除不了它（{why}）；")).unwrap_or_default();
+            let also_en = restart.map(|why| format!(" The Runtime says too that it cannot remove it without a restart ({why});")).unwrap_or_default();
+            Said::new(
+                format!("没有撤回：配置文件在这期间被别处改过（config_base_changed）。{also}Lab 备好的那份配置对不上现在的文件，所以没有给出别的路。"),
+                format!("Not undone: the configuration file was changed elsewhere meanwhile (config_base_changed).{also_en} The configuration the Lab prepared no longer matches the file, so it names no other way."),
+            )
+        }
+        ("instance_invalid", _) => Said::new(
+            format!("没有撤回，什么都没写：配置里找不到「{alias}」，或者它的条目不全（instance_invalid）。"),
+            format!("Not undone, nothing written: the configuration has no \"{alias}\", or its entry is not whole (instance_invalid)."),
+        ),
+        ("operation_unfinished", _) => Said::new(
+            "没有撤回：这个安装有一次操作没收尾（operation_unfinished）。",
+            "Not undone: an operation of this installation is not finished (operation_unfinished).",
+        ),
+        ("processes_unreadable", _) => Said::new(
+            "没有撤回：读不出 Runtime 现在的状态（processes_unreadable）。",
+            "Not undone: the Runtime's state cannot be read now (processes_unreadable).",
+        ),
+        (other, _) => Said::new(format!("没有撤回（{other}）。"), format!("Not undone ({other}).")),
+    }];
+    if not_reversed {
+        parts.push(Said::new(
+            "配置文件在这期间被别处换过，Lab 没有动它（swap_not_reversed）。",
+            "The configuration file was replaced elsewhere meanwhile, and the Lab left it alone (swap_not_reversed).",
+        ));
+    } else if code == "config_refused_by_target" {
+        parts.push(Said::new("配置还是原来的。", "The configuration is as it was."));
+    }
+    match hold {
+        RemoveHold::Unsaid => {}
+        RemoveHold::HandedBack => parts.push(Said::new(
+            format!("这次给「{alias}」挂上的暂停已经交还。"),
+            format!("The pause this undo set on \"{alias}\" is handed back."),
+        )),
+        RemoveHold::Kept(reason) => parts.push(Said::new(
+            format!("这次给「{alias}」挂上的暂停还在（{reason}），见下面 Lab 给的下一步。"),
+            format!("The pause this undo set on \"{alias}\" stays ({reason}); see the Lab's next steps below."),
+        )),
+    }
+    if way_out {
+        parts.push(Said::new(
+            format!("Lab 给出的路是 config replace：换上它备好的、没有「{alias}」的那份配置，Runtime 在跑时会因此重启（见下面 Lab 给的下一步）。监控台不替你走这条路。"),
+            format!("The way the Lab names is config replace: putting in place the configuration it prepared without \"{alias}\", which restarts the Runtime if it runs (see the Lab's next steps below). The console does not take that way for you."),
+        ));
+    } else if restart.is_some() && code == "config_refused_by_target" {
+        parts.push(Said::new("Lab 这次没有给出那条路。", "This time the Lab names no such way."));
+    }
+    sentences(&parts)
+}
+
+/// What [`run_remove`] came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoveRun {
+    /// Nothing ran: an installer operation is under way or unfinished under the root, its writer
+    /// lock cannot be tried, or the alias cannot be a word of the Lab's line.
+    NotRun(Said),
+    /// `instance remove` ran: the application it was for, its command line and what it came to.
+    Ran { alias: String, command: String, result: RemoveResult },
+    /// It still ran at [`ADD_TIMEOUT`] and was left running.
+    LeftRunning { command: String, why: Said },
+}
+
+impl RemoveRun {
+    /// The Lab's own words; `None` when it did not run or answered no line.
+    pub fn lab(&self) -> Option<&LabWords> {
+        match self {
+            Self::NotRun(_) | Self::LeftRunning { .. } => None,
+            Self::Ran { result, .. } => result.lab(),
+        }
+    }
+
+    /// The console's sentences for it.
+    pub fn said(&self) -> Said {
+        match self {
+            Self::NotRun(why) => Said::new("没有撤回", "Not undone").with_said(why),
+            Self::Ran { alias, result, .. } => result.said(alias),
+            Self::LeftRunning { why, .. } => Said::new(
+                "Lab 很久还没做完，没有停下它，它可能还在撤回；「重读」能看到它还在不在做",
+                "The Lab is not done after a long wait; it was not stopped and may still be undoing it; \"Read Again\" shows whether it still runs",
+            )
+            .with_said(why),
+        }
+    }
+}
+
+/// Takes `alias`, the application an add of this console just wrote into the configuration
+/// ([`AddResult::in_configuration`]), out of `root` again with the root's Lab `program`: once
+/// `install_guard::clear_to_run` finds no installer operation under the root (the Lab refuses beside
+/// an unfinished one, `rescue.rs:2305`), `instance remove <alias>` ([`remove_words`]) as `Lab-救急`
+/// in the root, never ended, its command line and whole answer to `log`, its answer judged
+/// ([`judge_remove`]). One run, nothing after it: no retry, no `config replace`, no `undo`, no
+/// `op resume`, whatever the answer names. It needs a Runtime that answers, and runs the Lab and
+/// waits for it, for minutes (check-config, the dry run, the drain of the application's runs, the
+/// apply): call it off the window's thread, with the root's add mutex held ([`add_mutex_name`]).
+pub fn run_remove(root: &Path, program: &Path, alias: &str, log: &mut dyn FnMut(Said)) -> RemoveRun {
+    let ready = remove_words(alias).and_then(|words| match install_guard::clear_to_run(root, GUARD_LOOKS_APART) {
+        InstallState::Idle => Ok(words),
+        state => Err(not_clear(&state)),
+    });
+    let words = match ready {
+        Ok(words) => words,
+        Err(why) => {
+            log(Said::new("没有跑撤回这次添加", "the undo of the add was not run").with_said(&why));
+            return RemoveRun::NotRun(why);
+        }
+    };
+    let doing = Said::new("用 Lab 撤回刚加上的应用", "taking the application just added out again with the Lab");
+    let (command, came) = run_unended(program, root, &words, doing, log);
+    let result = match came {
+        Came::Answered { code, line } => judge_remove(code, line.as_ref()),
+        Came::Nothing(why) => RemoveResult::Unknown { why, lab: None },
+        Came::LeftRunning(why) => return RemoveRun::LeftRunning { command, why },
+    };
+    RemoveRun::Ran { alias: alias.to_owned(), command, result }
+}
+
+// ---------------------------------------------------------------------------------------------
 // An add left half-done (#492 design §8).
 
 /// `left` when the unfinished `operation` is an add, by its kind and its journal; `None` otherwise.
 fn pending_add(operation: &Operation, journal: &Value, left: LeftAdd) -> Result<Option<LeftAdd>, Said> {
     Ok((operation.kind == "config_replace" && journal_adds(journal)?).then_some(left))
+}
+
+/// Whether `operation`, with its `journal`, is one the panel itself runs and so offers to finish
+/// when a read finds it unfinished, whoever ran it: an add (a `config_replace` whose input names
+/// `instance_add`), an undo of one, "Hold to Undo This Add" (a `config_replace` whose input names
+/// `instance_remove`, which an apply with no answer leaves for `op resume`: Runtime
+/// `contracts/install-cli.md`, "Removing an instance"), or a release of an add's hold, "Release the
+/// Other Applications": a
+/// `release_hold` whose input `hold` is a `lab-instance-<ms>` reason ([`ADD_HOLD_PREFIX`]). The
+/// Lab's `release-hold <reason>` is its own journalled operation of that kind, with that input and
+/// one step `release_hold`, resumed by `op resume` (Runtime 8be4a82e
+/// `crates/lab-rescue/src/install/deploy.rs:3009-3074`; `crates/lab-rescue/src/install/mod.rs:
+/// 640-688`; `contracts/install-cli.md:560-563, 3160`). A journal that does not read is no such
+/// operation.
+pub fn panel_runs(operation: &Operation, journal: &Value) -> bool {
+    match operation.kind.as_str() {
+        "config_replace" => {
+            journal_adds(journal).unwrap_or(false)
+                || journal.pointer("/inputs/instance_remove").is_some()
+        }
+        "release_hold" => journal
+            .pointer("/inputs/hold")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.starts_with(ADD_HOLD_PREFIX)),
+        _ => false,
+    }
 }
 
 /// What the root's processes make of an add that would otherwise be left half-done: a Lab at work
@@ -5344,5 +5779,354 @@ mod tests {
         assert!(bare.said().zh.contains("又停在半路"), "{}", bare.said());
         assert!(matches!(finish(0, &json!({"outcome": refused("runtime_running")})), FinishResult::Unknown { .. }));
         assert!(matches!(judge_finish(Some(0), None, "op-9", &held), FinishResult::Unknown { lab: None, .. }));
+    }
+
+    // Undoing an add (slice E4). The sample answers are of the shapes Runtime 8be4a82e writes in the
+    // gate of the removal, `crates/lab-rescue/src/install/gate_513_b1_3b.rs`, named at each.
+
+    const TARGET: &str = "alpha-3";
+    const PART: &str = "actingd.config.json.part-2";
+
+    fn removal(outcome: Value) -> Value {
+        with_value(outcome, "operation", json!("install_instance_remove"))
+    }
+
+    fn refused_removal(refusal: &str) -> Value {
+        removal(refused(refusal))
+    }
+
+    fn change_refused(problem: &str) -> Value {
+        envelope("instance_change_refused", "error", json!({"instance_change_problem": problem}))
+    }
+
+    fn removal_dry_run() -> Value {
+        step("dry_run", removal(done()), json!({"kind": "remove", "instance_alias": TARGET}))
+    }
+
+    fn removal_paused() -> Value {
+        step("pause", removal(done()), json!({"state": "done", "evidence": {"held": [TARGET]}}))
+    }
+
+    fn way_out() -> Value {
+        json!({"config_replace": ["config", "replace", PART]})
+    }
+
+    fn handed_back() -> Value {
+        json!({"reason": REMOVING_PAUSE_REASON, "kept": false, "release": {"reason": REMOVING_PAUSE_REASON, "resumed": [TARGET]}})
+    }
+
+    #[test]
+    fn the_undo_is_the_rows_words_and_is_offered_only_for_an_add_that_ended_in_the_configuration() {
+        assert_eq!(remove_words(TARGET).expect("words"), ["instance", "remove", TARGET]);
+        assert!(remove_words("-x").is_err() && remove_words("").is_err());
+
+        let lab = lab_words(&json!({"outcome": done()}));
+        let added = AddResult::Added { route: Route::Hot, fell_back: false, operation_id: None, lab: lab.clone() };
+        let unchecked =
+            AddResult::Unchecked { operation_id: None, failed_checks: Vec::new(), hold: None, new_unpaused: false, lab: lab.clone() };
+        assert!(added.in_configuration() && unchecked.in_configuration());
+        for result in [
+            AddResult::Halfway { operation_id: None, hold: None, new_unpaused: false, lab: lab.clone() },
+            AddResult::NotAdded { refusal: None, runtime_stopped: false, hold: None, lab: lab.clone() },
+            AddResult::RolledBack {
+                operation_id: None,
+                config_restored: Some(true),
+                runtime_running: Some(true),
+                released: Some(true),
+                hold: None,
+                lab: lab.clone(),
+            },
+            AddResult::Interrupted { operation_id: None, lab: lab.clone() },
+            AddResult::Unknown { why: Said::new("没读到", "not read"), lab: None },
+        ] {
+            assert!(!result.in_configuration(), "{result:?}");
+        }
+
+        let not_run = RemoveRun::NotRun(Said::new("锁", "lock"));
+        assert!(not_run.said().zh.starts_with("没有撤回") && not_run.lab().is_none(), "{}", not_run.said());
+        let left = RemoveRun::LeftRunning { command: "instance remove".to_owned(), why: Said::new("超时", "timed out") };
+        assert!(left.said().zh.contains("可能还在撤回") && left.lab().is_none(), "{}", left.said());
+    }
+
+    #[test]
+    fn an_undo_done_is_removed_and_a_done_that_keeps_a_hold_or_mismatches_its_exit_is_not_known() {
+        // b13b_t1: the dry run, the pause of the target alone, the apply; no hold, no next.
+        let mut top = with_value(removal(done()), "install_operation_id", json!("op-7"));
+        top["values"]["installation_changed"] = json!(true);
+        top["values"]["alias"] = json!(TARGET);
+        let line = json!({
+            "backup": "actingd.config.json.prev-1",
+            "runtime_running": true,
+            "steps": [
+                checked(),
+                removal_dry_run(),
+                removal_paused(),
+                step("apply", done(), json!({"evidence": {"sent": true, "verified": {"failed": [], "registered": false, "pause": null, "pause_row": false}}}))
+            ],
+            "outcome": top
+        });
+        let result = judge_remove(Some(0), Some(&line));
+        assert_eq!(result, RemoveResult::Removed { operation_id: Some("op-7".to_owned()), lab: lab_words(&line) });
+        let said = result.said(TARGET);
+        assert!(said.zh.starts_with("撤回了：「alpha-3」") && said.zh.contains("没有重启"), "{said}");
+        assert!(said.en.contains("\"alpha-3\" is out of the configuration"), "{said}");
+        let run = RemoveRun::Ran { alias: TARGET.to_owned(), command: "instance remove alpha-3".to_owned(), result };
+        assert_eq!(run.said(), said);
+        assert!(run.lab().is_some());
+
+        // A done that says a hold stays is not taken for a removal.
+        let mut kept = line.clone();
+        kept["hold"] = json!({"reason": REMOVING_PAUSE_REASON, "kept": true});
+        assert!(matches!(judge_remove(Some(0), Some(&kept)), RemoveResult::Unknown { lab: Some(_), .. }));
+        // An exit code that does not go with the outcome, none, or no line: not known.
+        assert!(matches!(judge_remove(Some(1), Some(&line)), RemoveResult::Unknown { lab: Some(_), .. }));
+        assert!(matches!(judge_remove(Some(0), None), RemoveResult::Unknown { lab: None, .. }));
+        let unknown = judge_remove(None, Some(&line));
+        assert!(unknown.said(TARGET).zh.starts_with("不知道撤回了没有"), "{}", unknown.said(TARGET));
+        // Failed some other way than a refusal: not known either.
+        let failed = json!({"outcome": envelope("install_command_failed", "error", json!({}))});
+        assert!(matches!(judge_remove(Some(1), Some(&failed)), RemoveResult::Unknown { lab: Some(_), .. }));
+    }
+
+    #[test]
+    fn a_removal_that_needs_a_restart_is_refused_naming_config_replace_which_is_only_shown() {
+        // b13b_t2 to t4: the dry run refused with a problem the restart path answers.
+        for problem in RESTART_PROBLEMS {
+            let line = json!({
+                "next": way_out(),
+                "steps": [checked(), step("dry_run", change_refused(problem), Value::Null)],
+                "outcome": linked(refused_removal("config_refused_by_target"), "caused_by", change_refused(problem))
+            });
+            let result = judge_remove(Some(1), Some(&line));
+            assert_eq!(
+                result,
+                RemoveResult::Refused {
+                    code: "config_refused_by_target".to_owned(),
+                    problem: Some(problem.to_owned()),
+                    unknown_request: false,
+                    not_reversed: false,
+                    way_out: true,
+                    hold: RemoveHold::Unsaid,
+                    lab: lab_words(&line),
+                },
+                "{problem}"
+            );
+            let said = result.said(TARGET);
+            assert!(
+                said.zh.contains(problem) && said.zh.contains("重启的路") && said.zh.contains("config replace") && said.zh.contains("不替你走"),
+                "{said}"
+            );
+            assert!(said.en.contains(problem) && said.en.contains("config replace") && said.en.contains("does not take"), "{said}");
+            // The way out is shown as the Lab wrote it, with the console's words for it.
+            let lab = result.lab().expect("the Lab's words");
+            let next = lab.next.iter().find(|step| step.key == "config_replace").expect("config replace");
+            assert_eq!(next.lab_words, Some(list(&["config", "replace", PART])));
+            assert!(next.said.is_some());
+        }
+
+        // b13b_t5: a Runtime that does not know the request, alike.
+        let unknown = envelope(REQUEST_UNKNOWN, "error", json!({}));
+        let line = json!({
+            "next": way_out(),
+            "steps": [checked(), step("dry_run", unknown.clone(), Value::Null)],
+            "outcome": linked(refused_removal("config_refused_by_target"), "caused_by", unknown)
+        });
+        let result = judge_remove(Some(1), Some(&line));
+        assert!(matches!(&result, RemoveResult::Refused { unknown_request: true, problem: None, way_out: true, .. }), "{result:?}");
+        assert!(result.said(TARGET).zh.contains(REQUEST_UNKNOWN), "{}", result.said(TARGET));
+
+        // An apply refused unsupported_change after a dry run that passed: the file put back, the
+        // pause handed back, the same way out.
+        let line = json!({
+            "hold": handed_back(),
+            "next": way_out(),
+            "steps": [checked(), removal_dry_run(), removal_paused(), step("apply", change_refused("unsupported_change"), json!({"evidence": {"put_back": true}}))],
+            "outcome": linked(refused_removal("config_refused_by_target"), "caused_by", change_refused("unsupported_change"))
+        });
+        let result = judge_remove(Some(1), Some(&line));
+        assert!(matches!(&result, RemoveResult::Refused { hold: RemoveHold::HandedBack, way_out: true, .. }), "{result:?}");
+        let said = result.said(TARGET);
+        assert!(said.zh.contains("unsupported_change") && said.zh.contains("已经交还") && said.zh.contains("配置还是原来的"), "{said}");
+        // Named with no way out: it says the Lab gave none.
+        let mut bare = line.clone();
+        bare.as_object_mut().expect("an answer").remove("next");
+        assert!(judge_remove(Some(1), Some(&bare)).said(TARGET).zh.contains("没有给出那条路"));
+    }
+
+    #[test]
+    fn a_removal_refused_before_anything_is_held_says_its_code_and_the_way_the_lab_names() {
+        // b13b_t5: no Runtime running, and one whose manifest declares runtime-client 20.
+        let stopped = json!({"next": way_out(), "steps": [], "outcome": refused_removal("runtime_not_running")});
+        let result = judge_remove(Some(1), Some(&stopped));
+        assert!(
+            matches!(&result, RemoveResult::Refused { code, way_out: true, hold: RemoveHold::Unsaid, .. } if code == "runtime_not_running"),
+            "{result:?}"
+        );
+        let said = result.said(TARGET);
+        assert!(said.zh.contains("（runtime_not_running）") && said.zh.contains("配置没有改") && said.zh.contains("config replace"), "{said}");
+        assert!(said.en.contains("(runtime_not_running)"), "{said}");
+        let edge = json!({
+            "edges": [{"interface": "runtime-client", "check": "runtime_serves_apply", "result": "fail",
+                "parties": [{"party": "R", "source": "manifest", "range": [12, 20]}]}],
+            "next": way_out(),
+            "steps": [],
+            "outcome": with_value(refused_removal("interface_edge"), "count", json!(1))
+        });
+        let said = judge_remove(Some(1), Some(&edge)).said(TARGET);
+        assert!(said.zh.contains("（interface_edge）") && said.zh.contains("config replace"), "{said}");
+        assert!(said.en.contains("(interface_edge)"), "{said}");
+        // A dry run with no answer is runtime_not_running too, with no way out.
+        let silent = json!({
+            "steps": [checked()],
+            "outcome": linked(refused_removal("runtime_not_running"), "caused_by", envelope("runtime_connect_failed", "error", json!({})))
+        });
+        let said = judge_remove(Some(1), Some(&silent)).said(TARGET);
+        assert!(said.zh.contains("runtime_not_running") && !said.zh.contains("config replace"), "{said}");
+
+        // b13b_t15: an alias the configuration has not: nothing written.
+        let invalid = with_value(refused_removal("instance_invalid"), "alias", json!(TARGET));
+        let said = judge_remove(Some(1), Some(&json!({"outcome": invalid}))).said(TARGET);
+        assert!(said.zh.contains("instance_invalid") && said.zh.contains("「alpha-3」") && said.zh.contains("什么都没写"), "{said}");
+        // A refusal the console has no words of its own for: its code all the same.
+        for code in ["operation_unfinished", "processes_unreadable", "writer_lock_failed"] {
+            let said = judge_remove(Some(1), Some(&json!({"outcome": refused_removal(code)}))).said(TARGET);
+            assert!(said.zh.contains(code) && said.en.contains(code), "{said}");
+        }
+        // A line the Lab could not use: refused, by its top code.
+        let usage = json!({"outcome": envelope(USAGE_INVALID, "error", json!({"argument": "<alias>"}))});
+        let result = judge_remove(Some(1), Some(&usage));
+        assert!(matches!(&result, RemoveResult::Refused { code, .. } if code == USAGE_INVALID), "{result:?}");
+    }
+
+    #[test]
+    fn a_removal_not_taken_or_with_its_file_changed_says_what_became_of_the_file_and_its_pause() {
+        // b13b_t6: the apply refused instance_not_quiet: the file put back, its pause handed back.
+        let line = json!({
+            "hold": handed_back(),
+            "steps": [
+                checked(),
+                removal_dry_run(),
+                removal_paused(),
+                step("apply", change_refused("instance_not_quiet"), json!({"evidence": {"put_back": true}}))
+            ],
+            "outcome": linked(refused_removal("config_refused_by_target"), "caused_by", change_refused("instance_not_quiet"))
+        });
+        let result = judge_remove(Some(1), Some(&line));
+        assert_eq!(
+            result,
+            RemoveResult::Refused {
+                code: "config_refused_by_target".to_owned(),
+                problem: Some("instance_not_quiet".to_owned()),
+                unknown_request: false,
+                not_reversed: false,
+                way_out: false,
+                hold: RemoveHold::HandedBack,
+                lab: lab_words(&line),
+            }
+        );
+        let said = result.said(TARGET);
+        assert!(
+            said.zh.contains("（instance_not_quiet）")
+                && said.zh.contains("配置还是原来的")
+                && said.zh.contains("已经交还")
+                && !said.zh.contains("config replace"),
+            "{said}"
+        );
+        assert!(said.en.contains("(instance_not_quiet)") && said.en.contains("handed back"), "{said}");
+        // Its hand-back not taken: the pause stays, and the Lab's next names its release.
+        let mut kept = line.clone();
+        kept["hold"] = json!({"reason": REMOVING_PAUSE_REASON, "kept": true});
+        kept["next"] = json!({"release_hold": ["release-hold", REMOVING_PAUSE_REASON]});
+        let result = judge_remove(Some(1), Some(&kept));
+        assert!(matches!(&result, RemoveResult::Refused { hold: RemoveHold::Kept(reason), .. } if reason == REMOVING_PAUSE_REASON), "{result:?}");
+        assert!(result.said(TARGET).zh.contains("暂停还在（instance.removing）"), "{}", result.said(TARGET));
+        // Another refusal of the Runtime's: its code and its problem.
+        let mut other = line.clone();
+        other["outcome"] = linked(refused_removal("config_refused_by_target"), "caused_by", change_refused("candidate_invalid"));
+        let said = judge_remove(Some(1), Some(&other)).said(TARGET);
+        assert!(said.zh.contains("config_refused_by_target，candidate_invalid"), "{said}");
+        // A configuration another hand replaced since the swap is left as it is.
+        let mut replaced = line.clone();
+        replaced["outcome"] = linked(line["outcome"].clone(), "related", refused_removal(NOT_REVERSED));
+        let result = judge_remove(Some(1), Some(&replaced));
+        assert!(matches!(&result, RemoveResult::Refused { not_reversed: true, .. }), "{result:?}");
+        let said = result.said(TARGET);
+        assert!(said.zh.contains("swap_not_reversed") && !said.zh.contains("配置还是原来的"), "{said}");
+
+        // b13b_t14: the live file changed once the candidate was composed: refused in the pause
+        // step, the pause handed back.
+        let base = json!({
+            "hold": handed_back(),
+            "steps": [checked(), removal_dry_run(), step("pause", refused_removal("config_base_changed"), json!({}))],
+            "outcome": refused_removal("config_base_changed")
+        });
+        let result = judge_remove(Some(1), Some(&base));
+        assert!(
+            matches!(&result, RemoveResult::Refused { code, problem: None, way_out: false, hold: RemoveHold::HandedBack, .. } if code == "config_base_changed"),
+            "{result:?}"
+        );
+        let said = result.said(TARGET);
+        assert!(said.zh.contains("（config_base_changed）") && said.zh.contains("已经交还") && !said.zh.contains("config replace"), "{said}");
+        // b13b_t18: the same with a dry run the restart path answers: no way out named.
+        let moved = json!({
+            "steps": [checked(), step("dry_run", change_refused("not_single_instance"), Value::Null)],
+            "outcome": linked(
+                refused_removal("config_base_changed"),
+                "related",
+                linked(refused_removal("config_refused_by_target"), "caused_by", change_refused("not_single_instance"))
+            )
+        });
+        let result = judge_remove(Some(1), Some(&moved));
+        assert!(matches!(&result, RemoveResult::Refused { problem: Some(problem), way_out: false, .. } if problem == "not_single_instance"), "{result:?}");
+        let said = result.said(TARGET);
+        assert!(
+            said.zh.contains("config_base_changed") && said.zh.contains("not_single_instance") && !said.zh.contains("config replace"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_removal_not_checked_or_interrupted_names_what_the_lab_gives_and_takes_none_of_it() {
+        // The checks after the apply did not pass: the new file kept.
+        let mut outcome = with_value(refused_removal("post_check_failed"), "install_operation_id", json!("op-7"));
+        outcome["values"]["alias"] = json!(TARGET);
+        outcome["values"]["count"] = json!(1);
+        let line = json!({
+            "failed_checks": ["pauses"],
+            "steps": [checked(), removal_dry_run(), removal_paused(), step("apply", refused_removal("post_check_failed"), json!({}))],
+            "outcome": outcome
+        });
+        let result = judge_remove(Some(1), Some(&line));
+        assert_eq!(
+            result,
+            RemoveResult::Unchecked { operation_id: Some("op-7".to_owned()), failed_checks: list(&["pauses"]), lab: lab_words(&line) }
+        );
+        let said = result.said(TARGET);
+        assert!(said.zh.contains("（post_check_failed）") && said.zh.contains("pauses（") && said.zh.contains("新配置留着"), "{said}");
+        assert!(said.en.contains("Not passed: pauses ("), "{said}");
+
+        // b13b_t7: an apply with no answer: interrupted, the Lab's next names op resume.
+        let stopped = envelope(INTERRUPTED, "fatal", json!({"operation": "install_config_replace", "install_operation_id": "op-9"}));
+        let interrupted = json!({
+            "next": {"resume": ["op", "resume", "op-9"]},
+            "steps": [checked(), removal_dry_run(), removal_paused(), step("apply", stopped.clone(), json!({"evidence": {}}))],
+            "outcome": stopped.clone()
+        });
+        let result = judge_remove(Some(2), Some(&interrupted));
+        assert!(
+            matches!(&result, RemoveResult::Interrupted { operation_id: Some(id), resume: Some(words), .. }
+                if id == "op-9" && words == "op resume op-9"),
+            "{result:?}"
+        );
+        let said = result.said(TARGET);
+        assert!(
+            said.zh.contains("install_operation_interrupted") && said.zh.contains("op resume op-9") && said.zh.contains("不会自己接着做"),
+            "{said}"
+        );
+        assert!(said.en.contains("op resume op-9") && said.en.contains("does not take it by itself"), "{said}");
+        // Without the form, it says the Lab gave none.
+        let bare = judge_remove(Some(2), Some(&json!({"outcome": stopped})));
+        assert!(matches!(&bare, RemoveResult::Interrupted { resume: None, .. }), "{bare:?}");
+        assert!(bare.said(TARGET).zh.contains("没有给出接着做的命令"), "{}", bare.said(TARGET));
     }
 }
