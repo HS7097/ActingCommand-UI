@@ -129,7 +129,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-artifact-store"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
  "serde",
@@ -141,7 +141,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-contract"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "serde",
  "serde_json",
@@ -151,7 +151,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-display-adapter"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
 ]
@@ -159,7 +159,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-host-metrics"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
  "windows-sys 0.61.2",
@@ -168,7 +168,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-ledger"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-artifact-store",
  "actingcommand-contract",
@@ -183,7 +183,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-ledger-forensics"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-artifact-store",
  "actingcommand-contract",
@@ -196,7 +196,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-live-view-surface"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
  "actingcommand-host-metrics",
@@ -206,7 +206,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-policy"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
  "actingcommand-selection-policy",
@@ -218,7 +218,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-runtime-client"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-artifact-store",
  "actingcommand-contract",
@@ -231,7 +231,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-runtime-config"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
  "serde",
@@ -242,7 +242,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-runtime-database"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
  "rusqlite",
@@ -254,7 +254,7 @@ dependencies = [
 [[package]]
 name = "actingcommand-selection-policy"
 version = "0.1.0"
-source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b621056fa00f0620016e5214eeba32fb506cb543#b621056fa00f0620016e5214eeba32fb506cb543"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=b5fd35440f02ca93be43cd92b8650715e8d852e4#b5fd35440f02ca93be43cd92b8650715e8d852e4"
 dependencies = [
  "actingcommand-contract",
  "serde",
