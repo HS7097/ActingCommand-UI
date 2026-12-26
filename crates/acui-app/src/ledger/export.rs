@@ -31,7 +31,7 @@ use acui_rows::{code, LedgerView};
 use acui_source::install_guard::InstallState;
 use acui_source::report_export::{
     run_export, show_in_explorer, ExportAnswer, ExportRequest, ExportRun, Exported, Lang, OutputRoot,
-    Said,
+    Said, Window,
 };
 use slint::{ComponentHandle, Timer, TimerMode};
 
@@ -91,6 +91,7 @@ enum Stage {
 struct Ask {
     scope: Scope,
     frames: bool,
+    window: Window,
 }
 
 /// The applications the application box picks.
@@ -204,6 +205,15 @@ fn no_root_text(why: &NoRoot, labels: &Labels) -> String {
     }
 }
 
+/// How far back an export reaches, in words.
+fn window_text(labels: &Labels, window: Window) -> &'static str {
+    match window {
+        Window::Hour => labels.export_window_hour,
+        Window::Day => labels.export_window_day,
+        Window::Week => labels.export_window_week,
+    }
+}
+
 fn frames_text(labels: &Labels, frames: bool) -> &'static str {
     if frames {
         labels.export_with_frames
@@ -223,7 +233,11 @@ pub fn pressed(ledger: &LedgerHandle, ui: &Ui) {
         report::log_quiet(THREAD, &format!("ledger window {id}: export pressed while one is out: nothing asked"));
         return;
     }
-    let ask = Ask { scope: Scope::of(&ledger.lock()), frames: ledger.window.get_export_frames() };
+    let ask = Ask {
+        scope: Scope::of(&ledger.lock()),
+        frames: ledger.window.get_export_frames(),
+        window: Window::at(ledger.window.get_export_window()),
+    };
     let seq = {
         let mut export = ledger.export.borrow_mut();
         export.pressed += 1;
@@ -231,7 +245,8 @@ pub fn pressed(ledger: &LedgerHandle, ui: &Ui) {
         export.pressed
     };
     let frames = if ask.frames { "with frames" } else { "without frames (--no-frames)" };
-    report::log_quiet(THREAD, &format!("ledger window {id}: export {seq} pressed: {}, {frames}", ask.scope.log()));
+    let since = ask.window.word();
+    report::log_quiet(THREAD, &format!("ledger window {id}: export {seq} pressed: {}, since {since}, {frames}", ask.scope.log()));
     if let Err(why) = install_root(ui) {
         report::log(
             THREAD,
@@ -300,6 +315,7 @@ fn start(ledger: &LedgerHandle, ui: &Ui, seq: u64, ask: Ask, folder: PathBuf) {
         instance: ask.scope.word(),
         folder,
         frames: ask.frames,
+        window: ask.window,
     };
     report::log_quiet(
         THREAD,
@@ -474,6 +490,7 @@ fn shown(export: &Export, labels: &Labels, state: &LedgerState) -> Shown {
             labels.export_running,
             &[
                 ask.scope.text(labels).as_str(),
+                window_text(labels, ask.window),
                 frames_text(labels, ask.frames),
                 since.elapsed().as_secs().to_string().as_str(),
             ],
