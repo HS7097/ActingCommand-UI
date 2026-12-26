@@ -2640,8 +2640,27 @@ else out; the release only while the Runtime answers, and with it stopped the pa
 from the top bar first. Each runs as the add does, under the same mutex and never ended; meanwhile the
 panel says what runs and since when, and reads nothing. Afterwards the panel says what came of it, with
 the Lab's own words under it, and waits for another "Read Again". The Lab's next steps are shown and
-never run; the panel does not undo an operation, replace or restore a configuration, remove an
-application or start the Runtime.
+never run; the panel does not undo an operation, replace or restore a configuration or start the
+Runtime, and it removes no application but the one below.
+
+An add of this run of the console that ends with its application in the configuration (added, or
+added with its checks after it not passed) offers "Hold to Undo This Add" for that application
+alone (slice E4), under what the add came to, until the panel closes or another add starts. It acts
+only when held, since it writes, and sends at that hold with no confirmation: the Lab's `instance
+remove <application>` as `Lab-救急`, under the same mutex and never ended, which takes the application
+out of the configuration and out of the running Runtime without a restart (Runtime `v0.12.139` or
+later; the Lab has no restart path for it). It can be held only on a read made since the last press,
+with nothing else out, the Runtime answering now and at that read, that read's configuration still
+holding the application, and no installer operation unfinished. Under the button the panel says what
+runs and since when, then what came of it: every refusal in words with its code beside them
+(`runtime_not_running`; `interface_edge`, a Runtime that cannot remove one without a restart;
+`unsupported_change`, `not_single_instance`, `subsystems_changed` or a Runtime that does not know the
+request, whose removal needs the restart path, which the Lab names as `config replace` of the
+configuration it prepared; `config_base_changed`; `instance_not_quiet`; `post_check_failed`, the
+application out of the file and the checks after not passed; an apply with no answer, which the Lab
+leaves for `op resume`), what became of the pause it set, and the Lab's own words. One hold sends one
+run: the panel takes none of the ways the Lab names (`config replace`, `op resume`, `release-hold`,
+`undo`), retries nothing, and reads again by itself.
 
 ## Setup wizard acsetup
 

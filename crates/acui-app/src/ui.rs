@@ -1407,6 +1407,12 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::add::recover_pressed(&ui);
         }
     });
+    // Slice E4: "Hold to Undo This Add", sent once held.
+    window.on_add_undo_held(|| {
+        if let Some(ui) = current() {
+            workbench::add::undo_held(&ui);
+        }
+    });
     window.on_text_size_changed(|index| {
         if let Some(ui) = current() {
             ui.set_text_size(TextSize::from_index(index));
@@ -1597,6 +1603,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_add_confirm(labels.add_confirm.into());
     global.set_add_left_title(labels.add_left_title.into());
     global.set_add_reread_operation(labels.add_reread_operation.into());
+    global.set_add_undo(labels.add_undo.into());
     global.set_config_file(labels.config_file.into());
     global.set_start_log(labels.start_log.into());
     global.set_open_settings(labels.open_settings.into());

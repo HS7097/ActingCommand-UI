@@ -869,6 +869,18 @@ pub struct Labels {
     pub add_recover_not_sent_mutex: &'static str,
     pub add_recover_no_thread: &'static str,
     pub add_recover_panicked: &'static str,
+    /// "Hold to Undo This Add" (slice E4), for the application the last add of this console wrote
+    /// into the configuration: the button; beside it what one hold does (the application's name);
+    /// while it runs, which and since when; under it why it is off where a release's words do not
+    /// fit: the Runtime not answering, the read not telling, an installer operation not wrapped up
+    /// or under way, the application no longer in the configuration.
+    pub add_undo: &'static str,
+    pub add_undo_after: &'static str,
+    pub add_undo_running: &'static str,
+    pub add_undo_off_silent: &'static str,
+    pub add_undo_off_untold: &'static str,
+    pub add_undo_off_unfinished: &'static str,
+    pub add_undo_off_gone: &'static str,
     /// The Lab's own words under what an add came to: its outcome on one line, its message, and
     /// the next steps it gives, each its name (the console's words for it, else the Lab's) and its
     /// form as the Lab wrote it.
@@ -3694,6 +3706,13 @@ pub const ZH: Labels = Labels {
     add_recover_not_sent_mutex: "没有发出：占不住这个安装的添加锁：{}",
     add_recover_no_thread: "没有发出：跑它的线程起不来：{}",
     add_recover_panicked: "不知道做完没有：监控台跑它的线程出错停了（{}）。先「重读」。",
+    add_undo: "长按撤回这次添加",
+    add_undo_after: "按住到按钮底下的条走满才发，不再确认：Lab 把刚加上的「{}」从配置里拿掉，在跑的 Runtime 不重启就放下它，其他应用照常运行。要重启才拿得掉时 Lab 不做，只写明另一条路；监控台不替你走那条路，也不自己再试。",
+    add_undo_running: "正在撤回「{}」，{} 开始。做完之前不能再加应用，面板也不重读；关掉这个面板不会让它停下。做完后面板自己重读一次。",
+    add_undo_off_silent: "Runtime 现在没有回答，等它回答了才能撤回",
+    add_undo_off_untold: "上次读取没读清配置、安装的操作或 Lab：先「重读」",
+    add_undo_off_unfinished: "这个安装有一次操作没收尾或正在做，Lab 这时不撤回：等它做完，再「重读」",
+    add_undo_off_gone: "它已经不在配置里了，没有可撤回的",
     add_lab_outcome: "Lab 的结果：{}",
     add_lab_message: "Lab 说：{}",
     add_lab_next: "Lab 给的下一步（原样）：",
@@ -5843,6 +5862,13 @@ pub const EN: Labels = Labels {
     add_recover_not_sent_mutex: "Not sent: this installation's add lock cannot be taken: {}",
     add_recover_no_thread: "Not sent: no thread to run it on: {}",
     add_recover_panicked: "Whether it was done is not known: the console's thread that ran it failed ({}). Press \"Read Again\" first.",
+    add_undo: "Hold to Undo This Add",
+    add_undo_after: "Sent only once held until the bar under the button fills, with no confirmation: the Lab takes \"{}\", just added, out of the configuration, and the running Runtime lets it go without a restart while the other applications run on. Should that need a restart, the Lab does nothing and names the other way; the console neither takes that way for you nor tries again by itself.",
+    add_undo_running: "Undoing \"{}\", since {}. Until it is done nothing can be added and the panel reads nothing; closing this panel does not stop it. Once it is done the panel reads again by itself.",
+    add_undo_off_silent: "The Runtime is not answering now; the add can be undone once it does",
+    add_undo_off_untold: "The last read could not tell the configuration, the installation's operations or its Lab: press \"Read Again\" first",
+    add_undo_off_unfinished: "An operation of this installation is not finished or still runs, and the Lab undoes nothing beside it: once it is done, press \"Read Again\"",
+    add_undo_off_gone: "It is no longer in the configuration: there is nothing to undo",
     add_lab_outcome: "The Lab's outcome: {}",
     add_lab_message: "The Lab says: {}",
     add_lab_next: "The next steps the Lab gives, as it wrote them:",

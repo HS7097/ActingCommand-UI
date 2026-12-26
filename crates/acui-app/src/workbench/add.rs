@@ -57,7 +57,23 @@
 //! mutex held; meanwhile the panel says what runs and since when, and reads nothing. Afterwards it
 //! shows its sentences (`said`) and the Lab's own words under them, whose next steps are shown and
 //! never run, and waits for another read. Nothing here undoes an operation, replaces or restores a
-//! configuration, removes an application or starts the Runtime.
+//! configuration or starts the Runtime, and the one application it removes is the one its own last
+//! add wrote (below).
+//!
+//! **Undoing an add** (slice E4): once an add of this console ends with the new application in the
+//! configuration (`AddResult::in_configuration`), "Hold to Undo This Add" is offered for that
+//! application alone, until the panel closes or another add starts (an undo still out keeps it until
+//! the next close, so that what it came to is seen). It acts only when held, since it writes, and
+//! sends at that hold with no confirmation: `acui_source::add_instance::run_remove`, the Lab's
+//! `instance remove` of that application, run as a release is, on a thread of its own
+//! (`UNDO_THREAD`) with the root's add mutex held, never ended. When it can be held is
+//! `acui_source::add_recover`'s (`Recovery::undo_ready`, held by its tests): on the newest read, with
+//! nothing out and nothing pressed since, the Runtime answering now and at that read, and that read's
+//! configuration still having the application, with no installer operation unfinished. Under the
+//! button, while it runs, what runs and since when; then its sentences (`RemoveRun::said`: every
+//! refusal in words, its code beside them) and the Lab's own words, whose next steps (`config
+//! replace`, `op resume`, `release-hold`) are shown and never run. One hold sends one run: nothing is
+//! retried or followed up, and the panel then reads again by itself.
 
 use std::any::Any;
 use std::collections::BTreeSet;
@@ -67,11 +83,11 @@ use std::time::{Duration, Instant};
 
 use acui_source::add_instance::{
     alias_trouble, backend_problem, hold_add_mutex, offered_alias, phones_not_here, read_panel,
-    like_member_said, run_add, run_finish, run_release, starts_emulator_said, AddPath,
+    like_member_said, run_add, run_finish, run_release, run_remove, starts_emulator_said, AddPath,
     AddRequest, AddResult, AddRun, Ask, EmulatorRow, FinishResult, FinishRun, GameChoice, Gate,
     HeldMutex, HoldAfter, Item, LabWords, Lang, LeftAdd, Online, Panel, Pending, Release,
-    ReleaseResult, ReleaseRun, Route, RuntimeNow, Said, Take, ADD_TIMEOUT, CAPTURE_BACKENDS,
-    DEFAULT_BACKEND, TOUCH_BACKENDS,
+    ReleaseResult, ReleaseRun, RemoveResult, RemoveRun, Route, RuntimeNow, Said, Take, ADD_TIMEOUT,
+    CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS,
 };
 use acui_source::add_recover::{Act, RecoverOff, Recovery};
 use acui_source::install_guard::InstallState;
@@ -96,6 +112,10 @@ pub const ADD_THREAD: &str = "acui-add-instance-run";
 /// The thread a release or a finish runs on (slice E2), and what the technical log's lines of it are
 /// under.
 pub const RECOVER_THREAD: &str = "acui-add-instance-recover";
+
+/// The thread an undo of an add runs on (slice E4), and what the technical log's lines of it are
+/// under.
+pub const UNDO_THREAD: &str = "acui-add-instance-undo";
 
 /// The kind of an add's own operation, the one that writes the configuration: the only kind
 /// `acui_source::add_instance` takes for an add's.
@@ -130,6 +150,35 @@ pub struct AddPanel {
     /// The operation that a run here answered interrupted, or that a finish was pressed for, until it
     /// is finished or a read shows it unfinished no more.
     interrupted: Option<String>,
+    /// "Hold to Undo This Add" (slice E4): the application the last add of this console wrote into
+    /// the configuration, and what its last hold came to; from that add's end until the panel closes
+    /// with no undo out, or another add starts.
+    undo: Option<Undo>,
+    /// The undo out: at most one, and never beside an add, a release or a finish.
+    undoing: Option<Undoing>,
+}
+
+/// What "Hold to Undo This Add" takes out of the configuration, and what its last hold came to.
+struct Undo {
+    alias: String,
+    came: Option<UndoCame>,
+}
+
+/// An undo out: its number, the application it takes out, and since when.
+struct Undoing {
+    seq: u64,
+    alias: String,
+    since_ms: u64,
+}
+
+/// What a hold of "Hold to Undo This Add" came to.
+enum UndoCame {
+    /// Not sent: why, in both languages.
+    NotSent(Said),
+    /// Sent: what `run_remove` came to.
+    Run(RemoveRun),
+    /// The thread that ran it panicked: whether it was done is not known.
+    Panicked(String),
 }
 
 /// An add out: its number, what it adds (the name, the emulator, the game's name), the way it was
@@ -294,9 +343,9 @@ impl AddPanel {
         self.read.as_ref()?.as_ref().ok()
     }
 
-    /// Whether an add, a release or a finish is out.
+    /// Whether an add, a release, a finish or an undo is out.
     fn busy(&self) -> bool {
-        self.adding.is_some() || self.recovering.is_some()
+        self.adding.is_some() || self.recovering.is_some() || self.undoing.is_some()
     }
 
     /// What `acui_source::add_recover` decides on.
@@ -473,9 +522,18 @@ pub fn opened(ui: &Ui) {
     paint(ui);
 }
 
-/// "Close": what was read and picked stays for the next time it opens, which reads again.
+/// "Close": what was read and picked stays for the next time it opens, which reads again. "Hold to
+/// Undo This Add" goes, unless its undo is still out: then it stays with what that came to until the
+/// next close.
 pub fn closed(ui: &Ui) {
-    ui.model.borrow_mut().add_panel_mut().open = false;
+    {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        state.open = false;
+        if state.undoing.is_none() {
+            state.undo = None;
+        }
+    }
     paint(ui);
 }
 
@@ -925,7 +983,10 @@ pub fn add_pressed(ui: &Ui) {
     let Ready { request, route, program, game, starts_emulator, .. } = ready;
     {
         let mut model = ui.model.borrow_mut();
-        model.add_panel_mut().adding = Some(Adding {
+        let state = model.add_panel_mut();
+        // Another add starts: the last one's undo is no more on offer.
+        state.undo = None;
+        state.adding = Some(Adding {
             seq,
             alias: request.alias.clone(),
             index: request.mumu_index,
@@ -1047,6 +1108,10 @@ fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
                 AddResult::Interrupted { operation_id, .. } => operation_id.clone(),
                 _ => None,
             };
+            // Slice E4: an add that ended with its application in the configuration may be undone.
+            state.undo = result
+                .in_configuration()
+                .then(|| Undo { alias: adding.alias.clone(), came: None });
         }
         let starts_emulator = adding.is_some_and(|adding| adding.starts_emulator);
         if added {
@@ -1195,6 +1260,191 @@ fn recover_landed(seq: u64, kind: Kind, run: Result<Recovered, String>, took: Du
     ui.paint_log_notes();
 }
 
+// ---------------------------------------------------------------------------------------------
+// Undoing an add (slice E4).
+
+/// "Hold to Undo This Add", held: sent at once, with no confirmation, when it can be
+/// (`Recovery::undo_ready`) and no other console holds the root's add mutex, which this one then
+/// holds until it is over. A hold that is not sent says why under the button. Either way the panel's
+/// buttons wait for another read, which follows by itself.
+pub fn undo_held(ui: &Ui) {
+    let Ok(root) = install_root(ui) else {
+        return;
+    };
+    let runtime = runtime_now(ui);
+    let offer = {
+        let model = ui.model.borrow();
+        let state = model.add_panel();
+        state
+            .undo
+            .as_ref()
+            .map(|undo| (undo.alias.clone(), state.recovery().undo_ready(&undo.alias, &runtime)))
+    };
+    let Some((alias, Ok(program))) = offer else {
+        // The button is off then; a hold that comes anyway sends nothing.
+        report::log_quiet(UNDO_THREAD, "undo held while it cannot be sent: nothing sent");
+        return;
+    };
+    let seq = {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        state.pressed += 1;
+        state.stale = true;
+        if let Some(undo) = state.undo.as_mut() {
+            undo.came = None;
+        }
+        state.pressed
+    };
+    report::log(UNDO_THREAD, &format!("undo {seq} held: instance remove {alias}; {}", runtime_line(&runtime)));
+    let (zh, en) = (Language::Zh.labels(), Language::En.labels());
+    let other = Said::new(zh.add_recover_not_sent_other, en.add_recover_not_sent_other);
+    let not_taken = [zh.add_recover_not_sent_mutex, en.add_recover_not_sent_mutex];
+    let held = match take_add_mutex(&root, other, not_taken) {
+        Ok(held) => held,
+        Err((said, line)) => {
+            undo_not_sent(ui, seq, said, &line);
+            return;
+        }
+    };
+    {
+        let mut model = ui.model.borrow_mut();
+        model.add_panel_mut().undoing = Some(Undoing { seq, alias: alias.clone(), since_ms: now_ms() });
+    }
+    let spawned = spawn_worker(UNDO_THREAD, move || {
+        let started = Instant::now();
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            run_remove(&root, &program, &alias, &mut |said: Said| {
+                report::log(UNDO_THREAD, &said.to_string());
+            })
+        }))
+        .map_err(|panic| panic_text(&*panic));
+        // Over, or its Lab left running: another console's read may see the add mutex gone now.
+        drop(held);
+        let took = started.elapsed();
+        report::post(UNDO_THREAD, move || undo_landed(seq, run, took));
+    });
+    if let Err(error) = spawned {
+        let why = error.to_string();
+        let said = Said::new(
+            fill(zh.add_recover_no_thread, &[why.as_str()]),
+            fill(en.add_recover_no_thread, &[why.as_str()]),
+        );
+        ui.model.borrow_mut().add_panel_mut().undoing = None;
+        undo_not_sent(ui, seq, said, &format!("no thread to run it on: {why}"));
+        return;
+    }
+    paint(ui);
+    ui.paint_log_notes();
+}
+
+/// A hold of "Hold to Undo This Add" not sent: why, under the button and in the log; then the panel
+/// reads again, as after an undo that ran.
+fn undo_not_sent(ui: &Ui, seq: u64, why: Said, line: &str) {
+    report::log(UNDO_THREAD, &format!("undo {seq} not sent: {line}"));
+    if let Some(undo) = ui.model.borrow_mut().add_panel_mut().undo.as_mut() {
+        undo.came = Some(UndoCame::NotSent(why));
+    }
+    ask(ui);
+    paint(ui);
+    ui.paint_log_notes();
+}
+
+/// An undo is over, on the event loop: what it came to, in the log first (so that one landing once
+/// the window is gone is not lost), then under the button, kept there whatever was closed meanwhile;
+/// then the panel reads again by itself. Nothing else is run after it.
+fn undo_landed(seq: u64, run: Result<RemoveRun, String>, took: Duration) {
+    let ms = took.as_millis();
+    let line = match &run {
+        Ok(run) => remove_line(run),
+        Err(why) => format!("the thread that ran it panicked: {why}"),
+    };
+    let text = format!("undo {seq} came ({ms} ms): {line}");
+    if matches!(&run, Ok(run) if undo_tone(run) == Tone::Plain) {
+        report::log_quiet(UNDO_THREAD, &text);
+    } else {
+        report::log(UNDO_THREAD, &text);
+    }
+    let Some(ui) = crate::ui::current() else {
+        return;
+    };
+    {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        if state.undoing.as_ref().map(|undoing| undoing.seq) != Some(seq) {
+            report::log(UNDO_THREAD, &format!("undo {seq} came when it was not out: let go"));
+            return;
+        }
+        let alias = state.undoing.take().map(|undoing| undoing.alias).unwrap_or_default();
+        let came = match run {
+            Ok(run) => UndoCame::Run(run),
+            Err(why) => UndoCame::Panicked(why),
+        };
+        state.undo.get_or_insert_with(|| Undo { alias, came: None }).came = Some(came);
+    }
+    ask(&ui);
+    paint(&ui);
+    ui.paint_log_notes();
+}
+
+/// What `run_remove` came to, for the log: the console's sentences, the Lab's outcome, the command.
+fn remove_line(run: &RemoveRun) -> String {
+    match run {
+        RemoveRun::NotRun(why) => format!("not run: {why}"),
+        RemoveRun::Ran { command, .. } => match run.lab() {
+            Some(lab) => format!("{}; the Lab's outcome: {}; ran {command}", run.said(), lab.outcome),
+            None => format!("{}; ran {command}", run.said()),
+        },
+        RemoveRun::LeftRunning { command, why } => {
+            format!("the Lab still ran at the console's bound and was left running: {why}; ran {command}")
+        }
+    }
+}
+
+/// Plain when the application was taken out and checked; amber when taken out and not checked
+/// (`post_check_failed`); red for every other end.
+fn undo_tone(run: &RemoveRun) -> Tone {
+    match run {
+        RemoveRun::Ran { result: RemoveResult::Removed { .. }, .. } => Tone::Plain,
+        RemoveRun::Ran { result: RemoveResult::Unchecked { .. }, .. } => Tone::Warning,
+        RemoveRun::Ran { .. } | RemoveRun::NotRun(_) | RemoveRun::LeftRunning { .. } => Tone::Failed,
+    }
+}
+
+/// Under "Hold to Undo This Add", why it cannot be held: a release's words where they fit.
+fn undo_off_text(off: &RecoverOff, labels: &Labels) -> &'static str {
+    match off {
+        RecoverOff::Silent => labels.add_undo_off_silent,
+        RecoverOff::Untold => labels.add_undo_off_untold,
+        other => recover_off_text(other, labels),
+    }
+}
+
+/// While an undo runs: which application and since when.
+fn undoing_text(undoing: &Undoing, labels: &Labels) -> String {
+    let since = acui_rows::format_minute(undoing.since_ms);
+    fill(labels.add_undo_running, &[undoing.alias.as_str(), since.as_str()])
+}
+
+/// What the last hold of "Hold to Undo This Add" came to, as shown under it: its sentences by its
+/// tone (`undo_tone`), and the Lab's own words under them whatever its end.
+fn undo_shown(came: &UndoCame, labels: &Labels, lang: Lang) -> ResultShown {
+    let failed = |text: String| ResultShown { text, failed: true, warning: false, lab: String::new(), reread: false };
+    match came {
+        UndoCame::NotSent(why) => failed(why.in_lang(lang).to_owned()),
+        UndoCame::Panicked(why) => failed(fill(labels.add_recover_panicked, &[why.as_str()])),
+        UndoCame::Run(run) => {
+            let tone = undo_tone(run);
+            ResultShown {
+                text: run.said().in_lang(lang).to_owned(),
+                failed: tone == Tone::Failed,
+                warning: tone == Tone::Warning,
+                lab: run.lab().map(|lab| lab_text(lab, labels, lang)).unwrap_or_default(),
+                reread: false,
+            }
+        }
+    }
+}
+
 /// Beside the button of `act`, what one press does.
 fn act_text(act: &Act, labels: &Labels) -> String {
     match act {
@@ -1220,6 +1470,9 @@ fn recover_off_text(off: &RecoverOff, labels: &Labels) -> &'static str {
         RecoverOff::Unread => labels.add_recover_off_unread,
         RecoverOff::Changed => labels.add_recover_off_changed,
         RecoverOff::Untold => labels.add_recover_off_untold,
+        // The undo's own (slice E4): never a release's or a finish's.
+        RecoverOff::Unfinished => labels.add_undo_off_unfinished,
+        RecoverOff::Gone => labels.add_undo_off_gone,
     }
 }
 
@@ -1604,6 +1857,27 @@ fn shown(state: &AddPanel, runtime: &RuntimeNow, labels: &Labels) -> Shown {
         data.result_warning = result.warning;
         data.result_lab = result.lab.into();
         data.result_reread = result.reread;
+    }
+    // Slice E4: "Hold to Undo This Add", for the application the last add of this console wrote into
+    // the configuration: what one hold does, why it cannot be held now; under it, while it runs, what
+    // runs and since when; then what its last hold came to, with the Lab's own words.
+    if let Some(undo) = &state.undo {
+        data.undo_shown = true;
+        data.undo_after = fill(labels.add_undo_after, &[undo.alias.as_str()]).into();
+        match recovery.undo_ready(&undo.alias, runtime) {
+            Ok(_) => data.undo_enabled = true,
+            Err(off) => data.undo_off = undo_off_text(&off, labels).into(),
+        }
+        if let Some(undoing) = &state.undoing {
+            data.undo_progress = undoing_text(undoing, labels).into();
+        }
+        if let Some(came) = &undo.came {
+            let result = undo_shown(came, labels, lang);
+            data.undo_result = result.text.into();
+            data.undo_result_failed = result.failed;
+            data.undo_result_warning = result.warning;
+            data.undo_result_lab = result.lab.into();
+        }
     }
     shown
 }

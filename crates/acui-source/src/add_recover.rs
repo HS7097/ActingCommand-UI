@@ -8,8 +8,12 @@
 //! first, since the Lab refuses to release a hold beside one, else the other applications released.
 //! It can be pressed only on the newest read, with nothing out and nothing pressed since
 //! ([`Recovery::ready`]).
+//!
+//! Beside them, slice E4: "Hold to Undo This Add", `add_instance::run_remove` of the application
+//! the last add of this console wrote into the configuration, which the console itself keeps; when
+//! it can be held is [`Recovery::undo_ready`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::add_instance::{stopped_add, LeftAdd, Panel, Pending, Release, RuntimeNow};
 
@@ -62,6 +66,11 @@ pub enum RecoverOff {
     Changed,
     /// The newest read could not tell what is left.
     Untold,
+    /// The undo, and the newest read found an installer operation not wrapped up, or one that may
+    /// still run: the Lab removes nothing beside one.
+    Unfinished,
+    /// The undo, and the newest read's configuration no longer has the application.
+    Gone,
 }
 
 impl<'a> Recovery<'a> {
@@ -163,12 +172,57 @@ impl<'a> Recovery<'a> {
             _ => Err(RecoverOff::Untold),
         }
     }
+
+    /// Whether "Hold to Undo This Add" of `alias` can be held now, with the Runtime as `runtime`
+    /// says, and the root's Lab that runs it. As a release: on the newest read, with no read and no
+    /// run out and nothing pressed since, and only while the Runtime answers and answered at that
+    /// read, since the Lab removes an application only from a running Runtime and without a restart.
+    /// And that read must show the configuration still having `alias` (once removed, or once a
+    /// removal interrupted swapped the file, there is nothing left to undo) and no installer
+    /// operation not wrapped up or under way (the Lab refuses beside one). A read that could not
+    /// tell either, or did not find the root's Lab, lets nothing be held.
+    pub fn undo_ready(&self, alias: &str, runtime: &RuntimeNow) -> Result<PathBuf, RecoverOff> {
+        if self.running {
+            return Err(RecoverOff::Running);
+        }
+        if self.reading {
+            return Err(RecoverOff::Reading);
+        }
+        match runtime {
+            RuntimeNow::Online(_) => {}
+            RuntimeNow::Starting => return Err(RecoverOff::Starting),
+            RuntimeNow::NotThisRoot => return Err(RecoverOff::OtherRoot),
+            RuntimeNow::Stopped => return Err(RecoverOff::Stopped),
+            RuntimeNow::Unknown | RuntimeNow::NoAnswer | RuntimeNow::Trouble | RuntimeNow::ThreadFailed => {
+                return Err(RecoverOff::Silent)
+            }
+        }
+        if self.stale {
+            return Err(RecoverOff::Stale);
+        }
+        let Some(panel) = self.read else {
+            return Err(RecoverOff::Unread);
+        };
+        if !matches!(panel.runtime, RuntimeNow::Online(_)) {
+            return Err(RecoverOff::Changed);
+        }
+        let config = panel.config.as_ref().map_err(|_| RecoverOff::Untold)?;
+        if !config.taken.contains(alias) {
+            return Err(RecoverOff::Gone);
+        }
+        match &panel.pending {
+            Ok(Pending::None) => {}
+            Ok(_) => return Err(RecoverOff::Unfinished),
+            Err(_) => return Err(RecoverOff::Untold),
+        }
+        panel.lab.program().map(Path::to_path_buf).ok_or(RecoverOff::Untold)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::add_instance::{LabFound, LabLook, Online, Operation, Said, SeenPause};
+    use crate::add_instance::{LabFound, LabLook, Online, Operation, RootConfig, Said, SeenPause};
     use serde_json::{json, Value};
 
     const HOLD: &str = "lab-instance-5";
@@ -420,5 +474,67 @@ mod tests {
                 assert_eq!(state.ready(act, &runtime), Err(off), "{act:?}");
             }
         }
+    }
+
+    /// `read` with a configuration that has the aliases `aliases`.
+    fn with_config(mut read: Panel, aliases: &[&str]) -> Panel {
+        read.config = Ok(RootConfig {
+            document: Value::Null,
+            taken: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+            bindings: Vec::new(),
+            packs_root: None,
+            idle_action: Ok("none".to_owned()),
+            unfit: None,
+        });
+        read
+    }
+
+    #[test]
+    fn the_undo_is_held_only_on_a_fresh_read_with_the_runtime_answering_and_the_application_still_there() {
+        const ADDED: &str = "alpha-3";
+        let read = with_config(panel(online(), Ok(None), Ok(Pending::None)), &["beta", ADDED]);
+        let idle = on(Some(&read));
+        assert_eq!(idle.undo_ready(ADDED, &online()), program());
+        // Nothing out, nothing pressed since, the Runtime answering now.
+        for (state, runtime, off) in [
+            (Recovery { running: true, ..idle }, online(), RecoverOff::Running),
+            (Recovery { reading: true, ..idle }, online(), RecoverOff::Reading),
+            (Recovery { stale: true, ..idle }, online(), RecoverOff::Stale),
+            (idle, RuntimeNow::Starting, RecoverOff::Starting),
+            (idle, RuntimeNow::NotThisRoot, RecoverOff::OtherRoot),
+            (idle, RuntimeNow::Stopped, RecoverOff::Stopped),
+        ] {
+            assert_eq!(state.undo_ready(ADDED, &runtime), Err(off), "{off:?}");
+        }
+        for runtime in silent() {
+            assert_eq!(idle.undo_ready(ADDED, &runtime), Err(RecoverOff::Silent), "{runtime:?}");
+        }
+
+        // Gone from the configuration: removed, or its file swapped by an undo stopped half-way.
+        assert_eq!(idle.undo_ready("alpha-4", &online()), Err(RecoverOff::Gone));
+        let swapped = with_config(panel(online(), Ok(None), Ok(halfway("op-9"))), &["beta"]);
+        assert_eq!(on(Some(&swapped)).undo_ready(ADDED, &online()), Err(RecoverOff::Gone));
+        // An operation not wrapped up, under way or that may be: the Lab removes nothing beside one.
+        let running = Pending::Running { operation: operation("op-9"), journal: Value::Null };
+        let unsure = Pending::MaybeRunning { operation: operation("op-9"), journal: Value::Null, hosts: vec![8] };
+        let ended = Pending::Ended { operation: operation("op-9"), journal: Value::Null };
+        for pending in [halfway("op-9"), running, unsure, ended, Pending::Changing] {
+            let read = with_config(panel(online(), Ok(None), Ok(pending.clone())), &[ADDED]);
+            assert_eq!(on(Some(&read)).undo_ready(ADDED, &online()), Err(RecoverOff::Unfinished), "{pending:?}");
+        }
+
+        // A read that failed, found the Runtime silent or stopped, could not tell, or found no Lab.
+        assert_eq!(on(None).undo_ready(ADDED, &online()), Err(RecoverOff::Unread));
+        for runtime in [RuntimeNow::Stopped, RuntimeNow::NoAnswer] {
+            let read = with_config(panel(runtime.clone(), Ok(None), Ok(Pending::None)), &[ADDED]);
+            assert_eq!(on(Some(&read)).undo_ready(ADDED, &online()), Err(RecoverOff::Changed), "{runtime:?}");
+        }
+        let unread = panel(online(), Ok(None), Ok(Pending::None));
+        assert_eq!(on(Some(&unread)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no configuration read");
+        let unread = with_config(panel(online(), Ok(None), Err(untold())), &[ADDED]);
+        assert_eq!(on(Some(&unread)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no op status read");
+        let mut lost = with_config(panel(online(), Ok(None), Ok(Pending::None)), &[ADDED]);
+        lost.lab = LabLook::Missing(Vec::new());
+        assert_eq!(on(Some(&lost)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no Lab found");
     }
 }

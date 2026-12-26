@@ -616,7 +616,11 @@ export struct AddChoice {
 // The add itself (slice D2): the same of its button. While an add, a release or a finish runs, that
 // one does, its title and its lines (what, since when; an add's steps and how long); what the last
 // of them came to, its title, red when not done or not known, amber when done and not all well, the
-// Lab's own words under it, and whether "read again" is offered there (an interrupted one).
+// Lab's own words under it, and whether "read again" is offered there (an interrupted one). "Hold to
+// undo this add" (slice E4), for the application the last add of this console wrote: whether it
+// shows, whether it can be held, beside it what one hold does, under it why it is off; while it runs,
+// what runs and since when; what its last hold came to, red or amber as above, and the Lab's own
+// words under it.
 export struct AddPanelData {
     open: bool,
     reading: bool,
@@ -658,6 +662,15 @@ export struct AddPanelData {
     result-warning: bool,
     result-lab: string,
     result-reread: bool,
+    undo-shown: bool,
+    undo-enabled: bool,
+    undo-after: string,
+    undo-off: string,
+    undo-progress: string,
+    undo-result: string,
+    undo-result-failed: bool,
+    undo-result-warning: bool,
+    undo-result-lab: string,
 }
 
 // #524 509r2: one resource's reading under the live view: its name, how much (or why there is
@@ -841,7 +854,7 @@ export global Strings {
     // The panel "add an instance" (Workflow #492 C2): its title, "read again" and "close"; the
     // captions of its lists and of the name; "advanced" opened and closed, and in grey what the
     // backends offered are; the add's own button (slice D2); the title of an earlier add left
-    // unfinished; "read again" under an interrupted run.
+    // unfinished; "read again" under an interrupted run; "hold to undo this add" (slice E4).
     in property <string> add-title;
     in property <string> add-reread;
     in property <string> add-close;
@@ -855,6 +868,7 @@ export global Strings {
     in property <string> add-confirm;
     in property <string> add-left-title;
     in property <string> add-reread-operation;
+    in property <string> add-undo;
     in property <string> config-file;
     in property <string> start-log;
     // The top bar's way to the settings page and back; the settings page's groups.
@@ -4735,6 +4749,41 @@ component AddPress {
     }
 }
 
+// A button of the panel "add an instance" that acts only when held (#524), with no confirmation
+// after it, as AddPress's does at a click: beside it what that hold does, under it why it is off. It
+// writes, so Return and Space do not hold it (`by-keys` off).
+component AddHold {
+    in property <string> label;
+    in property <bool> enabled;
+    in property <string> after;
+    in property <string> off;
+    callback held();
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 0;
+            HoldButton {
+                text: root.label;
+                enabled: root.enabled;
+                held => {
+                    root.held();
+                }
+            }
+            Notice {
+                text: root.after;
+                vertical-alignment: center;
+                min-width: 40px * Scale.factor;
+                horizontal-stretch: 1;
+            }
+        }
+        if root.off != "": Notice {
+            text: root.off;
+        }
+    }
+}
+
 // The panel "add an instance" (Workflow #492 C2, D2, E2). At its top its title, "read again" while no
 // read and no run is out, and "close"; under them what the reads say, which way an add would go,
 // and the first prerequisite not met with which operation it names and where to look. Then the
@@ -4743,7 +4792,9 @@ component AddPress {
 // and capture backends; in amber what could not be read but stops nothing; an earlier add left
 // unfinished, and under it the one button that deals with it. Last the add's own button; while an
 // add, a release or a finish runs, what runs and since when; and what the last one came to, with the
-// Lab's own words, and under an interrupted one "read again".
+// Lab's own words, and under an interrupted one "read again". Under all of it, after an add of this
+// console that wrote its application (slice E4), "hold to undo this add", and under that what runs
+// and since when, then what its last hold came to with the Lab's own words.
 component AddInstancePanel {
     in property <AddPanelData> data;
     in property <[AddChoice]> emulators;
@@ -4764,6 +4815,7 @@ component AddInstancePanel {
     callback capture-picked(int);
     callback add-pressed();
     callback recover-pressed();
+    callback undo-held();
     vertical-stretch: 0;
     VerticalLayout {
         spacing: 8px;
@@ -4980,11 +5032,11 @@ component AddInstancePanel {
             }
         }
         // While an add, a release or a finish runs: what runs and since when; an add's steps and how
-        // long it may take.
-        if root.data.running: AddHeading {
+        // long it may take. An undo says it under its own button.
+        if root.data.progress != "": AddHeading {
             text: root.data.running-title;
         }
-        if root.data.running: Notice {
+        if root.data.progress != "": Notice {
             text: root.data.progress;
         }
         // What the last of them came to, and the Lab's own words.
@@ -5009,6 +5061,28 @@ component AddInstancePanel {
                     root.reread();
                 }
             }
+        }
+        // "Hold to undo this add" (slice E4), and under it what runs and since when, then what its
+        // last hold came to and the Lab's own words.
+        if root.data.undo-shown: AddHold {
+            label: Strings.add-undo;
+            enabled: root.data.undo-enabled;
+            after: root.data.undo-after;
+            off: root.data.undo-off;
+            held => {
+                root.undo-held();
+            }
+        }
+        if root.data.undo-progress != "": Notice {
+            text: root.data.undo-progress;
+        }
+        if root.data.undo-result != "": Notice {
+            text: root.data.undo-result;
+            failed: root.data.undo-result-failed;
+            warning: root.data.undo-result-warning;
+        }
+        if root.data.undo-result-lab != "": Notice {
+            text: root.data.undo-result-lab;
         }
     }
 }
@@ -5631,8 +5705,8 @@ export component WorkbenchWindow inherits Window {
     callback open-ledger();
     // "+ Add Instance"; on the panel it opens, "read again" and "close", an emulator, a game or a
     // server picked (by its key), the name as typed, "advanced" opened or closed, a backend picked
-    // (its index among the box's choices), "add" (slice D2), and what is offered after an add
-    // (slice E2).
+    // (its index among the box's choices), "add" (slice D2), what is offered after an add
+    // (slice E2), and "hold to undo this add", held (slice E4).
     callback add-opened();
     callback add-reread();
     callback add-closed();
@@ -5645,6 +5719,7 @@ export component WorkbenchWindow inherits Window {
     callback add-capture-picked(int);
     callback add-pressed();
     callback add-recover-pressed();
+    callback add-undo-held();
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
@@ -6816,6 +6891,9 @@ export component WorkbenchWindow inherits Window {
                                     }
                                     recover-pressed => {
                                         root.add-recover-pressed();
+                                    }
+                                    undo-held => {
+                                        root.add-undo-held();
                                     }
                                 }
                             }
