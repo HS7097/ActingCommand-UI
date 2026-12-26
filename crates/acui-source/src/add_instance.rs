@@ -4078,8 +4078,8 @@ impl RemoveResult {
                 let id = operation_id.as_deref().unwrap_or("?");
                 let next = match resume {
                     Some(words) => Said::new(
-                        format!("Lab 给的下一步是 {words}，监控台不会自己接着做。"),
-                        format!("The next step the Lab gives is {words}; the console does not take it by itself."),
+                        format!("Lab 给的下一步是 {words}，监控台不会自己接着做；「重读」以后可以在这里按「接着做完」。"),
+                        format!("The next step the Lab gives is {words}; the console does not take it by itself. After \"Read Again\", \"Finish the Operation\" can be pressed here."),
                     ),
                     None => Said::new("Lab 没有给出接着做的命令。", "The Lab gives no command to finish it."),
                 };
@@ -4263,6 +4263,32 @@ pub fn run_remove(root: &Path, program: &Path, alias: &str, log: &mut dyn FnMut(
 /// `left` when the unfinished `operation` is an add, by its kind and its journal; `None` otherwise.
 fn pending_add(operation: &Operation, journal: &Value, left: LeftAdd) -> Result<Option<LeftAdd>, Said> {
     Ok((operation.kind == "config_replace" && journal_adds(journal)?).then_some(left))
+}
+
+/// Whether `operation`, with its `journal`, is one the panel itself runs and so offers to finish
+/// when a read finds it unfinished, whoever ran it: an add (a `config_replace` whose input names
+/// `instance_add`), an undo of one, "Hold to Undo This Add" (a `config_replace` whose input names
+/// `instance_remove`, which an apply with no answer leaves for `op resume`: Runtime
+/// `contracts/install-cli.md`, "Removing an instance"), or a release of an add's hold, "Release the
+/// Other Applications": a
+/// `release_hold` whose input `hold` is a `lab-instance-<ms>` reason ([`ADD_HOLD_PREFIX`]). The
+/// Lab's `release-hold <reason>` is its own journalled operation of that kind, with that input and
+/// one step `release_hold`, resumed by `op resume` (Runtime 8be4a82e
+/// `crates/lab-rescue/src/install/deploy.rs:3009-3074`; `crates/lab-rescue/src/install/mod.rs:
+/// 640-688`; `contracts/install-cli.md:560-563, 3160`). A journal that does not read is no such
+/// operation.
+pub fn panel_runs(operation: &Operation, journal: &Value) -> bool {
+    match operation.kind.as_str() {
+        "config_replace" => {
+            journal_adds(journal).unwrap_or(false)
+                || journal.pointer("/inputs/instance_remove").is_some()
+        }
+        "release_hold" => journal
+            .pointer("/inputs/hold")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| reason.starts_with(ADD_HOLD_PREFIX)),
+        _ => false,
+    }
 }
 
 /// What the root's processes make of an add that would otherwise be left half-done: a Lab at work

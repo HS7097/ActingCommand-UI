@@ -2629,9 +2629,11 @@ with the console's own page for adding applications in a later version.
 
 What an add leaves is dealt with on the panel too (slice E2), by one button at a time under the lines on
 the add left unfinished, again at one press with no confirmation and with what it does beside it.
-"Finish the Operation" shows for an add that the read finds interrupted, and for an operation that an
-add, a release or a finish pressed in this run of the console answered interrupted, until a read shows
-it unfinished no more; never for one that runs or may still run. It runs the Lab's `op resume` of that
+"Finish the Operation" shows for an add that the read finds interrupted; for an add, or a release of
+an add's hold, that the read finds stopped half-way or ended and not wrapped up, whoever pressed it and
+whether the console was opened again since; and for an operation that an add, a release or a finish
+pressed in this run of the console answered interrupted, until a read shows it unfinished no more;
+never for one that runs or may still run. It runs the Lab's `op resume` of that
 operation. "Release the Other Applications" shows for a hold that the read finds, or that the add just
 over says stays, while there is no operation to finish. It runs `release-hold`, after `pause
 <application> --reason instance.added` when the newest `Status` lists the new application and shows no

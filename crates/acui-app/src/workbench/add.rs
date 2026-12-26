@@ -41,9 +41,11 @@
 //! its tests:
 //!
 //! - "Finish the operation" (`acui_source::add_instance::run_finish`): for an add the read found
-//!   interrupted (`LeftAdd::Interrupted`), and for an operation that an add, a release or a finish of
-//!   this run answered interrupted, until a read shows it unfinished no more. Never for one that
-//!   runs or may run (`LeftAdd::Running`, `LeftAdd::Unsure`).
+//!   interrupted (`LeftAdd::Interrupted`); for an add, or a release of an add's hold, that a read
+//!   finds stopped half-way or ended and not wrapped up, whoever pressed it and whether this console
+//!   was opened again since (`acui_source::add_instance::panel_runs`); and for an operation that an
+//!   add, a release or a finish of this run answered interrupted, until a read shows it unfinished
+//!   no more. Never for one that runs or may run (`LeftAdd::Running`, `LeftAdd::Unsure`).
 //! - "Release the other applications" (`run_release`): for a hold the read found
 //!   (`LeftAdd::release`; with the Runtime stopped, the one the add's journal leaves), or that the
 //!   add that just ended says stays (`AddResult::release`). Not beside an operation to finish: the

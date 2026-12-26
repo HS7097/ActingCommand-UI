@@ -6,8 +6,10 @@
 //!
 //! One thing is offered at a time ([`Recovery::offered`]): the operation stopped half-way finished
 //! first, since the Lab refuses to release a hold beside one, else the other applications released.
-//! It can be pressed only on the newest read, with nothing out and nothing pressed since
-//! ([`Recovery::ready`]).
+//! A fresh read alone is enough to offer either, whoever pressed before and whether this console
+//! ran since: an operation of the panel's own it finds unfinished (`add_instance::panel_runs`: an
+//! add, or a release of an add's hold), or an add's hold it finds left. It can be pressed only on
+//! the newest read, with nothing out and nothing pressed since ([`Recovery::ready`]).
 //!
 //! Beside them, slice E4: "Hold to Undo This Add", `add_instance::run_remove` of the application
 //! the last add of this console wrote into the configuration, which the console itself keeps; when
@@ -15,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::add_instance::{stopped_add, LeftAdd, Panel, Pending, Release, RuntimeNow};
+use crate::add_instance::{panel_runs, stopped_add, LeftAdd, Panel, Pending, Release, RuntimeNow};
 
 /// What the console holds of the panel as it decides.
 #[derive(Debug, Clone, Copy)]
@@ -85,10 +87,14 @@ impl<'a> Recovery<'a> {
         self.read.filter(|_| !self.stale)
     }
 
-    /// The operation to finish: the add the newest read found interrupted, or the one a run here
-    /// answered interrupted while that read finds it stopped half-way, or ended and not wrapped up,
-    /// which the Lab's `op resume` does. One that runs or may run is not offered. With something
-    /// pressed since that read, or a read that cannot tell, the one a run here answered interrupted.
+    /// The operation to finish: the add the newest read found interrupted; else what that read finds
+    /// stopped half-way, or ended and not wrapped up, which the Lab's `op resume` does, when it is an
+    /// operation of the panel's own (`panel_runs`: an add, or a release of an add's hold, whoever ran
+    /// it and whether this console was opened again since; `read_left` names no add left beside an
+    /// unfinished release, and the Lab releases nothing beside one, so it is offered by the read
+    /// alone) or the one a run here answered interrupted. One that runs or may run is not offered.
+    /// With something pressed since that read, or a read that cannot tell, the one a run here
+    /// answered interrupted.
     fn finish_offer(&self) -> Option<String> {
         let known = self.interrupted.map(str::to_owned);
         let Some(panel) = self.fresh() else {
@@ -98,7 +104,10 @@ impl<'a> Recovery<'a> {
             return Some(operation_id.clone());
         }
         match &panel.pending {
-            Ok(Pending::StoppedHalfway { operation, .. } | Pending::Ended { operation, .. }) => {
+            Ok(Pending::StoppedHalfway { operation, journal } | Pending::Ended { operation, journal }) => {
+                if panel_runs(operation, journal) {
+                    return Some(operation.operation_id.clone());
+                }
                 known.filter(|id| *id == operation.operation_id)
             }
             Ok(Pending::None | Pending::Running { .. } | Pending::MaybeRunning { .. } | Pending::Changing) => None,
@@ -536,5 +545,76 @@ mod tests {
         let mut lost = with_config(panel(online(), Ok(None), Ok(Pending::None)), &[ADDED]);
         lost.lab = LabLook::Missing(Vec::new());
         assert_eq!(on(Some(&lost)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no Lab found");
+    }
+
+    /// `release-hold <reason>` as the Lab journals it (Runtime 8be4a82e
+    /// `crates/lab-rescue/src/install/deploy.rs:3052-3074`): its own operation, the hold its input,
+    /// its one step begun and not ended.
+    fn release_journal(reason: &str) -> Value {
+        json!({
+            "kind": "release_hold",
+            "inputs": {"hold": reason},
+            "steps": [{"n": 1, "kind": "release_hold", "state": "started", "evidence": null}],
+            "undo": null,
+            "finished_at_unix_ms": null
+        })
+    }
+
+    fn release_operation(id: &str) -> Operation {
+        Operation { operation_id: id.to_owned(), kind: "release_hold".to_owned(), result: None }
+    }
+
+    #[test]
+    fn a_fresh_read_alone_offers_to_finish_a_release_left_unfinished_whoever_pressed_it() {
+        // The console that pressed "Release the Other Applications" is gone, or never was this one:
+        // nothing is known of a run here. The read finds the release stopped half-way (or ended and
+        // not wrapped up) and the Runtime still showing the hold, which `read_left` does not name
+        // beside an unfinished operation that is no add.
+        let act = Act::Finish("op-8".to_owned());
+        for pending in [
+            Pending::StoppedHalfway { operation: release_operation("op-8"), journal: release_journal(HOLD) },
+            Pending::Ended { operation: release_operation("op-8"), journal: release_journal(HOLD) },
+        ] {
+            let read = panel(online(), Ok(None), Ok(pending.clone()));
+            assert_eq!(on(Some(&read)).offered(), Some(act.clone()), "{pending:?}");
+            assert_eq!(on(Some(&read)).ready(&act, &online()), program(), "{pending:?}");
+            // Finished before any release: a hold the console still remembers waits behind it.
+            let known = release(Some("alpha-3"));
+            assert_eq!(Recovery { hold: Some(&known), ..on(Some(&read)) }.offered(), Some(act.clone()), "{pending:?}");
+            // Pressed since that read: nothing known here, nothing offered until another read.
+            assert_eq!(Recovery { stale: true, ..on(Some(&read)) }.offered(), None, "{pending:?}");
+        }
+        // With the Runtime stopped too: the Lab decides by the operation.
+        let stopped = Pending::StoppedHalfway { operation: release_operation("op-8"), journal: release_journal(HOLD) };
+        let read = panel(RuntimeNow::Stopped, Ok(None), Ok(stopped));
+        assert_eq!(on(Some(&read)).offered(), Some(act.clone()));
+        assert_eq!(on(Some(&read)).ready(&act, &RuntimeNow::Stopped), program());
+        // Once it is finished, a hold the read still shows is offered to be released, by the read
+        // alone as well.
+        let read = panel(online(), Ok(Some(hold_left())), Ok(Pending::None));
+        assert_eq!(on(Some(&read)).offered(), Some(Act::Release(release(None))));
+
+        // An add's operation ended and not wrapped up is the panel's own too.
+        let add = json!({"kind": "config_replace", "inputs": {"hold": HOLD, "instance_add": {"alias": "alpha-3"}}});
+        let read = panel(online(), Ok(None), Ok(Pending::Ended { operation: operation("op-9"), journal: add }));
+        assert_eq!(on(Some(&read)).offered(), Some(Act::Finish("op-9".to_owned())));
+        // So is an undo of an add stopped half-way ("Hold to Undo This Add", an `instance remove`).
+        let removal = json!({"kind": "config_replace", "inputs": {"hold": "instance.removing", "instance_remove": {"alias": "alpha-3"}}});
+        let read = panel(online(), Ok(None), Ok(Pending::StoppedHalfway { operation: operation("op-10"), journal: removal }));
+        assert_eq!(on(Some(&read)).offered(), Some(Act::Finish("op-10".to_owned())));
+
+        // Not the panel's, or not settled: another hold's release, an operation of another kind, one
+        // whose journal does not read, and a release that runs or may run.
+        let update = Operation { operation_id: "op-8".to_owned(), kind: "update".to_owned(), result: None };
+        for pending in [
+            Pending::StoppedHalfway { operation: release_operation("op-8"), journal: release_journal("lab-deploy-5") },
+            Pending::StoppedHalfway { operation: update, journal: release_journal(HOLD) },
+            Pending::StoppedHalfway { operation: release_operation("op-8"), journal: json!({"kind": "release_hold"}) },
+            Pending::Running { operation: release_operation("op-8"), journal: release_journal(HOLD) },
+            Pending::MaybeRunning { operation: release_operation("op-8"), journal: release_journal(HOLD), hosts: vec![8] },
+        ] {
+            let read = panel(online(), Ok(None), Ok(pending.clone()));
+            assert_eq!(on(Some(&read)).offered(), None, "{pending:?}");
+        }
     }
 }
