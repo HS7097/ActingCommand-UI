@@ -1826,6 +1826,8 @@ pub struct Labels {
     pub tasks_paused_instance_added: &'static str,
     pub tasks_paused_device_changed: &'static str,
     pub tasks_evaluated: &'static str,
+    /// The same of rows kept from before, while a read of them is out.
+    pub tasks_evaluated_refreshing: &'static str,
     pub tasks_names_unreadable: &'static str,
     pub tasks_cut_short: &'static str,
     pub tasks_fold: &'static str,
@@ -1923,6 +1925,8 @@ pub struct Labels {
     pub goals_unsupported: &'static str,
     pub goals_later: &'static str,
     pub goals_read_at: &'static str,
+    /// The same of a page kept from before, while a read of it is out.
+    pub goals_read_at_refreshing: &'static str,
     /// How the page stands, above its lines: in amber the game's goal declaration not applied; in
     /// grey not read by this Runtime; a page that lists nothing: not checked yet, in grey; the
     /// game root failing, in amber, with the file at fault or without; no schedule, in grey; in
@@ -4284,6 +4288,7 @@ pub const ZH: Labels = Labels {
     tasks_paused_instance_added: "新加的应用，调度先暂停着，可在「排障与账本」里恢复",
     tasks_paused_device_changed: "这个应用换过实例，调度先暂停着，可在「排障与账本」里恢复",
     tasks_evaluated: "按 {} 那一轮评估",
+    tasks_evaluated_refreshing: "按 {} 那一轮评估，正在更新…",
     tasks_names_unreadable: "任务名称读不到，下面按编号显示",
     tasks_cut_short: "还有任务没列出（超过一次能读的上限）",
     tasks_fold: "本应用：有些安排对不上任务包",
@@ -4354,6 +4359,7 @@ pub const ZH: Labels = Labels {
     goals_unsupported: "这一版 Runtime 读不了目标（{}）",
     goals_later: "这一版能在这里改：资源目标的数量，变量的选项、开关、数值和顺序，以及它们的恢复默认或清掉；要练的角色和练到哪一级；也能清掉不再提供的值和其他资源目标。",
     goals_read_at: "按 {} 读到的",
+    goals_read_at_refreshing: "按 {} 读到的，正在更新…（更新完才能改）",
     goals_not_taken: "标准包的目标声明没有被采用：各个包的变量照列",
     goals_not_read: "这个 Runtime 不读游戏的目标声明：各个包的变量照列",
     goals_not_checked_yet: "Runtime 还没检查这个游戏的标准包，稍后会自动再读",
@@ -6409,6 +6415,7 @@ pub const EN: Labels = Labels {
     tasks_paused_instance_added: "Newly added application: its scheduling is held until it is resumed in Troubleshooting and Ledger",
     tasks_paused_device_changed: "Application moved to another instance: its scheduling is held until it is resumed in Troubleshooting and Ledger",
     tasks_evaluated: "As evaluated in the round of {}",
+    tasks_evaluated_refreshing: "As evaluated in the round of {}; refreshing…",
     tasks_names_unreadable: "Task names cannot be read; the tasks below show their IDs",
     tasks_cut_short: "Some tasks are not listed (more than one read can hold)",
     tasks_fold: "This application: some plans do not match a task pack",
@@ -6479,6 +6486,7 @@ pub const EN: Labels = Labels {
     goals_unsupported: "This version of the Runtime cannot read goals ({})",
     goals_later: "In this version, resource goal amounts and the variables' choices, switches, numbers and orders are changed here, and put back to their defaults or cleared, and so are the characters to raise and the grades to raise them to; values no longer offered and other resource goals are cleared here too.",
     goals_read_at: "As read at {}",
+    goals_read_at_refreshing: "As read at {}; refreshing… (changes wait until it is done)",
     goals_not_taken: "The standard pack's goal declaration is not applied: the packs' variables are still listed below",
     goals_not_read: "This Runtime does not read the game's goal declaration: the packs' variables are still listed below",
     goals_not_checked_yet: "The Runtime has not checked this game's standard pack yet; it is read again by itself shortly",

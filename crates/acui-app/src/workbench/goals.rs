@@ -156,6 +156,9 @@ pub struct WritesNow {
     pub enabled: bool,
     /// The Runtime of this owner epoch said it takes no writes of goals.
     pub unsupported: bool,
+    /// The page is one kept from before the tab followed another account, and a read of it is
+    /// out: it says so, and nothing on it can be pressed (`enabled` false).
+    pub refreshing: bool,
     /// What each line's last press came to, by its key.
     pub said: BTreeMap<String, GoalSaid>,
     /// The line that asks to confirm a press, by its key, and what the press loses.
@@ -327,6 +330,7 @@ impl Writes {
         WritesNow {
             enabled: listed && !unsupported && !self.busy(alias),
             unsupported,
+            refreshing: false,
             said: slot.map(|slot| slot.said.clone()).unwrap_or_default(),
             asking: slot
                 .and_then(|slot| slot.asking.as_ref())

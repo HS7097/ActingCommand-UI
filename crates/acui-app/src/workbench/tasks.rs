@@ -99,6 +99,9 @@ pub struct TaskList {
     pub fold_open: bool,
     /// What the list says of its switches above the rows.
     pub switches: SwitchesNote,
+    /// The rows are those kept from before the list followed another account, and a read of
+    /// them is out: the list says it is refreshing.
+    pub refreshing: bool,
 }
 
 /// What the list says of its switches above its rows (UI-3f2), by what their read left.
@@ -246,6 +249,8 @@ pub struct Listing<'a> {
     pub fold_open: bool,
     pub language: Language,
     pub switches: SwitchesNow<'a>,
+    /// Its read is one kept from before (`TaskList::refreshing`).
+    pub refreshing: bool,
 }
 
 /// The package `task` runs, by the installation rows of the newest `packs` answer: the one place
@@ -296,6 +301,7 @@ pub fn view(listing: Listing<'_>) -> TasksView {
         unmatched,
         fold_open: listing.fold_open,
         switches,
+        refreshing: listing.refreshing,
     })
 }
 

@@ -3841,7 +3841,11 @@ fn goals_page(
         instead_warning: false,
         plain,
         notice: notice.join("\n").into(),
-        read_at: fill(labels.goals_read_at, &[&format_minute(page.evaluated_at_ms)]).into(),
+        read_at: fill(
+            if writes.refreshing { labels.goals_read_at_refreshing } else { labels.goals_read_at },
+            &[&format_minute(page.evaluated_at_ms)],
+        )
+        .into(),
         said: said.join("\n").into(),
         form: form_note.into(),
         document: validity.into(),
@@ -5517,7 +5521,11 @@ fn task_list(
         held: held.into(),
         switches: switches.into(),
         switches_warning,
-        evaluated: fill(labels.tasks_evaluated, &[&format_minute(list.evaluated_at)]).into(),
+        evaluated: fill(
+            if list.refreshing { labels.tasks_evaluated_refreshing } else { labels.tasks_evaluated },
+            &[&format_minute(list.evaluated_at)],
+        )
+        .into(),
         names_unreadable: list.names_unreadable,
         cut_short: list.cut_short,
         fold_shown: !list.unmatched.is_empty(),
