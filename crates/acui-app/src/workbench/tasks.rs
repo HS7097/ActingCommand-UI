@@ -101,6 +101,9 @@ pub struct TaskList {
     pub fold_open: bool,
     /// What the list says of its switches above the rows.
     pub switches: SwitchesNote,
+    /// The rows are those kept from before the list followed another account, and a read of
+    /// them is out: the list says it is refreshing.
+    pub refreshing: bool,
 }
 
 /// What the list says of its switches above its rows (UI-3f2), by what their read left.
@@ -264,6 +267,8 @@ pub struct Listing<'a> {
     pub fold_open: bool,
     pub language: Language,
     pub switches: SwitchesNow<'a>,
+    /// Its read is one kept from before (`TaskList::refreshing`).
+    pub refreshing: bool,
     /// The account's lifts of held tasks.
     pub lifts: LiftsNow<'a>,
 }
@@ -316,6 +321,7 @@ pub fn view(listing: Listing<'_>) -> TasksView {
         unmatched,
         fold_open: listing.fold_open,
         switches,
+        refreshing: listing.refreshing,
     })
 }
 
@@ -408,7 +414,7 @@ fn pack_rows(
             };
             let facts = packs.and_then(|packs| packs.pack(&package));
             let switch = switch_slot(listing.switches, &package);
-            let lift = lift_slot(listing.lifts, &package, &tasks, evaluated_at);
+            let lift = lift_slot(listing.lifts, &package, &tasks, evaluated_at, listing.refreshing);
             PackRow {
                 irreversible: facts.is_some_and(|facts| facts.irreversible),
                 risky: facts.and_then(|facts| facts.ui.as_ref()).is_some_and(|ui| ui.risky),
@@ -445,11 +451,18 @@ fn switch_slot(switches: SwitchesNow<'_>, package: &str) -> SwitchSlot {
 
 /// The lift of `package`'s row, whose candidate rows are `tasks`, as of the evaluation at
 /// `evaluated_at` ([`LiftSlot`]).
-fn lift_slot(lifts: LiftsNow<'_>, package: &str, tasks: &[&TaskRow], evaluated_at: u64) -> LiftSlot {
+/// While the list is one kept from before (`refreshing`), it cannot be pressed.
+fn lift_slot(
+    lifts: LiftsNow<'_>,
+    package: &str,
+    tasks: &[&TaskRow],
+    evaluated_at: u64,
+    refreshing: bool,
+) -> LiftSlot {
     let said = lifts.said.and_then(|said| said.get(package)).cloned();
     let count = tasks.iter().filter(|row| pause_lift::offered(&row.task_id, &row.why)).count();
     let stale = said.as_ref().is_some_and(|said| said.stale_before(evaluated_at));
-    LiftSlot { shown: count > 0 && !stale, count, enabled: !lifts.busy, said }
+    LiftSlot { shown: count > 0 && !stale, count, enabled: !lifts.busy && !refreshing, said }
 }
 
 /// Where `package` is in `found`, put at its end the first time.

@@ -177,6 +177,9 @@ struct TasksSlice {
     read_at: Option<Instant>,
     error: Option<ClientFailure>,
     asked_at: Option<Instant>,
+    /// Shown again from what was kept of the account (`Model::tasks_kept`): no read of it has
+    /// landed since the list came back to it, so the list says it is refreshing.
+    kept: bool,
 }
 
 /// The same list's switches' read (UI-3f2), of the account it follows, on the same terms.
@@ -187,6 +190,9 @@ struct PacksSlice {
     read_at: Option<Instant>,
     error: Option<ClientFailure>,
     asked_at: Option<Instant>,
+    /// Shown again from what was kept, as the list's (`TasksSlice::kept`): no switch can be
+    /// pressed until a read of them lands.
+    kept: bool,
 }
 
 /// The Goals tab's read (Workflow #455, #463 V3: `GoalView`), of the one account `of` names while
@@ -210,6 +216,10 @@ struct GoalsSlice {
     /// #524 509k: and the part `items` likewise, what names the pools no entry shows.
     items: Option<ItemsLoaded>,
     bars_failed: Option<ClientFailure>,
+    /// Shown again from what was kept of the account (`Model::goals_kept`): no read of it has
+    /// landed since the tab came back to it, so the tab says it is refreshing and nothing on it
+    /// can be pressed.
+    kept: bool,
 }
 
 /// #524 509k: the pools of `needs` no resource entry of the page shows (`shown`, by entry name),
@@ -406,6 +416,12 @@ pub struct Model {
     tasks_fold_open: bool,
     packs: PacksSlice,
     switches: Switches,
+    /// Each account's daily task list and its switches, and its goals, as last read in this owner
+    /// epoch, kept as the right column follows another account, by alias: coming back to one
+    /// shows them again at once, said to be refreshing until a read of them lands, instead of
+    /// a reading line for the seconds the Runtime takes to answer. Another epoch lets go of them.
+    tasks_kept: BTreeMap<String, (TasksSlice, PacksSlice)>,
+    goals_kept: BTreeMap<String, GoalsSlice>,
     /// Each account's lifts of held tasks (`super::lift`), which a restart lets go of.
     lifts: Lifts,
     goals: GoalsSlice,
@@ -601,6 +617,8 @@ impl Model {
             tasks_fold_open: false,
             packs: PacksSlice::default(),
             switches: Switches::default(),
+            tasks_kept: BTreeMap::new(),
+            goals_kept: BTreeMap::new(),
             lifts: Lifts::default(),
             goals: GoalsSlice::default(),
             goal_writes: Writes::default(),
@@ -1181,8 +1199,37 @@ impl Model {
         if self.tasks.of.as_deref() == wanted {
             return false;
         }
-        self.tasks = TasksSlice { of: wanted.map(str::to_owned), ..TasksSlice::default() };
-        self.packs = PacksSlice { of: wanted.map(str::to_owned), ..PacksSlice::default() };
+        // What was read of the account left is kept, while it is of this owner epoch and read;
+        // what was kept of the account come back to is shown again, said to be refreshing.
+        let epoch = self.online_epoch().map(str::to_owned);
+        let of_epoch = |read_epoch: &str| epoch.as_deref() == Some(read_epoch);
+        let left = (mem::take(&mut self.tasks), mem::take(&mut self.packs));
+        if let Some(of) = left.0.of.clone() {
+            if left.0.error.is_none() && left.0.value.as_ref().is_some_and(|read| of_epoch(read.epoch.as_str())) {
+                self.tasks_kept.insert(of, left);
+            }
+        }
+        let kept = wanted
+            .and_then(|alias| self.tasks_kept.remove(alias))
+            .filter(|(tasks, _)| tasks.value.as_ref().is_some_and(|read| of_epoch(read.epoch.as_str())));
+        let (tasks, packs) = match kept {
+            Some((tasks, packs)) => {
+                let tasks = TasksSlice { kept: true, asked_at: None, ..tasks };
+                let packs = match packs.value.as_ref() {
+                    Some(read) if packs.error.is_none() && of_epoch(read.epoch.as_str()) => {
+                        PacksSlice { kept: true, asked_at: None, ..packs }
+                    }
+                    _ => PacksSlice { of: wanted.map(str::to_owned), ..PacksSlice::default() },
+                };
+                (tasks, packs)
+            }
+            None => (
+                TasksSlice { of: wanted.map(str::to_owned), ..TasksSlice::default() },
+                PacksSlice { of: wanted.map(str::to_owned), ..PacksSlice::default() },
+            ),
+        };
+        self.tasks = tasks;
+        self.packs = packs;
         self.tasks_fold_open = false;
         self.switches.follow(wanted);
         self.lifts.follow(wanted);
@@ -1227,6 +1274,7 @@ impl Model {
                 let recovered = slice.error.take().is_some();
                 slice.value = Some(read);
                 slice.read_at = Some(now);
+                slice.kept = false;
                 if recovered {
                     News::Recovered
                 } else {
@@ -1292,6 +1340,7 @@ impl Model {
                 }
                 self.switches.read(alias);
                 let recovered = slice.error.take().is_some();
+                slice.kept = false;
                 slice.value = Some(read);
                 slice.read_at = Some(now);
                 if recovered {
@@ -1339,7 +1388,7 @@ impl Model {
                 PacksAnswer::Read(states) if states.version.is_none() => SwitchesNow::Unreadable,
                 PacksAnswer::Read(states) => SwitchesNow::Read {
                     states,
-                    enabled: !self.switches.busy(alias),
+                    enabled: !self.switches.busy(alias) && !self.packs.kept,
                     said: self.switches.said(alias),
                 },
             },
@@ -1385,6 +1434,10 @@ impl Model {
     /// the account and the request to send; none when the newest read of its list holds no task of
     /// that package paused, or a press of the account is out (`Lifts::press`).
     pub fn lift_pressed(&mut self, package: &str) -> Option<(String, LiftRequest)> {
+        // A list kept from before is not pressed on until a read of it lands.
+        if self.tasks.kept {
+            return None;
+        }
         let alias = self.tasks_wanted()?;
         let epoch = self.online_epoch()?.to_owned();
         let tasks = self.held_tasks(&alias, package);
@@ -1463,6 +1516,7 @@ impl Model {
             fold_open: self.tasks_fold_open,
             language,
             switches: self.switches_now(&instance.alias, now),
+            refreshing: self.tasks.kept,
             lifts: self.lifts.now(&instance.alias),
         })
     }
@@ -1497,7 +1551,28 @@ impl Model {
         if self.goals.of.as_deref() == wanted {
             return false;
         }
-        self.goals = GoalsSlice { of: wanted.map(str::to_owned), ..GoalsSlice::default() };
+        // As the list's (`tasks_follow`): the page read of the account left is kept, and the page
+        // kept of the account come back to is shown again, said to be refreshing.
+        let epoch = self.online_epoch().map(str::to_owned);
+        let read_of_epoch = |slice: &GoalsSlice| {
+            slice.error.is_none()
+                && matches!(
+                    &slice.value,
+                    Some(GoalsRead { answer: GoalsAnswer::Read(_), epoch: read_epoch, .. })
+                        if epoch.as_deref() == Some(read_epoch.as_str())
+                )
+        };
+        let left = mem::take(&mut self.goals);
+        if let Some(of) = left.of.clone() {
+            if read_of_epoch(&left) {
+                self.goals_kept.insert(of, left);
+            }
+        }
+        let kept = wanted.and_then(|alias| self.goals_kept.remove(alias)).filter(read_of_epoch);
+        self.goals = match kept {
+            Some(kept) => GoalsSlice { kept: true, asked_at: None, ..kept },
+            None => GoalsSlice { of: wanted.map(str::to_owned), ..GoalsSlice::default() },
+        };
         self.goal_writes.follow(wanted);
         true
     }
@@ -1570,6 +1645,7 @@ impl Model {
                 slice.bars_failed = bars_failed;
                 slice.value = Some(read);
                 slice.read_at = Some(now);
+                slice.kept = false;
                 if recovered {
                     News::Recovered
                 } else {
@@ -1634,7 +1710,13 @@ impl Model {
                     |package: &str| self.task_title(package, language).map(str::to_owned);
                 let records = self.goals.records.as_ref();
                 let page = loaded.page(language.outcome_tongue(), &pack_title, records);
-                let writes = self.goal_writes.now(&instance.alias, epoch, page.writable());
+                let mut writes = self.goal_writes.now(&instance.alias, epoch, page.writable());
+                // A page kept from before, until a read of it lands: said to be refreshing,
+                // nothing on it pressable (`goals_page_now`).
+                if self.goals.kept {
+                    writes.enabled = false;
+                    writes.refreshing = true;
+                }
                 // #524 509j: each resource entry's pool, by which its bar and badge find their
                 // rows.
                 let pools = page
@@ -1681,7 +1763,8 @@ impl Model {
         if self.goals_fault.is_some() || thread_gone || self.goals.error.is_some() {
             return None;
         }
-        if self.goals.of.as_deref() != Some(alias.as_str()) || self.goals_late(now) {
+        // A page kept from before is not pressed on until a read of it lands.
+        if self.goals.of.as_deref() != Some(alias.as_str()) || self.goals_late(now) || self.goals.kept {
             return None;
         }
         let Some(GoalsRead { answer: GoalsAnswer::Read(loaded), epoch: read_epoch, .. }) =
@@ -2589,6 +2672,9 @@ impl Model {
             self.packs = PacksSlice { of: self.packs.of.take(), ..PacksSlice::default() };
             // The goals likewise, and what an earlier Runtime said of them goes with it.
             self.goals = GoalsSlice { of: self.goals.of.take(), ..GoalsSlice::default() };
+            // What was kept of each account is of before.
+            self.tasks_kept.clear();
+            self.goals_kept.clear();
             self.start = StartSlice::default();
             self.epoch = Some(epoch.clone());
             self.actions.new_epoch();
