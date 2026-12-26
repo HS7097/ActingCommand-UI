@@ -447,16 +447,39 @@ fn run(lane: Lane, root: PathBuf, commands: &Receiver<Poke>, shared: &Shared) {
                 Err(TryRecvError::Disconnected) => return,
             }
         }
-        for due in &mut plan {
+        // Each read due at most once a round, the next one picked anew before each: a poke that
+        // came while a read went counts in this round, and a poke of the list (its tab shown, an
+        // account picked) is read before any other read due, so that the page a person looks at
+        // is the first read, not one after the cards' schedule.
+        let mut done = vec![false; plan.len()];
+        loop {
+            loop {
+                match commands.try_recv() {
+                    Ok(poke) => mark(&mut plan, poke),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            }
             let now = Instant::now();
             let listed_now = listed();
             let paneled_now = paneled();
-            let is_due = due
-                .at(shown.load(Ordering::SeqCst), listed_now.as_ref(), paneled_now.is_some(), now)
-                .is_some_and(|at| at <= now);
-            if !is_due {
-                continue;
-            }
+            let shown_now = shown.load(Ordering::SeqCst);
+            let next = (0..plan.len())
+                .filter(|&at| !done[at])
+                .filter(|&at| {
+                    plan[at]
+                        .at(shown_now, listed_now.as_ref(), paneled_now.is_some(), now)
+                        .is_some_and(|due_at| due_at <= now)
+                })
+                .min_by_key(|&at| {
+                    let first = plan[at].poked && Poke::List.asks(plan[at].cadence.read);
+                    (!first, at)
+                });
+            let Some(at) = next else {
+                break;
+            };
+            done[at] = true;
+            let due = &mut plan[at];
             let read = due.cadence.read;
             // Before the read: the event loop lets it go if a write lands meanwhile.
             let generation = write_gen.load(Ordering::SeqCst);
