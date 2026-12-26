@@ -156,8 +156,11 @@ pub fn read_declaration(path: &Path) -> Result<Declaration, Said> {
 /// One change of a runner, as the console asks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// `external-runner add --declaration <file> --dir <name>=<path>…`.
-    Add { declaration: PathBuf, folders: Vec<(String, PathBuf)> },
+    /// `external-runner add --declaration <file> --dir <name>=<path>… [--id <id>]`: `id` the
+    /// identifier to register it by in place of the declaration's own (`install-cli.md:2591-2596`;
+    /// `lab-operations.json:4417`), whose form the Lab judges (`--id`, `not_recognised`,
+    /// `runner_edit.rs:135-142`).
+    Add { declaration: PathBuf, folders: Vec<(String, PathBuf)>, id: Option<String> },
     /// `external-runner update <runner>`: its files hashed again, or with its declaration and folders
     /// again.
     Update { runner: String, declaration: Option<(PathBuf, Vec<(String, PathBuf)>)> },
@@ -204,8 +207,8 @@ fn declared(words: &mut Vec<OsString>, declaration: &Path, folders: &[(String, P
 }
 
 /// The Lab's words after `--json` for `change` at `step` (`lab-operations.json:4411-4475`): the row,
-/// its runner, the declaration and its folders, then `--plan`, or `--expect <digest>` for an add or
-/// an update. A value that cannot be a word, a folder not chosen, and a change without the digest
+/// its runner, the declaration and its folders, an add's `--id` when it has one, then `--plan`, or
+/// `--expect <digest>` for an add or an update. A value that cannot be a word, a folder not chosen, and a change without the digest
 /// its plan answered are refused: nothing runs.
 pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said> {
     let mut words: Vec<OsString> = Vec::new();
@@ -216,7 +219,14 @@ pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said>
     };
     words.extend(row.split(' ').map(OsString::from));
     match change {
-        Change::Add { declaration, folders } => declared(&mut words, declaration, folders)?,
+        Change::Add { declaration, folders, id } => {
+            declared(&mut words, declaration, folders)?;
+            if let Some(id) = id {
+                word_ok("--id", id)?;
+                words.push("--id".into());
+                words.push(id.into());
+            }
+        }
         Change::Update { runner, declaration } => {
             word_ok("<runner>", runner)?;
             words.push(runner.into());
@@ -947,7 +957,7 @@ mod tests {
     #[test]
     fn the_words_are_the_rows_with_the_plan_or_the_digest_and_nothing_else() {
         let folders = vec![("host".to_owned(), PathBuf::from("/programs/host")), ("engine".to_owned(), PathBuf::from("/programs/engine"))];
-        let add = Change::Add { declaration: PathBuf::from("/programs/declaration.json"), folders: folders.clone() };
+        let add = Change::Add { declaration: PathBuf::from("/programs/declaration.json"), folders: folders.clone(), id: None };
         let words = |change: &Change, step: &Step| {
             change_words(change, step).expect("the words").into_iter().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>()
         };
@@ -957,6 +967,17 @@ mod tests {
         );
         assert_eq!(words(&add, &Step::Confirm { expect: Some(DIGEST.to_owned()) })[8..], ["--expect", DIGEST]);
         assert!(change_words(&add, &Step::Confirm { expect: None }).is_err(), "never without the plan's digest");
+        // Another identifier: `--id` to the plan and to the change alike, after the folders.
+        let named = Change::Add { declaration: PathBuf::from("/programs/declaration.json"), folders: folders.clone(), id: Some("engine_b".to_owned()) };
+        assert_eq!(words(&named, &Step::Plan)[8..], ["--id", "engine_b", "--plan"]);
+        assert_eq!(words(&named, &Step::Confirm { expect: Some(DIGEST.to_owned()) })[8..], ["--id", "engine_b", "--expect", DIGEST]);
+        // Its form is the Lab's to judge; a value the Lab would read as an option or as none runs nothing.
+        let odd = Change::Add { declaration: PathBuf::from("/programs/declaration.json"), folders: folders.clone(), id: Some("Engine B".to_owned()) };
+        assert_eq!(words(&odd, &Step::Plan)[8..10], ["--id", "Engine B"]);
+        for bad in ["--plan", ""] {
+            let bad = Change::Add { declaration: PathBuf::from("/programs/declaration.json"), folders: folders.clone(), id: Some(bad.to_owned()) };
+            assert!(change_words(&bad, &Step::Plan).is_err());
+        }
         let kept = Change::Update { runner: ENGINE.to_owned(), declaration: None };
         assert_eq!(words(&kept, &Step::Plan), ["external-runner", "update", ENGINE, "--plan"]);
         let again = Change::Update { runner: ENGINE.to_owned(), declaration: Some((PathBuf::from("/programs/declaration.json"), folders)) };
@@ -965,7 +986,7 @@ mod tests {
         assert_eq!(words(&remove, &Step::Plan), ["external-runner", "remove", ENGINE, "--plan"]);
         assert_eq!(words(&remove, &Step::Confirm { expect: None }), ["external-runner", "remove", ENGINE], "a removal takes no digest");
         // A folder not chosen, a runner read as an option: nothing runs.
-        let unchosen = Change::Add { declaration: PathBuf::from("/d.json"), folders: vec![("host".to_owned(), PathBuf::new())] };
+        let unchosen = Change::Add { declaration: PathBuf::from("/d.json"), folders: vec![("host".to_owned(), PathBuf::new())], id: None };
         assert!(change_words(&unchosen, &Step::Plan).is_err());
         assert!(change_words(&Change::Remove { runner: "--plan".to_owned() }, &Step::Plan).is_err());
     }

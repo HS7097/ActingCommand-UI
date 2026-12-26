@@ -23,7 +23,9 @@
 //! read found the Lab's `external-runner add` and the list answered: "Add…" opens a panel in the
 //! section, and each row's "Update…" and "Remove…" the same for that runner. An add asks for the
 //! runner's declaration (the system's file dialog, which keeps the folder last used for it), then
-//! for one folder for each the declaration names (a folder dialog, or a path typed or pasted). An
+//! for one folder for each the declaration names (a folder dialog, or a path typed or pasted), and
+//! takes an identifier to register it by in place of the declaration's own when one is typed
+//! (`--id`; its form is the Lab's to judge), the one it will be registered by said below. An
 //! update hashes the registered files again, or, after "New Folders", takes the declaration and its
 //! folders again; a removal asks for nothing. Each is two presses, each one run of the Lab on a
 //! thread of its own: "See What It Would Write" runs it with `--plan`, which writes nothing, and the
@@ -136,6 +138,8 @@ struct Edit {
     came: Option<(bool, Result<ChangeRun, String>)>,
     /// A person said they read the amber lines of that plan.
     ack: bool,
+    /// An add's identifier as typed: empty, the declaration's own.
+    id: String,
 }
 
 /// Why a plan or the confirm cannot be sent.
@@ -150,7 +154,23 @@ enum Off {
 
 impl Edit {
     fn new(what: EditWhat) -> Self {
-        Self { what, declaration: None, folders: Vec::new(), dialog: None, dialog_failed: None, out: None, came: None, ack: false }
+        Self {
+            what,
+            declaration: None,
+            folders: Vec::new(),
+            dialog: None,
+            dialog_failed: None,
+            out: None,
+            came: None,
+            ack: false,
+            id: String::new(),
+        }
+    }
+
+    /// The identifier typed, its spaces before and after taken off; `None` when nothing is.
+    fn id_given(&self) -> Option<String> {
+        let id = self.id.trim();
+        (!id.is_empty()).then(|| id.to_owned())
     }
 
     /// Whether this change is made from a declaration.
@@ -177,7 +197,7 @@ impl Edit {
         Ok(match &self.what {
             EditWhat::Add => {
                 let (declaration, folders) = declared()?;
-                Change::Add { declaration, folders }
+                Change::Add { declaration, folders, id: self.id_given() }
             }
             EditWhat::Update { runner, again: false } => Change::Update { runner: runner.clone(), declaration: None },
             EditWhat::Update { runner, again: true } => Change::Update { runner: runner.clone(), declaration: Some(declared()?) },
@@ -577,6 +597,21 @@ pub fn folder_edited(ui: &Ui, name: &str, text: &str) {
     paint(ui);
 }
 
+/// An add's identifier as typed: what was looked at goes when it changes.
+pub fn id_edited(ui: &Ui, text: &str) {
+    {
+        let mut model = ui.model.borrow_mut();
+        let Some(edit) = model.runners_panel_mut().edit.as_mut().filter(|edit| edit.out.is_none()) else {
+            return;
+        };
+        if matches!(edit.what, EditWhat::Add) && edit.id != text {
+            edit.id = text.to_owned();
+            edit.forget();
+        }
+    }
+    paint(ui);
+}
+
 /// The box that says the amber lines were read.
 pub fn ack_toggled(ui: &Ui, read: bool) {
     if let Some(edit) = ui.model.borrow_mut().runners_panel_mut().edit.as_mut() {
@@ -709,27 +744,30 @@ pub fn paint(ui: &Ui) {
     paint_with(ui, false);
 }
 
-/// The same; with `refill` the folders' rows are made anew, so that each field shows its path again
-/// (one picked by a dialog, or of another declaration), whatever was typed into it.
+/// The same; with `refill` the folders' rows and the identifier's field are made anew, so that each
+/// field shows its text again (a path picked by a dialog, another declaration's, a panel opened
+/// anew), whatever was typed into it.
 fn paint_with(ui: &Ui, refill: bool) {
     let Some(window) = ui.workbench() else {
         return;
     };
     let labels = ui.labels();
-    let (data, rows, edit, folders) = {
+    let (data, rows, edit, folders, id_field) = {
         let model = ui.model.borrow();
         let panel = model.runners_panel();
         let (data, rows) = shown(panel, labels);
-        let (edit, folders) = edit_view(panel, labels);
-        (data, rows, edit, folders)
+        let (edit, folders, id_field) = edit_view(panel, labels);
+        (data, rows, edit, folders, id_field)
     };
     window.set_runners(data);
     sync(window.get_runner_rows(), rows, |rows| window.set_runner_rows(rows));
     window.set_runner_edit(edit);
     if refill {
         window.set_runner_folders(ModelRc::new(VecModel::from(folders)));
+        window.set_runner_id_field(ModelRc::new(VecModel::from(id_field)));
     } else {
         sync(window.get_runner_folders(), folders, |rows| window.set_runner_folders(rows));
+        sync(window.get_runner_id_field(), id_field, |rows| window.set_runner_id_field(rows));
     }
 }
 
@@ -1287,10 +1325,11 @@ fn came_view(run: &Result<ChangeRun, String>, labels: &Labels, lang: Lang) -> An
     }
 }
 
-/// What the window shows of the panel of a change, and its folders' rows.
-fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<RunnerFolderView>) {
+/// What the window shows of the panel of a change, its folders' rows, and an add's identifier field
+/// (one row with the text typed; none for another change).
+fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<RunnerFolderView>, Vec<SharedString>) {
     let Some(edit) = &panel.edit else {
-        return (RunnerEditData::default(), Vec::new());
+        return (RunnerEditData::default(), Vec::new(), Vec::new());
     };
     let lang = lang_of(labels);
     let free = edit.out.is_none() && edit.dialog.is_none();
@@ -1337,6 +1376,22 @@ fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<Runn
             }
         }
     }
+    let id_field = if matches!(edit.what, EditWhat::Add) {
+        let own = match &edit.declaration {
+            Some((_, Ok(declaration))) => Some(declaration.id.as_deref()),
+            _ => None,
+        };
+        data.id_note = match (edit.id_given(), own) {
+            (Some(id), _) => fill(labels.runners_id_typed, &[&id]),
+            (None, Some(Some(own))) => fill(labels.runners_id_declared, &[own]),
+            (None, Some(None)) => labels.runners_id_none.to_owned(),
+            (None, None) => labels.runners_id_unknown.to_owned(),
+        }
+        .into();
+        vec![edit.id.as_str().into()]
+    } else {
+        Vec::new()
+    };
     if let Some(why) = &edit.dialog_failed {
         data.dialog_failed = fill(labels.runners_dialog_failed, &[why]).into();
     }
@@ -1372,7 +1427,7 @@ fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<Runn
         .iter()
         .map(|(name, folder)| RunnerFolderView { name: name.as_str().into(), path: folder.as_str().into() })
         .collect();
-    (data, folders)
+    (data, folders, id_field)
 }
 
 /// Why a plan or the confirm cannot be sent, in words; nothing while one runs, which the panel says

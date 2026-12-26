@@ -1470,6 +1470,11 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::runners::folder_edited(&ui, &name, &text);
         }
     });
+    window.on_runners_id_edited(|text| {
+        if let Some(ui) = current() {
+            workbench::runners::id_edited(&ui, &text);
+        }
+    });
     window.on_runners_plan_pressed(|| {
         if let Some(ui) = current() {
             workbench::runners::plan_pressed(&ui);
@@ -1690,6 +1695,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_runners_edit_close(labels.runners_edit_close.into());
     global.set_runners_pick_declaration(labels.runners_pick_declaration.into());
     global.set_runners_pick_folder(labels.runners_pick_folder.into());
+    global.set_runners_id(labels.runners_id.into());
     global.set_runners_redeclare(labels.runners_redeclare.into());
     global.set_runners_plan(labels.runners_plan.into());
     global.set_runners_ack(labels.runners_ack.into());

@@ -694,6 +694,7 @@ export struct RunnersData {
 // External runners E3: the panel of a change of one runner, in words. Whether it shows, its title
 // and its note (what an update without a declaration does, what a removal leaves); the
 // declaration, whether it is asked for, its line and what it names (red when it does not read),
+// an add's identifier it will be registered by (`id-note`, under the field `runner-id-field`),
 // whether the dialogs can be opened, an update's "new folders", a dialog that did not open;
 // "see what it would write", whether it can be pressed and why not; what runs and since when;
 // the answer, red or amber, in amber what must be read, a restart's command and its warning, the
@@ -720,6 +721,7 @@ export struct RunnerEditData {
     restart: string,
     restart-warning: string,
     lab: string,
+    id-note: string,
     ack-shown: bool,
     ack: bool,
     confirm-label: string,
@@ -966,6 +968,7 @@ export global Strings {
     in property <string> runners-edit-close;
     in property <string> runners-pick-declaration;
     in property <string> runners-pick-folder;
+    in property <string> runners-id;
     in property <string> runners-redeclare;
     in property <string> runners-plan;
     in property <string> runners-ack;
@@ -5649,6 +5652,8 @@ export component WorkbenchWindow inherits Window {
     // names.
     in property <RunnerEditData> runner-edit;
     in property <[RunnerFolderView]> runner-folders;
+    // An add's identifier field: one row, its text as typed; none for another change.
+    in property <[string]> runner-id-field;
     // Under how the windows look: the installation folder this console's paths come
     // from, if any, and the settings file the three boxes there save to, in one plain line.
     in property <string> place-note;
@@ -5874,6 +5879,8 @@ export component WorkbenchWindow inherits Window {
     callback runners-redeclare();
     callback runners-folder-pick(string);
     callback runners-folder-edited(string, string);
+    // An add's identifier as typed.
+    callback runners-id-edited(string);
     callback runners-plan-pressed();
     callback runners-ack-toggled(bool);
     callback runners-confirm-held();
@@ -7594,6 +7601,34 @@ export component WorkbenchWindow inherits Window {
                                         if root.runner-edit.declaration-note != "": Notice {
                                             text: root.runner-edit.declaration-note;
                                             failed: root.runner-edit.declaration-failed;
+                                        }
+                                        // An add's identifier, beside the declaration: empty,
+                                        // the declaration's own; the one it will be registered by
+                                        // said under it. Its form is the Lab's to judge.
+                                        for typed in root.runner-id-field: HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: Strings.runners-id;
+                                                font-size: Scale.body-font;
+                                                color: Look.text;
+                                                vertical-alignment: center;
+                                                width: 120px * Scale.factor;
+                                                overflow: elide;
+                                            }
+                                            LineEdit {
+                                                text: typed;
+                                                enabled: root.runner-edit.pick-enabled;
+                                                accessible-label: Strings.runners-id;
+                                                font-size: Scale.body-font;
+                                                min-width: 160px * Scale.factor;
+                                                horizontal-stretch: 1;
+                                                edited(text) => {
+                                                    root.runners-id-edited(text);
+                                                }
+                                            }
+                                        }
+                                        if root.runner-edit.id-note != "": Notice {
+                                            text: root.runner-edit.id-note;
                                         }
                                         if root.runner-edit.redeclare-offered: HorizontalLayout {
                                             alignment: start;
