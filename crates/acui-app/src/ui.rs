@@ -990,6 +990,11 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::switch::toggled(&ui, &package, on);
         }
     });
+    window.on_task_lift_held(|package| {
+        if let Some(ui) = current() {
+            workbench::lift::pressed(&ui, &package);
+        }
+    });
     window.on_goal_amount_edited(|key, text| {
         if let Some(ui) = current() {
             workbench::goals::amount_edited(&ui, &key, &text);

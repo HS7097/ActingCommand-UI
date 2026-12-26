@@ -21,8 +21,8 @@ use acui_rows::{
     WriterFacts,
 };
 use acui_source::workbench::{
-    acipb_refusal, client_control, lifecycle_phase, pause_moment, runtime_notice, AcipbRefusal,
-    LifecyclePhase, PauseMoment, RuntimeNotice,
+    acipb_refusal, client_control, lifecycle_phase, pause_moment, pause_released, runtime_notice,
+    AcipbRefusal, LifecyclePhase, PauseMoment, PauseReleased, RuntimeNotice,
 };
 use acui_source::{
     MaterialOutcome, OfflineFacts, OfflineReason, PauseStage, RuntimeInstance, SourceMode,
@@ -850,6 +850,8 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
         lines.extend(notice_lines(labels, &notice));
     } else if let Some(refusal) = acipb_refusal(event) {
         lines.extend(acipb_lines(labels, &refusal));
+    } else if let Some(released) = pause_released(event) {
+        lines.extend(released_lines(labels, &released));
     }
     lines.extend(
         links_named(&event.links)
@@ -995,6 +997,31 @@ fn acipb_lines(labels: &Labels, refusal: &AcipbRefusal) -> Vec<FieldLine> {
     if let Some(problem) = &refusal.problem {
         let words = labels.acipb_problem(problem).to_owned();
         lines.push(field(labels, "acipb_problem", words, problem.clone()));
+    }
+    lines
+}
+
+/// A held task a person released (Runtime 0.12.183, [`PauseReleased`]), in a few words after its
+/// row's event name, with the word of why. Which task, the public projection drops.
+fn released_short(labels: &Labels, released: &PauseReleased) -> String {
+    let reason = released.reason.as_deref().map_or(labels.lift_reason_none, |word| labels.lift_reason(word));
+    fill(labels.notice_pause_released, &[reason])
+}
+
+/// The same record's detail: what it is, why the task had been held, the word of why it was
+/// released, and the failure that held it.
+fn released_lines(labels: &Labels, released: &PauseReleased) -> Vec<FieldLine> {
+    let detail = labels.notice_pause_released_detail.to_owned();
+    let mut lines = vec![field(labels, "pause_outcome", detail, "policy_task_pause_released")];
+    if let Some(cause) = &released.cause {
+        lines.push(field(labels, "pause_cause", labels.pause_cause(cause).to_owned(), cause.clone()));
+    }
+    if let Some(reason) = &released.reason {
+        lines.push(field(labels, "lift_reason", labels.lift_reason(reason).to_owned(), reason.clone()));
+    }
+    if let Some(code) = &released.failure {
+        let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());
+        lines.push(field(labels, "cause_code", words, code.clone()));
     }
     lines
 }
@@ -1416,7 +1443,9 @@ fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold
         // #524 510b: a lifecycle record says its phase, on a page that asked for it.
         .or_else(|| lifecycle_phase(event).map(|phase| phase_words(labels, &phase)))
         // Workflow #515 ACIPB-WIRE: an input an ACIPB touch refused says that nothing was pressed.
-        .or_else(|| acipb_refusal(event).map(|refusal| acipb_short(labels, &refusal).to_owned()));
+        .or_else(|| acipb_refusal(event).map(|refusal| acipb_short(labels, &refusal).to_owned()))
+        // A held task a person released (Runtime 0.12.183) says so, and with which word.
+        .or_else(|| pause_released(event).map(|released| released_short(labels, &released)));
     let event_name = match short {
         Some(short) => format!("{} · {}", event_text(labels, &raw_type), short),
         None => event_text(labels, &raw_type),
