@@ -1526,6 +1526,9 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_filter_id(labels.filter_id.into());
     global.set_export_report(labels.export_report.into());
     global.set_export_frames(labels.export_frames.into());
+    global.set_export_window_hour(labels.export_window_hour.into());
+    global.set_export_window_day(labels.export_window_day.into());
+    global.set_export_window_week(labels.export_window_week.into());
     global.set_export_open_folder(labels.export_open_folder.into());
     global.set_card_show(labels.card_show.into());
     global.set_card_hide(labels.card_hide.into());

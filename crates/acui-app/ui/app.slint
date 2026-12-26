@@ -766,6 +766,9 @@ export global Strings {
     // and the press that shows the archive in its folder.
     in property <string> export-report;
     in property <string> export-frames;
+    in property <string> export-window-hour;
+    in property <string> export-window-day;
+    in property <string> export-window-week;
     in property <string> export-open-folder;
     // Workflow #509: the ledger window's left pane, shown on a press.
     in property <string> card-show;
@@ -1092,6 +1095,8 @@ export component LedgerWindow inherits Window {
     in property <bool> export-offered;
     in property <bool> export-enabled: true;
     in-out property <bool> export-frames: true;
+    // How far back the report reaches: 0 the last hour, 1 the last 24 hours, 2 the last 7 days.
+    in-out property <int> export-window: 1;
     in property <string> export-line;
     in property <bool> export-failed;
     in property <bool> export-open-offered;
@@ -1685,6 +1690,34 @@ export component LedgerWindow inherits Window {
                                 text: Strings.export-frames;
                                 enabled: root.export-enabled;
                                 checked <=> root.export-frames;
+                            }
+                            // How far back: picking one writes nothing, so the keys may pick it too.
+                            SkinSegment {
+                                label: Strings.export-window-hour;
+                                selected: root.export-window == 0;
+                                enabled: root.export-enabled;
+                                by-keys: true;
+                                clicked => {
+                                    root.export-window = 0;
+                                }
+                            }
+                            SkinSegment {
+                                label: Strings.export-window-day;
+                                selected: root.export-window == 1;
+                                enabled: root.export-enabled;
+                                by-keys: true;
+                                clicked => {
+                                    root.export-window = 1;
+                                }
+                            }
+                            SkinSegment {
+                                label: Strings.export-window-week;
+                                selected: root.export-window == 2;
+                                enabled: root.export-enabled;
+                                by-keys: true;
+                                clicked => {
+                                    root.export-window = 2;
+                                }
                             }
                             Notice {
                                 text: root.export-line;
