@@ -676,7 +676,8 @@ export struct AddPanelData {
 // The Settings page's section of this machine's external runners (External runners E2), in
 // words: whether a read is out; what the read says, red when it failed, amber when it was not
 // run for now; the configuration file read and whether it is in effect; in amber what of the
-// Runtime could not be read.
+// Runtime could not be read. External runners E3: whether a read or a change is out; whether a
+// change of a runner is offered here, whether one can be begun now, and why none is offered.
 export struct RunnersData {
     reading: bool,
     status: string,
@@ -684,12 +685,62 @@ export struct RunnersData {
     status-warning: bool,
     config: string,
     notes: string,
+    busy: bool,
+    edits-offered: bool,
+    edit-enabled: bool,
+    edits-note: string,
+}
+
+// External runners E3: the panel of a change of one runner, in words. Whether it shows, its title
+// and its note (what an update without a declaration does, what a removal leaves); the
+// declaration, whether it is asked for, its line and what it names (red when it does not read),
+// an add's identifier it will be registered by (`id-note`, under the field `runner-id-field`),
+// whether the dialogs can be opened, an update's "new folders", a dialog that did not open;
+// "see what it would write", whether it can be pressed and why not; what runs and since when;
+// the answer, red or amber, in amber what must be read, a restart's command and its warning, the
+// Lab's own words; the box that says the amber lines were read, whether it shows and is ticked;
+// the confirm, its words, whether it can be held and why not; whether "close" can be pressed.
+export struct RunnerEditData {
+    shown: bool,
+    title: string,
+    note: string,
+    declaration-shown: bool,
+    declaration: string,
+    declaration-note: string,
+    declaration-failed: bool,
+    pick-enabled: bool,
+    redeclare-offered: bool,
+    dialog-failed: string,
+    plan-enabled: bool,
+    plan-off: string,
+    progress: string,
+    answer: string,
+    answer-failed: bool,
+    answer-warning: bool,
+    amber: string,
+    restart: string,
+    restart-warning: string,
+    lab: string,
+    id-note: string,
+    ack-shown: bool,
+    ack: bool,
+    confirm-label: string,
+    confirm-enabled: bool,
+    confirm-off: string,
+    close-enabled: bool,
+}
+
+// External runners E3: one folder a declaration names: its name, and its path as picked or typed.
+export struct RunnerFolderView {
+    name: string,
+    path: string,
 }
 
 // One external runner of that section: its identifier, the key of its toggle; its title (the
-// identifier) and, later (E3), its display name and version; its lines (in effect, program,
-// device access, longest run, files, last run); its health by the check, red when it cannot run
-// or was not checked; whether its every file can be shown, whether it is, and those lines.
+// identifier) and its label and the program's own name and version when the entry writes them;
+// its lines (in effect, program, device access, longest run, files, last run); its health by the
+// check, red when it cannot run or was not checked; whether its every file can be shown, whether
+// it is, and those lines.
 export struct RunnerView {
     runner: string,
     title: string,
@@ -908,6 +959,19 @@ export global Strings {
     in property <string> runners-hint;
     in property <string> runners-files-show;
     in property <string> runners-files-hide;
+    // External runners E3: "add", a row's "update" and "remove", the panel's "close", "choose the
+    // declaration", a folder's "choose", an update's "new folders", "see what it would write", and
+    // the box that says the amber lines were read.
+    in property <string> runners-add;
+    in property <string> runners-update;
+    in property <string> runners-remove;
+    in property <string> runners-edit-close;
+    in property <string> runners-pick-declaration;
+    in property <string> runners-pick-folder;
+    in property <string> runners-id;
+    in property <string> runners-redeclare;
+    in property <string> runners-plan;
+    in property <string> runners-ack;
     in property <string> config-file;
     in property <string> start-log;
     // The top bar's way to the settings page and back; the settings page's groups.
@@ -5584,6 +5648,12 @@ export component WorkbenchWindow inherits Window {
     // lines, and a row for each runner.
     in property <RunnersData> runners;
     in property <[RunnerView]> runner-rows;
+    // External runners E3: the panel of a change of one runner, and the folders its declaration
+    // names.
+    in property <RunnerEditData> runner-edit;
+    in property <[RunnerFolderView]> runner-folders;
+    // An add's identifier field: one row, its text as typed; none for another change.
+    in property <[string]> runner-id-field;
     // Under how the windows look: the installation folder this console's paths come
     // from, if any, and the settings file the three boxes there save to, in one plain line.
     in property <string> place-note;
@@ -5797,6 +5867,23 @@ export component WorkbenchWindow inherits Window {
     // identifier).
     callback runners-reread();
     callback runners-files-toggled(string);
+    // External runners E3: "add", a row's "update" and "remove" (its identifier), the panel's
+    // "close", "choose the declaration", an update's "new folders", a folder's "choose" (its name)
+    // and its path as typed (its name, the text), "see what it would write", the box ticked or not,
+    // and the confirm, held.
+    callback runners-add-pressed();
+    callback runners-update-pressed(string);
+    callback runners-remove-pressed(string);
+    callback runners-edit-closed();
+    callback runners-declaration-pick();
+    callback runners-redeclare();
+    callback runners-folder-pick(string);
+    callback runners-folder-edited(string, string);
+    // An add's identifier as typed.
+    callback runners-id-edited(string);
+    callback runners-plan-pressed();
+    callback runners-ack-toggled(bool);
+    callback runners-confirm-held();
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
@@ -7421,9 +7508,18 @@ export component WorkbenchWindow inherits Window {
                                             min-width: 0px;
                                             horizontal-stretch: 1;
                                         }
+                                        // External runners E3: a change of one runner, offered when
+                                        // the Lab has it.
+                                        if root.runners.edits-offered: SkinButton {
+                                            text: Strings.runners-add;
+                                            enabled: root.runners.edit-enabled;
+                                            clicked => {
+                                                root.runners-add-pressed();
+                                            }
+                                        }
                                         SkinButton {
                                             text: Strings.runners-reread;
-                                            enabled: !root.runners.reading;
+                                            enabled: !root.runners.busy;
                                             clicked => {
                                                 root.runners-reread();
                                             }
@@ -7451,6 +7547,198 @@ export component WorkbenchWindow inherits Window {
                                     if root.runners.notes != "": Notice {
                                         text: root.runners.notes;
                                         warning: true;
+                                    }
+                                    if root.runners.edits-note != "": Notice {
+                                        text: root.runners.edits-note;
+                                        font-size: Scale.grey-font;
+                                    }
+                                    // External runners E3: the panel of a change of one runner,
+                                    // above the rows: the declaration and its folders, "see what
+                                    // it would write" and its answer, what must be read in amber,
+                                    // and the confirm, held.
+                                    if root.runner-edit.shown: VerticalLayout {
+                                        spacing: 6px;
+                                        vertical-stretch: 0;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: root.runner-edit.title;
+                                                font-size: Scale.body-font;
+                                                font-weight: 700;
+                                                color: Look.text;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                min-width: 0px;
+                                                horizontal-stretch: 1;
+                                            }
+                                            SkinButton {
+                                                text: Strings.runners-edit-close;
+                                                enabled: root.runner-edit.close-enabled;
+                                                clicked => {
+                                                    root.runners-edit-closed();
+                                                }
+                                            }
+                                        }
+                                        if root.runner-edit.note != "": Notice {
+                                            text: root.runner-edit.note;
+                                        }
+                                        if root.runner-edit.declaration-shown: HorizontalLayout {
+                                            spacing: 8px;
+                                            SkinButton {
+                                                text: Strings.runners-pick-declaration;
+                                                enabled: root.runner-edit.pick-enabled;
+                                                clicked => {
+                                                    root.runners-declaration-pick();
+                                                }
+                                            }
+                                            Notice {
+                                                text: root.runner-edit.declaration;
+                                                vertical-alignment: center;
+                                                min-width: 40px * Scale.factor;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                        if root.runner-edit.declaration-note != "": Notice {
+                                            text: root.runner-edit.declaration-note;
+                                            failed: root.runner-edit.declaration-failed;
+                                        }
+                                        // An add's identifier, beside the declaration: empty,
+                                        // the declaration's own; the one it will be registered by
+                                        // said under it. Its form is the Lab's to judge.
+                                        for typed in root.runner-id-field: HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: Strings.runners-id;
+                                                font-size: Scale.body-font;
+                                                color: Look.text;
+                                                vertical-alignment: center;
+                                                width: 120px * Scale.factor;
+                                                overflow: elide;
+                                            }
+                                            LineEdit {
+                                                text: typed;
+                                                enabled: root.runner-edit.pick-enabled;
+                                                accessible-label: Strings.runners-id;
+                                                font-size: Scale.body-font;
+                                                min-width: 160px * Scale.factor;
+                                                horizontal-stretch: 1;
+                                                edited(text) => {
+                                                    root.runners-id-edited(text);
+                                                }
+                                            }
+                                        }
+                                        if root.runner-edit.id-note != "": Notice {
+                                            text: root.runner-edit.id-note;
+                                        }
+                                        if root.runner-edit.redeclare-offered: HorizontalLayout {
+                                            alignment: start;
+                                            SkinButton {
+                                                text: Strings.runners-redeclare;
+                                                enabled: root.runner-edit.pick-enabled;
+                                                clicked => {
+                                                    root.runners-redeclare();
+                                                }
+                                            }
+                                        }
+                                        // One line for each folder the declaration names: its
+                                        // name, its path (typed or pasted), and its dialog.
+                                        for folder in root.runner-folders: HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: folder.name;
+                                                font-size: Scale.body-font;
+                                                color: Look.text;
+                                                vertical-alignment: center;
+                                                width: 120px * Scale.factor;
+                                                overflow: elide;
+                                            }
+                                            LineEdit {
+                                                text: folder.path;
+                                                enabled: root.runner-edit.pick-enabled;
+                                                accessible-label: folder.name;
+                                                font-size: Scale.body-font;
+                                                min-width: 160px * Scale.factor;
+                                                horizontal-stretch: 1;
+                                                edited(text) => {
+                                                    root.runners-folder-edited(folder.name, text);
+                                                }
+                                            }
+                                            SkinButton {
+                                                text: Strings.runners-pick-folder;
+                                                enabled: root.runner-edit.pick-enabled;
+                                                clicked => {
+                                                    root.runners-folder-pick(folder.name);
+                                                }
+                                            }
+                                        }
+                                        if root.runner-edit.dialog-failed != "": Notice {
+                                            text: root.runner-edit.dialog-failed;
+                                            failed: true;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 12px;
+                                            SkinButton {
+                                                text: Strings.runners-plan;
+                                                enabled: root.runner-edit.plan-enabled;
+                                                clicked => {
+                                                    root.runners-plan-pressed();
+                                                }
+                                            }
+                                            Notice {
+                                                text: root.runner-edit.plan-off;
+                                                vertical-alignment: center;
+                                                min-width: 40px * Scale.factor;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                        if root.runner-edit.progress != "": Notice {
+                                            text: root.runner-edit.progress;
+                                        }
+                                        if root.runner-edit.answer != "": Notice {
+                                            text: root.runner-edit.answer;
+                                            failed: root.runner-edit.answer-failed;
+                                            warning: root.runner-edit.answer-warning;
+                                        }
+                                        if root.runner-edit.amber != "": Notice {
+                                            text: root.runner-edit.amber;
+                                            warning: true;
+                                        }
+                                        // Only a restart takes it: the Lab's command, which the
+                                        // console never runs, to copy, and what a restart costs.
+                                        if root.runner-edit.restart != "": LineEdit {
+                                            text: root.runner-edit.restart;
+                                            read-only: true;
+                                            font-size: Scale.body-font;
+                                            min-width: 160px * Scale.factor;
+                                        }
+                                        if root.runner-edit.restart-warning != "": Notice {
+                                            text: root.runner-edit.restart-warning;
+                                            warning: true;
+                                        }
+                                        if root.runner-edit.lab != "": Notice {
+                                            text: root.runner-edit.lab;
+                                            font-size: Scale.grey-font;
+                                        }
+                                        if root.runner-edit.ack-shown: HorizontalLayout {
+                                            alignment: start;
+                                            SkinCheckBox {
+                                                text: Strings.runners-ack;
+                                                checked: root.runner-edit.ack;
+                                                enabled: root.runner-edit.close-enabled;
+                                                toggled => {
+                                                    root.runners-ack-toggled(self.checked);
+                                                }
+                                            }
+                                        }
+                                        AddHold {
+                                            label: root.runner-edit.confirm-label;
+                                            enabled: root.runner-edit.confirm-enabled;
+                                            after: "";
+                                            off: root.runner-edit.confirm-off;
+                                            held => {
+                                                root.runners-confirm-held();
+                                            }
+                                        }
                                     }
                                     for runner in root.runner-rows: VerticalLayout {
                                         spacing: 4px;
@@ -7484,6 +7772,26 @@ export component WorkbenchWindow inherits Window {
                                         if runner.files-open && runner.files != "": Notice {
                                             text: runner.files;
                                             font-size: Scale.grey-font;
+                                        }
+                                        // External runners E3: this runner's update and removal.
+                                        if root.runners.edits-offered: HorizontalLayout {
+                                            alignment: start;
+                                            spacing: 8px;
+                                            vertical-stretch: 0;
+                                            SkinButton {
+                                                text: Strings.runners-update;
+                                                enabled: root.runners.edit-enabled;
+                                                clicked => {
+                                                    root.runners-update-pressed(runner.runner);
+                                                }
+                                            }
+                                            SkinButton {
+                                                text: Strings.runners-remove;
+                                                enabled: root.runners.edit-enabled;
+                                                clicked => {
+                                                    root.runners-remove-pressed(runner.runner);
+                                                }
+                                            }
                                         }
                                     }
                                 }

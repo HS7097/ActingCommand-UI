@@ -12,13 +12,17 @@
 //! Workflow #467 UI-RPT-1: the same dialog picking a folder, for the ledger window's problem
 //! report, as the setup wizard's `pick_folder` asks it (`acui-wizard` `desktop.rs`), on a thread of
 //! its own in the same way. It only names a folder: nothing is read or written here.
+//!
+//! External runners E3: the same dialog picking a file of given kinds, an external runner's
+//! declaration, whose folder last used the dialog keeps under an identifier of the caller's
+//! (`SetClientGuid`), so that it opens there again, apart from every other dialog of the console.
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
 use raw_window_handle::HasWindowHandle;
-use windows::core::{HRESULT, HSTRING, PCWSTR};
+use windows::core::{GUID, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -41,12 +45,30 @@ const THREAD: &str = "acui-picture-picker";
 /// The thread the folder dialog runs on, by name in a crash report.
 const FOLDER_THREAD: &str = "acui-folder-picker";
 
+/// The thread the file dialog runs on, by name in a crash report.
+const FILE_THREAD: &str = "acui-file-picker";
+
 /// What the dialog asks for.
 enum Asked {
     /// A picture file, its kinds offered under this name.
     Picture { kinds: String },
     /// A folder.
     Folder,
+    /// A file matching `patterns`, offered under the name `kinds`, the folder last used kept under
+    /// `remember`.
+    File { kinds: String, patterns: String, remember: u128 },
+}
+
+pub fn pick_file(
+    window: &impl HasWindowHandle,
+    title: &str,
+    kinds: &str,
+    patterns: &str,
+    remember: u128,
+    done: impl FnOnce(Result<Option<PathBuf>, String>) + Send + 'static,
+) -> Result<(), String> {
+    let asked = Asked::File { kinds: kinds.to_owned(), patterns: patterns.to_owned(), remember };
+    on_its_thread(window, FILE_THREAD, title, asked, done)
 }
 
 pub fn pick_picture(
@@ -131,6 +153,20 @@ fn ask(owner: HWND, title: &str, asked: &Asked) -> Result<Option<PathBuf>, Strin
             Asked::Folder => {
                 dialog
                     .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+                    .map_err(|error| failed("SetOptions", error))?;
+            }
+            Asked::File { kinds, patterns, remember } => {
+                let guid = GUID::from_u128(*remember);
+                dialog.SetClientGuid(&guid).map_err(|error| failed("SetClientGuid", error))?;
+                let name = HSTRING::from(kinds.as_str());
+                let spec = HSTRING::from(patterns.as_str());
+                let filters = [COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(name.as_ptr()),
+                    pszSpec: PCWSTR(spec.as_ptr()),
+                }];
+                dialog.SetFileTypes(&filters).map_err(|error| failed("SetFileTypes", error))?;
+                dialog
+                    .SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)
                     .map_err(|error| failed("SetOptions", error))?;
             }
         }
