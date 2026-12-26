@@ -38,6 +38,14 @@
 //! that lacks them is of a Runtime before E2, which the page says without an error
 //! ([`RunnersRead::Lacking`]). Then the two rows, each as `Lab-救急` in the root, ended at its
 //! bound: they only read.
+//!
+//! **External runners E3** (Runtime a7568f43, since 0.12.191): a row of the list shows `label` and
+//! `describe` `{file, name, version, read, cause?}` when the entry writes them
+//! (`contracts/install-cli.md:2585-2587`; `crates/lab-rescue/src/install/external_runner.rs:
+//! 137-169, 303-328`), and the read asks `help` of `external-runner add` too, whose answer says
+//! whether the page may offer to add, update and remove a runner ([`RunnersRead::Ran`]'s `edits`;
+//! the three rows came together, `contracts/lab-operations.json:4412-4475`). Those changes are
+//! `crate::runner_change`'s.
 
 use std::path::Path;
 use std::time::Duration;
@@ -184,11 +192,46 @@ pub struct LastRun {
     pub failure_code: Option<String>,
 }
 
+/// What an entry writes for a person beside its program, `describe`: the file the program's own
+/// name and version are read from, each text as read now (at most 256 bytes; `None` when it is not
+/// there), whether both were, and the file's failure when it could not be read, on one line
+/// (`contracts/external-runner-declaration.md:112-118`; `external_runner.rs:137-169`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Described {
+    pub file: String,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub read: bool,
+    pub cause: Option<String>,
+}
+
+/// The `describe` of `row` (`what` its place, for a lacking member's name): `None` when the row has
+/// none.
+pub(crate) fn described_of(row: &Value, what: &str) -> Result<Option<Described>, String> {
+    let described = match row.get("describe") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(described) if described.is_object() => described,
+        Some(_) => return Err(lacks(&format!("{what}describe"))),
+    };
+    let what = format!("{what}describe.");
+    Ok(Some(Described {
+        file: text(described, "file", &what)?.to_owned(),
+        name: maybe_text(described, "name", &what)?,
+        version: maybe_text(described, "version", &what)?,
+        read: flag(described, "read", &what)?,
+        cause: described.get("cause").filter(|cause| !cause.is_null()).map(outcome_text),
+    }))
+}
+
 /// One runner of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerListed {
-    /// Its identifier in the configuration. The display name and version come later (E3).
+    /// Its identifier in the configuration.
     pub runner: String,
+    /// What the entry writes for a person (E3): its one-line name, and where the program's own name
+    /// and version are read; `None` for an entry that writes none.
+    pub label: Option<String>,
+    pub describe: Option<Described>,
     pub in_effect: InEffect,
     pub program: String,
     pub program_sha256_written: bool,
@@ -327,8 +370,9 @@ pub enum RunnersRead {
     Lacking(Vec<&'static str>),
     /// Whether the Lab has the rows cannot be told: why.
     HelpUnknown(Said),
-    /// Both rows ran.
-    Ran { list: RowRun<Listed>, check: RowRun<Checked> },
+    /// Both rows ran. `edits`: whether the Lab has `external-runner add` (E3), and with it update
+    /// and remove; why that cannot be told otherwise.
+    Ran { list: RowRun<Listed>, check: RowRun<Checked>, edits: Result<bool, Said> },
 }
 
 /// What is lacking or not of the shape the contract gives, for [`NotAnswered::Unknown`].
@@ -415,6 +459,8 @@ fn listed_of(row: &Value, at: usize) -> Result<RunnerListed, String> {
     let what = format!("runners[{at}].");
     Ok(RunnerListed {
         runner: text(row, "runner", &what)?.to_owned(),
+        label: maybe_text(row, "label", &what)?,
+        describe: described_of(row, &what)?,
         in_effect: InEffect::of(text(row, "in_effect", &what)?),
         program: text(row, "program", &what)?.to_owned(),
         program_sha256_written: flag(row, "program_sha256_written", &what)?,
@@ -634,9 +680,18 @@ pub fn read_runners(root: &Path, state_root: &Path, log: &mut dyn FnMut(Said)) -
             .with(lacking.join(", ")));
         return RunnersRead::Lacking(lacking);
     }
+    // E3: whether the page may change a runner, by the first of the three rows that came together.
+    let add = crate::runner_change::ADD_ROW;
+    let words: Vec<&str> = std::iter::once("help").chain(add.split(' ')).collect();
+    let edits = run_lab(&program, root, &words, HELP_TIMEOUT)
+        .and_then(|answer| help_row(&answer, add))
+        .map(|params| params.is_some());
+    if let Err(why) = &edits {
+        log(why.clone());
+    }
     let list = run_row(&program, root, LIST_ROW, LIST_TIMEOUT, read_list, log);
     let check = run_row(&program, root, CHECK_ROW, CHECK_TIMEOUT, read_check, log);
-    RunnersRead::Ran { list, check }
+    RunnersRead::Ran { list, check, edits }
 }
 
 #[cfg(test)]
@@ -727,6 +782,8 @@ mod tests {
             listed.runners[0],
             RunnerListed {
                 runner: SOUND.to_owned(),
+                label: None,
+                describe: None,
                 in_effect: InEffect::Yes,
                 program: "programs/sound.exe".to_owned(),
                 program_sha256_written: true,
@@ -921,5 +978,38 @@ mod tests {
         assert_eq!(max_time(90_000), MaxTime::Seconds(90));
         assert_eq!(max_time(1_500), MaxTime::Millis(1_500));
         assert_eq!(max_time(0), MaxTime::Millis(0));
+    }
+
+    #[test]
+    fn a_row_shows_the_label_and_the_programs_own_name_and_version_when_the_entry_writes_them() {
+        // Runtime a7568f43 gate_external_e3.rs, d5: read, then a pointer that leads to no text, then
+        // a file that is no JSON.
+        let mut line = listed_line("yes");
+        line["runners"][0]["label"] = json!("Neutral engine");
+        line["runners"][0]["describe"] =
+            json!({"file": "programs/about.json", "name": "Neutral engine", "version": "1.2.3", "read": true});
+        let listed = read_list(Some(0), Some(&line)).expect("listed");
+        assert_eq!(listed.runners[0].label.as_deref(), Some("Neutral engine"));
+        assert_eq!(
+            listed.runners[0].describe,
+            Some(Described {
+                file: "programs/about.json".to_owned(),
+                name: Some("Neutral engine".to_owned()),
+                version: Some("1.2.3".to_owned()),
+                read: true,
+                cause: None,
+            })
+        );
+        assert_eq!((listed.runners[1].label.clone(), listed.runners[1].describe.clone()), (None, None));
+        line["runners"][0]["describe"] = json!({"file": "programs/about.json", "name": "Neutral engine", "version": null, "read": false});
+        let described = read_list(Some(0), Some(&line)).expect("listed").runners[0].describe.clone().expect("described");
+        assert_eq!((described.version, described.read, described.cause), (None, false, None));
+        line["runners"][0]["describe"] = json!({"file": "programs/about.json", "name": null, "version": null, "read": false,
+            "cause": envelope("foreign_data_error", "error", json!({}))});
+        let described = read_list(Some(0), Some(&line)).expect("listed").runners[0].describe.clone().expect("described");
+        assert!(described.cause.is_some_and(|cause| cause.contains("foreign_data_error")));
+        // Of another shape: not known.
+        line["runners"][0]["describe"] = json!("about.json");
+        assert!(matches!(read_list(Some(0), Some(&line)), Err(NotAnswered::Unknown(_))));
     }
 }

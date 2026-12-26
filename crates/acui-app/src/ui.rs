@@ -1426,6 +1426,65 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::runners::files_toggled(&ui, &runner);
         }
     });
+    // External runners E3: a change of one runner: "add", a row's "update" and "remove", the
+    // panel's "close", the declaration's and a folder's dialogs, a folder's path typed, an update's
+    // "new folders", "see what it would write", the box that says the amber lines were read, and the
+    // confirm, held.
+    window.on_runners_add_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::runners::add_pressed(&ui);
+        }
+    });
+    window.on_runners_update_pressed(|runner| {
+        if let Some(ui) = current() {
+            workbench::runners::update_pressed(&ui, &runner);
+        }
+    });
+    window.on_runners_remove_pressed(|runner| {
+        if let Some(ui) = current() {
+            workbench::runners::remove_pressed(&ui, &runner);
+        }
+    });
+    window.on_runners_edit_closed(|| {
+        if let Some(ui) = current() {
+            workbench::runners::edit_closed(&ui);
+        }
+    });
+    window.on_runners_declaration_pick(|| {
+        if let Some(ui) = current() {
+            workbench::runners::declaration_pick(&ui);
+        }
+    });
+    window.on_runners_redeclare(|| {
+        if let Some(ui) = current() {
+            workbench::runners::redeclare(&ui);
+        }
+    });
+    window.on_runners_folder_pick(|name| {
+        if let Some(ui) = current() {
+            workbench::runners::folder_pick(&ui, &name);
+        }
+    });
+    window.on_runners_folder_edited(|name, text| {
+        if let Some(ui) = current() {
+            workbench::runners::folder_edited(&ui, &name, &text);
+        }
+    });
+    window.on_runners_plan_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::runners::plan_pressed(&ui);
+        }
+    });
+    window.on_runners_ack_toggled(|read| {
+        if let Some(ui) = current() {
+            workbench::runners::ack_toggled(&ui, read);
+        }
+    });
+    window.on_runners_confirm_held(|| {
+        if let Some(ui) = current() {
+            workbench::runners::confirm_held(&ui);
+        }
+    });
     window.on_text_size_changed(|index| {
         if let Some(ui) = current() {
             ui.set_text_size(TextSize::from_index(index));
@@ -1625,6 +1684,15 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_runners_hint(labels.runners_hint.into());
     global.set_runners_files_show(labels.runners_files_show.into());
     global.set_runners_files_hide(labels.runners_files_hide.into());
+    global.set_runners_add(labels.runners_add.into());
+    global.set_runners_update(labels.runners_update.into());
+    global.set_runners_remove(labels.runners_remove.into());
+    global.set_runners_edit_close(labels.runners_edit_close.into());
+    global.set_runners_pick_declaration(labels.runners_pick_declaration.into());
+    global.set_runners_pick_folder(labels.runners_pick_folder.into());
+    global.set_runners_redeclare(labels.runners_redeclare.into());
+    global.set_runners_plan(labels.runners_plan.into());
+    global.set_runners_ack(labels.runners_ack.into());
     global.set_config_file(labels.config_file.into());
     global.set_start_log(labels.start_log.into());
     global.set_open_settings(labels.open_settings.into());

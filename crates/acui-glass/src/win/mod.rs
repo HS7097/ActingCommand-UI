@@ -19,7 +19,7 @@ pub use subclass::{
 };
 
 pub use caption::set_caption;
-pub use pick::{pick_folder, pick_picture};
+pub use pick::{pick_file, pick_folder, pick_picture};
 pub use scheme::system_dark;
 
 use crate::Capability;

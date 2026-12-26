@@ -89,6 +89,28 @@ pub fn pick_picture(
     backend::pick_picture(window, title, kinds, done)
 }
 
+/// External runners E3: asks the person, in the system's dialog owned by `window` and titled
+/// `title`, for a file matching `patterns` (`*.json`, `;` between several), offered under the name
+/// `kinds`. The dialog keeps the folder last used for `remember`, its own: the system's dialog
+/// persists it by that identifier (`IFileDialog::SetClientGuid`), apart from every other dialog, so
+/// it opens there again in a later run too. Only a path: nothing of the file is read here. Off
+/// Windows there is no dialog.
+///
+/// As [`pick_picture`], the dialog runs on a thread of its own and this returns at once; `done`
+/// gets, on that thread, None when the person closed it without picking, the path picked, or an
+/// error in words for the log when it could not be shown. The error here is one before any
+/// dialog: no window handle, or no thread; `done` is then never called.
+pub fn pick_file(
+    window: &impl HasWindowHandle,
+    title: &str,
+    kinds: &str,
+    patterns: &str,
+    remember: u128,
+    done: impl FnOnce(Result<Option<std::path::PathBuf>, String>) + Send + 'static,
+) -> Result<(), String> {
+    backend::pick_file(window, title, kinds, patterns, remember, done)
+}
+
 /// Workflow #467 UI-RPT-1: asks the person, in the system's folder dialog owned by `window` and
 /// titled `title`, for a folder that exists, on the file system. Only a path: nothing is read or
 /// written here. Off Windows there is no dialog.

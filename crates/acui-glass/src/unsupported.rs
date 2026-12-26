@@ -41,6 +41,18 @@ pub fn pick_picture(
     Err("no file dialog off Windows".to_owned())
 }
 
+/// No file dialog here: `done` is never called.
+pub fn pick_file(
+    _window: &impl HasWindowHandle,
+    _title: &str,
+    _kinds: &str,
+    _patterns: &str,
+    _remember: u128,
+    _done: impl FnOnce(Result<Option<std::path::PathBuf>, String>) + Send + 'static,
+) -> Result<(), String> {
+    Err("no file dialog off Windows".to_owned())
+}
+
 /// No folder dialog here: `done` is never called.
 pub fn pick_folder(
     _window: &impl HasWindowHandle,

@@ -43,7 +43,9 @@
 //! UI-RPT-1): its `report export`, which writes one archive into a folder a person picked and
 //! changes nothing of the installation; and it starts Explorer to show that archive. So does the
 //! Settings page's list of this machine's external runners (`external_runners`): the Lab's
-//! read-only `external-runner` and `external-runner check`, which write nothing.
+//! read-only `external-runner` and `external-runner check`, which write nothing; and its changes of
+//! one runner (`runner_change`): the Lab's `external-runner add`, `update` and `remove`, which
+//! change the installation's configuration, each looked at first with `--plan`.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
@@ -90,6 +92,9 @@ pub mod add_recover;
 /// External runners E2: the Settings page's list of the configuration's external runners and the
 /// state of their files, through the root's Lab's read-only rows.
 pub mod external_runners;
+/// External runners E3: the Settings page's add, update and removal of one external runner,
+/// through the root's Lab, each planned before it is made.
+pub mod runner_change;
 /// #524 509z: where the emulator host program runs and where its next start belongs.
 pub mod host_desk;
 /// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).
