@@ -268,7 +268,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 63],
+    pub fields: [(&'static str, &'static str); 64],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -291,6 +291,10 @@ pub struct Labels {
     /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
+    /// Why a person released a held task (`lift_reason`, Runtime 0.12.183, contract
+    /// `runtime/task_pause_lift.rs` at b621056f): the four words of the closed list. This
+    /// console sends `checked` only; another tool may send any of them.
+    pub lift_reasons: [(&'static str, &'static str); 4],
     pub reading_problems: [(&'static str, &'static str); 10],
     /// Workflow #515 ACIPB-WIRE: why an Android handset's ACIPB touch refused an input
     /// (`acipb_problem`, Runtime ed6d713b device `codes.rs:530-540`): the five words its two
@@ -1835,6 +1839,34 @@ pub struct Labels {
     pub tasks_fact_refresh: &'static str,
     pub tasks_other_group: &'static str,
     pub tasks_irreversible: &'static str,
+    /// "Release (Checked)" of a package's held tasks (Runtime 0.12.183): the button, held; what its
+    /// last press came to, each with when it landed but `sending`, `restarted`, `repeated` and the
+    /// rest; `of_task` puts a task's title before what came of it when there were more than one,
+    /// joined by `join`; `lift_reason_none` is said of a record that names no word.
+    pub tasks_lift: &'static str,
+    /// The same button when a press releases more than one task: how many.
+    pub tasks_lift_many: &'static str,
+    pub tasks_lift_sending: &'static str,
+    pub tasks_lift_done: &'static str,
+    pub tasks_lift_already: &'static str,
+    pub tasks_lift_repeated: &'static str,
+    pub tasks_lift_not_held: &'static str,
+    pub tasks_lift_unidentified: &'static str,
+    pub tasks_lift_refused: &'static str,
+    pub tasks_lift_unconfirmed: &'static str,
+    pub tasks_lift_rest_not_sent: &'static str,
+    pub tasks_lift_too_old: &'static str,
+    pub tasks_lift_revision_unread: &'static str,
+    pub tasks_lift_not_sent: &'static str,
+    pub tasks_lift_no_thread: &'static str,
+    pub tasks_lift_restarted: &'static str,
+    pub tasks_lift_of_task: &'static str,
+    pub tasks_lift_join: &'static str,
+    /// The ledger's record of a held task a person released (`policy_task_pause_released`), short
+    /// with the word of why, and in detail.
+    pub notice_pause_released: &'static str,
+    pub notice_pause_released_detail: &'static str,
+    pub lift_reason_none: &'static str,
     pub tasks_risky: &'static str,
     /// #524: what a task row's short phrase shows on hover: its whole sentence, then its code.
     pub tasks_said_detail: &'static str,
@@ -3141,6 +3173,7 @@ pub const ZH: Labels = Labels {
         ("idle_hold", "没歇的原因"),
         ("signal_kind", "哪条通道"),
         ("pause_cause", "挂住的原因"),
+        ("lift_reason", "放开的理由"),
         ("reading_problem", "读数的问题"),
         ("acipb_problem", "没按的原因"),
     ],
@@ -3266,6 +3299,12 @@ pub const ZH: Labels = Labels {
         ("sensitive_task", "敏感任务，一失败就挂住"),
         ("repeated_failure", "同样的失败连续到了上限"),
         ("retries_exhausted", "重试用完了"),
+    ],
+    lift_reasons: [
+        ("checked", "已检查"),
+        ("screen_passed", "挡着的画面已经过去"),
+        ("person_dealt_with", "人已经在游戏里处理了"),
+        ("repaired_elsewhere", "在主包以外修好了"),
     ],
     reading_problems: [
         ("empty", "读出来是空的"),
@@ -3866,8 +3905,8 @@ pub const ZH: Labels = Labels {
     notice_rule_maximum_not_opted_in: "有条规则由调度派永远跑不了",
     notice_rule_maximum_not_opted_in_detail: "Runtime 读这个游戏的标准包时发现，有一条规则的任务包会按弹窗里的「最大」，而这条规则没写 dispatch_parameters，所以调度派它的每一次都会在碰实例之前结束：没有碰实例，什么都没买。这个包要由调度跑，就在规则里写 dispatch_parameters；只打算手动跑，就不用管。是哪条规则，用 Lab 的 standard-pack check 查",
     notice_placement_held: "模拟器主程序没搬到设定的桌面",
-    notice_pause_held: "任务被挂住了，改了任务包才会再跑",
-    notice_pause_held_detail: "这个应用有一个任务失败以后被挂住了：它不会再被安排，要等人处理。改好它的任务包放上去，下一次轮到它的时候就会解开。是哪个任务，看这个应用卡片上那一行或它的任务列表；挂住的原因见下一行，带失败码时是那次失败的码。同一次挂住只记一次，Runtime 重启也不会重记",
+    notice_pause_held: "任务被挂住了：换了任务包会再跑，检查过没问题也可以放开",
+    notice_pause_held_detail: "这个应用有一个任务失败以后被挂住了：它不会再被安排，要等人处理。改好它的任务包放上去，下一次轮到它的时候就会解开；检查过没问题的话，也可以在这个应用的「日常任务」里长按「放开（已检查）」。是哪个任务，看这个应用卡片上那一行或它的任务列表；挂住的原因见下一行，带失败码时是那次失败的码。同一次挂住只记一次，Runtime 重启也不会重记",
     notice_reading_unresolved: "任务跑成了，有读数没读出来",
     notice_reading_unresolved_detail: "这个应用有一个任务成功跑完了，但它声明要读的读数有的没读出来；这次读到的照常发布，任务本身不算失败。第一个没读出来的读数的问题见下一行",
     notice_reading_recovered: "之前没读出来的读数又读到了",
@@ -4216,7 +4255,7 @@ pub const ZH: Labels = Labels {
     card_why_remedy_wait: "等任务重试",
     card_why_needs_choice: "这个任务要你选处理方式",
     card_why_suspended: "这个任务暂停安排",
-    card_why_task_held: "这个任务被挂住了（{}），改了任务包才会再跑",
+    card_why_task_held: "这个任务被挂住了（{}）：换了任务包会再跑；检查过没问题，也可以在「日常任务」里放开",
     card_why_benefit_unknown: "收益未定",
     card_why_benefit_nonpositive: "现在不划算",
     card_why_no_progress: "最近没有进展，先放一放",
@@ -4296,6 +4335,27 @@ pub const ZH: Labels = Labels {
     tasks_fact_refresh: "读取应用数据（系统维护）",
     tasks_other_group: "其他",
     tasks_irreversible: "不可撤回",
+    tasks_lift: "长按放开（已检查）",
+    tasks_lift_many: "长按放开这 {} 件（已检查）",
+    tasks_lift_sending: "正在放开…",
+    tasks_lift_done: "已放开（已检查），下次到点会再安排（{}）",
+    tasks_lift_already: "之前已经放开过了，下次到点会再安排（{}）",
+    tasks_lift_repeated: "同样的失败再来一次，它会马上再被挂住",
+    tasks_lift_not_held: "它已经没被挂住了，什么都没改（{}）",
+    tasks_lift_unidentified: "没放开：Runtime 找不到挂住它的那次运行（{}）",
+    tasks_lift_refused: "没放开：{}（{}）",
+    tasks_lift_unconfirmed: "发出去了，但没收到回答，不知道放开了没有；过一会儿看这一行还挂不挂着（{}）",
+    tasks_lift_rest_not_sent: "后面的任务没有发",
+    tasks_lift_too_old: "没发：这个 Runtime 还不会放开挂住的任务，要 0.12.183 或更新的版本（{}）",
+    tasks_lift_revision_unread: "没发：读不出 Runtime 的接口版本（{}）",
+    tasks_lift_not_sent: "没发出去：连不上 Runtime（{}）",
+    tasks_lift_no_thread: "没发：{}",
+    tasks_lift_restarted: "Runtime 重启了，放开没放开不知道；看这一行还挂不挂着",
+    tasks_lift_of_task: "{}：{}",
+    tasks_lift_join: "；",
+    notice_pause_released: "挂住的任务被放开了（{}）",
+    notice_pause_released_detail: "有人检查过这个应用一个被挂住的任务，把它放开了：它下次到点会再被安排。别的都没改，连着失败的次数也照旧，所以因为同样的失败连续到了上限挂住的，再失败一次会马上再挂住。是哪个任务，看这个应用的任务列表；挂住的原因、放开的理由见下面几行",
+    lift_reason_none: "没写理由",
     tasks_risky: "有风险",
     tasks_said_detail: "{}\n原始码：{}",
     tasks_running: "正在跑",
@@ -5262,6 +5322,7 @@ pub const EN: Labels = Labels {
         ("idle_hold", "Why It Did Not Rest"),
         ("signal_kind", "Which Channel"),
         ("pause_cause", "Why It Is Held"),
+        ("lift_reason", "Why It Was Released"),
         ("reading_problem", "Reading Problem"),
         ("acipb_problem", "Why Not Pressed"),
     ],
@@ -5387,6 +5448,12 @@ pub const EN: Labels = Labels {
         ("sensitive_task", "a sensitive task, held at its first failure"),
         ("repeated_failure", "the same failure repeated up to its threshold"),
         ("retries_exhausted", "its retries used up"),
+    ],
+    lift_reasons: [
+        ("checked", "checked"),
+        ("screen_passed", "the screen that held it has passed"),
+        ("person_dealt_with", "a person dealt with it in the game"),
+        ("repaired_elsewhere", "repaired outside the main package"),
     ],
     reading_problems: [
         ("empty", "the text read is empty"),
@@ -5987,8 +6054,8 @@ pub const EN: Labels = Labels {
     notice_rule_maximum_not_opted_in: "A Rule Can Never Run under the Scheduler",
     notice_rule_maximum_not_opted_in_detail: "Reading this game's standard pack, the Runtime found a rule whose package presses a dialog's maximum while the rule does not write dispatch_parameters, so every scheduled run of it ends before it touches the instance: nothing touched, nothing bought. If the package is to run under the scheduler, write dispatch_parameters in the rule; if it is only for direct runs, nothing is needed. Find the rule with the Lab's standard-pack check",
     notice_placement_held: "The Emulator Host Was Not Moved to Its Desktop",
-    notice_pause_held: "A Task Is Held; It Runs Again Once Its Package Is Changed",
-    notice_pause_held_detail: "A task of this application failed and is held: it is not scheduled again until a person sees to it. Placing its mended package lifts the hold at its next turn. Which task, this application's card line or its task list says; why it is held is on the next line, and a failure code, when given, is the failure's. One hold is told once, a Runtime restart included",
+    notice_pause_held: "A Task Is Held; It Runs Again Once Its Package Is Changed, or Once Released After a Check",
+    notice_pause_held_detail: "A task of this application failed and is held: it is not scheduled again until a person sees to it. Placing its mended package lifts the hold at its next turn; once checked and found sound, it can also be released by holding \"Release (Checked)\" on this application's Daily Tasks. Which task, this application's card line or its task list says; why it is held is on the next line, and a failure code, when given, is the failure's. One hold is told once, a Runtime restart included",
     notice_reading_unresolved: "A Run Succeeded, a Reading Not Read",
     notice_reading_unresolved_detail: "A task of this application ran to success, but a reading it declares was not read; what was read is published as usual, and the run is no failure. The first such reading's problem is on the next line",
     notice_reading_recovered: "A Reading Not Read Before Is Read Again",
@@ -6343,7 +6410,7 @@ pub const EN: Labels = Labels {
     card_why_remedy_wait: "Waiting to retry the task",
     card_why_needs_choice: "This task needs you to choose what to do",
     card_why_suspended: "This task is not being scheduled for now",
-    card_why_task_held: "This task is held ({}); it runs again once its package is changed",
+    card_why_task_held: "This task is held ({}): it runs again once its package is changed; checked and found sound, it can also be released on Daily Tasks",
     card_why_benefit_unknown: "Its benefit is not known yet",
     card_why_benefit_nonpositive: "Not worth running right now",
     card_why_no_progress: "No progress lately; set aside for now",
@@ -6423,6 +6490,27 @@ pub const EN: Labels = Labels {
     tasks_fact_refresh: "Reading the application's data (system upkeep)",
     tasks_other_group: "Other",
     tasks_irreversible: "Irreversible",
+    tasks_lift: "Hold to Release (Checked)",
+    tasks_lift_many: "Hold to Release These {} (Checked)",
+    tasks_lift_sending: "Releasing…",
+    tasks_lift_done: "Released (checked); it is scheduled again when next due ({})",
+    tasks_lift_already: "It had been released already; it is scheduled again when next due ({})",
+    tasks_lift_repeated: "the same failure once more holds it again at once",
+    tasks_lift_not_held: "Nothing holds it any more; nothing changed ({})",
+    tasks_lift_unidentified: "Not released: the Runtime cannot tell which run held it ({})",
+    tasks_lift_refused: "Not released: {} ({})",
+    tasks_lift_unconfirmed: "Sent, but no answer came, so whether it was released is not known; see in a moment whether this row is still held ({})",
+    tasks_lift_rest_not_sent: "the rest were not sent",
+    tasks_lift_too_old: "Not sent: this Runtime cannot release a held task; that needs 0.12.183 or later ({})",
+    tasks_lift_revision_unread: "Not sent: the Runtime's interface revision could not be read ({})",
+    tasks_lift_not_sent: "Not sent: no connection to the Runtime ({})",
+    tasks_lift_no_thread: "Not sent: {}",
+    tasks_lift_restarted: "The Runtime started again, so whether it was released is not known; see whether this row is still held",
+    tasks_lift_of_task: "{}: {}",
+    tasks_lift_join: "; ",
+    notice_pause_released: "A Held Task Was Released ({})",
+    notice_pause_released_detail: "A person checked a held task of this application and released it: it is scheduled again when next due. Nothing else changed, its failures in a row included, so one held for the same failure repeated up to its threshold is held again at once by one more such failure. Which task, this application's task list says; why it was held and why it was released are on the lines below",
+    lift_reason_none: "no word given",
     tasks_risky: "Risky",
     tasks_said_detail: "{}\nCode: {}",
     tasks_running: "Running",
@@ -7171,6 +7259,11 @@ impl Labels {
     /// #524 509y: the words of why a task is held paused, or the wire token itself.
     pub fn pause_cause<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.pause_causes, wire).unwrap_or(wire)
+    }
+
+    /// The words of why a person released a held task (`lift_reason`), or the wire token itself.
+    pub fn lift_reason<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.lift_reasons, wire).unwrap_or(wire)
     }
 
     /// #524 509y: the words of why a reading gave none, or the wire token itself.

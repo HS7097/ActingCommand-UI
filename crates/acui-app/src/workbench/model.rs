@@ -47,6 +47,7 @@ use super::read::{Lane, Read, EXPLAIN_TOO_OLD, GOALS_TOO_OLD, PACKS_TOO_OLD, STA
 use super::rescue::{Rescue, RescueHold, RescueView, Watch};
 use super::settings::{self, AutostartView, SettingsView, StartView};
 use super::stop::{Review, StopTarget, Stops};
+use super::lift::{Lifts, Request as LiftRequest};
 use super::switch::{Request, SwitchTarget, Switches};
 use super::tasks::{self, Listing, SwitchesNow, TasksNow, TasksView};
 use super::tools::{Displays, LastShutdown, NameTable, NamesRead, PackTable, WatchdogRead};
@@ -421,6 +422,8 @@ pub struct Model {
     /// a reading line for the seconds the Runtime takes to answer. Another epoch lets go of them.
     tasks_kept: BTreeMap<String, (TasksSlice, PacksSlice)>,
     goals_kept: BTreeMap<String, GoalsSlice>,
+    /// Each account's lifts of held tasks (`super::lift`), which a restart lets go of.
+    lifts: Lifts,
     goals: GoalsSlice,
     goal_writes: Writes,
     /// What the records entries' pickers read (Workflow #455 RR4b), for the run.
@@ -616,6 +619,7 @@ impl Model {
             switches: Switches::default(),
             tasks_kept: BTreeMap::new(),
             goals_kept: BTreeMap::new(),
+            lifts: Lifts::default(),
             goals: GoalsSlice::default(),
             goal_writes: Writes::default(),
             goal_picks: Picks::default(),
@@ -1228,6 +1232,7 @@ impl Model {
         self.packs = packs;
         self.tasks_fold_open = false;
         self.switches.follow(wanted);
+        self.lifts.follow(wanted);
         true
     }
 
@@ -1425,6 +1430,46 @@ impl Model {
         &mut self.switches
     }
 
+    /// "Release (Checked)" of `package` held, on the list of the account it shows, while it shows:
+    /// the account and the request to send; none when the newest read of its list holds no task of
+    /// that package paused, or a press of the account is out (`Lifts::press`).
+    pub fn lift_pressed(&mut self, package: &str) -> Option<(String, LiftRequest)> {
+        // A list kept from before is not pressed on until a read of it lands.
+        if self.tasks.kept {
+            return None;
+        }
+        let alias = self.tasks_wanted()?;
+        let epoch = self.online_epoch()?.to_owned();
+        let tasks = self.held_tasks(&alias, package);
+        let request = self.lifts.press(&alias, package, tasks, epoch)?;
+        Some((alias, request))
+    }
+
+    /// The tasks of `package` the newest read of `alias`'s list says a failure holds paused, in the
+    /// Runtime's order, by the names' table of the newest `packs` answer.
+    fn held_tasks(&self, alias: &str, package: &str) -> Vec<String> {
+        let Names::Ready { packs, .. } = &self.names else {
+            return Vec::new();
+        };
+        if self.tasks.of.as_deref() != Some(alias) || self.tasks.error.is_some() {
+            return Vec::new();
+        }
+        let Some(entry) = self.tasks.value.as_ref().and_then(|read| read.entry.as_ref()) else {
+            return Vec::new();
+        };
+        entry
+            .rows
+            .iter()
+            .filter(|row| acui_source::workbench::lift::offered(&row.task_id, &row.why))
+            .filter(|row| tasks::package_of(Some(packs), &row.task_id) == Some(package))
+            .map(|row| row.task_id.clone())
+            .collect()
+    }
+
+    pub fn lifts_mut(&mut self) -> &mut Lifts {
+        &mut self.lifts
+    }
+
     /// The daily task list of the account whose picture the right column names (UI-3f1), as the
     /// reads leave it at `now`: no row of an answer that is not of this account and epoch, or not
     /// new, or after a failure. Above its rows the account's pause or fence as its card says it.
@@ -1472,6 +1517,7 @@ impl Model {
             language,
             switches: self.switches_now(&instance.alias, now),
             refreshing: self.tasks.kept,
+            lifts: self.lifts.now(&instance.alias),
         })
     }
 

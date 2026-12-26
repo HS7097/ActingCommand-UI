@@ -141,6 +141,7 @@ pub mod groups;
 pub mod inventory;
 /// #524 509y: the answers of the root's Lab the console asks for task names and the watchdog.
 pub mod lab_answers;
+pub mod lift;
 pub mod matrix;
 pub mod pack;
 pub mod preview;
@@ -1623,6 +1624,49 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
             }
         }
         _ => return None,
+    })
+}
+
+/// A pause lifted by hand (Runtime 0.12.183, `runtime-client` 36; contract
+/// `policy-suspension.md`, "A lift by hand", at b621056f): the record the Runtime writes once per
+/// paused dispatch a person lifted, a `policy.planning_signal_observed` of kind `goal_missed` whose
+/// outcome is `policy_task_pause_released` (info), with `pause_cause`, `failure_code` and
+/// `lift_reason`. Of its values the public projection keeps the vocabulary tokens and the codes;
+/// the task, the instance and the decision it drops.
+const PAUSE_RELEASED: &str = "policy_task_pause_released";
+const LIFT_REASON: &str = "lift_reason";
+
+/// A record of a held task a person lifted ([`pause_released`]): why it had been held, its
+/// `pause_cause`; the word of why it was lifted, its `lift_reason`; the failure, its
+/// `failure_code`. Which task, the projection drops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PauseReleased {
+    pub cause: Option<String>,
+    pub reason: Option<String>,
+    pub failure: Option<String>,
+}
+
+/// The lift `event` records, if it is one: a `policy.planning_signal_observed` record whose public
+/// projection's outcome is `policy_task_pause_released`. Any other record is none.
+pub fn pause_released(event: &ProjectedEvent) -> Option<PauseReleased> {
+    if event.event_type != EventType::PolicyPlanningSignalObserved {
+        return None;
+    }
+    let ProjectionPayload::Public(payload) = &event.payload else {
+        return None;
+    };
+    let PublicEventPayload::Policy(payload) = payload.as_ref() else {
+        return None;
+    };
+    let outcome = payload.outcome()?;
+    if outcome.code().as_str() != PAUSE_RELEASED {
+        return None;
+    }
+    let word = |key: &str| outcome.value(key).and_then(|value| value.as_str()).map(str::to_owned);
+    Some(PauseReleased {
+        cause: word(PAUSE_CAUSE),
+        reason: word(LIFT_REASON),
+        failure: word(FAILURE_CODE),
     })
 }
 

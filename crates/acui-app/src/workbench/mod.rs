@@ -87,6 +87,7 @@ pub mod actions;
 pub mod add;
 pub mod card;
 pub mod goals;
+pub mod lift;
 pub mod live_view;
 pub mod model;
 pub mod paint;
@@ -733,11 +734,12 @@ fn live_landed(ui: &Ui, read: LiveRead) {
         ask(ui, Read::Tasks.lane(), Poke::List);
     }
     // No refresh of the picture out holds across a restart, nor any operation of a device, nor a
-    // switch of a task, nor a write of a goal.
+    // switch of a task, nor a lift of a held task, nor a write of a goal.
     if landed.epoch_changed {
         refresh::restarted(ui);
         rescue::restarted(ui);
         switch::restarted(ui);
+        lift::restarted(ui);
         goals::restarted(ui);
     }
     // A stop of a run is judged by a read online only, of its own epoch or another: its follow-up,

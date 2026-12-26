@@ -86,6 +86,7 @@ use super::settings::{
     SettingLine, SettingsView, StartView, TableRow,
 };
 use super::stop::{CloseRefusal, CloseWhy, StopLine, StopSaid, TaskClose};
+use super::lift::{LiftSaid, TaskLifted};
 use super::switch::SwitchSaid;
 use super::tasks::{
     GroupTitle, PackRow, PackSwitch, SwitchSlot, SwitchesNote, TaskLine, TaskList, TaskName,
@@ -5604,6 +5605,13 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         Some((text, SaidTone::Failed)) => (text, true, false),
         None => (String::new(), false, false),
     };
+    let lift_said = row.lift.said.as_ref().map(|said| lift_said_text(ui, labels, said));
+    let (lift_said, lift_failed, lift_warning) = match lift_said {
+        Some((text, SaidTone::Plain)) => (text, false, false),
+        Some((text, SaidTone::Warning)) => (text, false, true),
+        Some((text, SaidTone::Failed)) => (text, true, false),
+        None => (String::new(), false, false),
+    };
     // Each other sentence without its wake, and more of them said to be more, never how many.
     let also = if row.also.is_empty() {
         String::new()
@@ -5642,6 +5650,16 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         switch_said: switch_said.into(),
         switch_failed,
         switch_warning,
+        lift_shown: row.lift.shown,
+        lift_text: if row.lift.count > 1 {
+            fill(labels.tasks_lift_many, &[&row.lift.count.to_string()]).into()
+        } else {
+            labels.tasks_lift.into()
+        },
+        lift_enabled: row.lift.enabled,
+        lift_said: lift_said.into(),
+        lift_failed,
+        lift_warning,
     }
 }
 
@@ -5789,6 +5807,94 @@ fn switch_said_text(ui: &Ui, labels: &Labels, said: &SwitchSaid) -> (String, Sai
         }
         SwitchSaid::Restarted => (labels.tasks_switch_restarted.to_owned(), SaidTone::Plain),
     }
+}
+
+/// What the last press of a package's "Release (Checked)" came to, in words, with when it landed:
+/// of each task sent, by its title when there were more than one, then that the rest were not
+/// sent; never a code, which the log has. Its colour is the worst of them.
+fn lift_said_text(ui: &Ui, labels: &Labels, said: &LiftSaid) -> (String, SaidTone) {
+    let at = |template: &str, at_ms: u64| fill(template, &[&format_second(at_ms)]);
+    let (at_ms, tasks, not_sent) = match said {
+        LiftSaid::Sending => return (labels.tasks_lift_sending.to_owned(), SaidTone::Plain),
+        LiftSaid::TooOld { at_ms } => return (at(labels.tasks_lift_too_old, *at_ms), SaidTone::Failed),
+        LiftSaid::RevisionUnread { at_ms } => {
+            return (at(labels.tasks_lift_revision_unread, *at_ms), SaidTone::Failed);
+        }
+        LiftSaid::NotSent { at_ms, not_this_root: true } => {
+            return (at(labels.not_sent_not_this_root_at, *at_ms), SaidTone::Failed);
+        }
+        LiftSaid::NotSent { at_ms, not_this_root: false } => {
+            return (at(labels.tasks_lift_not_sent, *at_ms), SaidTone::Failed);
+        }
+        LiftSaid::Unconfirmed { at_ms } => {
+            return (at(labels.tasks_lift_unconfirmed, *at_ms), SaidTone::Failed);
+        }
+        LiftSaid::NoThread { error } => {
+            let why = fill(labels.thread_failed, &[error.as_str()]);
+            return (fill(labels.tasks_lift_no_thread, &[why.as_str()]), SaidTone::Failed);
+        }
+        LiftSaid::Restarted => return (labels.tasks_lift_restarted.to_owned(), SaidTone::Plain),
+        LiftSaid::Landed { at_ms, tasks, not_sent } => (*at_ms, tasks, *not_sent),
+    };
+    let named = tasks.len() > 1 || not_sent > 0;
+    let mut tone = SaidTone::Plain;
+    let mut parts: Vec<String> = Vec::new();
+    for (task, lifted) in tasks {
+        let (text, its) = match lifted {
+            TaskLifted::Done { recorded, repeated } => {
+                let template =
+                    if *recorded { labels.tasks_lift_done } else { labels.tasks_lift_already };
+                let mut text = at(template, at_ms);
+                if *repeated {
+                    text.push_str(labels.tasks_lift_join);
+                    text.push_str(labels.tasks_lift_repeated);
+                }
+                (text, SaidTone::Plain)
+            }
+            TaskLifted::NotHeld => (at(labels.tasks_lift_not_held, at_ms), SaidTone::Plain),
+            TaskLifted::Unidentified => {
+                (at(labels.tasks_lift_unidentified, at_ms), SaidTone::Failed)
+            }
+            TaskLifted::Refused { codes } => {
+                let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
+                let words = lift_words(ui, labels, &codes);
+                let text = fill(labels.tasks_lift_refused, &[&words, &format_second(at_ms)]);
+                (text, SaidTone::Failed)
+            }
+            TaskLifted::Unconfirmed => {
+                (at(labels.tasks_lift_unconfirmed, at_ms), SaidTone::Failed)
+            }
+        };
+        tone = match (tone, its) {
+            (SaidTone::Failed, _) | (_, SaidTone::Failed) => SaidTone::Failed,
+            (SaidTone::Warning, _) | (_, SaidTone::Warning) => SaidTone::Warning,
+            _ => SaidTone::Plain,
+        };
+        let text = if named {
+            fill(labels.tasks_lift_of_task, &[&row_task_name(ui, labels, task), &text])
+        } else {
+            text
+        };
+        parts.push(text);
+    }
+    if not_sent > 0 {
+        parts.push(labels.tasks_lift_rest_not_sent.to_owned());
+        tone = SaidTone::Failed;
+    }
+    (parts.join(labels.tasks_lift_join), tone)
+}
+
+/// A lift's refusal in plain words, never its code (`codes`, the host's before the Runtime's), as a
+/// switch's (`switch_words`); else that it is not known here, which the log hears of once.
+fn lift_words(ui: &Ui, labels: &Labels, codes: &[&str]) -> String {
+    if let Some(words) = code_words(labels, codes) {
+        return words;
+    }
+    let line = format!("no words for a lift of a held task refused with codes {codes:?}");
+    if ui.model.borrow_mut().first_told(&line) {
+        report::log(TASKS_LOG, &line);
+    }
+    labels.rescue_cause_unknown.to_owned()
 }
 
 /// A switch's refusal in plain words, never its code (`codes`, the host's before the Runtime's),

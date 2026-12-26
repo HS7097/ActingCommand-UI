@@ -36,6 +36,7 @@
 
 use std::collections::BTreeMap;
 
+use acui_source::workbench::lift as pause_lift;
 use acui_source::workbench::pack::{self, PackState, PackStates};
 use acui_source::workbench::{
     ActivityKind, DispatchStage, InstanceLive, RecordNotes, TaskRow, TasksEntry, TasksRead,
@@ -43,6 +44,7 @@ use acui_source::workbench::{
 use acui_source::ClientFailure;
 
 use super::card::{Down, Line, ReasonClass};
+use super::lift::{LiftSaid, LiftsNow};
 use super::switch::SwitchSaid;
 use super::tools::{NameTable, PackTable, PackUi};
 use crate::strings::Language;
@@ -152,6 +154,22 @@ pub struct PackRow {
     /// Runtime 0.12.68), the one the Lab's `packs` answers under `ui`, names a risk word.
     pub risky: bool,
     pub switch: SwitchSlot,
+    /// "Release (Checked)" of its held tasks.
+    pub lift: LiftSlot,
+}
+
+/// A row's "Release (Checked)" (Runtime 0.12.183): the package's tasks a failure holds paused, by
+/// their candidate rows' reason (`policy_task_paused`), the Runtime's own reading task never; the
+/// button shows while there is one, but not while the list's evaluation is from before an answer
+/// that lifted one or found one held no more (`LiftSaid::stale_before`). It can be pressed but
+/// while a press of the account is out. What its last press came to shows either way. `count`:
+/// how many held tasks a press releases, which the button says when it is more than one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiftSlot {
+    pub shown: bool,
+    pub count: usize,
+    pub enabled: bool,
+    pub said: Option<LiftSaid>,
 }
 
 /// A row's switch (UI-3f2).
@@ -251,6 +269,8 @@ pub struct Listing<'a> {
     pub switches: SwitchesNow<'a>,
     /// Its read is one kept from before (`TaskList::refreshing`).
     pub refreshing: bool,
+    /// The account's lifts of held tasks.
+    pub lifts: LiftsNow<'a>,
 }
 
 /// The package `task` runs, by the installation rows of the newest `packs` answer: the one place
@@ -285,7 +305,7 @@ pub fn view(listing: Listing<'_>) -> TasksView {
     let Some(entry) = &read.entry else {
         return TasksView::NotInTable;
     };
-    let (rows, unmatched) = pack_rows(&listing, entry);
+    let (rows, unmatched) = pack_rows(&listing, entry, evaluated_at);
     let switches = match listing.switches {
         SwitchesNow::Reading => SwitchesNote::Reading,
         SwitchesNow::Unsupported => SwitchesNote::Unsupported,
@@ -321,8 +341,12 @@ fn unreadable(failure: Option<&ClientFailure>) -> Unreadable {
 
 /// The packages' rows, in the order each first comes (the package run now, the selected task's,
 /// the candidates', then those only the switches' view names), and the tasks no package was found
-/// for.
-fn pack_rows(listing: &Listing<'_>, entry: &TasksEntry) -> (Vec<PackRow>, Vec<TaskLine>) {
+/// for; each row's lift as of the evaluation at `evaluated_at`.
+fn pack_rows(
+    listing: &Listing<'_>,
+    entry: &TasksEntry,
+    evaluated_at: u64,
+) -> (Vec<PackRow>, Vec<TaskLine>) {
     let packs = listing.packs;
     // By package, its candidate rows in the Runtime's order.
     let mut found: Vec<(String, Vec<&TaskRow>)> = Vec::new();
@@ -390,6 +414,7 @@ fn pack_rows(listing: &Listing<'_>, entry: &TasksEntry) -> (Vec<PackRow>, Vec<Ta
             };
             let facts = packs.and_then(|packs| packs.pack(&package));
             let switch = switch_slot(listing.switches, &package);
+            let lift = lift_slot(listing.lifts, &package, &tasks, evaluated_at, listing.refreshing);
             PackRow {
                 irreversible: facts.is_some_and(|facts| facts.irreversible),
                 risky: facts.and_then(|facts| facts.ui.as_ref()).is_some_and(|ui| ui.risky),
@@ -399,6 +424,7 @@ fn pack_rows(listing: &Listing<'_>, entry: &TasksEntry) -> (Vec<PackRow>, Vec<Ta
                 more,
                 records,
                 switch,
+                lift,
             }
         })
         .collect();
@@ -421,6 +447,22 @@ fn switch_slot(switches: SwitchesNow<'_>, package: &str) -> SwitchSlot {
             said: said.and_then(|said| said.get(package)).cloned(),
         }),
     }
+}
+
+/// The lift of `package`'s row, whose candidate rows are `tasks`, as of the evaluation at
+/// `evaluated_at` ([`LiftSlot`]).
+/// While the list is one kept from before (`refreshing`), it cannot be pressed.
+fn lift_slot(
+    lifts: LiftsNow<'_>,
+    package: &str,
+    tasks: &[&TaskRow],
+    evaluated_at: u64,
+    refreshing: bool,
+) -> LiftSlot {
+    let said = lifts.said.and_then(|said| said.get(package)).cloned();
+    let count = tasks.iter().filter(|row| pause_lift::offered(&row.task_id, &row.why)).count();
+    let stale = said.as_ref().is_some_and(|said| said.stale_before(evaluated_at));
+    LiftSlot { shown: count > 0 && !stale, count, enabled: !lifts.busy && !refreshing, said }
 }
 
 /// Where `package` is in `found`, put at its end the first time.
