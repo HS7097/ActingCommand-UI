@@ -39,15 +39,15 @@ serde_json = "1"
 # through. The display adapter is the product's own conversion an effect intent's points are
 # put on the device frame by, for the picture and the ledger window alike; the console converts
 # nothing itself.
-actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
-actingcommand-display-adapter = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
-actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
-actingcommand-ledger-forensics = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
+actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b5fd35440f02ca93be43cd92b8650715e8d852e4" }
+actingcommand-display-adapter = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b5fd35440f02ca93be43cd92b8650715e8d852e4" }
+actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b5fd35440f02ca93be43cd92b8650715e8d852e4" }
+actingcommand-ledger-forensics = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b5fd35440f02ca93be43cd92b8650715e8d852e4" }
 # The console's live view (Runtime 0.12.182 on): the shared memory surface a view's frames come
 # through, mapped read-only by name. Windows only, as the crate is.
-actingcommand-live-view-surface = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
-actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
-actingcommand-runtime-config = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b621056fa00f0620016e5214eeba32fb506cb543" }
+actingcommand-live-view-surface = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b5fd35440f02ca93be43cd92b8650715e8d852e4" }
+actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b5fd35440f02ca93be43cd92b8650715e8d852e4" }
+actingcommand-runtime-config = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "b5fd35440f02ca93be43cd92b8650715e8d852e4" }
 # Only what the console needs: the trim drops the renderers and backends this
 # program never uses (software renderer, testing backend, Linux system tray).
 # It does not drop image decoding, and the console does decode: the capture
