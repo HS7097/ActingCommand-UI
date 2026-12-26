@@ -47,6 +47,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use acui_rows::outcome::Tongue;
 use actingcommand_contract::{
@@ -216,6 +217,16 @@ pub(super) enum PartFailure {
     Stuck,
 }
 
+/// How many pages of `GoalPageView` this process asked for, on any thread: what the log's account
+/// of a slow goal read counts each part's pages by (`super::ReadLane::goal_steps_line`). Another
+/// thread's pages asked meanwhile count too, so it is an account, not a measure.
+static PAGES_ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// [`PAGES_ASKED`] now.
+pub(super) fn pages_asked() -> u64 {
+    PAGES_ASKED.load(Ordering::Relaxed)
+}
+
 /// A part read page after page.
 enum Paged {
     /// Its first page, without its rows; every row, in order; the last page's version.
@@ -240,6 +251,7 @@ fn paged(
         // The last page's version.
         let version = loop {
             let sent = cursor.take();
+            PAGES_ASKED.fetch_add(1, Ordering::Relaxed);
             let answer = client.goal_page_view(
                 alias,
                 part.clone(),

@@ -496,7 +496,13 @@ fn run(lane: Lane, root: PathBuf, commands: &Receiver<Poke>, shared: &Shared) {
             let took = now.elapsed();
             tally.note(read, took);
             if took >= LONG_READ {
-                report::log_quiet(lane.name(), &format!("{} took {} ms", read.name(), took.as_millis()));
+                // A goal read says where its time went, step by step.
+                let steps = match read {
+                    Read::Goals => connection.goal_steps_line(),
+                    _ => String::new(),
+                };
+                let line = format!("{} took {} ms{steps}", read.name(), took.as_millis());
+                report::log_quiet(lane.name(), &line);
             }
             due.last = Some(Instant::now());
             due.failed = landing.failed();
