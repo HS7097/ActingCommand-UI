@@ -1585,8 +1585,9 @@ pub(crate) fn not_whole(answer: &Answer) -> Said {
 
 /// [`lab_spec`] run, ended at `timeout`: a read-only row. An answer whose pipes another process
 /// held is taken only with its result line whole (`acui_host::child`). The rows that change the
-/// installation run on the same spec, never ended ([`run_unended`]).
-fn run_lab(program: &Path, root: &Path, words: &[&str], timeout: Duration) -> Result<Answer, Said> {
+/// installation run on the same spec, never ended ([`run_unended`]). The Settings page's list of
+/// external runners runs its read-only rows through it too (`crate::external_runners`).
+pub(crate) fn run_lab(program: &Path, root: &Path, words: &[&str], timeout: Duration) -> Result<Answer, Said> {
     let spec = lab_spec(program, root, words);
     let answer = lab::answer_or_left(&spec, timeout, OnTimeout::End, OnHeld::Take).map_err(|failed| failed.reason)?;
     if answer.held && whole_line(&answer.stdout).is_none() {
@@ -1609,7 +1610,7 @@ fn answered_line(answer: &Answer, what: Said) -> Result<&Value, Said> {
 /// with `argument_problem` `unknown` (`apps/actinglab/src/cli_help.rs:568-591`,
 /// `apps/actinglab/src/cli_module.rs:264-288`). Every other answer (a crash, exit 2, an operation
 /// table that does not read, a line of another shape) is not known, with the answer's reason.
-fn help_row(answer: &Answer, row: &str) -> Result<Option<Vec<String>>, Said> {
+pub(crate) fn help_row(answer: &Answer, row: &str) -> Result<Option<Vec<String>>, Said> {
     let unknown = || {
         Said::new(
             format!("问不了这个安装的 Lab 有没有 {row}"),

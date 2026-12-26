@@ -53,6 +53,8 @@
 //! `Model`'s too (`show_page`). The settings page shows the Runtime's settings as the
 //! fact snapshot has them (`settings`), so going there reads it at once; and whether the
 //! Runtime is started again when it is gone, which going there asks `watchdog status` once.
+//! Going there also reads this machine's external runners through the root's Lab, on a thread
+//! of its own (`runners`, External runners E2), as its section's "Read Again" does.
 //!
 //! The start report is read once for each owner epoch (`ask_start`): what it says of the
 //! settings an update or a rollback reset is said on the notice, until a person says they
@@ -97,6 +99,7 @@ pub mod preview;
 pub mod read;
 pub mod refresh;
 pub mod rescue;
+pub mod runners;
 pub mod settings;
 pub mod stop;
 pub mod switch;
@@ -299,6 +302,7 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
     // `--page settings`: the page was gone to before there was a thread to ask.
     if ui.model.borrow().page() == Page::Settings {
         ask_autostart(ui);
+        runners::ask(ui);
     }
 }
 
@@ -317,8 +321,8 @@ pub fn stop(ui: &Ui) {
 /// window's first paint shows it, and the threads' first round reads for it. Going to
 /// the settings reads the fact snapshot now, since the page shows what it says, and only
 /// that: the schedule explanation, which waits on the policy lock, is no read of a page.
-/// It also runs `watchdog status` once, the only time that runs. The picture reads only on the
-/// main page.
+/// It also runs `watchdog status` once, the only time that runs, and reads the external runners
+/// (`runners`) unless that read is out. The picture reads only on the main page.
 pub fn show_page(ui: &Ui, page: Page) {
     if ui.model.borrow().page() == page {
         return;
@@ -335,6 +339,7 @@ pub fn show_page(ui: &Ui, page: Page) {
         paint::settings(ui);
         ask(ui, Read::Config.lane(), Poke::Only(Read::Config));
         ask_autostart(ui);
+        runners::ask(ui);
     }
 }
 
