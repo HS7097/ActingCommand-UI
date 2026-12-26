@@ -41,7 +41,9 @@
 //! `run_release` and `run_finish` (slice E2) its `pause`, `release-hold` and `op resume`. The
 //! ledger window's problem report runs the folder's Lab too (`report_export`, Workflow #467
 //! UI-RPT-1): its `report export`, which writes one archive into a folder a person picked and
-//! changes nothing of the installation; and it starts Explorer to show that archive.
+//! changes nothing of the installation; and it starts Explorer to show that archive. So does the
+//! Settings page's list of this machine's external runners (`external_runners`): the Lab's
+//! read-only `external-runner` and `external-runner check`, which write nothing.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::BTreeMap;
@@ -85,6 +87,9 @@ use crate::workbench::Obstacle;
 pub mod add_instance;
 /// Workflow #492 E3: what the add panel offers after an add, and when it can be pressed.
 pub mod add_recover;
+/// External runners E2: the Settings page's list of the configuration's external runners and the
+/// state of their files, through the root's Lab's read-only rows.
+pub mod external_runners;
 /// #524 509z: where the emulator host program runs and where its next start belongs.
 pub mod host_desk;
 /// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).

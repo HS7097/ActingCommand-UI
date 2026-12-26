@@ -832,6 +832,7 @@ impl Ui {
         workbench::paint::start(self);
         workbench::paint::autostart(self);
         workbench::add::paint(self);
+        workbench::runners::paint(self);
     }
 
     /// Why the workbench's left column has no account to show, if it has none.
@@ -1413,6 +1414,18 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::add::undo_held(&ui);
         }
     });
+    // External runners E2: the Settings page's section of the external runners, "read again", and
+    // a runner's every file shown or hidden (by its identifier).
+    window.on_runners_reread(|| {
+        if let Some(ui) = current() {
+            workbench::runners::ask(&ui);
+        }
+    });
+    window.on_runners_files_toggled(|runner| {
+        if let Some(ui) = current() {
+            workbench::runners::files_toggled(&ui, &runner);
+        }
+    });
     window.on_text_size_changed(|index| {
         if let Some(ui) = current() {
             ui.set_text_size(TextSize::from_index(index));
@@ -1532,6 +1545,9 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_filter_id(labels.filter_id.into());
     global.set_export_report(labels.export_report.into());
     global.set_export_frames(labels.export_frames.into());
+    global.set_export_window_hour(labels.export_window_hour.into());
+    global.set_export_window_day(labels.export_window_day.into());
+    global.set_export_window_week(labels.export_window_week.into());
     global.set_export_open_folder(labels.export_open_folder.into());
     global.set_card_show(labels.card_show.into());
     global.set_card_hide(labels.card_hide.into());
@@ -1604,6 +1620,11 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_add_left_title(labels.add_left_title.into());
     global.set_add_reread_operation(labels.add_reread_operation.into());
     global.set_add_undo(labels.add_undo.into());
+    global.set_runners_title(labels.runners_title.into());
+    global.set_runners_reread(labels.runners_reread.into());
+    global.set_runners_hint(labels.runners_hint.into());
+    global.set_runners_files_show(labels.runners_files_show.into());
+    global.set_runners_files_hide(labels.runners_files_hide.into());
     global.set_config_file(labels.config_file.into());
     global.set_start_log(labels.start_log.into());
     global.set_open_settings(labels.open_settings.into());

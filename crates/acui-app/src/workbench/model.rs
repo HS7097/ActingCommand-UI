@@ -34,6 +34,7 @@ use acui_source::{ClientFailure, PauseFact};
 use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, RulesView};
 use super::add::AddPanel;
 use super::panel::{Panel, Readings};
+use super::runners::RunnersPanel;
 use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
     picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, OtherNeed, OtherNeeds,
@@ -463,6 +464,9 @@ pub struct Model {
     /// The panel "add an instance" (Workflow #492 C2): whether it shows, what it read, and what a
     /// person picked on it (`super::add`).
     add: AddPanel,
+    /// The Settings page's section of this machine's external runners (External runners E2): the
+    /// read out, the newest that came, and the runners whose every file shows (`super::runners`).
+    runners: RunnersPanel,
     /// #524 509r2: the device whose page the right column shows, its row on the left rail picked:
     /// the picture of the instance using it (`pick_device`) and a tile for each of its instances.
     /// None: the picked instance's own page. A card picked leaves it.
@@ -637,6 +641,7 @@ impl Model {
             rules_open: false,
             resume_elsewhere,
             add: AddPanel::default(),
+            runners: RunnersPanel::default(),
             device_page: None,
             panel: Panel::default(),
             panel_fault: None,
@@ -854,6 +859,14 @@ impl Model {
 
     pub fn add_panel_mut(&mut self) -> &mut AddPanel {
         &mut self.add
+    }
+
+    pub fn runners_panel(&self) -> &RunnersPanel {
+        &self.runners
+    }
+
+    pub fn runners_panel_mut(&mut self) -> &mut RunnersPanel {
+        &mut self.runners
     }
 
     /// The settings' version a write is based on: of the newest snapshot, or of a write's

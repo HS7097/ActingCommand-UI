@@ -11,10 +11,10 @@
 //! and Explorer's argument that shows the archive ([`select_argument`]). And [`run_export`], which
 //! runs the Lab off the window's thread, the one function here that starts it.
 //!
-//! **The words**: `report export --view errors --since 24h [--instance <x>] --out <folder>
-//! [--no-frames]`. The view is named though it is the row's default, so the line says which view
-//! it exports; the window, though 24 hours is the default too, so the console's own sentence about
-//! it is the Lab's word (Runtime `crates/lab-ops/src/report.rs:69`). The instance is given as
+//! **The words**: `report export --view errors --since <1h|24h|168h> [--instance <x>] --out
+//! <folder> [--no-frames]`. The view is named though it is the row's default, so the line says
+//! which view it exports; the window always, the one picked ([`Window`]; 24 hours, the row's
+//! default, Runtime `crates/lab-ops/src/report.rs:69`, unless another is picked). The instance is given as
 //! `--instance`, which a row with a positional instance reads as that positional (Runtime
 //! `apps/actinglab/src/cli_module/words.rs:33-38`), so no alias is ever read as a flag.
 //!
@@ -58,8 +58,37 @@ const GUARD_LOOKS_APART: Duration = Duration::from_millis(500);
 /// The view exported: the only one of RPT-1.
 pub const VIEW: &str = "errors";
 
-/// How far back the report reaches: the row's default, said in its own word.
-pub const SINCE: &str = "24h";
+/// How far back the report reaches, of the three the ledger window offers: the last hour, the last
+/// 24 hours (the row's default) or the last 7 days (the longest the row takes). Said in the Lab's
+/// own words, a whole number of hours (Runtime `crates/lab-ops/src/core_ops.rs:2411-2423`, a
+/// duration of `ms`, `s`, `m` or `h`; one longer than 7 days is refused `since_out_of_range`,
+/// `core_ops.rs:343`, 7 days itself taken).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Window {
+    Hour,
+    #[default]
+    Day,
+    Week,
+}
+
+impl Window {
+    /// In the order the window offers them.
+    pub const ALL: [Self; 3] = [Self::Hour, Self::Day, Self::Week];
+
+    /// `--since`'s word.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Hour => "1h",
+            Self::Day => "24h",
+            Self::Week => "168h",
+        }
+    }
+
+    /// The one at `index` of [`Self::ALL`]; the row's default for any other.
+    pub fn at(index: i32) -> Self {
+        usize::try_from(index).ok().and_then(|index| Self::ALL.get(index).copied()).unwrap_or_default()
+    }
+}
 
 /// The answer's top code when the archive was written.
 pub const EXPORTED: &str = "report_exported";
@@ -75,7 +104,7 @@ pub enum OutputRoot {
 
 /// What the export is asked: the installation folder whose Lab runs it, the state root the window
 /// reads, the instance (its alias, `instance_id` or ADB port; `None` for every instance), the folder
-/// the archive goes into, and whether screenshots are in it.
+/// the archive goes into, whether screenshots are in it, and how far back it reaches.
 #[derive(Debug, Clone)]
 pub struct ExportRequest {
     pub root: PathBuf,
@@ -83,6 +112,7 @@ pub struct ExportRequest {
     pub instance: Option<String>,
     pub folder: PathBuf,
     pub frames: bool,
+    pub window: Window,
 }
 
 /// What [`run_export`] came to.
@@ -137,9 +167,9 @@ pub struct Exported {
 }
 
 /// The Lab's words after `--json`: see the module's description.
-pub fn export_words(instance: Option<&str>, folder: &Path, frames: bool) -> Vec<OsString> {
+pub fn export_words(instance: Option<&str>, folder: &Path, frames: bool, window: Window) -> Vec<OsString> {
     let mut words: Vec<OsString> =
-        ["report", "export", "--view", VIEW, "--since", SINCE].into_iter().map(OsString::from).collect();
+        ["report", "export", "--view", VIEW, "--since", window.word()].into_iter().map(OsString::from).collect();
     if let Some(instance) = instance {
         words.push(OsString::from("--instance"));
         words.push(OsString::from(instance));
@@ -265,7 +295,7 @@ pub fn run_export(request: &ExportRequest, log: &mut dyn FnMut(Said)) -> ExportR
         }
     };
     let mut spec = Spec::new(&program).arg("--json").env(INITIATOR_VARIABLE, RESCUE_INITIATOR).cwd(&request.root);
-    for word in export_words(request.instance.as_deref(), &request.folder, request.frames) {
+    for word in export_words(request.instance.as_deref(), &request.folder, request.frames, request.window) {
         spec = spec.arg(word);
     }
     let command = spec.text();
@@ -340,11 +370,11 @@ mod tests {
     fn the_words_name_the_view_the_window_the_folder_and_leave_frames_out_only_when_asked() {
         let folder = Path::new(r"X:\Reports");
         assert_eq!(
-            export_words(None, folder, true),
+            export_words(None, folder, true, Window::Day),
             words(&["report", "export", "--view", "errors", "--since", "24h", "--out", r"X:\Reports"])
         );
         assert_eq!(
-            export_words(Some("mumu-0"), folder, false),
+            export_words(Some("mumu-0"), folder, false, Window::Day),
             words(&[
                 "report", "export", "--view", "errors", "--since", "24h", "--instance", "mumu-0", "--out", r"X:\Reports",
                 "--no-frames",
@@ -352,9 +382,17 @@ mod tests {
         );
         // An ADB port offline, and a folder with spaces, each one word.
         assert_eq!(
-            export_words(Some("16384"), Path::new(r"X:\My Reports"), true)[6..],
+            export_words(Some("16384"), Path::new(r"X:\My Reports"), true, Window::Day)[6..],
             words(&["--instance", "16384", "--out", r"X:\My Reports"])[..]
         );
+        // The three windows, each in the Lab's own word, 7 days the longest it takes; any other
+        // place is the row's default.
+        let since = |window| export_words(None, folder, true, window)[5].clone();
+        assert_eq!(since(Window::Hour), OsString::from("1h"));
+        assert_eq!(since(Window::Day), OsString::from("24h"));
+        assert_eq!(since(Window::Week), OsString::from("168h"));
+        assert_eq!(Window::ALL.map(|window| window as i32), [0, 1, 2]);
+        assert_eq!((Window::at(0), Window::at(2), Window::at(7), Window::at(-1)), (Window::Hour, Window::Week, Window::Day, Window::Day));
     }
 
     #[test]

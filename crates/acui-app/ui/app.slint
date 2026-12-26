@@ -673,6 +673,35 @@ export struct AddPanelData {
     undo-result-lab: string,
 }
 
+// The Settings page's section of this machine's external runners (External runners E2), in
+// words: whether a read is out; what the read says, red when it failed, amber when it was not
+// run for now; the configuration file read and whether it is in effect; in amber what of the
+// Runtime could not be read.
+export struct RunnersData {
+    reading: bool,
+    status: string,
+    status-failed: bool,
+    status-warning: bool,
+    config: string,
+    notes: string,
+}
+
+// One external runner of that section: its identifier, the key of its toggle; its title (the
+// identifier) and, later (E3), its display name and version; its lines (in effect, program,
+// device access, longest run, files, last run); its health by the check, red when it cannot run
+// or was not checked; whether its every file can be shown, whether it is, and those lines.
+export struct RunnerView {
+    runner: string,
+    title: string,
+    subtitle: string,
+    lines: string,
+    health: string,
+    health-failed: bool,
+    files-offered: bool,
+    files-open: bool,
+    files: string,
+}
+
 // #524 509r2: one resource's reading under the live view: its name, how much (or why there is
 // none), its goal, and when it was read; each in the console's words.
 export struct ResourceRowView {
@@ -779,6 +808,9 @@ export global Strings {
     // and the press that shows the archive in its folder.
     in property <string> export-report;
     in property <string> export-frames;
+    in property <string> export-window-hour;
+    in property <string> export-window-day;
+    in property <string> export-window-week;
     in property <string> export-open-folder;
     // Workflow #509: the ledger window's left pane, shown on a press.
     in property <string> card-show;
@@ -869,6 +901,13 @@ export global Strings {
     in property <string> add-left-title;
     in property <string> add-reread-operation;
     in property <string> add-undo;
+    // The Settings page's section of the external runners (External runners E2): its title, "read
+    // again", and a runner's toggle of every file's line.
+    in property <string> runners-title;
+    in property <string> runners-reread;
+    in property <string> runners-hint;
+    in property <string> runners-files-show;
+    in property <string> runners-files-hide;
     in property <string> config-file;
     in property <string> start-log;
     // The top bar's way to the settings page and back; the settings page's groups.
@@ -1106,6 +1145,8 @@ export component LedgerWindow inherits Window {
     in property <bool> export-offered;
     in property <bool> export-enabled: true;
     in-out property <bool> export-frames: true;
+    // How far back the report reaches: 0 the last hour, 1 the last 24 hours, 2 the last 7 days.
+    in-out property <int> export-window: 1;
     in property <string> export-line;
     in property <bool> export-failed;
     in property <bool> export-open-offered;
@@ -1699,6 +1740,34 @@ export component LedgerWindow inherits Window {
                                 text: Strings.export-frames;
                                 enabled: root.export-enabled;
                                 checked <=> root.export-frames;
+                            }
+                            // How far back: picking one writes nothing, so the keys may pick it too.
+                            SkinSegment {
+                                label: Strings.export-window-hour;
+                                selected: root.export-window == 0;
+                                enabled: root.export-enabled;
+                                by-keys: true;
+                                clicked => {
+                                    root.export-window = 0;
+                                }
+                            }
+                            SkinSegment {
+                                label: Strings.export-window-day;
+                                selected: root.export-window == 1;
+                                enabled: root.export-enabled;
+                                by-keys: true;
+                                clicked => {
+                                    root.export-window = 1;
+                                }
+                            }
+                            SkinSegment {
+                                label: Strings.export-window-week;
+                                selected: root.export-window == 2;
+                                enabled: root.export-enabled;
+                                by-keys: true;
+                                clicked => {
+                                    root.export-window = 2;
+                                }
                             }
                             Notice {
                                 text: root.export-line;
@@ -5511,6 +5580,10 @@ export component WorkbenchWindow inherits Window {
     in property <[string]> add-touch-options;
     in property <[string]> add-capture-options;
     in-out property <string> add-alias-text;
+    // The Settings page's section of this machine's external runners (External runners E2): its
+    // lines, and a row for each runner.
+    in property <RunnersData> runners;
+    in property <[RunnerView]> runner-rows;
     // Under how the windows look: the installation folder this console's paths come
     // from, if any, and the settings file the three boxes there save to, in one plain line.
     in property <string> place-note;
@@ -5720,6 +5793,10 @@ export component WorkbenchWindow inherits Window {
     callback add-pressed();
     callback add-recover-pressed();
     callback add-undo-held();
+    // The external runners' "read again", and a runner's every file shown or hidden (its
+    // identifier).
+    callback runners-reread();
+    callback runners-files-toggled(string);
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
@@ -7319,6 +7396,95 @@ export component WorkbenchWindow inherits Window {
                                         text: root.autostart-problem;
                                         failed: root.autostart-failed;
                                         warning: root.autostart-warning;
+                                    }
+                                }
+                            }
+                            // This machine's external runners (External runners E2), read
+                            // through the root's Lab as the page is gone to and on "read again":
+                            // what the read says, the file read, in amber what of the Runtime was
+                            // not read, then each runner with its lines and its health, and its
+                            // every file on demand. Nothing here writes.
+                            Card {
+                                vertical-stretch: 0;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        vertical-stretch: 0;
+                                        CardTitle {
+                                            text: Strings.runners-title;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            min-width: 0px;
+                                            horizontal-stretch: 1;
+                                        }
+                                        SkinButton {
+                                            text: Strings.runners-reread;
+                                            enabled: !root.runners.reading;
+                                            clicked => {
+                                                root.runners-reread();
+                                            }
+                                        }
+                                    }
+                                    // Which programs these are, in grey: a person looks for them by
+                                    // the names they know.
+                                    Text {
+                                        text: Strings.runners-hint;
+                                        font-size: Scale.grey-font;
+                                        color: Look.text-caption;
+                                        wrap: word-wrap;
+                                        min-height: self.preferred-height;
+                                        vertical-stretch: 0;
+                                    }
+                                    if root.runners.status != "": Notice {
+                                        text: root.runners.status;
+                                        failed: root.runners.status-failed;
+                                        warning: root.runners.status-warning;
+                                    }
+                                    if root.runners.config != "": Notice {
+                                        text: root.runners.config;
+                                        font-size: Scale.grey-font;
+                                    }
+                                    if root.runners.notes != "": Notice {
+                                        text: root.runners.notes;
+                                        warning: true;
+                                    }
+                                    for runner in root.runner-rows: VerticalLayout {
+                                        spacing: 4px;
+                                        vertical-stretch: 0;
+                                        Text {
+                                            text: runner.subtitle != "" ? runner.title + " · " + runner.subtitle : runner.title;
+                                            font-size: Scale.body-font;
+                                            font-weight: 700;
+                                            color: Look.text;
+                                            wrap: word-wrap;
+                                            min-height: self.preferred-height;
+                                            vertical-stretch: 0;
+                                        }
+                                        Notice {
+                                            text: runner.lines;
+                                        }
+                                        Notice {
+                                            text: runner.health;
+                                            failed: runner.health-failed;
+                                        }
+                                        if runner.files-offered: HorizontalLayout {
+                                            alignment: start;
+                                            vertical-stretch: 0;
+                                            SkinButton {
+                                                text: runner.files-open ? Strings.runners-files-hide : Strings.runners-files-show;
+                                                clicked => {
+                                                    root.runners-files-toggled(runner.runner);
+                                                }
+                                            }
+                                        }
+                                        if runner.files-open && runner.files != "": Notice {
+                                            text: runner.files;
+                                            font-size: Scale.grey-font;
+                                        }
                                     }
                                 }
                             }
