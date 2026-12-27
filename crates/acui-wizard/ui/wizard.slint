@@ -1239,7 +1239,7 @@ component Words inherits Rectangle {
 // One external runner of the list: its name, its declaration and folders under it, and the button
 // that drops it.
 component RunnerItem inherits Rectangle {
-    in property <RunnerRow> row;
+    in property <RunnerRow> runner;
     callback dropped();
     height: card.preferred-height;
     card := Card {
@@ -1250,11 +1250,11 @@ component RunnerItem inherits Rectangle {
             padding: Look.pad;
             spacing: 6px;
             Words {
-                text: root.row.head;
+                text: root.runner.head;
                 bold: true;
             }
             Words {
-                text: root.row.detail;
+                text: root.runner.detail;
                 small: true;
                 tint: Look.text-caption;
             }
@@ -1308,8 +1308,8 @@ component RunnersPage inherits ScrollView {
                 }
             }
         }
-        for row[index] in Wiz.runners: RunnerItem {
-            row: row;
+        for runner[index] in Wiz.runners: RunnerItem {
+            runner: runner;
             dropped => {
                 Wiz.runner-drop(index);
             }
