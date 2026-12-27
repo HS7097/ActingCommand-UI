@@ -101,6 +101,7 @@ pub mod refresh;
 pub mod rescue;
 pub mod runners;
 pub mod settings;
+pub mod standby;
 pub mod stop;
 pub mod switch;
 pub mod tasks;

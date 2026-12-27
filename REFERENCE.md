@@ -1131,6 +1131,24 @@ can be changed only when the Runtime declares `actingd-config` 57 or later; else
 The settings page has it, under Everyday, as a row of each application whose idle action uses it. The section's own
 key (`idle.return_home_min_gap_ms`) is never shown nor sent.
 
+Under them, when the Runtime's `BUILD-MANIFEST.json` declares `actingd-config` 70 or later (Runtime 0.12.193,
+Workflow #526 standby), the panel has "Standby Package to Rest By" (`instance.<instance id>.idle.standby_package`):
+the package the application runs and is left on whenever it would rest at home. It is read and changed through the
+installation's own `actinglab.exe` (`standby`, `standby set`, `standby clear`, run as `Lab-救急`), on a thread of its
+own, when the panel first shows it for an application, on Read Again, and after every change; never on a clock. It
+says the package in use, or "None set: it rests at home"; whether the application ever rests under its idle action;
+and the packages its game registers that it may name, each by its title in the console's language (another's when
+it has none in it) with its id and how long one run may take. "This game's packages register no standby package
+yet" when there are none. "Also show those that may not be used" lists the registered ones it may not name, in
+grey, each with the rule it breaks (`--all`). Pick one and press Use This Standby Package, or press Stop Using It,
+Rest at Home; each sends once, with no question and no hold, and with the settings' version the read answered. When
+the idle action is "Do Nothing", "Close the Game" or "Stop the Emulator", the panel says beforehand that using a
+standby package changes it to "Rest at Home" as well. What a change did is said key by key, and the section is read
+again; settings changed since the read change nothing, and are read again and said so; a package the Runtime
+refuses is said by the rule it breaks. On the settings page the row "Standby package to rest by" of each application
+then says it is changed under that application's Auto Rules. With a Runtime that declares less, or a manifest that
+cannot be read, none of this shows.
+
 Everyday starts with the quiet times of all applications (`scheduling.blackout.host`): one line per
 time, each with Delete, then Add a Time…, Delete All (asked once) and Back to File Setting, the same
 form as an application's own under its Auto Rules on the main page; each change sends the whole list online

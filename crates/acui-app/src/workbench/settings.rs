@@ -21,8 +21,9 @@
 //! among the others. Every other row says how its value is changed: in the configuration file
 //! with a restart, by the installer, on the main page's rules panel of its account (UI-3e1-b: an
 //! account's own quiet times and idle action, how long it has no task before that rests it at home,
-//! while it does, and whether the Runtime starts and watches the emulator of one bound by
-//! discovery), or not on this page for now. Each device's backends are changed in its group, below
+//! while it does, whether the Runtime starts and watches the emulator of one bound by discovery,
+//! and, while the Runtime declares the Lab's rows, the package it rests by, Workflow #526
+//! standby), or not on this page for now. Each device's backends are changed in its group, below
 //! the rows.
 //!
 //! And what the start report of this owner epoch says of the settings changed while a Runtime
@@ -309,6 +310,11 @@ fn line_of(row: SettingRow, read: &ConfigRead, instances: &[InstanceLive]) -> Se
                     SettingName::QuietTimes | SettingName::IdleAction => true,
                     // Its panel has the field only while the idle action in effect uses it.
                     SettingName::RestGap => read.rest_gap(id).is_some_and(|gap| gap.changeable()),
+                    // Workflow #526 standby: its panel has the section while the Runtime declares
+                    // the Lab's rows (`super::standby`).
+                    SettingName::StandbyPackage => {
+                        acui_source::standby::offered(read.config_revision.as_ref().ok().copied())
+                    }
                     SettingName::StartEmulator => instance.emulator_controls.start,
                     _ => false,
                 }

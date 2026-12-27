@@ -35,6 +35,7 @@ use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, Rules
 use super::add::AddPanel;
 use super::panel::{Panel, Readings};
 use super::runners::RunnersPanel;
+use super::standby::StandbyPanel;
 use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
     picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, OtherNeed, OtherNeeds,
@@ -467,6 +468,10 @@ pub struct Model {
     /// The Settings page's section of this machine's external runners (External runners E2): the
     /// read out, the newest that came, and the runners whose every file shows (`super::runners`).
     runners: RunnersPanel,
+    /// Workflow #526 standby: the rules panel's section of the package its application rests by:
+    /// the application it shows, the read and the change out, and what each came to
+    /// (`super::standby`).
+    standby: StandbyPanel,
     /// #524 509r2: the device whose page the right column shows, its row on the left rail picked:
     /// the picture of the instance using it (`pick_device`) and a tile for each of its instances.
     /// None: the picked instance's own page. A card picked leaves it.
@@ -642,6 +647,7 @@ impl Model {
             resume_elsewhere,
             add: AddPanel::default(),
             runners: RunnersPanel::default(),
+            standby: StandbyPanel::default(),
             device_page: None,
             panel: Panel::default(),
             panel_fault: None,
@@ -867,6 +873,14 @@ impl Model {
 
     pub fn runners_panel_mut(&mut self) -> &mut RunnersPanel {
         &mut self.runners
+    }
+
+    pub fn standby_panel(&self) -> &StandbyPanel {
+        &self.standby
+    }
+
+    pub fn standby_panel_mut(&mut self) -> &mut StandbyPanel {
+        &mut self.standby
     }
 
     /// The settings' version a write is based on: of the newest snapshot, or of a write's
