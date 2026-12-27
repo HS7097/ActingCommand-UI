@@ -8,7 +8,9 @@
 //! #524 509v: ahead of the materials, the pools a person spends from, stamina and its like, of the
 //! application's `PoolView` (`inventory::pool_rows`); none when its Runtime has no such read, which
 //! the technical log hears once in an owner epoch. A pool shown only by its id is told to the log
-//! too, by its id alone, once: never a reading.
+//! too, by its id alone, once: never a reading. Workflow #522 BOOK-B5-1: of a Runtime of
+//! `runtime-client` 39 or later, beside a pool's reading what the resource book makes the
+//! scheduler read instead (`inventory::booked`); dropped with a read that failed.
 //!
 //! The panel's lane reads them (`read::Read::Panel`) while the live view shows, of the applications
 //! [`super::model::Model::panel_wanted`] names; what it read of each is kept here by alias, and

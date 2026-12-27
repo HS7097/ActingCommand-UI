@@ -44,7 +44,7 @@ use acui_source::workbench::goals::{
     Unapplied, ValueControl, VariableLine, VariableState, WriteInvalid, WriteProblem,
     ORDER_SEARCH_FROM, VALUE_BYTES,
 };
-use acui_source::workbench::inventory::{self, Amount, ResourceRow};
+use acui_source::workbench::inventory::{self, Amount, Booked, PoolBookStop, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
 use acui_source::workbench::preview::Overlay;
 use acui_source::workbench::rest_gap::{gap_bounds, gap_shown, whole_minutes, GapProblem};
@@ -6020,7 +6020,8 @@ pub fn panel(ui: &Ui) {
 /// One reading's row: its name; its amount; or, in grey, that it has expired (the amount) or why
 /// the Goals page has no reading of it, in its words; or, in amber, that the newest read failed
 /// (with the last reading's time): amber is for that alone (the coordinator's ruling of 12-12).
-/// Then its goal, and when it was read.
+/// Then its goal, what the resource book makes the scheduler read instead (Workflow #522
+/// BOOK-B5-1, [`book_text`]), and when it was read.
 fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
     // #524 509v: a pool's amount over its capacity, when that reads.
     let of = |amount: i64| match row.capacity {
@@ -6047,13 +6048,48 @@ fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
     let goal =
         row.goal.map_or_else(String::new, |goal| fill(labels.resource_goal, &[&goal.to_string()]));
     let time = at.map_or_else(String::new, |at| fill(labels.resource_read_at, &[&format_minute(at)]));
+    let book = row.book.map_or_else(String::new, |book| book_text(labels, book, &of));
     ResourceRowView {
         title: row.title.as_str().into(),
         amount: amount.into(),
         stale: tone == Tone::Failed,
         faint: tone == Tone::Faint,
         goal: goal.into(),
+        book: book.into(),
         time: time.into(),
+    }
+}
+
+/// Workflow #522 BOOK-B5-1: what the book makes the scheduler read of a pool's key, beside its
+/// reading: the booked amount (over the capacity as the reading is, `of`), marked when a gain no
+/// page has shown yet is in it; or that it waits for a reading, and why.
+fn book_text(labels: &Labels, book: Booked, of: &dyn Fn(i64) -> String) -> String {
+    match book {
+        Booked::InForce { amount, unconfirmed_gain: false } => {
+            fill(labels.resource_booked, &[&of(amount)])
+        }
+        Booked::InForce { amount, unconfirmed_gain: true } => {
+            fill(labels.resource_booked_gain, &[&of(amount)])
+        }
+        Booked::Stopped(by) => fill(labels.resource_book_stopped, &[book_stop_words(labels, by)]),
+    }
+}
+
+/// Why the book stopped, in words: the contract's closed list, each its own
+/// (Runtime 17677bc6 `contracts/runtime-interface.md:1598-1605`).
+fn book_stop_words(labels: &Labels, by: PoolBookStop) -> &'static str {
+    match by {
+        PoolBookStop::RunUnbooked => labels.resource_book_run_unbooked,
+        PoolBookStop::Underflow => labels.resource_book_underflow,
+        PoolBookStop::MaxRuns => labels.resource_book_max_runs,
+        PoolBookStop::Takeover => labels.resource_book_takeover,
+        PoolBookStop::OutsideInput => labels.resource_book_outside_input,
+        PoolBookStop::Restart => labels.resource_book_restart,
+        PoolBookStop::TurnsUncounted => labels.resource_book_turns_uncounted,
+        PoolBookStop::BookUnwritten => labels.resource_book_unwritten,
+        PoolBookStop::BookUnreadable => labels.resource_book_unreadable,
+        PoolBookStop::SwitchedOff => labels.resource_book_switched_off,
+        PoolBookStop::PastCapacity => labels.resource_book_past_capacity,
     }
 }
 

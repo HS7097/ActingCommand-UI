@@ -303,6 +303,11 @@ pub struct ReadLane {
     pools_unsupported: Option<String>,
     pools_asked: BTreeMap<String, std::time::Instant>,
     pools_last: Option<std::time::Instant>,
+    /// Workflow #522 BOOK-B5-1: whether the `PoolView`s ask for the book (`with_book`), judged
+    /// once per owner epoch: the manifest beside the Runtime's programs declares `runtime-client`
+    /// 39 or later, and the Runtime of that epoch did not end the connection on it
+    /// (`inventory::BOOK_REVISION`).
+    pools_book: Option<(String, bool)>,
     /// #524 510b: whether the configuration's facts are read by their keys (FACT-PREFIX), judged
     /// once per owner epoch by the manifest beside the Runtime's programs (`runtime-client` 27 or
     /// later); else the whole store, kept here.
@@ -361,6 +366,7 @@ impl ReadLane {
             pools_unsupported: None,
             pools_asked: BTreeMap::new(),
             pools_last: None,
+            pools_book: None,
             fact_prefixes: None,
             pending_move: None,
             config_revision: None,

@@ -20,6 +20,11 @@
 //! regenerating pool's projected by its rule); the console reckons nothing on. Read with the light
 //! read, on the same clock (the coordinator's ruling of 12-13: 30 seconds or more, only the
 //! applications on screen), and not again in an owner epoch whose Runtime said it has no such read.
+//!
+//! Workflow #522 BOOK-B5-1: of a Runtime whose manifest declares `runtime-client` [`BOOK_REVISION`]
+//! or later the `PoolView` also asks what the application's resource book makes the scheduler read
+//! (`with_book`), and a pool's row says it beside the reading, which stays the reading
+//! ([`booked`]; Runtime 17677bc6 `contracts/runtime-interface.md:1576-1621`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,8 +32,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use acui_rows::code;
 use acui_rows::outcome::Tongue;
 use actingcommand_contract::{
-    FactContent, FactRecord, FactValue, PoolCapacitySource, PoolReadingPending, PoolViewRow,
+    FactContent, FactRecord, FactValue, PoolBookState, PoolCapacitySource, PoolReadingPending,
+    PoolViewRow,
 };
+/// Workflow #522 BOOK-B5-1: why the scheduler waits for a pool's reading because of the book, a
+/// closed list the panel words each of.
+pub use actingcommand_contract::PoolBookStop;
 /// #524 509v: the application's pools as `PoolView` answers them, for the panel that holds them.
 pub use actingcommand_contract::PoolView;
 use actingcommand_runtime_client::RuntimeClient;
@@ -51,6 +60,13 @@ pub const NAMES_EVERY: Duration = Duration::from_secs(600);
 /// readings' publication wait on (the coordinator's ruling of 12-13). One application a tick, in
 /// turn ([`pool_turn`]); to be set again once the read is timed in production.
 pub const POOL_TICK: Duration = Duration::from_secs(30);
+
+/// Workflow #522 BOOK-B5-1: the first `runtime-client` revision whose `PoolView` takes
+/// `with_book`. A Runtime that declares less cannot decode such a request and ends the connection,
+/// which the client reports as `runtime_operation_unsupported` (Runtime 17677bc6
+/// `contracts/runtime-interface.md:1630-1633`, `crates/actingcommand-contract/src/runtime.rs:229-232`,
+/// `crates/runtime-client/src/client.rs:2171-2183`).
+pub const BOOK_REVISION: u64 = 39;
 
 /// #524 509v: which of `aliases`, in their order (the one in view first), the next `PoolView` is
 /// of, given when each was last asked (`asked`) and when the last was, of any (`last`), as the
@@ -202,17 +218,27 @@ impl ReadLane {
 
     /// #524 509v: the `PoolView` of `alias`, but in an owner epoch whose Runtime said it has none;
     /// a failure is its answer, the rest of the read standing. Counted for the tick
-    /// ([`pool_turn`]) whatever it came to.
+    /// ([`pool_turn`]) whatever it came to. Workflow #522 BOOK-B5-1: with the book when the
+    /// Runtime of `epoch` takes it ([`Self::asks_book`]).
     fn ask_pools(&mut self, client: &RuntimeClient, alias: &str, epoch: &str) -> Option<PoolsAnswer> {
         if self.pools_unsupported.as_deref() == Some(epoch) {
             return None;
         }
+        let book = self.asks_book(epoch);
         let now = Instant::now();
         self.pools_asked.insert(alias.to_owned(), now);
         self.pools_last = Some(now);
-        Some(match client.pool_view(alias) {
+        let read = if book { client.pool_view_with_book(alias) } else { client.pool_view(alias) };
+        Some(match read {
             Ok(view) => PoolsAnswer::Read(Box::new(view)),
             Err(error) => match pack::view_unsupported(&error) {
+                // A Runtime whose manifest declares the revision, and that still ends the
+                // connection on the member: this read failed, and the book is not asked again in
+                // its owner epoch; the next read asks the view of before.
+                Some(_) if book => {
+                    self.pools_book = Some((epoch.to_owned(), false));
+                    PoolsAnswer::Failed(ClientFailure::from(self.settled(error)))
+                }
                 Some(code) => {
                     self.settled(error);
                     self.pools_unsupported = Some(epoch.to_owned());
@@ -221,6 +247,22 @@ impl ReadLane {
                 None => PoolsAnswer::Failed(ClientFailure::from(self.settled(error))),
             },
         })
+    }
+
+    /// Workflow #522 BOOK-B5-1: whether the `PoolView`s of the Runtime of `epoch` ask for the book:
+    /// judged at its first, by the manifest beside its programs (`runtime_client_revision`, its
+    /// `runtime-client` [`BOOK_REVISION`] or later; a manifest that does not read is no), and kept
+    /// for the epoch, so a Runtime started again, perhaps another build, is judged anew.
+    fn asks_book(&mut self, epoch: &str) -> bool {
+        if let Some((judged, asks)) = &self.pools_book {
+            if judged == epoch {
+                return *asks;
+            }
+        }
+        let asks =
+            crate::runtime_client_revision().is_ok_and(|revision| revision >= BOOK_REVISION);
+        self.pools_book = Some((epoch.to_owned(), asks));
+        asks
     }
 
     /// The readings of `keys` on `client`: the records of each of their prefixes.
@@ -325,6 +367,42 @@ pub struct ResourceRow {
     /// #524 509v: its amount is the Runtime's projection of a regenerating pool's reading, by its
     /// rule, to the request, from the reading of its time: said so beside it.
     pub projected: bool,
+    /// Workflow #522 BOOK-B5-1: what the scheduler reads of a pool's key in place of the reading,
+    /// because of the application's resource book ([`booked`]); none where it reads the reading.
+    pub book: Option<Booked>,
+}
+
+/// Workflow #522 BOOK-B5-1: what the application's resource book makes the scheduler read of a
+/// pool's key, beside the reading it is not (Runtime 17677bc6 `contracts/runtime-interface.md`,
+/// "The resource book", 1576-1621).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Booked {
+    /// `in_force`: the scheduler reads the booked amount (`amount`, a pool that regenerates
+    /// projected to the read, an estimate on the low side), not the reading; `unconfirmed_gain`:
+    /// a gain booked and not yet shown by any page is in it, which the spending gates do not count
+    /// on.
+    InForce { amount: i64, unconfirmed_gain: bool },
+    /// `stopped`: the scheduler takes the key as unknown and waits for its reading, for the reason
+    /// the book says (`stopped_by`).
+    Stopped(PoolBookStop),
+}
+
+/// Workflow #522 BOOK-B5-1: what `row`'s book makes the scheduler read, as the view gave it: none
+/// without a book, the scheduler reading the key as the row's `current` says. A view not asked
+/// for the book has none on any row, and one whose `book_in_use` is false has one only on a key
+/// booked before the switch was turned off and not read since, `stopped` (`switched_off`, or its
+/// row's own end; `runtime-interface.md:1606-1609`), which is said as any other. The client takes
+/// only an answer whose books hold together (`PoolView::is_well_formed`, `client.rs:2200-2206`),
+/// so a book in force has its amount and a stopped one its reason; one that had not is none here.
+pub fn booked(row: &PoolViewRow) -> Option<Booked> {
+    let book = row.book?;
+    match (book.state, book.current, book.stopped_by) {
+        (PoolBookState::InForce, Some(amount), None) => {
+            Some(Booked::InForce { amount, unconfirmed_gain: book.unconfirmed_gain })
+        }
+        (PoolBookState::Stopped, None, Some(by)) => Some(Booked::Stopped(by)),
+        (PoolBookState::InForce | PoolBookState::Stopped, _, _) => None,
+    }
 }
 
 /// #524 509v: the rows of the pools a person spends from, of `view`, in its order: each that
@@ -332,7 +410,8 @@ pub struct ResourceRow {
 /// keys are written here). A row's title is its name in `tongue` (else in another language, as the
 /// Goals page picks it), else the valuation's name, else its id; with the ids of those shown by
 /// their id, for the log. Its amount is the reading at the request, as the Runtime gave it, at the
-/// time it was observed; else why there is none.
+/// time it was observed; else why there is none. Workflow #522 BOOK-B5-1: beside it, what the
+/// book makes the scheduler read instead, when the view says so ([`booked`]).
 pub fn pool_rows(view: &PoolView, tongue: Tongue) -> (Vec<ResourceRow>, Vec<String>) {
     let mut unnamed = Vec::new();
     let rows = view
@@ -357,6 +436,7 @@ pub fn pool_rows(view: &PoolView, tongue: Tongue) -> (Vec<ResourceRow>, Vec<Stri
                 capacity: row.capacity.value,
                 standing: true,
                 projected: row.regenerating.is_some() && row.current.is_some(),
+                book: booked(row),
             }
         })
         .collect();
@@ -417,6 +497,7 @@ pub fn rows(lines: &[GoalLine], light: Option<&BTreeMap<String, Observed>>) -> V
                 capacity: None,
                 standing: false,
                 projected: false,
+                book: None,
             })
         })
         .collect()
@@ -453,7 +534,8 @@ fn amount_of(line: &ResourceLine, observed: Option<&Observed>) -> Amount {
 }
 
 /// `rows` as the newest read, which failed, leaves them: none of them was read now, each with the
-/// time of the reading it showed, so an amount from before never stands for what holds now.
+/// time of the reading it showed, so an amount from before never stands for what holds now; nor
+/// does what the book made the scheduler read then (Workflow #522 BOOK-B5-1), which is dropped.
 pub fn unread_since(rows: Vec<ResourceRow>) -> Vec<ResourceRow> {
     rows.into_iter()
         .map(|row| {
@@ -462,7 +544,7 @@ pub fn unread_since(rows: Vec<ResourceRow>) -> Vec<ResourceRow> {
                 Amount::Pending(_) => None,
                 Amount::Unread { last_ms } => last_ms,
             };
-            ResourceRow { amount: Amount::Unread { last_ms }, ..row }
+            ResourceRow { amount: Amount::Unread { last_ms }, book: None, ..row }
         })
         .collect()
 }
@@ -651,6 +733,7 @@ mod tests {
             capacity: None,
             standing: false,
             projected: false,
+            book: None,
         }
     }
 
@@ -704,6 +787,130 @@ mod tests {
             "pools_total": total,
         }))
         .expect("a pool view's form")
+    }
+
+    /// Workflow #522 BOOK-B5-1: `view` of `rows` as an answer to a view that asked for the book,
+    /// the switch on (`in_use`) or off. The client takes only one that holds together, as these do.
+    fn view_with_book(rows: Vec<serde_json::Value>, in_use: bool) -> PoolView {
+        let mut view = view(rows);
+        view.book_in_use = Some(in_use);
+        assert!(view.is_well_formed(), "{view:?}");
+        view
+    }
+
+    /// A book in force at `amount`, with a gain not yet shown or without; one run booked on a
+    /// reading of `900`, last set at `950`.
+    fn in_force(amount: i64, unconfirmed_gain: bool) -> serde_json::Value {
+        let mut book = serde_json::json!({
+            "state": "in_force",
+            "current": amount,
+            "base_observed_at_unix_ms": 900,
+            "as_of_unix_ms": 950,
+            "runs": 1,
+        });
+        if unconfirmed_gain {
+            book["unconfirmed_gain"] = serde_json::json!(true);
+        }
+        book
+    }
+
+    /// A book stopped by the word `by`; but for `book_unreadable`, on a reading of `900`.
+    fn stopped(by: &str) -> serde_json::Value {
+        let mut book = serde_json::json!({"state": "stopped", "as_of_unix_ms": 950, "stopped_by": by});
+        if by != "book_unreadable" {
+            book["base_observed_at_unix_ms"] = serde_json::json!(900);
+            book["runs"] = serde_json::json!(2);
+        }
+        book
+    }
+
+    /// A regenerating pool `pool` read at `current`, with `book`.
+    fn booked_row(pool: &str, current: i64, book: Option<serde_json::Value>) -> serde_json::Value {
+        let mut row = pool_row(pool, Some(current), true, true, None, Some(pool));
+        if let Some(book) = book {
+            row["book"] = book;
+        }
+        row
+    }
+
+    #[test]
+    fn the_book_is_said_beside_the_reading_which_stays_the_reading() {
+        let view = view_with_book(
+            vec![
+                booked_row("a", 120, Some(in_force(90, false))),
+                booked_row("b", 40, Some(in_force(55, true))),
+                booked_row("c", 7, Some(stopped("outside_input"))),
+                // In use and no book: the scheduler reads the key as `current` says.
+                booked_row("d", 3, None),
+            ],
+            true,
+        );
+        let (rows, _) = pool_rows(&view, Tongue::En);
+        let said: Vec<(&str, Amount, Option<Booked>)> =
+            rows.iter().map(|row| (row.title.as_str(), row.amount, row.book)).collect();
+        let read = |amount| Amount::Read { amount, at_ms: 1_000 };
+        assert_eq!(
+            said,
+            vec![
+                ("a", read(120), Some(Booked::InForce { amount: 90, unconfirmed_gain: false })),
+                ("b", read(40), Some(Booked::InForce { amount: 55, unconfirmed_gain: true })),
+                ("c", read(7), Some(Booked::Stopped(PoolBookStop::OutsideInput))),
+                ("d", read(3), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_view_without_the_book_says_none_and_one_left_by_the_switch_is_said() {
+        // Not asked (a Runtime of `runtime-client` 38 or lower): no row has a book.
+        let (rows, _) = pool_rows(&view(vec![booked_row("a", 10, None)]), Tongue::En);
+        assert_eq!(rows[0].book, None);
+        // The switch just turned off: a key booked before waits for its reading until it is read.
+        let view = view_with_book(
+            vec![booked_row("a", 10, Some(stopped("switched_off"))), booked_row("b", 4, None)],
+            false,
+        );
+        let books: Vec<Option<Booked>> =
+            pool_rows(&view, Tongue::En).0.into_iter().map(|row| row.book).collect();
+        assert_eq!(books, [Some(Booked::Stopped(PoolBookStop::SwitchedOff)), None]);
+    }
+
+    #[test]
+    fn every_stop_of_the_closed_list_is_read_by_its_word() {
+        let words = [
+            ("run_unbooked", PoolBookStop::RunUnbooked),
+            ("underflow", PoolBookStop::Underflow),
+            ("max_runs", PoolBookStop::MaxRuns),
+            ("takeover", PoolBookStop::Takeover),
+            ("outside_input", PoolBookStop::OutsideInput),
+            ("restart", PoolBookStop::Restart),
+            ("turns_uncounted", PoolBookStop::TurnsUncounted),
+            ("book_unwritten", PoolBookStop::BookUnwritten),
+            ("book_unreadable", PoolBookStop::BookUnreadable),
+            ("past_capacity", PoolBookStop::PastCapacity),
+        ];
+        for (word, stop) in words {
+            let view = view_with_book(vec![booked_row("a", 10, Some(stopped(word)))], true);
+            assert_eq!(booked(&view.pools[0]), Some(Booked::Stopped(stop)), "{word}");
+        }
+        // `switched_off` only with the switch off (above); a book that does not hold together,
+        // which the client never hands on, is none.
+        let mut view = view(vec![booked_row("a", 10, Some(in_force(5, false)))]);
+        if let Some(book) = view.pools[0].book.as_mut() {
+            book.current = None;
+        }
+        assert_eq!(booked(&view.pools[0]), None);
+        assert_eq!(BOOK_REVISION, 39);
+    }
+
+    #[test]
+    fn a_failed_read_drops_what_the_book_said() {
+        let view = view_with_book(vec![booked_row("a", 10, Some(in_force(8, true)))], true);
+        let (rows, _) = pool_rows(&view, Tongue::En);
+        assert!(rows[0].book.is_some());
+        let unread = unread_since(rows);
+        assert_eq!(unread[0].amount, Amount::Unread { last_ms: Some(1_000) });
+        assert_eq!(unread[0].book, None);
     }
 
     #[test]
