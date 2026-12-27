@@ -45,7 +45,7 @@ use acui_source::workbench::goals::{
     ORDER_SEARCH_FROM, VALUE_BYTES,
 };
 use acui_source::workbench::adb_gate::{
-    self, AllowRead, GateMode, GateRead, Place, RefusedProgram, Standing, ADB_OWN_PORT,
+    self, AllowRead, GateMode, GateRead, Place as GatePlace, RefusedProgram, Standing, ADB_OWN_PORT,
 };
 use acui_source::workbench::inventory::{self, Amount, Booked, PoolBookStop, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
@@ -2756,7 +2756,7 @@ fn gate_status(ui: &Ui, labels: &Labels, gate: &GateView) -> (String, bool) {
                 vec![fill(labels.gate_stand_line, &[&own, &place_words(labels, &stands.stand, true)])];
             if let Some(server) = &stands.server {
                 let mut words = place_words(labels, server, false);
-                if matches!(server, Place::Held { .. }) {
+                if matches!(server, GatePlace::Held { .. }) {
                     match stands.server_started {
                         Some(true) => words.push_str(labels.gate_server_started_by),
                         Some(false) => words.push_str(labels.gate_server_found),
@@ -2792,8 +2792,8 @@ fn gate_status(ui: &Ui, labels: &Labels, gate: &GateView) -> (String, bool) {
                 }
                 lines.push(line);
             }
-            let trouble = matches!(stands.stand, Place::Trouble { .. })
-                || matches!(stands.server, Some(Place::Trouble { .. }));
+            let trouble = matches!(stands.stand, GatePlace::Trouble { .. })
+                || matches!(stands.server, Some(GatePlace::Trouble { .. }));
             (lines.join("\n"), trouble)
         }
     }
@@ -2801,21 +2801,21 @@ fn gate_status(ui: &Ui, labels: &Labels, gate: &GateView) -> (String, bool) {
 
 /// One of the gate's places in words: who has it, with its process; `stand` for adb's own port,
 /// else the real server's.
-fn place_words(labels: &Labels, place: &Place, stand: bool) -> String {
+fn place_words(labels: &Labels, place: &GatePlace, stand: bool) -> String {
     let process = |process_id: &Option<i64>| {
         process_id.map_or_else(String::new, |id| fill(labels.gate_process, &[&id.to_string()]))
     };
     match place {
-        Place::Held { process_id } => {
+        GatePlace::Held { process_id } => {
             let held = if stand { labels.gate_stand_held } else { labels.gate_server_held };
             format!("{held}{}", process(process_id))
         }
-        Place::Pending => labels.gate_place_pending.to_owned(),
-        Place::Trouble { trouble, process_id } => {
+        GatePlace::Pending => labels.gate_place_pending.to_owned(),
+        GatePlace::Trouble { trouble, process_id } => {
             let what = trouble.as_deref().map_or(labels.none, |word| labels.gate_trouble(word));
             format!("{}{}", fill(labels.gate_place_trouble, &[what]), process(process_id))
         }
-        Place::Other(word) => word.clone(),
+        GatePlace::Other(word) => word.clone(),
     }
 }
 
