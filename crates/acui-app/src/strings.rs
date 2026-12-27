@@ -294,7 +294,7 @@ pub struct Labels {
     pub signal_kinds: [(&'static str, &'static str); 4],
     /// `standby_problem`, by wire value (Runtime 0.12.192, Workflow #526 standby; execution-kernel
     /// `codes.rs:691-772` at 17677bc6): why a standby package was set aside, as the Runtime says it.
-    pub standby_problems: [(&'static str, &'static str); 31],
+    pub standby_problems: [(&'static str, &'static str); 32],
     /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
