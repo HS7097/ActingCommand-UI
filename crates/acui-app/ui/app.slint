@@ -963,6 +963,8 @@ export global Strings {
     in property <string> export-window-day;
     in property <string> export-window-week;
     in property <string> export-open-folder;
+    // Workflow #467 RPT-2: the press that exports the run the selected event names.
+    in property <string> export-run;
     // Workflow #509: the ledger window's left pane, shown on a press.
     in property <string> card-show;
     in property <string> card-hide;
@@ -1330,6 +1332,15 @@ export component LedgerWindow inherits Window {
     in property <string> export-line;
     in property <bool> export-failed;
     in property <bool> export-open-offered;
+    // Workflow #467 RPT-2: the problem report of the run the selected event names, in the detail
+    // pane: offered while it names one and the root's Lab exports one run; off while any export is
+    // out; the screenshots box the same as the errors view's. The line says which run it exports,
+    // how long it has waited, where the archive is, or why there is none or why the press is not
+    // offered, red when that is a failure; "Open Folder" only beside an archive written.
+    in property <bool> run-export-offered;
+    in property <string> run-export-line;
+    in property <bool> run-export-failed;
+    in property <bool> run-export-open-offered;
     // Set only while the read face is not open — opening (grey), unopened or
     // failed (red): shown where the rows would be, and every control that
     // would query the ledger is off.
@@ -1443,6 +1454,8 @@ export component LedgerWindow inherits Window {
     // that shows the archive in Explorer.
     callback export-report();
     callback open-report-folder();
+    // Workflow #467 RPT-2: the press that asks for a folder and exports the selected event's run.
+    callback export-run();
 
     // The page, and the frame the theme draws round it.
     WindowChrome {
@@ -2102,6 +2115,45 @@ export component LedgerWindow inherits Window {
                                 // turning a long id into a shorter, wrong-looking one.
                                 Text { text: line.value; font-size: Scale.body-font; color: Look.text; overflow: elide; }
                                 Text { text: line.raw; font-size: Scale.grey-font; vertical-alignment: center; color: Look.text-faint; overflow: elide; }
+                            }
+                        }
+                        // Workflow #467 RPT-2: the problem report of the run the selected event
+                        // names. The press asks for a folder first; the box is the errors view's.
+                        // Each on a line of its own: the pane is narrow.
+                        if root.run-export-offered || root.run-export-line != "": VerticalLayout {
+                            spacing: 4px;
+                            vertical-stretch: 0;
+                            if root.run-export-offered: HorizontalLayout {
+                                alignment: start;
+                                SkinButton {
+                                    text: Strings.export-run;
+                                    enabled: root.export-enabled;
+                                    clicked => {
+                                        root.export-run();
+                                    }
+                                }
+                            }
+                            if root.run-export-offered: SkinCheckBox {
+                                text: Strings.export-frames;
+                                enabled: root.export-enabled;
+                                checked <=> root.export-frames;
+                            }
+                            if root.run-export-line != "": HorizontalLayout {
+                                spacing: 6px;
+                                Notice {
+                                    text: root.run-export-line;
+                                    failed: root.run-export-failed;
+                                    font-size: Scale.grey-font;
+                                    vertical-alignment: center;
+                                    min-width: 40px * Scale.factor;
+                                    horizontal-stretch: 1;
+                                }
+                                if root.run-export-open-offered: SkinButton {
+                                    text: Strings.export-open-folder;
+                                    clicked => {
+                                        root.open-report-folder();
+                                    }
+                                }
                             }
                         }
                         // No artifacts on the selected event: the whole block collapses, no blank band.
