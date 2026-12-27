@@ -312,6 +312,9 @@ pub struct ReadLane {
     /// 39 or later, and the Runtime of that epoch did not end the connection on it
     /// (`inventory::BOOK_REVISION`).
     pools_book: Option<(String, bool)>,
+    /// Workflow #522 BOOK-B5-3: whether the goal page's part `needs` asks which holdings came from
+    /// the book (`with_book`), judged once per owner epoch (`goal_records::NeedsBook`).
+    needs_book: goal_records::NeedsBook,
     /// #524 510b: whether the configuration's facts are read by their keys (FACT-PREFIX), judged
     /// once per owner epoch by the manifest beside the Runtime's programs (`runtime-client` 27 or
     /// later); else the whole store, kept here.
@@ -371,6 +374,7 @@ impl ReadLane {
             pools_asked: BTreeMap::new(),
             pools_last: None,
             pools_book: None,
+            needs_book: goal_records::NeedsBook::default(),
             fact_prefixes: None,
             pending_move: None,
             config_revision: None,
@@ -548,7 +552,7 @@ impl ReadLane {
     fn ask_goals(&mut self, alias: &str) -> Result<goals::GoalsRead, NoConnection> {
         self.goal_steps.clear();
         let (mut at, mut pages) = (std::time::Instant::now(), goal_records::pages_asked());
-        let client = self.connection()?;
+        let mut client = self.connection()?;
         self.goal_step("connection", &mut at, &mut pages);
         let epoch = code(&client.runtime_info().owner_epoch());
         match client.goal_view(alias) {
@@ -557,7 +561,9 @@ impl ReadLane {
                 let records = self.ask_records(&client, &epoch, alias);
                 self.goal_step("records", &mut at, &mut pages);
                 // #524 509j: the two layers of each pool's need, and how each line stands.
-                let needs = self.ask_part(&client, &epoch, alias, goal_records::read_needs);
+                // Workflow #522 BOOK-B5-3: and which holdings came from the book, of a Runtime
+                // that takes it; the parts after it on the connection it leaves.
+                let needs = self.ask_needs(&mut client, &epoch, alias);
                 self.goal_step("needs", &mut at, &mut pages);
                 let lines = self.ask_part(&client, &epoch, alias, goal_records::read_lines);
                 self.goal_step("lines", &mut at, &mut pages);
@@ -633,6 +639,41 @@ impl ReadLane {
                 }
                 goal_records::PartAnswer { dropped: None, came }
             }
+        }
+    }
+
+    /// #524 509j: the part `needs` of `alias` on `client`, of owner epoch `epoch`, as any other
+    /// part ([`Self::ask_part`]). Workflow #522 BOOK-B5-3: asked for the book too when the Runtime
+    /// of `epoch` takes it (`goal_records::NeedsBook`, `runtime-client` 41 or later by its
+    /// manifest), so each pool says whether its holding was a booked one. A Runtime whose manifest
+    /// declares the revision and that still says it has no such read (it ended the connection on
+    /// the member) is not asked for the book again in its owner epoch, and the part is asked again
+    /// at once without it, on a new connection, which `client` then is for the parts after it; a
+    /// connection that cannot be made again is this part's failure.
+    fn ask_needs(
+        &mut self,
+        client: &mut RuntimeClient,
+        epoch: &str,
+        alias: &str,
+    ) -> goal_records::PartAnswer<goal_records::NeedsLoaded> {
+        // In an epoch whose Runtime has no `GoalPageView` the part is not asked at all.
+        let skipped = self.records_unsupported.as_ref().is_some_and(|(said, _)| said == epoch);
+        let book = !skipped && self.needs_book.asks(epoch, crate::runtime_client_revision);
+        let read = if book { goal_records::read_needs_with_book } else { goal_records::read_needs };
+        let answer = self.ask_part(client, epoch, alias, read);
+        if !goal_records::needs_book_refused(book, &answer.came) {
+            return answer;
+        }
+        self.needs_book.refused(epoch);
+        match self.connection() {
+            Ok(again) => {
+                *client = again;
+                self.ask_part(client, epoch, alias, goal_records::read_needs)
+            }
+            Err(not) => goal_records::PartAnswer {
+                dropped: None,
+                came: goal_records::Came::Failed(ClientFailure::from(not)),
+            },
         }
     }
 
