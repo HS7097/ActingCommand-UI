@@ -508,6 +508,7 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::IdleAction => labels.setting_idle_action,
         SettingName::RestGap => labels.setting_rest_gap,
         SettingName::StandbyPackage => labels.setting_standby_package,
+        SettingName::RestDeviceHere => labels.setting_rest_device_here,
         SettingName::MumuRoot => labels.setting_mumu_root,
         SettingName::EvidenceMaxAgeDays => labels.setting_evidence_days,
         SettingName::MemoryPriority => labels.setting_memory_priority,
@@ -644,10 +645,12 @@ pub fn effect_words(labels: &Labels, name: &SettingName, settable: bool) -> Opti
     match name {
         SettingName::QuietTimesHost | SettingName::QuietTimes => Some(labels.setting_effect_round),
         // Workflow #526 standby: read at every idle check (Runtime 17677bc6
-        // `contracts/runtime-config.md:2263`).
-        SettingName::IdleAction | SettingName::RestGap | SettingName::StandbyPackage => {
-            Some(labels.setting_effect_idle)
-        }
+        // `contracts/runtime-config.md:2263`); so is rest here (Runtime 36e96c4a runtime-config
+        // `effective.rs:1061-1070`: the host reads it at every idle check of a shared device).
+        SettingName::IdleAction
+        | SettingName::RestGap
+        | SettingName::StandbyPackage
+        | SettingName::RestDeviceHere => Some(labels.setting_effect_idle),
         SettingName::EvidenceMaxAgeDays => Some(labels.setting_effect_frames),
         SettingName::TouchBackend | SettingName::CaptureBackend | SettingName::HostNextStart => None,
         SettingName::StartEmulator if settable => Some(labels.setting_effect_autostart),

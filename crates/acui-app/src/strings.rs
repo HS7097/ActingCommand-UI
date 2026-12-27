@@ -272,13 +272,13 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 65],
+    pub fields: [(&'static str, &'static str); 72],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
     /// list shows it beside a task's name, by its class's key (`ReasonClass::token`); its whole
     /// sentence and its code show on hover.
-    pub reason_shorts: [(&'static str, &'static str); 69],
+    pub reason_shorts: [(&'static str, &'static str); 70],
     /// `application_switch_step`, by wire value (Runtime `contracts/outcome-codes/catalog.json`
     /// 10767-10790 at 99b2a8d3): the step of the switch before a run that failed.
     pub switch_steps: [(&'static str, &'static str); 4],
@@ -288,13 +288,24 @@ pub struct Labels {
     pub placement_holds: [(&'static str, &'static str); 5],
     /// `idle_hold`, by wire value (Runtime 0.12.181, Workflow #526 rest withheld; runtime-host
     /// `codes.rs:4646-4694` at b621056f): what held a rest an instance was free long enough for.
-    pub idle_holds: [(&'static str, &'static str); 18],
+    /// Workflow #526 rest here (Runtime 0.12.193; runtime-host `codes.rs:4782-4786` at 36e96c4a)
+    /// adds `outside_in_front`, which the switch to the member a device rests on reads, never the
+    /// planner; the same words say why a member a failed move stopped was not started again.
+    pub idle_holds: [(&'static str, &'static str); 19],
+    /// `adb_refusal`, by wire value (Runtime 0.12.194; contract `external_adb.rs:74-93` at
+    /// 36e96c4a): why the adb guard of an external step refused a command of its program.
+    pub adb_refusals: [(&'static str, &'static str); 6],
     /// `signal_kind`, by wire value (runtime-host `codes.rs:3796-3806` at b621056f): which channel
     /// the shadow measurement judged.
     pub signal_kinds: [(&'static str, &'static str); 4],
     /// `standby_problem`, by wire value (Runtime 0.12.192, Workflow #526 standby; execution-kernel
     /// `codes.rs:691-772` at 17677bc6): why a standby package was set aside, as the Runtime says it.
     pub standby_problems: [(&'static str, &'static str); 32],
+    /// The end of a live view (`LiveViewEnd`, by wire value; Runtime bcd41c00
+    /// `contracts/live-view.md:275, 299-305`, contract `runtime/live_view.rs:235-272`): how a view
+    /// ended, as the record of its end says it (`ledger` 20). The list grows only with a new
+    /// `ledger` and `runtime-client` revision; a word not here is shown as it is.
+    pub live_view_ends: [(&'static str, &'static str); 8],
     /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
@@ -1070,7 +1081,7 @@ pub struct Labels {
     pub runners_declaration_asks: &'static str,
     pub runners_declaration_no_folder: &'static str,
     pub runners_declaration_unread: &'static str,
-    pub runners_kept_note: &'static str,
+    pub runners_update_note: &'static str,
     pub runners_remove_note: &'static str,
     pub runners_dialog_failed: &'static str,
     /// Why "see what it would write" or the confirm cannot be pressed: no declaration, a folder not
@@ -1099,6 +1110,7 @@ pub struct Labels {
     pub runners_plan_args: &'static str,
     pub runners_plan_no_args: &'static str,
     pub runners_plan_files: &'static str,
+    pub runners_plan_files_unsized: &'static str,
     pub runners_plan_listed: &'static str,
     pub runners_plan_kept: &'static str,
     pub runners_plan_matched: &'static str,
@@ -1165,6 +1177,10 @@ pub struct Labels {
     pub runners_refused_not_registered: &'static str,
     pub runners_refused_usage: &'static str,
     pub runners_refused_other: &'static str,
+    /// External runners R1 (Runtime 0.12.194): the change would register a copy of a program that
+    /// another runner is already, or a second runner of one kind on one application; `{}` the code.
+    pub runners_refused_home_shared: &'static str,
+    pub runners_refused_kind_repeated: &'static str,
     pub runners_lab_outcome: &'static str,
     pub runners_lab_message: &'static str,
     /// Why a change was not run: the Runtime not this folder's; the installer at work; an operation
@@ -1510,6 +1526,22 @@ pub struct Labels {
     pub notice_reading_unresolved_detail: &'static str,
     pub notice_reading_recovered: &'static str,
     pub notice_reading_recovered_detail: &'static str,
+    /// Workflow #526 rest here (Runtime 0.12.193): a move of a shared device to the member it rests
+    /// on that failed, a member such a move stopped and did not get back in front (why on its own
+    /// line, `idle_holds`), and another application found in front before a start. The adb guard
+    /// of an external step (0.12.194): commands of its program refused (why on its own line,
+    /// `adb_refusals`), and the machine's adb server changed by the step. Each short and in
+    /// detail, only what is and why.
+    pub notice_rest_here_set_aside: &'static str,
+    pub notice_rest_here_set_aside_detail: &'static str,
+    pub notice_rest_here_not_back: &'static str,
+    pub notice_rest_here_not_back_detail: &'static str,
+    pub notice_rest_here_taken: &'static str,
+    pub notice_rest_here_taken_detail: &'static str,
+    pub notice_adb_command_refused: &'static str,
+    pub notice_adb_command_refused_detail: &'static str,
+    pub notice_adb_server_changed: &'static str,
+    pub notice_adb_server_changed_detail: &'static str,
     /// Workflow #515 ACIPB-WIRE: an input an Android handset's ACIPB touch refused before anything
     /// was pressed, of no recovery ladder (Runtime ed6d713b `contracts/device-binding.md:251-263`,
     /// runtime-host `codes.rs:2074-2092`): `input_acipb_frame_required`, on no frame the Runtime
@@ -1671,6 +1703,9 @@ pub struct Labels {
     pub setting_rest_gap: &'static str,
     /// Workflow #526 standby: the package an account rests by in place of going home.
     pub setting_standby_package: &'static str,
+    /// Workflow #526 rest here: whether an idle device shared by several applications is moved to
+    /// this one.
+    pub setting_rest_device_here: &'static str,
     pub setting_mumu_root: &'static str,
     pub setting_evidence_days: &'static str,
     pub setting_memory_priority: &'static str,
@@ -2075,6 +2110,10 @@ pub struct Labels {
     /// The maintenance deferral (#524 509n); its end follows as the row's wake, and how many runs
     /// in a row met the page is not said.
     pub card_why_maintenance: &'static str,
+    /// Runtime 0.12.194 on (External runners R3): the task's package has a step for an external
+    /// runner of a kind none attached to this application is, so it waits, with no wake of its own,
+    /// until one is attached; a person is to attach one.
+    pub card_why_runner_not_attached: &'static str,
     pub card_why_reason_missing: &'static str,
     pub card_why_unlisted: &'static str,
     /// The right column's second tab, the account's daily task list (UI-3f1), and what it says
@@ -2146,6 +2185,16 @@ pub struct Labels {
     pub notice_pause_released: &'static str,
     pub notice_pause_released_detail: &'static str,
     pub lift_reason_none: &'static str,
+    /// The two records of a live view of a device (Runtime live view S5, `ledger` 20): that a view
+    /// opened, and that it ended, short and in detail; the end with its word when the page carries
+    /// the record whole (`live_view_ended_as`, its word from `live_view_ends`). What the window's
+    /// pages leave out of both records (`live_view_page_short`).
+    pub live_view_opened: &'static str,
+    pub live_view_opened_detail: &'static str,
+    pub live_view_ended: &'static str,
+    pub live_view_ended_as: &'static str,
+    pub live_view_ended_detail: &'static str,
+    pub live_view_page_short: &'static str,
     pub tasks_risky: &'static str,
     /// #524: what a task row's short phrase shows on hover: its whole sentence, then its code.
     pub tasks_said_detail: &'static str,
@@ -3535,6 +3584,13 @@ pub const ZH: Labels = Labels {
         ("lift_reason", "放开的理由"),
         ("reading_problem", "读数的问题"),
         ("acipb_problem", "没按的原因"),
+        ("view_id", "画面编号"),
+        ("live_view_end", "怎么结束的"),
+        ("live_view_channel", "从哪条通道开的"),
+        ("frames_delivered", "送出的帧"),
+        ("frames_dropped", "丢掉的帧"),
+        ("rest_here_hold", "没重新打开的原因"),
+        ("adb_refusal", "拦下的原因"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -3608,6 +3664,7 @@ pub const ZH: Labels = Labels {
         ("person_required", "等人处理"),
         ("device_group_wait", "等同机应用"),
         ("maintenance", "游戏维护中"),
+        ("runner_not_attached", "缺外部程序"),
         ("reason_missing", "原因没写明"),
         ("unlisted", "现在不安排"),
     ],
@@ -3643,6 +3700,15 @@ pub const ZH: Labels = Labels {
         ("handset_unready", "手机这会儿不能歇（没绑好、被占着、自检没过、被隔离，或不知道屏幕亮着没有）"),
         ("failed_stop_hold", "上次空闲时关模拟器没成功，空闲动作被扣着"),
         ("abandoned_on_key", "定下要歇的那一刻情况变了（暂停、排队的请求、新的计划或前台换了），下次检查再定"),
+        ("outside_in_front", "实例前台是别的应用或主屏，正有人在用这台实例"),
+    ],
+    adb_refusals: [
+        ("command_not_allowed", "这条 adb 命令不在放行的名单上"),
+        ("option_not_allowed", "用了不放行的 adb 选项，或指向另一个 adb 服务"),
+        ("form_not_allowed", "命令在名单上，但这种写法不放行"),
+        ("device_not_named", "对实例的命令没有用 -s 指明是哪台"),
+        ("device_not_lent", "指的不是借给它的那台实例，或用了别的实例的端口转发"),
+        ("server_not_found", "没有 adb 服务在 Runtime 的端口上听着"),
     ],
     signal_kinds: [
         ("touch_response", "触控"),
@@ -3683,6 +3749,16 @@ pub const ZH: Labels = Labels {
         ("navigation_missing", "它可能停在的一页回主页的包不认识，游戏的标准包也没有导航表"),
         ("route_missing", "它可能停在的一页回主页的包不认识，导航表里也没有从那一页回主页的路"),
         ("run_failed", "它这一趟没跑完（那一趟自己的记录里有原因）"),
+    ],
+    live_view_ends: [
+        ("closed", "打开它的一方把它关了"),
+        ("expired", "没按时续期，到期了"),
+        ("connection_closed", "打开它的连接断了"),
+        ("instance_removed", "打开时指定的应用被移除了"),
+        ("runtime_stopping", "Runtime 在关闭"),
+        ("stream_failed", "它跟着的画面流出错了"),
+        ("geometry_outgrew", "画面比共享内存装得下的大了，要另开一个"),
+        ("internal_failure", "实时画面自己出错了"),
     ],
     pause_causes: [
         ("severe_failure", "严重失败"),
@@ -4228,7 +4304,7 @@ pub const ZH: Labels = Labels {
     runners_declaration_asks: "声明的标识是 {}，要给它选 {} 个文件夹",
     runners_declaration_no_folder: "声明里没写要哪个文件夹；「看一下要写什么」时 Lab 会说哪里不对",
     runners_declaration_unread: "读不出这份声明：{}。「看一下要写什么」时 Lab 会说哪里不对",
-    runners_kept_note: "不带声明：只按文件现在的样子重算已登记文件的摘要，文件清单不变。程序换了位置、或者新版本装在别的目录，要点「换目录」再选一次声明",
+    runners_update_note: "更新要从声明再来一次：选它的声明文件和每个文件夹，先看要写什么，再长按确认。程序自己升级了，也用这一步重新核对",
     runners_remove_note: "只拿掉这一条登记；它的工作文件夹留着，不删",
     runners_dialog_failed: "对话框打不开：{}",
     runners_plan_off_declaration: "先选声明文件",
@@ -4247,6 +4323,7 @@ pub const ZH: Labels = Labels {
     runners_plan_args: "参数：{}",
     runners_plan_no_args: "参数：没有",
     runners_plan_files: "文件：{} 个，连程序共 {} 字节，其中 {} 个写了摘要",
+    runners_plan_files_unsized: "文件：{} 个，其中 {} 个写了摘要",
     runners_plan_listed: "文件清单：按声明列出",
     runners_plan_kept: "文件清单：沿用已登记的",
     runners_plan_matched: "· {}：匹配到 {} 个文件",
@@ -4299,6 +4376,8 @@ pub const ZH: Labels = Labels {
     runners_refused_not_registered: "配置里没有「{}」（runner_not_registered）",
     runners_refused_usage: "Lab 不收这些参数（{}：{} {}）",
     runners_refused_other: "没有改（{}）",
+    runners_refused_home_shared: "没有改：这份程序已经登记给另一个外部程序了（{}）。一份程序（它的文件夹）只给一个应用用，另一个应用要在别的文件夹另装一份",
+    runners_refused_kind_repeated: "没有改：这个应用已经挂着一个同种的外部程序了（{}）。一个应用每种只挂一个",
     runners_lab_outcome: "Lab 的结果：{}",
     runners_lab_message: "Lab 说：{}",
     runners_change_not_this_root: "没有做：状态根上在跑的 Runtime 不是这个安装文件夹的",
@@ -4490,6 +4569,16 @@ pub const ZH: Labels = Labels {
     notice_reading_unresolved_detail: "这个应用有一个任务成功跑完了，但它声明要读的读数有的没读出来；这次读到的照常发布，任务本身不算失败。第一个没读出来的读数的问题见下一行",
     notice_reading_recovered: "之前没读出来的读数又读到了",
     notice_reading_recovered_detail: "之前那次成功的运行没读出来的读数，这一次成功的运行又读到了，不用处理。下一行是它上次没读出来时的问题",
+    notice_rest_here_set_aside: "没能把共用的实例切到这个应用上歇着",
+    notice_rest_here_set_aside_detail: "这台实例上有好几个应用，设置里让它空闲时歇在这个应用上（idle.rest_device_here）。这次空闲检查要把实例切过来，没切成：为什么看它前面那条切换失败的记录；如果原来前台的应用已经被关掉，紧接着会把它重新打开。这次切换先放一边（先放 10 分钟，连着失败一次翻一倍，最多两小时），到时再试；从实例上次干活算起第三次失败以后，要等它下次干活才再试。给实例派任务时照常切换，不受影响",
+    notice_rest_here_not_back: "切换失败以后，这个应用没回到前台",
+    notice_rest_here_not_back_detail: "为了让共用的实例歇在另一个应用上，空闲检查先关掉了在前台的这个应用，然后切换失败了；之后重新打开它的那一次也没让它回到前台，现在前台可能是别的应用。这台实例的应用都不在前台时，手机的屏幕没有谁让它亮着，可能按它自己的设置熄屏锁上。下一行有原因时说明那次没有试着打开它；没有原因时是试了没成，看旁边那条失败记录。先看一眼手机屏幕亮着、没锁；给这台实例跑任何一个任务，或打开它的任意一个应用，都会有应用回到前台",
+    notice_rest_here_taken: "打开前发现前台是另一个应用",
+    notice_rest_here_taken_detail: "空闲检查要在共用的实例上打开这个应用（歇着的那个，或切换失败后要回来的那个）之前，前台是另一个应用，既不是主屏也不是它自己。照样把它打开在上面，那个应用没关也没按。这不是失败，也不挡任何事；之后切换怎么结束另有记录。要是当时有人在用那个应用，它还在后面开着",
+    notice_adb_command_refused: "外部程序的 adb 命令被拦下了",
+    notice_adb_command_refused_detail: "外部步骤的程序跑了 adb 守卫不放行的命令，这些命令没有到 adb。每种命令和原因记一条（原因见下一行；是哪条命令、几次，这里看不到）。拦下本身不算这一步失败。程序照样把事做完了就不用处理；它因此失败了的话，改外部程序自己的设置，让它只用交给它的 adb 和借给它的那台实例。守卫关不掉",
+    notice_adb_server_changed: "外部步骤以后 adb 服务换了，所有实例断开过",
+    notice_adb_server_changed_detail: "外部步骤跑完以后，这台电脑的 adb 服务和开始前不是同一个进程了（或者没有了）。所有实例都经这一个服务连接，所以每个实例的 adb 连接都断过。这一步算失败；由调度派的任务在这第一次失败就被挂住，要人放开或换了任务包才再跑。先看别的实例连回来没有。不一定是这一步干的：同一时刻别人跑的 adb、旁边另一个外部步骤，或服务自己退出，看起来都一样。是这一步的话，先改外部程序，让它只用交给它的 adb、不带自己的",
     notice_acipb_frame_required: "没按：输入没指明照哪一帧",
     notice_acipb_frame_required_detail: "这台手机用 ACIPB 触控，它只在 Runtime 存下的一帧画面上按。这次输入没有指明是照哪一帧定的，所以什么都没按。这个码不会启动恢复步骤；正在跑的任务到这里就结束了。先截一帧，再照那一帧发输入",
     notice_acipb_unsupported: "没按：ACIPB 触控不做这种输入",
@@ -4614,6 +4703,7 @@ pub const ZH: Labels = Labels {
     setting_idle_action: "空闲时",
     setting_rest_gap: "至少空多久才回主页歇着",
     setting_standby_package: "歇着时改跑的待机包",
+    setting_rest_device_here: "共用的实例空闲时歇在这个应用上",
     setting_mumu_root: "MuMu 模拟器目录",
     setting_evidence_days: "未确认的证据帧保留天数",
     setting_memory_priority: "Runtime 的内存优先级",
@@ -4897,6 +4987,7 @@ pub const ZH: Labels = Labels {
     card_why_person_required: "停在一个要人处理的页面上，这个应用的任务都先不派；在实例上处理好以后，用 Lab 对这个应用 resume --dealt-with 放开",
     card_why_device_group_wait: "同一台实例上的另一个应用占着它，这个应用先等",
     card_why_maintenance: "游戏在维护，等一阵再试",
+    card_why_runner_not_attached: "任务包要用的外部程序没有挂到这个应用上，挂上以前一直等着",
     card_why_reason_missing: "原因没写明（程序的问题，已记入日志）",
     card_why_unlisted: "现在不安排",
     tasks_tab: "日常任务",
@@ -4944,6 +5035,12 @@ pub const ZH: Labels = Labels {
     notice_pause_released: "挂住的任务被放开了（{}）",
     notice_pause_released_detail: "有人检查过这个应用一个被挂住的任务，把它放开了：它下次到点会再被安排。别的都没改，连着失败的次数也照旧，所以因为同样的失败连续到了上限挂住的，再失败一次会马上再挂住。是哪个任务，看这个应用的任务列表；挂住的原因、放开的理由见下面几行",
     lift_reason_none: "没写理由",
+    live_view_opened: "实时画面打开了",
+    live_view_opened_detail: "这台设备的实时画面被打开了：只看，不操作，画面只在内存里，不进账本也不存盘。它什么时候、怎么结束的，看同一个请求编号下「实时画面结束了」那一条；Runtime 每次启动后画面编号都从 1 重新数，所以按请求编号配对。同一个请求编号下没有结束那一条时：之后 Runtime 又启动过，这个画面就是跟着上一次的 Runtime 一起结束的，什么时候、送了多少帧都不知道；没再启动过，就是还开着",
+    live_view_ended: "实时画面结束了",
+    live_view_ended_as: "实时画面结束了（{}）",
+    live_view_ended_detail: "这台设备的一次实时画面结束了，不管是怎么结束的都只记这一条。它是什么时候打开的，看同一个请求编号下「实时画面打开了」那一条，两条的时间差就是开了多久",
+    live_view_page_short: "账本窗口读到的这一页只说是哪一种记录，不带画面编号、怎么结束的和帧数",
     tasks_risky: "有风险",
     tasks_said_detail: "{}\n原始码：{}",
     tasks_running: "正在跑",
@@ -5974,6 +6071,13 @@ pub const EN: Labels = Labels {
         ("lift_reason", "Why It Was Released"),
         ("reading_problem", "Reading Problem"),
         ("acipb_problem", "Why Not Pressed"),
+        ("view_id", "View Number"),
+        ("live_view_end", "How It Ended"),
+        ("live_view_channel", "Opened Through"),
+        ("frames_delivered", "Frames Delivered"),
+        ("frames_dropped", "Frames Dropped"),
+        ("rest_here_hold", "Why It Was Not Started Again"),
+        ("adb_refusal", "Why It Was Refused"),
     ],
     provenances: [
         ("physical_device", "Real Machine"),
@@ -6047,6 +6151,7 @@ pub const EN: Labels = Labels {
         ("person_required", "Person Required"),
         ("device_group_wait", "Instance Shared, Waiting"),
         ("maintenance", "Game Maintenance"),
+        ("runner_not_attached", "No Runner Attached"),
         ("reason_missing", "No Reason Given"),
         ("unlisted", "Not Now"),
     ],
@@ -6082,6 +6187,15 @@ pub const EN: Labels = Labels {
         ("handset_unready", "The phone cannot rest now (not bound, held, its self-check failed, fenced, or its screen not known awake)"),
         ("failed_stop_hold", "An idle stop of the emulator failed, and its idle actions are held back"),
         ("abandoned_on_key", "Things changed as the rest was about to begin (a pause, a queued request, a new plan, another application in front); the next check decides again"),
+        ("outside_in_front", "Another application, or the home screen, is in front of the instance: somebody is using it"),
+    ],
+    adb_refusals: [
+        ("command_not_allowed", "That adb command is not on the list the guard lets through"),
+        ("option_not_allowed", "An adb option the guard does not let through, or one that points at another adb server"),
+        ("form_not_allowed", "The command is on the list, but not in this form"),
+        ("device_not_named", "A command for an instance without -s naming which"),
+        ("device_not_lent", "Another instance than the one lent, or a port forward another instance holds"),
+        ("server_not_found", "No adb server listens on the Runtime's port"),
     ],
     signal_kinds: [
         ("touch_response", "Touch"),
@@ -6122,6 +6236,16 @@ pub const EN: Labels = Labels {
         ("navigation_missing", "The package that goes home does not know a page it may end on, and the game's standard pack has no navigation file"),
         ("route_missing", "The package that goes home does not know a page it may end on, and no route leads home from it"),
         ("run_failed", "Its run did not complete (that run's own records say why)"),
+    ],
+    live_view_ends: [
+        ("closed", "closed by the side that opened it"),
+        ("expired", "not renewed in time"),
+        ("connection_closed", "the connection that opened it closed"),
+        ("instance_removed", "the application it was opened for was removed"),
+        ("runtime_stopping", "the Runtime was stopping"),
+        ("stream_failed", "the stream it followed failed"),
+        ("geometry_outgrew", "a frame grew larger than its shared memory holds, so a new view is needed"),
+        ("internal_failure", "the view itself failed"),
     ],
     pause_causes: [
         ("severe_failure", "a severe failure"),
@@ -6667,7 +6791,7 @@ pub const EN: Labels = Labels {
     runners_declaration_asks: "The declaration's identifier is {}; choose {} folder(s) for it",
     runners_declaration_no_folder: "The declaration names no folder; the Lab says what is wrong once you see what it would write",
     runners_declaration_unread: "This declaration cannot be read: {}. The Lab says what is wrong once you see what it would write",
-    runners_kept_note: "Without a declaration: the digests of the registered files are computed again from the files as they are now, and the list of files stays. For a program moved, or a new version in another folder, press \"New Folders\" and choose the declaration again",
+    runners_update_note: "An update is made from the declaration again: choose its declaration file and each folder, look at what would be written, then hold to confirm. After the program upgraded itself, check it again the same way",
     runners_remove_note: "Only this registration goes; its working folder stays and is not deleted",
     runners_dialog_failed: "The dialog did not open: {}",
     runners_plan_off_declaration: "Choose the declaration first",
@@ -6686,6 +6810,7 @@ pub const EN: Labels = Labels {
     runners_plan_args: "Arguments: {}",
     runners_plan_no_args: "Arguments: none",
     runners_plan_files: "Files: {}, {} bytes with the program, {} of them with a digest written",
+    runners_plan_files_unsized: "Files: {}, {} of them with a digest written",
     runners_plan_listed: "List of files: listed by the declaration",
     runners_plan_kept: "List of files: the registered one kept",
     runners_plan_matched: "· {}: {} file(s) matched",
@@ -6738,6 +6863,8 @@ pub const EN: Labels = Labels {
     runners_refused_not_registered: "The configuration has no \"{}\" (runner_not_registered)",
     runners_refused_usage: "The Lab does not take these words ({}: {} {})",
     runners_refused_other: "Not changed ({})",
+    runners_refused_home_shared: "Not changed: this copy of the program is registered for another runner already ({}). One copy, its folder, serves one application; another application takes a copy in another folder",
+    runners_refused_kind_repeated: "Not changed: this application has a runner of this kind attached already ({}). An application takes one of each kind",
     runners_lab_outcome: "The Lab's outcome: {}",
     runners_lab_message: "The Lab says: {}",
     runners_change_not_this_root: "Not done: the Runtime running at the state root is not this installation folder's",
@@ -6929,6 +7056,16 @@ pub const EN: Labels = Labels {
     notice_reading_unresolved_detail: "A task of this application ran to success, but a reading it declares was not read; what was read is published as usual, and the run is no failure. The first such reading's problem is on the next line",
     notice_reading_recovered: "A Reading Not Read Before Is Read Again",
     notice_reading_recovered_detail: "A reading an earlier successful run did not read was read by this successful run; nothing to do. The next line is its problem when it was missed",
+    notice_rest_here_set_aside: "The Shared Instance Was Not Moved to Rest Here",
+    notice_rest_here_set_aside_detail: "Several applications share this instance, and the settings rest it on this one when idle (idle.rest_device_here). This idle check was to move the instance here and did not: the switch's failure recorded before this says why; an application in front that was stopped by then is started again right after. The move is set aside (10 minutes first, doubled for each failure in a row, at most two hours) and tried again after that; after the third failure since the instance last worked, only once it works again. A task of the instance switches it as always",
+    notice_rest_here_not_back: "Not Back in Front After a Failed Move",
+    notice_rest_here_not_back_detail: "To rest the shared instance on another application, the idle check stopped this one, which was in front, and then the move failed; the one start of it after that did not put it back in front, and another application may be there now. With none of the instance's applications in front, nothing keeps a phone's screen on, and it may go dark and lock by its own settings. A reason on the next line means the start was not tried; none means it was tried and failed, as the failure recorded beside it says. Look at the phone first: its screen on and unlocked. Running any task of the instance, or starting one of its applications, puts one in front again",
+    notice_rest_here_taken: "Another Application Was in Front Before a Start",
+    notice_rest_here_taken_detail: "Right before the idle check started this application on the shared instance (the one it rests on, or the one a failed move had stopped, coming back), another application was in front: neither the home screen nor this one's own. This one was started over it; the other was neither stopped nor pressed. No failure, and it holds nothing back; how the switch then ended has its own record. If somebody was using the other application, it is still running behind",
+    notice_adb_command_refused: "Adb Commands of an External Program Refused",
+    notice_adb_command_refused_detail: "The program of an external step ran adb commands the adb guard does not let through, and none of them reached adb. One record for each command and reason (the reason on the next line; which command and how often is not shown here). The refusal does not fail the step. When the program did its work, nothing needs doing; when it failed because of the refusal, change the external program's own settings so that it uses the adb it is handed and the instance it is lent. The guard cannot be turned off",
+    notice_adb_server_changed: "The Adb Server Changed During an External Step",
+    notice_adb_server_changed_detail: "After an external step this computer's adb server was not the process it was before the step, or there was none. Every instance is reached through that one server, so every instance's adb connection was dropped. The step failed, and a scheduled task is held at this first failure until a person releases it or its package changes. Check first that the other instances are reached again. It may not have been this step: an adb somebody else ran at that time, another external step beside it, or a server that ended by itself looks the same. When it was this step, change the external program so that it uses the adb it is handed and brings none of its own",
     notice_acipb_frame_required: "Not Pressed: No Frame Named",
     notice_acipb_frame_required_detail: "This phone's touch is ACIPB, which presses only on a frame the Runtime kept. This input named no such frame, so nothing was pressed. The code starts no recovery; a run that sent it ends there. Capture a frame first, then send the input with that frame",
     notice_acipb_unsupported: "Not Pressed: ACIPB Does Not Do This Input",
@@ -7053,6 +7190,7 @@ pub const EN: Labels = Labels {
     setting_idle_action: "When idle",
     setting_rest_gap: "Rest at home when free for at least",
     setting_standby_package: "Standby package to rest by",
+    setting_rest_device_here: "Shared instance rests on this application",
     setting_mumu_root: "MuMu emulator folder",
     setting_evidence_days: "Days to keep unconfirmed evidence frames",
     setting_memory_priority: "The Runtime's memory priority",
@@ -7342,6 +7480,7 @@ pub const EN: Labels = Labels {
     card_why_person_required: "Stopped on a page only a person can handle, so none of this application's tasks is dispatched; deal with it on the instance, then release it with the Lab's resume --dealt-with for this application",
     card_why_device_group_wait: "Another application on the same instance has the instance; this one waits",
     card_why_maintenance: "The game is under maintenance; it tries again in a while",
+    card_why_runner_not_attached: "Its package needs an external program that is not attached to this application; it waits until one is",
     card_why_reason_missing: "No reason was given (a program problem; written to the log)",
     card_why_unlisted: "Not scheduled right now",
     tasks_tab: "Daily Tasks",
@@ -7389,6 +7528,12 @@ pub const EN: Labels = Labels {
     notice_pause_released: "A Held Task Was Released ({})",
     notice_pause_released_detail: "A person checked a held task of this application and released it: it is scheduled again when next due. Nothing else changed, its failures in a row included, so one held for the same failure repeated up to its threshold is held again at once by one more such failure. Which task, this application's task list says; why it was held and why it was released are on the lines below",
     lift_reason_none: "no word given",
+    live_view_opened: "Live View Opened",
+    live_view_opened_detail: "A live view of this device was opened: it only watches and presses nothing, and its frames stay in memory, never in the ledger or on disk. When and how it ended is on the “Live View Ended” record under the same request ID; pair the two by that ID, since view numbers start at 1 again with each start of the Runtime. With no end under that ID: if the Runtime started again since, the view ended with the Runtime before, at a time and with frame counts not known; if not, it is still open",
+    live_view_ended: "Live View Ended",
+    live_view_ended_as: "Live View Ended ({})",
+    live_view_ended_detail: "A live view of this device ended; whatever ended it, this one record says so. When it opened is on the “Live View Opened” record under the same request ID; the two records' times differ by how long it was open",
+    live_view_page_short: "The page this window reads says only which record this is: no view number, no end and no frame counts",
     tasks_risky: "Risky",
     tasks_said_detail: "{}\nCode: {}",
     tasks_running: "Running",
@@ -8186,6 +8331,11 @@ impl Labels {
         pick(&self.idle_holds, wire).unwrap_or(wire)
     }
 
+    /// The words of why the adb guard refused a command (`adb_refusal`), or the wire token itself.
+    pub fn adb_refusal<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.adb_refusals, wire).unwrap_or(wire)
+    }
+
     /// The words of a judged channel (`signal_kind`), or the wire token itself.
     pub fn signal_kind<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.signal_kinds, wire).unwrap_or(wire)
@@ -8195,6 +8345,12 @@ impl Labels {
     /// itself.
     pub fn standby_problem<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.standby_problems, wire).unwrap_or(wire)
+    }
+
+    /// The words of how a live view ended (`LiveViewEnd`), or the wire word itself: a word of a
+    /// later revision is shown as it is, never refused.
+    pub fn live_view_end<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.live_view_ends, wire).unwrap_or(wire)
     }
 
     /// #524 509y: the words of why a task is held paused, or the wire token itself.
