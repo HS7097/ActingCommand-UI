@@ -2258,6 +2258,10 @@ pub struct AccountRules {
     /// instance's is (`InstanceLive::emulator_controls`): none of any other, which cannot have it
     /// on.
     pub start: Option<StartRule>,
+    /// Workflow #526 standby: its Runtime declares the revision whose Lab names the package an idle
+    /// application rests by (`acui_source::standby::offered`), so the panel has that section
+    /// (`super::standby`); not while what it declares does not read.
+    pub standby: bool,
 }
 
 /// Why no rule of an account can be changed now, the first that holds in this order; then each
@@ -2510,6 +2514,7 @@ pub fn rules_view(
         idle,
         gap,
         start,
+        standby: acui_source::standby::offered(read.config_revision.as_ref().ok().copied()),
     })
 }
 

@@ -911,6 +911,17 @@ pub fn rescue(ui: &Ui) {
     let rules = rules.filter(|_| bar.rules_shown);
     bar.rules_open = rules.is_some();
     rules_panel(ui, &window, labels, alias.as_deref().unwrap_or(""), rules.as_ref());
+    // Workflow #526 standby: under the rules it shows, while its Runtime declares the Lab's rows,
+    // the section of the package the application rests by, which reads on its own.
+    let standby = match (&rules, alias.as_deref()) {
+        (Some(RulesView::Read(read)), Some(alias)) if read.standby => Some(super::standby::Target {
+            instance_id: read.instance_id.clone(),
+            alias: alias.to_owned(),
+            held: read.hold.is_some(),
+        }),
+        _ => None,
+    };
+    super::standby::follow(ui, standby);
     if window.get_rescue() != bar {
         window.set_rescue(bar);
     }

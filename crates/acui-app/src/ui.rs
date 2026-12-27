@@ -1256,6 +1256,34 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::start_back_to_file(&ui);
         }
     });
+    // Workflow #526 standby: the rules panel's section of the package its application rests by:
+    // "read again", a package picked (its id), the switch that lists those it may not name too,
+    // "use this standby package" and "rest at home".
+    window.on_standby_reread(|| {
+        if let Some(ui) = current() {
+            workbench::standby::ask(&ui);
+        }
+    });
+    window.on_standby_picked(|package| {
+        if let Some(ui) = current() {
+            workbench::standby::picked(&ui, &package);
+        }
+    });
+    window.on_standby_all_toggled(|on| {
+        if let Some(ui) = current() {
+            workbench::standby::all_toggled(&ui, on);
+        }
+    });
+    window.on_standby_set_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::standby::set_pressed(&ui);
+        }
+    });
+    window.on_standby_clear_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::standby::clear_pressed(&ui);
+        }
+    });
     window.on_start_runtime(|| {
         if let Some(ui) = current() {
             launcher::start(&ui);

@@ -730,6 +730,54 @@ export struct RunnerEditData {
     close-enabled: bool,
 }
 
+// Workflow #526 standby: the section of an application's rules panel that names the package it
+// rests by, in words, while the panel shows its rules and its Runtime declares the Lab's rows
+// (`actingd-config` 70). Whether it shows; its title, "read again" and whether that can be pressed;
+// what the read says, red when it failed, amber when it was not run; the package in use, and in
+// amber that it is not among those it may name; whether it ever rests under its idle action, amber
+// when it never does; why no package is listed, red when that is a failure, or that none is
+// registered; the switch that lists those it may not name too, whether it shows, is on and can be
+// turned; what of the packages did not read; in amber what "use this" would change of its idle
+// action. Its two buttons, one press each: whether they show, their words, whether each can be
+// pressed, beside each what it does, under it why it is off. While a change runs, since when; what
+// the last one came to, red when it failed, amber when nothing changed, with the Lab's own words.
+export struct StandbyData {
+    shown: bool,
+    title: string,
+    reread-label: string,
+    reread-enabled: bool,
+    status: string,
+    status-failed: bool,
+    status-warning: bool,
+    current: string,
+    current-warning: string,
+    rests: string,
+    rests-warning: bool,
+    empty: string,
+    empty-failed: bool,
+    all-shown: bool,
+    all: bool,
+    all-label: string,
+    all-enabled: bool,
+    notes: string,
+    warn: string,
+    buttons-shown: bool,
+    set-label: string,
+    set-enabled: bool,
+    set-after: string,
+    set-off: string,
+    clear-shown: bool,
+    clear-label: string,
+    clear-enabled: bool,
+    clear-after: string,
+    clear-off: string,
+    progress: string,
+    answer: string,
+    answer-failed: bool,
+    answer-warning: bool,
+    lab: string,
+}
+
 // External runners E3: one folder a declaration names: its name, and its path as picked or typed.
 export struct RunnerFolderView {
     name: string,
@@ -4924,6 +4972,122 @@ component AddHold {
     }
 }
 
+// Workflow #526 standby: the section of an application's rules panel that names the package it
+// rests by (`StandbyData`), under its other rules. Its title and "read again"; what the read says;
+// the package in use and whether the application ever rests; the packages it may name as a list to
+// pick from, a click on one picking it (`AddChoiceView`), and with the switch those it may not in
+// grey with their rule; "use this" and "rest at home", each sent at one press; what the last change
+// came to. Every press is reported to the window; nothing here changes anything by itself.
+component StandbySection {
+    in property <StandbyData> data;
+    in property <[AddChoice]> choices;
+    callback reread();
+    callback picked(string);
+    callback all-toggled(bool);
+    callback set-pressed();
+    callback clear-pressed();
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 0;
+            Text {
+                text: root.data.title;
+                font-size: Scale.body-font;
+                font-weight: 700;
+                color: Look.text;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            SkinButton {
+                text: root.data.reread-label;
+                enabled: root.data.reread-enabled;
+                clicked => {
+                    root.reread();
+                }
+            }
+        }
+        if root.data.status != "": Notice {
+            text: root.data.status;
+            failed: root.data.status-failed;
+            warning: root.data.status-warning;
+        }
+        if root.data.current != "": Notice {
+            text: root.data.current;
+        }
+        if root.data.current-warning != "": Notice {
+            text: root.data.current-warning;
+            warning: true;
+        }
+        if root.data.rests != "": Notice {
+            text: root.data.rests;
+            warning: root.data.rests-warning;
+        }
+        if root.data.empty != "": Notice {
+            text: root.data.empty;
+            failed: root.data.empty-failed;
+        }
+        for item in root.choices: AddChoiceView {
+            choice: item;
+            picked => {
+                root.picked(item.key);
+            }
+        }
+        if root.data.all-shown: HorizontalLayout {
+            alignment: start;
+            SkinCheckBox {
+                text: root.data.all-label;
+                checked: root.data.all;
+                enabled: root.data.all-enabled;
+                toggled => {
+                    root.all-toggled(self.checked);
+                }
+            }
+        }
+        if root.data.notes != "": Notice {
+            text: root.data.notes;
+            font-size: Scale.grey-font;
+        }
+        if root.data.warn != "": Notice {
+            text: root.data.warn;
+            warning: true;
+        }
+        if root.data.buttons-shown: AddPress {
+            label: root.data.set-label;
+            enabled: root.data.set-enabled;
+            after: root.data.set-after;
+            off: root.data.set-off;
+            sent => {
+                root.set-pressed();
+            }
+        }
+        if root.data.clear-shown: AddPress {
+            label: root.data.clear-label;
+            enabled: root.data.clear-enabled;
+            after: root.data.clear-after;
+            off: root.data.clear-off;
+            sent => {
+                root.clear-pressed();
+            }
+        }
+        if root.data.progress != "": Notice {
+            text: root.data.progress;
+        }
+        if root.data.answer != "": Notice {
+            text: root.data.answer;
+            failed: root.data.answer-failed;
+            warning: root.data.answer-warning;
+        }
+        if root.data.lab != "": Notice {
+            text: root.data.lab;
+            font-size: Scale.grey-font;
+        }
+    }
+}
+
 // The panel "add an instance" (Workflow #492 C2, D2, E2). At its top its title, "read again" while no
 // read and no run is out, and "close"; under them what the reads say, which way an add would go,
 // and the first prerequisite not met with which operation it names and where to look. Then the
@@ -5648,6 +5812,11 @@ export component WorkbenchWindow inherits Window {
     // What the rules panel's field of how long its account has no task before it rests at home
     // holds, both ways: what is typed, else the value in effect in whole minutes.
     in-out property <string> rest-gap-text;
+    // Workflow #526 standby: under the rules panel's rules, while it shows them and the Runtime
+    // declares the Lab's rows, the section that names the package the application rests by, in
+    // words, and the packages to pick from.
+    in property <StandbyData> standby;
+    in property <[AddChoice]> standby-choices;
     // The Runtime's configuration file an instance is added to by hand,
     // selectable so it can be copied; or why there is none.
     in property <string> config-path;
@@ -5844,6 +6013,13 @@ export component WorkbenchWindow inherits Window {
     callback rest-gap-back-to-file();
     callback start-picked(bool);
     callback start-back-to-file();
+    // Workflow #526 standby: the section's "read again", a package picked (its id), the switch that
+    // lists those it may not name too, "use this standby package" and "rest at home".
+    callback standby-reread();
+    callback standby-picked(string);
+    callback standby-all-toggled(bool);
+    callback standby-set-pressed();
+    callback standby-clear-pressed();
     callback start-runtime();
     callback pause-all();
     callback resume-all();
@@ -6814,6 +6990,28 @@ export component WorkbenchWindow inherits Window {
                                         }
                                         start-back-to-file => {
                                             root.start-back-to-file();
+                                        }
+                                    }
+                                    // Workflow #526 standby: under its rules, the package the
+                                    // application rests by, while the panel shows them and the
+                                    // Runtime declares the Lab's rows.
+                                    if root.picture-tab && root.rescue.rules-open && root.standby.shown: StandbySection {
+                                        data: root.standby;
+                                        choices: root.standby-choices;
+                                        reread => {
+                                            root.standby-reread();
+                                        }
+                                        picked(key) => {
+                                            root.standby-picked(key);
+                                        }
+                                        all-toggled(on) => {
+                                            root.standby-all-toggled(on);
+                                        }
+                                        set-pressed => {
+                                            root.standby-set-pressed();
+                                        }
+                                        clear-pressed => {
+                                            root.standby-clear-pressed();
                                         }
                                     }
                                     if root.picture-tab && root.rescue.rules-open: Rectangle {
