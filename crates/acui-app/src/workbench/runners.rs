@@ -1632,7 +1632,7 @@ fn part_said(part: &EntryPart, labels: &Labels) -> String {
 /// L1: a refusal of where a runner belongs or of the copy it is, by its members (`Refusal::place`):
 /// for `runner_home_in_use` the pointer `/home` says the folder given is another application's copy,
 /// any other that a part of the entry still names that copy.
-fn place_said(place: &PlaceRefusal, labels: &Labels) -> String {
+fn refusal_place_said(place: &PlaceRefusal, labels: &Labels) -> String {
     let mark = |value: &Option<String>| value.clone().unwrap_or_else(|| "?".to_owned());
     let part_of = |named: &Option<EntryPart>| named.as_ref().map_or_else(|| "?".to_owned(), |named| part_said(named, labels));
     match place {
@@ -1664,7 +1664,7 @@ fn refusal_said(refusal: &Refusal, labels: &Labels) -> String {
     let or_mark = |value: &Option<String>| value.clone().unwrap_or_else(|| "?".to_owned());
     // L1 (Runtime 0.12.194): where a runner belongs, by its members.
     if let Some(place) = refusal.place() {
-        return place_said(&place, labels);
+        return refusal_place_said(&place, labels);
     }
     // External runners R1 (Runtime 0.12.194): one copy of a program registered twice, and two
     // runners of one kind on one application, as the configuration's check refuses them (runtime-
