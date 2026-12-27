@@ -20,6 +20,7 @@ use acui_rows::{
     OriginModule, ProjectedEvent, RuntimeMaterialReadLimit, RuntimeMaterialReadState, Sensitivity,
     WriterFacts,
 };
+use acui_source::workbench::adb_gate::{self, AllowWay, GateRead, RefusedProgram, Whom};
 use acui_source::workbench::ledger_check_record::{
     ledger_check_record, LedgerCheckKind, LedgerCheckRecord,
 };
@@ -134,17 +135,30 @@ fn dropped_text(labels: &Labels, dropped: &DroppedPick, unread: bool) -> String 
     fill(template, &[&instance])
 }
 
+/// Runtime 0.12.197: what the window knows of the adb gate when it words a program the gate
+/// turned away (`adb_gate_program_refused`), whose record does not say who it was: the
+/// workbench's newest fact snapshot of the gate (`provider.adb_gate`), if one is at hand, and
+/// whether the developer declaration is made, which says where the list of programs let through
+/// is. The warning itself is for everyone.
+#[derive(Debug, Clone, Default)]
+pub struct GateSeen {
+    pub read: Option<GateRead>,
+    pub developer: bool,
+}
+
 /// Paints the ledger window from `state` alone, in the language of `labels`:
 /// nothing here reads the read face, and the caller holds the state's lock for
 /// the length of the paint. What a paint needs read, the window's reader read
 /// before it. A new frame read takes a clone of the material reader the reader
-/// published. `runtime_ready` is the launcher's newest probe: a Runtime is up.
+/// published. `runtime_ready` is the launcher's newest probe: a Runtime is up. `gate`: what the
+/// workbench read of the adb gate ([`GateSeen`]).
 pub fn refresh(
     window: &LedgerWindow,
     ledger: &LedgerHandle,
     state: &LedgerState,
     labels: &Labels,
     runtime_ready: bool,
+    gate: &GateSeen,
 ) {
     let source = match &state.phase {
         Phase::Open(facts) if facts.offline_reason.is_none() => labels.data_source_online,
@@ -379,7 +393,7 @@ pub fn refresh(
 
     match model.detail() {
         Some(detail) => {
-            window.set_detail_lines(models(detail_lines(labels, detail.event)));
+            window.set_detail_lines(models(detail_lines(labels, detail.event, gate)));
             window.set_artifacts(models(
                 detail
                     .event
@@ -813,7 +827,7 @@ fn sync_ports(
     window.set_port_index(index);
 }
 
-fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
+fn detail_lines(labels: &Labels, event: &ProjectedEvent, gate: &GateSeen) -> Vec<FieldLine> {
     let raw_type = code(&event.event_type);
     let raw_source = code(&event.origin.source());
     let raw_module = event.origin.module().as_str();
@@ -852,6 +866,11 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
         lines.extend(pause_life_lines(labels, &moment));
     } else if let Some(notice) = runtime_notice(event) {
         lines.extend(notice_lines(labels, &notice));
+        // Runtime 0.12.197: a program the adb gate turned away, who it was from the fact, and what
+        // lets it through.
+        if let RuntimeNotice::GateProgramRefused { refusal, .. } = &notice {
+            lines.extend(gate_refused_lines(labels, refusal.as_deref(), event.timestamp_unix_ms, gate));
+        }
     } else if let Some(refusal) = acipb_refusal(event) {
         lines.extend(acipb_lines(labels, &refusal));
     } else if let Some(released) = pause_released(event) {
@@ -907,6 +926,8 @@ fn pause_life_short(labels: &Labels, moment: &PauseMoment) -> &'static str {
         PauseMoment::ResumedWithoutBackend => labels.pause_life_resumed_without_backend,
         PauseMoment::ResumedReconnectDeferred => labels.pause_life_resumed_reconnect_deferred,
         PauseMoment::BattleLeft => labels.pause_life_battle_left,
+        PauseMoment::BattleLetGo => labels.pause_life_battle_let_go,
+        PauseMoment::HandOverAtDeadline { .. } => labels.pause_life_hand_over_at_deadline,
     }
 }
 
@@ -945,6 +966,12 @@ fn pause_life_lines(labels: &Labels, moment: &PauseMoment) -> Vec<FieldLine> {
         // Always lifted handed back (`released`), as every pause of its reason stands: the stage
         // says nothing more.
         PauseMoment::BattleLeft => (labels.pause_life_battle_left_detail, None, None, None),
+        // Runtime 0.12.197: lifted handed back too; the hand-over at the deadline names the
+        // hand-over's warning, of the battle's own application, as its cause.
+        PauseMoment::BattleLetGo => (labels.pause_life_battle_let_go_detail, None, None, None),
+        PauseMoment::HandOverAtDeadline { cause } => {
+            (labels.pause_life_hand_over_at_deadline_detail, None, None, cause.as_deref())
+        }
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), moment.code())];
     if let Some(stage) = stage {
@@ -1211,6 +1238,16 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::RestHereTakenMeanwhile => labels.notice_rest_here_taken,
         RuntimeNotice::AdbCommandRefused { .. } => labels.notice_adb_command_refused,
         RuntimeNotice::AdbServerChanged => labels.notice_adb_server_changed,
+        RuntimeNotice::GateProgramRefused { .. } => labels.notice_gate_program_refused,
+        RuntimeNotice::GateRefusalsCounted { .. } => labels.notice_gate_refusals_counted,
+        RuntimeNotice::GateRefusalsObserved { .. } => labels.notice_gate_refusals_observed,
+        RuntimeNotice::GateServerClosed => labels.notice_gate_server_closed,
+        RuntimeNotice::GateServerStarted => labels.notice_gate_server_started,
+        RuntimeNotice::GateServerTakenOn => labels.notice_gate_server_taken_on,
+        RuntimeNotice::GateRelieved => labels.notice_gate_relieved,
+        RuntimeNotice::GateNewsLost => labels.notice_gate_news_lost,
+        RuntimeNotice::GateNotStanding { .. } => labels.notice_gate_not_standing,
+        RuntimeNotice::GateServerUnready { .. } => labels.notice_gate_server_unready,
     }
 }
 
@@ -1328,6 +1365,24 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
             (labels.notice_adb_command_refused_detail, None)
         }
         RuntimeNotice::AdbServerChanged => (labels.notice_adb_server_changed_detail, None),
+        RuntimeNotice::GateProgramRefused { .. } => {
+            (labels.notice_gate_program_refused_detail, None)
+        }
+        RuntimeNotice::GateRefusalsCounted { .. } => {
+            (labels.notice_gate_refusals_counted_detail, None)
+        }
+        RuntimeNotice::GateRefusalsObserved { .. } => {
+            (labels.notice_gate_refusals_observed_detail, None)
+        }
+        RuntimeNotice::GateServerClosed => (labels.notice_gate_server_closed_detail, None),
+        RuntimeNotice::GateServerStarted => (labels.notice_gate_server_started_detail, None),
+        RuntimeNotice::GateServerTakenOn => (labels.notice_gate_server_taken_on_detail, None),
+        RuntimeNotice::GateRelieved => (labels.notice_gate_relieved_detail, None),
+        RuntimeNotice::GateNewsLost => (labels.notice_gate_news_lost_detail, None),
+        RuntimeNotice::GateNotStanding { .. } => (labels.notice_gate_not_standing_detail, None),
+        RuntimeNotice::GateServerUnready { .. } => {
+            (labels.notice_gate_server_unready_detail, None)
+        }
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
     // A switch that keeps failing (Runtime 0.12.147) names the step its latest failure was at.
@@ -1380,11 +1435,72 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         let words = labels.adb_refusal(refusal).to_owned();
         lines.push(field(labels, "adb_refusal", words, refusal.clone()));
     }
+    // Runtime 0.12.197: why the adb gate turned a program away, and what it wanted; what keeps the
+    // gate from its port, or its server from its own.
+    if let RuntimeNotice::GateProgramRefused { refusal: Some(refusal), .. }
+    | RuntimeNotice::GateRefusalsCounted { refusal: Some(refusal) }
+    | RuntimeNotice::GateRefusalsObserved { refusal: Some(refusal) } = notice
+    {
+        let words = labels.gate_refusal(refusal).to_owned();
+        lines.push(field(labels, "adb_gate_refusal", words, refusal.clone()));
+    }
+    if let RuntimeNotice::GateProgramRefused { request: Some(request), .. } = notice {
+        let words = labels.gate_request(request).to_owned();
+        lines.push(field(labels, "adb_request", words, request.clone()));
+    }
+    if let RuntimeNotice::GateNotStanding { trouble: Some(trouble) }
+    | RuntimeNotice::GateServerUnready { trouble: Some(trouble) } = notice
+    {
+        let words = labels.gate_trouble(trouble).to_owned();
+        lines.push(field(labels, "adb_gate_trouble", words, trouble.clone()));
+    }
     if let Some(code) = cause {
         let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());
         lines.push(field(labels, "cause_code", words, code.to_owned()));
     }
     lines
+}
+
+/// Runtime 0.12.197: the two lines of a program the adb gate turned away for the first time that its
+/// record cannot say (`contracts/runtime-config.md:2776-2783`): which program it was, read from the
+/// fact `provider.adb_gate` as the workbench last read it (`adb_gate::whom`: the rows of the record's
+/// reason first turned away by the time it was recorded), its full path as the gate saw it, this
+/// machine's own, never copied into a report; and what lets it through, by the reason
+/// (`adb_gate::allow_way`), naming the developer declaration where the list of programs let through
+/// is behind it. For everyone: neither line waits for the declaration.
+fn gate_refused_lines(
+    labels: &Labels,
+    refusal: Option<&str>,
+    recorded_at_unix_ms: u64,
+    gate: &GateSeen,
+) -> Vec<FieldLine> {
+    let program = |row: &RefusedProgram| {
+        row.program.clone().unwrap_or_else(|| labels.gate_program_untold.to_owned())
+    };
+    let who = match adb_gate::whom(gate.read.as_ref(), refusal, recorded_at_unix_ms) {
+        Whom::One(row) => program(&row),
+        Whom::Several(rows) => {
+            let names: Vec<String> = rows.iter().map(program).collect();
+            fill(labels.gate_who_several, &[&names.join("; ")])
+        }
+        Whom::NotRead => labels.gate_who_not_read.to_owned(),
+        Whom::NoGate => labels.gate_who_no_gate.to_owned(),
+        Whom::Unread => labels.gate_who_unread.to_owned(),
+        Whom::NotAmong => labels.gate_who_not_among.to_owned(),
+    };
+    let way = match adb_gate::allow_way(refusal, gate.developer) {
+        AllowWay::UseProtectedAdb => labels.gate_way_protected_adb,
+        AllowWay::AddToList { unlocked: false } => labels.gate_way_add_locked,
+        AllowWay::AddToList { unlocked: true } => labels.gate_way_add_unlocked,
+        AllowWay::ReinstallTools => labels.gate_way_reinstall,
+        AllowWay::Never => labels.gate_way_never,
+        AllowWay::NothingToDo => labels.gate_way_nothing,
+        AllowWay::NoAdvice => labels.gate_way_no_advice,
+    };
+    vec![
+        field(labels, "adb_gate_who", who, ""),
+        field(labels, "adb_gate_allow", way.to_owned(), ""),
+    ]
 }
 
 /// The frame pane. A frame is read on demand for the selected event only, and

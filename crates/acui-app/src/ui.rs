@@ -20,6 +20,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use acui_model::{agent_harness, developer};
+use acui_source::workbench::adb_gate::GateMode;
 use acui_model::scheme::{caption_of, caption_shown, CaptionLook};
 use acui_rows::LedgerView;
 use acui_source::SourceMode;
@@ -476,9 +477,10 @@ impl Ui {
 
     /// The one gate of the switches only a developer should see: shown when the developer
     /// declaration is made, as the settings page's switch stands now (not as the file was read
-    /// at the start), else hidden, each keeping its default. Nothing asks it yet; the first such
-    /// switch is the Runtime's to come.
-    #[allow(dead_code)] // The gate of the developer switches to come.
+    /// at the start), else hidden, each keeping its value. Since Runtime 0.12.197 it holds the
+    /// Runtime's settings of the tier `developer` (the adb gate's three) and how the adb gate
+    /// stands, on the settings page (`workbench::paint::settings`). Never the warning of a program
+    /// the gate turned away, which is for everyone.
     pub fn developer_switches_shown(&self) -> bool {
         self.developer.get()
     }
@@ -486,9 +488,9 @@ impl Ui {
     /// The developer declaration turned on or off on the settings page: saved (`"yes"`, or the
     /// key's lines removed), and so for the rest of this run whether or not the save went
     /// through, a failure said at the top, as the boxes' are. A gate
-    /// ([`Self::developer_switches_shown`], where no switch hangs yet), and with the agent
-    /// harness the gate of how to use the Lab directly ([`Self::lab_entries_shown`]), whose
-    /// words are painted again at once.
+    /// ([`Self::developer_switches_shown`]: the developer settings show or go at once), and with
+    /// the agent harness the gate of how to use the Lab directly ([`Self::lab_entries_shown`]),
+    /// whose words are painted again at once.
     pub fn set_developer(&self, declared: bool) {
         let saved = self.settings.save_developer(declared);
         self.developer.set(declared);
@@ -503,6 +505,7 @@ impl Ui {
         }
         self.settings_saved(saved);
         self.paint_lab_entries_gate();
+        workbench::paint::settings(self);
     }
 
     /// Whether the console shows a person how to use the Lab directly, the command lines of the
@@ -1410,6 +1413,34 @@ fn install_workbench(window: &WorkbenchWindow) {
     window.on_evidence_save(|| {
         if let Some(ui) = current() {
             workbench::actions::evidence_save(&ui);
+        }
+    });
+    // Runtime 0.12.197: the adb gate among the developer settings. A mode by its place among the
+    // three; an entry of the list, or a refused program's row, by its index.
+    window.on_gate_mode_picked(|index| {
+        let mode = usize::try_from(index).ok().and_then(|at| GateMode::ALL.get(at).copied());
+        if let (Some(ui), Some(mode)) = (current(), mode) {
+            workbench::actions::gate_mode_picked(&ui, mode);
+        }
+    });
+    window.on_gate_mode_back(|| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_mode_back_to_file(&ui);
+        }
+    });
+    window.on_gate_allow_remove(|index| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_allow_remove(&ui, index);
+        }
+    });
+    window.on_gate_allow_back(|| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_allow_back_to_file(&ui);
+        }
+    });
+    window.on_gate_allow_add(|index| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_allow_add(&ui, index);
         }
     });
     window.on_backend_touch_picked(|instance, index| {

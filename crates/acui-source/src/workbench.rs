@@ -117,6 +117,9 @@ use actingcommand_contract::{
 use actingcommand_runtime_client::{
     RuntimeChannel, RuntimeClient, RuntimeClientConfig, RuntimeClientError,
 };
+use actingcommand_runtime_config::adb_gate::{
+    ALLOW as GATE_ALLOW, MODE as GATE_MODE, SERVER_PORT as GATE_SERVER_PORT,
+};
 use actingcommand_runtime_config::emulator_host::NEXT_START as HOST_NEXT_START;
 use actingcommand_runtime_config::frame_retention::EVIDENCE_MAX_AGE_DAYS;
 use actingcommand_runtime_config::host::{PROCESS_IO_PRIORITY, PROCESS_MEMORY_PRIORITY};
@@ -135,6 +138,9 @@ use super::{
     RESUME_WITHOUT_BACKEND, RESUME_WITHOUT_RECONNECT, RUNTIME_RESULT_UNEXPECTED,
 };
 
+/// The adb gate the Runtime keeps (Runtime 0.12.197): how it stands and whom it refused, out of the
+/// settings' fact snapshot, and the changes of its two settings an instruction takes.
+pub mod adb_gate;
 pub mod backends;
 pub mod device;
 pub mod goal_records;
@@ -1195,6 +1201,19 @@ pub enum PauseMoment {
     /// `host/pause_expiry.rs:310-313, 347-348` at 51426808; `contracts/scheduling-pause.md:896,
     /// 1295-1303`). The application is back with the scheduler after its reconnect.
     BattleLeft,
+    /// `realtime_battle_let_go` (info, Runtime 0.12.197): this application's pause
+    /// [`TAKEOVER_RUNNING_OUT_PAUSE_REASON`] only stood beside the battle of another application of
+    /// its device, which a person resumed or paused since, so it was lifted before its deadline by
+    /// the same step (runtime-host `codes.rs:5023-5027`, `host/pause_expiry.rs:319-322, 352-357` at
+    /// 85472454). Whether the battle was over was not looked at.
+    BattleLetGo,
+    /// `realtime_hand_over_at_deadline` (info, Runtime 0.12.197): a realtime takeover reached its
+    /// deadline before anybody handed it over, its battle not seen over, so the Runtime did what a
+    /// hand-over does and put its own pause [`TAKEOVER_RUNNING_OUT_PAUSE_REASON`] in the hold's
+    /// place, one record for each application of the device (runtime-host `codes.rs:5028-5033`,
+    /// `host/realtime/at_deadline.rs:295-314` at 85472454). `cause`: the battle's own carries the
+    /// hand-over's warning, `realtime_hand_over_unresumed` or `_unwatched`, as its cause.
+    HandOverAtDeadline { cause: Option<String> },
 }
 
 impl PauseMoment {
@@ -1209,6 +1228,8 @@ impl PauseMoment {
             Self::ResumedWithoutBackend => RESUME_WITHOUT_BACKEND,
             Self::ResumedReconnectDeferred => RESUME_RECONNECT_DEFERRED,
             Self::BattleLeft => BATTLE_LEFT,
+            Self::BattleLetGo => BATTLE_LET_GO,
+            Self::HandOverAtDeadline { .. } => HAND_OVER_AT_DEADLINE,
         }
     }
 }
@@ -1220,10 +1241,14 @@ const PAUSE_LIFTED_NOT_QUIET: &str = "scheduling_pause_lifted_not_quiet";
 /// The record of a battle handed over and seen over, the host's own spelling (runtime-host
 /// `codes.rs:5008` at 51426808).
 const BATTLE_LEFT: &str = "realtime_battle_left";
+/// Runtime 0.12.197's two more of a realtime takeover's pause (runtime-host `codes.rs:5027, 5033` at
+/// 85472454).
+const BATTLE_LET_GO: &str = "realtime_battle_let_go";
+const HAND_OVER_AT_DEADLINE: &str = "realtime_hand_over_at_deadline";
 
 /// The moment of a pause's life `event` records ([`PauseMoment`]), read as `stop_marked` reads a
 /// record's outcome: a `runtime.lifecycle_observed` record of the Runtime's family whose public
-/// projection's outcome has one of the eight codes on top. Any other record is none, another code of
+/// projection's outcome has one of the ten codes on top. Any other record is none, another code of
 /// `device_state_observed` among them (the emulator watch's `emulator_autostart_skipped`, the idle
 /// check's `instance_idle_action`), and shows as before.
 /// #524 510a: the control a `client.action` record names (`client_control_id`, which its
@@ -1307,6 +1332,8 @@ fn moment_of(outcome: &Outcome) -> Option<PauseMoment> {
         RESUME_WITHOUT_BACKEND => PauseMoment::ResumedWithoutBackend,
         RESUME_RECONNECT_DEFERRED => PauseMoment::ResumedReconnectDeferred,
         BATTLE_LEFT => PauseMoment::BattleLeft,
+        BATTLE_LET_GO => PauseMoment::BattleLetGo,
+        HAND_OVER_AT_DEADLINE => PauseMoment::HandOverAtDeadline { cause: cause() },
         _ => return None,
     })
 }
@@ -1469,6 +1496,29 @@ const REST_HERE_TAKEN: &str = "instance_idle_rest_here_taken_meanwhile";
 const ADB_COMMAND_REFUSED: &str = "external_adb_command_refused";
 const ADB_SERVER_CHANGED: &str = "external_adb_server_changed";
 const ADB_REFUSAL: &str = "adb_refusal";
+/// What the Runtime records of the adb gate it keeps (Runtime 0.12.197; 85472454
+/// `contracts/runtime-config.md:2768-2802`; adb-gate-link `codes.rs:7-38`, catalog
+/// `contracts/outcome-codes/adb-gate-link.json`), and only while it keeps one, its adb server on a
+/// port of its own: every ten seconds what there is, each a `runtime.lifecycle_observed` record of
+/// the phase `device_state_observed` under the system's links, whose severity is its code's
+/// (runtime-host `host/adb_gate.rs:489-516`). None of it is a failure of the Runtime's. Of their
+/// values the public projection keeps the vocabulary words `adb_gate_refusal`, `adb_request` and
+/// `adb_gate_trouble` (contract `outcome/keys.rs:1176-1181`, `outcome.rs:933-939`); who, which
+/// process, the paths, the counts and the times it drops: who a refused program was is read from
+/// the fact `provider.adb_gate` ([`adb_gate::whom`]).
+const GATE_PROGRAM_REFUSED: &str = "adb_gate_program_refused";
+const GATE_REFUSALS_COUNTED: &str = "adb_gate_refusals_counted";
+const GATE_REFUSALS_OBSERVED: &str = "adb_gate_refusals_observed";
+const GATE_SERVER_CLOSED: &str = "adb_gate_server_closed";
+const GATE_SERVER_STARTED: &str = "adb_gate_server_started";
+const GATE_SERVER_TAKEN_ON: &str = "adb_gate_server_taken_on";
+const GATE_RELIEVED: &str = "adb_gate_relieved";
+const GATE_NEWS_LOST: &str = "adb_gate_news_lost";
+const GATE_NOT_STANDING: &str = "adb_gate_not_standing";
+const GATE_SERVER_UNREADY: &str = "adb_gate_server_unready";
+const GATE_REFUSAL: &str = "adb_gate_refusal";
+const GATE_REQUEST: &str = "adb_request";
+const GATE_TROUBLE: &str = "adb_gate_trouble";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -1690,6 +1740,38 @@ pub enum RuntimeNotice {
     /// machine's adb server was another process, or none, so every device's adb connection was
     /// dropped; the step failed, and a scheduled task is held at this first failure.
     AdbServerChanged,
+    /// `adb_gate_program_refused` (warning, Runtime 0.12.197): the adb gate refused a program for a
+    /// reason it had not refused it for before; once per program and reason. `refusal`: why, the
+    /// record's `adb_gate_refusal`; `request`: what it asked, its `adb_request`. Who it was, the
+    /// projection drops: the fact `provider.adb_gate` names it. For everyone, whatever the
+    /// developer declaration: this is where a person sees why another program's adb does not work.
+    GateProgramRefused { refusal: Option<String>, request: Option<String> },
+    /// `adb_gate_refusals_counted` (info): a program refused again, counted; at most once an hour
+    /// per program and reason. `refusal` as above, none for the programs counted together.
+    GateRefusalsCounted { refusal: Option<String> },
+    /// `adb_gate_refusals_observed` (info): the same of a program the gate let through though it
+    /// would have refused it, its mode being `observe`.
+    GateRefusalsObserved { refusal: Option<String> },
+    /// `adb_gate_server_closed` (warning): the gate ended an adb server that was not the real one
+    /// and had adb's own port.
+    GateServerClosed,
+    /// `adb_gate_server_started` (info): it had the installation's adb start the real server.
+    GateServerStarted,
+    /// `adb_gate_server_taken_on` (info): it found the real server running and went on with it.
+    GateServerTakenOn,
+    /// `adb_gate_relieved` (info): a new gate took an earlier one's place; the adb server ran on,
+    /// and other programs' connections through the earlier one were ended.
+    GateRelieved,
+    /// `adb_gate_news_lost` (warning): the gate had no room to keep some of what it did or
+    /// refused until the Runtime recorded it.
+    GateNewsLost,
+    /// `adb_gate_not_standing` (warning): for half a minute the gate has not answered, or not
+    /// had adb's own port. `trouble`: what is in the way, its `adb_gate_trouble`. While it does not
+    /// answer, nothing it refuses is recorded.
+    GateNotStanding { trouble: Option<String> },
+    /// `adb_gate_server_unready` (warning): for half a minute the real adb server has not listened
+    /// on its port. `trouble` as above.
+    GateServerUnready { trouble: Option<String> },
 }
 
 impl RuntimeNotice {
@@ -1734,6 +1816,16 @@ impl RuntimeNotice {
             Self::RestHereTakenMeanwhile => REST_HERE_TAKEN,
             Self::AdbCommandRefused { .. } => ADB_COMMAND_REFUSED,
             Self::AdbServerChanged => ADB_SERVER_CHANGED,
+            Self::GateProgramRefused { .. } => GATE_PROGRAM_REFUSED,
+            Self::GateRefusalsCounted { .. } => GATE_REFUSALS_COUNTED,
+            Self::GateRefusalsObserved { .. } => GATE_REFUSALS_OBSERVED,
+            Self::GateServerClosed => GATE_SERVER_CLOSED,
+            Self::GateServerStarted => GATE_SERVER_STARTED,
+            Self::GateServerTakenOn => GATE_SERVER_TAKEN_ON,
+            Self::GateRelieved => GATE_RELIEVED,
+            Self::GateNewsLost => GATE_NEWS_LOST,
+            Self::GateNotStanding { .. } => GATE_NOT_STANDING,
+            Self::GateServerUnready { .. } => GATE_SERVER_UNREADY,
         }
     }
 }
@@ -1747,7 +1839,8 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the thirty-eight codes on top. Any other
+/// family whose public projection's outcome has one of the forty-eight codes on top (the ten of the
+/// adb gate's since Runtime 0.12.197, under the system's links). Any other
 /// record is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1768,6 +1861,8 @@ pub fn runtime_notice(event: &ProjectedEvent) -> Option<RuntimeNotice> {
 /// `None` for any other code.
 fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
     let cause = outcome.value(FAILURE_CODE).and_then(|value| value.as_str()).map(str::to_owned);
+    let word =
+        |key: &str| outcome.value(key).and_then(|value| value.as_str()).map(str::to_owned);
     Some(match outcome.code().as_str() {
         PROBE_FAILED => RuntimeNotice::ProbeFailed { cause },
         PROBE_PASSED => RuntimeNotice::ProbePassed { cause },
@@ -1851,6 +1946,19 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
             RuntimeNotice::AdbCommandRefused { refusal: refusal.map(str::to_owned) }
         }
         ADB_SERVER_CHANGED => RuntimeNotice::AdbServerChanged,
+        GATE_PROGRAM_REFUSED => RuntimeNotice::GateProgramRefused {
+            refusal: word(GATE_REFUSAL),
+            request: word(GATE_REQUEST),
+        },
+        GATE_REFUSALS_COUNTED => RuntimeNotice::GateRefusalsCounted { refusal: word(GATE_REFUSAL) },
+        GATE_REFUSALS_OBSERVED => RuntimeNotice::GateRefusalsObserved { refusal: word(GATE_REFUSAL) },
+        GATE_SERVER_CLOSED => RuntimeNotice::GateServerClosed,
+        GATE_SERVER_STARTED => RuntimeNotice::GateServerStarted,
+        GATE_SERVER_TAKEN_ON => RuntimeNotice::GateServerTakenOn,
+        GATE_RELIEVED => RuntimeNotice::GateRelieved,
+        GATE_NEWS_LOST => RuntimeNotice::GateNewsLost,
+        GATE_NOT_STANDING => RuntimeNotice::GateNotStanding { trouble: word(GATE_TROUBLE) },
+        GATE_SERVER_UNREADY => RuntimeNotice::GateServerUnready { trouble: word(GATE_TROUBLE) },
         _ => return None,
     })
 }
@@ -2302,6 +2410,11 @@ impl ConfigEdit {
         self.0
             .iter()
             .map(|change| match &change.value {
+                // The adb gate's list names programs by their paths, which have the user's folder
+                // name in them: how many, not which.
+                Some(serde_json::Value::Array(entries)) if adb_gate::names_programs(&change.key) => {
+                    format!("{} = {} programs", change.key, entries.len())
+                }
                 Some(value) => format!("{} = {value}", change.key),
                 None => format!("{} back to the file", change.key),
             })
@@ -3006,6 +3119,10 @@ pub struct ConfigRead {
     /// whether it takes [`rules::IdleChoice::RestAtHome`] ([`ConfigRead::idle_offer`]). `Err` when
     /// its build manifest does not read: why, for the log.
     pub config_revision: Result<u64, String>,
+    /// Runtime 0.12.197: how the adb gate stands and whom it refused, the runtime fact
+    /// `provider.adb_gate` ([`adb_gate::read`]). Read whatever the developer declaration: the
+    /// warning of a refused program, which names who it was from it, is for everyone.
+    pub adb_gate: adb_gate::GateRead,
 }
 
 /// What a snapshot says of the settings the console shows, by the Runtime's own tiers of
@@ -3025,6 +3142,16 @@ pub struct SettingsRead {
     /// The snapshot has a row of an instance's touch or capture backend: its Runtime is 0.12.39
     /// or later, which has those keys (HS-1), and takes a change of `start_emulator` (R-3).
     backend_rows: bool,
+    /// Runtime 0.12.197: the entries of `adb_gate.allow` in effect, as the Runtime's parser reads
+    /// them ([`adb_gate::allow_read`]); `None` while the snapshot has no row of it that reads.
+    gate_allow: Option<adb_gate::AllowRead>,
+}
+
+impl SettingsRead {
+    /// The entries of `adb_gate.allow` in effect, while its row reads.
+    pub fn gate_allow(&self) -> Option<&adb_gate::AllowRead> {
+        self.gate_allow.as_ref()
+    }
 }
 
 /// A `config.parameters` row of a setting the console shows, or naming no key, that does
@@ -3229,6 +3356,11 @@ impl SettingsRead {
             self.backend_rows = true;
             return;
         }
+        // Runtime 0.12.197: the adb gate's list is read whole as well, by the Runtime's own parser,
+        // for the settings page's editor of it; its row shows only as set or not.
+        if row.name == KeyName::Exact(GATE_ALLOW) {
+            self.gate_allow = Some(adb_gate::allow_read(&parameter.value));
+        }
         let shown = ShownParameter {
             value,
             source: setting_source(parameter.source),
@@ -3293,17 +3425,28 @@ pub enum SettingName {
     /// a daily key since Runtime 0.12.165): the performance panel's own row, never a row of the
     /// settings page; named for a start report that names it.
     HostNextStart,
+    /// Runtime 0.12.197, the console tier `developer` (runtime-config `ui_tier.rs:123-127` at
+    /// 85472454; `contracts/runtime-config.md:4015-4017`): the port the adb server listens on, which
+    /// only the configuration file changes, at the next start; what becomes of a program the adb
+    /// gate does not pass; and the programs it lets through, both settable.
+    AdbServerPort,
+    AdbGateMode,
+    AdbGateAllow,
     /// A key of the tiers this file has no name for: its key-table name (a per-instance
     /// one's member), for the log only. A start report's key the key table does not have is
     /// one too, by the key itself.
     Unnamed(String),
 }
 
-/// The console's two tiers that show.
+/// The console's tiers that show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingTier {
     Daily,
     Advanced,
+    /// Runtime 0.12.197 (`contracts/runtime-config.md:3988-3991`): shown only to a person who
+    /// declared to this console that they are a developer; that declaration is the console's own,
+    /// and its settings page is the gate (`Ui::developer_switches_shown`).
+    Developer,
 }
 
 /// A setting's value as the settings page has it.
@@ -3331,6 +3474,7 @@ fn shown_tier(key: &str) -> Option<SettingTier> {
     match ui_tier(key) {
         UiTier::Daily => Some(SettingTier::Daily),
         UiTier::Advanced => Some(SettingTier::Advanced),
+        UiTier::Developer => Some(SettingTier::Developer),
         UiTier::Hidden => None,
     }
 }
@@ -3353,6 +3497,9 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::PerInstance(TOUCH_BACKEND) => SettingName::TouchBackend,
         KeyName::PerInstance(CAPTURE_BACKEND) => SettingName::CaptureBackend,
         KeyName::Exact(HOST_NEXT_START) => SettingName::HostNextStart,
+        KeyName::Exact(GATE_SERVER_PORT) => SettingName::AdbServerPort,
+        KeyName::Exact(GATE_MODE) => SettingName::AdbGateMode,
+        KeyName::Exact(GATE_ALLOW) => SettingName::AdbGateAllow,
         KeyName::Exact(other) | KeyName::PerInstance(other) => {
             SettingName::Unnamed(other.to_owned())
         }
@@ -3410,6 +3557,7 @@ fn settings_read(records: &[RuntimeFactRecord]) -> Option<SettingsRead> {
         unread: Vec::new(),
         quiet: BTreeMap::new(),
         backend_rows: false,
+        gate_allow: None,
     };
     for record in sections {
         let section = record.key.as_str();
@@ -3538,8 +3686,15 @@ impl PresetProblem {
 /// #524 510b: the facts the configuration's read looks at (`config_read`): every
 /// `config.parameters.*` row (the preset, the settings, the device groups, the idle action and the
 /// backends), the host's online overrides, and each instance's backend self-check facts.
-const CONFIG_FACT_PREFIXES: [&str; 3] =
-    [CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_OVERRIDES_FACT_KEY, backends::SELFCHECK_PREFIX];
+/// The facts the settings' read looks at, by their keys' prefixes: the configuration, its online
+/// values, each device's self-check, and how the adb gate stands (Runtime 0.12.197,
+/// `provider.adb_gate`).
+const CONFIG_FACT_PREFIXES: [&str; 4] = [
+    CONFIG_PARAMETERS_FACT_PREFIX,
+    CONFIG_OVERRIDES_FACT_KEY,
+    backends::SELFCHECK_PREFIX,
+    adb_gate::FACT_KEY,
+];
 
 fn config_read(
     epoch: String,
@@ -3560,6 +3715,7 @@ fn config_read(
         device_kinds: backends::drives(&snapshot.records),
         idle_rows: rest_gap::idle_rows(&snapshot.records),
         config_revision,
+        adb_gate: adb_gate::read(&snapshot.records),
     }
 }
 
@@ -4085,6 +4241,35 @@ mod tests {
         assert!(record.value("pause_reason").is_none());
         assert_eq!(PauseMoment::BattleLeft.code(), "realtime_battle_left");
         assert_eq!(moment_of(&record), Some(PauseMoment::BattleLeft));
+    }
+
+    /// Runtime 0.12.197: a pause kept beside another application's battle that a person let go,
+    /// and a takeover handed over at its deadline, the battle's own with the hand-over's warning as
+    /// its cause (runtime-host `host/pause_expiry.rs:352-357`, `host/realtime/at_deadline.rs:
+    /// 300-313` at 85472454), as the ledger window reads them.
+    #[test]
+    fn a_battle_let_go_and_a_hand_over_at_the_deadline_are_moments_of_the_pause() {
+        let let_go = Outcome::new(host("realtime_battle_let_go"))
+            .pause_reason("takeover.running_out")
+            .pause_stage(InstancePauseStage::Released)
+            .codes_only();
+        assert_eq!(PauseMoment::BattleLetGo.code(), "realtime_battle_let_go");
+        assert_eq!(moment_of(&let_go), Some(PauseMoment::BattleLetGo));
+        let warning = Outcome::new(host("realtime_hand_over_unresumed"));
+        let own = Outcome::new(host("realtime_hand_over_at_deadline"))
+            .pause_reason("agent.realtime")
+            .caused_by(warning)
+            .codes_only();
+        let cause = Some("realtime_hand_over_unresumed".to_owned());
+        assert_eq!(moment_of(&own), Some(PauseMoment::HandOverAtDeadline { cause }));
+        let beside = Outcome::new(host("realtime_hand_over_at_deadline"))
+            .pause_reason("agent.realtime")
+            .codes_only();
+        assert_eq!(moment_of(&beside), Some(PauseMoment::HandOverAtDeadline { cause: None }));
+        assert_eq!(
+            PauseMoment::HandOverAtDeadline { cause: None }.code(),
+            "realtime_hand_over_at_deadline"
+        );
     }
 
     #[test]
@@ -4780,6 +4965,113 @@ mod tests {
         assert_eq!(notice_of(&stopped), None);
     }
 
+    /// Runtime 0.12.197: the ten records of the adb gate the Runtime keeps, each with the values
+    /// the catalog gives it (`contracts/outcome-codes/adb-gate-link.json` at 85472454), as the
+    /// ledger window reads them: the projection keeps the reason, the request and what is in the
+    /// way, and drops who, where, which process, how often and when.
+    #[test]
+    fn the_adb_gates_records_say_why_and_never_who() {
+        let words = |text: &str| Some(text.to_owned());
+        for (code, category, values, notice) in [
+            (
+                "adb_gate_program_refused",
+                "warning",
+                serde_json::json!({
+                    "adb_gate_refusal": "not_listed",
+                    "adb_request": "looks_at_devices",
+                    "adb_path": "tools/platform-tools/adb.exe",
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "program": "apps/speaker.exe",
+                    "actual_sha256": format!("sha256:{}", "ab".repeat(32)),
+                }),
+                RuntimeNotice::GateProgramRefused {
+                    refusal: words("not_listed"),
+                    request: words("looks_at_devices"),
+                },
+            ),
+            (
+                "adb_gate_refusals_counted",
+                "info",
+                serde_json::json!({
+                    "count": 4,
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "adb_gate_refusal": "other_adb",
+                    "program": "apps/speaker.exe",
+                }),
+                RuntimeNotice::GateRefusalsCounted { refusal: words("other_adb") },
+            ),
+            (
+                "adb_gate_refusals_observed",
+                "info",
+                serde_json::json!({"count": 2, "at_unix_ms": 1_766_000_000_000_u64}),
+                RuntimeNotice::GateRefusalsObserved { refusal: None },
+            ),
+            (
+                "adb_gate_server_closed",
+                "warning",
+                serde_json::json!({
+                    "pid": 4_100,
+                    "program": "apps/other/adb.exe",
+                    "adb_port": 5037,
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "count": 1,
+                }),
+                RuntimeNotice::GateServerClosed,
+            ),
+            (
+                "adb_gate_server_started",
+                "info",
+                serde_json::json!({"pid": 4_200, "adb_port": 5038, "at_unix_ms": 1_766_000_000_000_u64}),
+                RuntimeNotice::GateServerStarted,
+            ),
+            (
+                "adb_gate_server_taken_on",
+                "info",
+                serde_json::json!({"pid": 4_200, "adb_port": 5038, "at_unix_ms": 1_766_000_000_000_u64}),
+                RuntimeNotice::GateServerTakenOn,
+            ),
+            (
+                "adb_gate_relieved",
+                "info",
+                serde_json::json!({"pid": 4_300, "at_unix_ms": 1_766_000_000_000_u64, "replaced_pid": 4_000}),
+                RuntimeNotice::GateRelieved,
+            ),
+            (
+                "adb_gate_news_lost",
+                "warning",
+                serde_json::json!({"pid": 4_300, "count": 12}),
+                RuntimeNotice::GateNewsLost,
+            ),
+            (
+                "adb_gate_not_standing",
+                "warning",
+                serde_json::json!({"adb_gate_trouble": "port_other_program", "pid": 4_100}),
+                RuntimeNotice::GateNotStanding { trouble: words("port_other_program") },
+            ),
+            (
+                "adb_gate_server_unready",
+                "warning",
+                serde_json::json!({"adb_gate_trouble": "server_not_started"}),
+                RuntimeNotice::GateServerUnready { trouble: words("server_not_started") },
+            ),
+        ] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": values,
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            for dropped in
+                ["program", "actual_sha256", "adb_path", "pid", "count", "at_unix_ms", "adb_port"]
+            {
+                assert!(projected.value(dropped).is_none(), "{code} {dropped}");
+            }
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
+    }
+
     #[test]
     fn a_denied_pause_or_a_refused_record_set_nothing() {
         assert_eq!(
@@ -5139,7 +5431,52 @@ mod tests {
             device_kinds: super::backends::drives(&records),
             idle_rows: super::rest_gap::idle_rows(&records),
             config_revision: Ok(58),
+            adb_gate: super::adb_gate::read(&records),
         }
+    }
+
+    /// Runtime 0.12.197: the adb gate's three keys are of the tier `developer`, each a named row of
+    /// it, the list read whole by the Runtime's parser beside its row; every other tier keeps its
+    /// rows as before, and a hidden key stays hidden.
+    #[test]
+    fn the_adb_gates_keys_are_developer_rows() {
+        use super::{shown_tier, SettingName, SettingTier, ShownValue};
+        for key in ["adb_gate.server_port", "adb_gate.mode", "adb_gate.allow"] {
+            assert_eq!(shown_tier(key), Some(SettingTier::Developer), "{key}");
+        }
+        assert_eq!(shown_tier("mumu_root"), Some(SettingTier::Advanced));
+        assert_eq!(shown_tier("scheduling.blackout.host"), Some(SettingTier::Daily));
+        assert_eq!(shown_tier("scheduling.realtime.resume_rounds"), None);
+        let records = vec![parameters(
+            "adb_gate",
+            vec![
+                parameter("adb_gate.server_port", FactScalar::Integer(5037)),
+                parameter("adb_gate.mode", FactScalar::String("enforce".to_owned())),
+                parameter("adb_gate.allow", FactScalar::String("[]".to_owned())),
+            ],
+        )];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty(), "{:?}", settings.unread());
+        let rows = settings.rows(&[]);
+        let developer: Vec<_> = rows
+            .iter()
+            .filter(|setting| setting.tier == SettingTier::Developer)
+            .map(|setting| (setting.name.clone(), setting.value.clone()))
+            .collect();
+        assert_eq!(
+            developer,
+            [
+                (SettingName::AdbServerPort, ShownValue::Number(5037)),
+                (SettingName::AdbGateMode, ShownValue::Word("enforce".to_owned())),
+                (SettingName::AdbGateAllow, ShownValue::Unset),
+            ]
+        );
+        assert_eq!(
+            settings.gate_allow(),
+            Some(&super::adb_gate::AllowRead::Read(Vec::new()))
+        );
+        // No record of the gate: the adb server on adb's own port keeps none.
+        assert_eq!(read_of(records).adb_gate, super::adb_gate::GateRead::NoRecord);
     }
 
     #[test]
