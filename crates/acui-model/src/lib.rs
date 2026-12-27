@@ -11,6 +11,9 @@
 //! `MAX_WIDTH`; a wider one may take more than one page, read by following the
 //! cursor, as the reply's byte limit may split any window.
 
+/// The agent harness: the settings file's `agent_harness` key, with the developer declaration the
+/// gate of how to use the Lab directly, with no words.
+pub mod agent_harness;
 /// The developer declaration: the settings file's `developer` key, a gate with no words.
 pub mod developer;
 /// A device row's "resume the whole instance" (#524 509x): its members one after another, and the

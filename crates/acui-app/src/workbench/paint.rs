@@ -86,6 +86,7 @@ use super::settings::{
     SettingLine, SettingsView, StartView, TableRow,
 };
 use super::stop::{CloseRefusal, CloseWhy, StopLine, StopSaid, TaskClose};
+use super::tools::LabEntries;
 use super::lift::{LiftSaid, TaskLifted};
 use super::switch::SwitchSaid;
 use super::tasks::{
@@ -3127,6 +3128,26 @@ pub fn autostart(ui: &Ui) {
     window.set_autostart_problem(problem.into());
     window.set_autostart_failed(failed);
     window.set_autostart_warning(warning);
+}
+
+/// The settings page's row under the Runtime of whether the root holds the Lab's entries for
+/// agents (MCP), as the newest `op status` says (`tools`, after `alive`): laid, left out when it
+/// was installed, or not read. Only shown: what the setup wizard laid stays as it is.
+pub fn lab_entries(ui: &Ui) {
+    let Some(window) = ui.workbench() else {
+        return;
+    };
+    let labels = ui.labels();
+    let value = match ui.model.borrow().lab_entries() {
+        Some(LabEntries::Laid) => labels.lab_entries_laid,
+        Some(LabEntries::LeftOut) => labels.lab_entries_left_out,
+        None => labels.lab_entries_unread,
+    };
+    window.set_lab_entries(SettingItem {
+        name: labels.lab_entries_setting.into(),
+        value: value.into(),
+        note: [labels.setting_view_only, labels.lab_entries_note].join(" · ").into(),
+    });
 }
 
 /// `template` with the settings `lines` names, each name once; nothing when it names none.
@@ -6639,7 +6660,10 @@ fn reason_words(ui: &Ui, labels: &Labels, class: ReasonClass, why: &str) -> Stri
         ReasonClass::FailureSetAside => labels.card_why_failure_set_aside,
         ReasonClass::AsleepBelowLine => labels.card_why_asleep_below_line,
         ReasonClass::RemedyValueInvalid => labels.card_why_remedy_value_invalid,
-        ReasonClass::PersonRequired => labels.card_why_person_required,
+        // How it is released names the Lab's command only while the console shows how to use
+        // the Lab directly (`Ui::lab_entries_shown`); the console has no button for it.
+        ReasonClass::PersonRequired if ui.lab_entries_shown() => labels.card_why_person_required,
+        ReasonClass::PersonRequired => labels.card_why_person_required_plain,
         ReasonClass::DeviceGroupWait => labels.card_why_device_group_wait,
         // Its end is the row's wake, which follows; its count is never shown.
         ReasonClass::Maintenance => labels.card_why_maintenance,

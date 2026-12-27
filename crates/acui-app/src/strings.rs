@@ -771,6 +771,9 @@ pub struct Labels {
     pub open_ledger: &'static str,
     pub add_instance: &'static str,
     pub add_instance_note: &'static str,
+    /// The same, while the console does not show how to use the Lab directly
+    /// (`Ui::lab_entries_shown`): no command of the Lab for a phone's application.
+    pub add_instance_note_plain: &'static str,
     /// Under an "+ Add Instance" that is off: which check of the console's paths found no
     /// installation folder (`workbench::add`'s `NoRoot`); `{}` the paths named.
     pub add_no_settings: &'static str,
@@ -906,6 +909,9 @@ pub struct Labels {
     pub add_lab_message: &'static str,
     pub add_lab_next: &'static str,
     pub add_lab_step: &'static str,
+    /// In place of the Lab's next steps while the console does not show how to use the Lab
+    /// directly (`Ui::lab_entries_shown`).
+    pub add_lab_next_hidden: &'static str,
     /// Under a prerequisite that names an installer operation not wrapped up: which (its kind's
     /// words and its id, or its id alone), then where to look: its journal, copied into the
     /// technical log as the panel read it, and its file (the path); or the file alone, when the
@@ -1157,6 +1163,10 @@ pub struct Labels {
     pub runners_done_backup: &'static str,
     pub runners_done_unchanged: &'static str,
     pub runners_restart_head: &'static str,
+    /// The same, and the interrupted change's head below, while the console does not show how to
+    /// use the Lab directly (`Ui::lab_entries_shown`): no command line, and where the switch is.
+    pub runners_restart_head_plain: &'static str,
+    pub runners_interrupted_plain: &'static str,
     pub runners_restart_warning: &'static str,
     pub runners_in_use: &'static str,
     pub runners_in_use_runners: &'static str,
@@ -1300,6 +1310,10 @@ pub struct Labels {
     /// and the line under it saying what it does.
     pub developer_declaration: &'static str,
     pub developer_note: &'static str,
+    /// Beside it: the agent harness's switch, in the setup wizard's words, and the line under it
+    /// saying what the two switches together do.
+    pub agent_harness_declaration: &'static str,
+    pub agent_harness_note: &'static str,
     /// What the settings page says instead of the Runtime's settings: no Runtime runs;
     /// none can be read now; none has come yet; the reads fail, or the Runtime reports no
     /// configuration. Or besides them: how many rows of them did not read.
@@ -2003,6 +2017,14 @@ pub struct Labels {
     pub autostart: &'static str,
     pub autostart_note: &'static str,
     pub autostart_reading: &'static str,
+    /// Under the Runtime too, only shown: whether the root holds the Lab's entries for agents
+    /// (MCP), as `op status` says. Its name, in grey after `setting_view_only` what it is, and
+    /// its value: laid; left out because neither box was ticked at the install; not read.
+    pub lab_entries_setting: &'static str,
+    pub lab_entries_note: &'static str,
+    pub lab_entries_laid: &'static str,
+    pub lab_entries_left_out: &'static str,
+    pub lab_entries_unread: &'static str,
     pub autostart_let_go: &'static str,
     pub autostart_on: &'static str,
     pub autostart_off: &'static str,
@@ -2189,6 +2211,9 @@ pub struct Labels {
     /// until a person deals with it and releases it with the Lab's `resume --dealt-with`; another
     /// instance on the same device has the device, so this one waits.
     pub card_why_person_required: &'static str,
+    /// The same, without the Lab's command, while the console does not show how to use the Lab
+    /// directly (`Ui::lab_entries_shown`).
+    pub card_why_person_required_plain: &'static str,
     pub card_why_device_group_wait: &'static str,
     /// The maintenance deferral (#524 509n); its end follows as the row's wake, and how many runs
     /// in a row met the page is not said.
@@ -4172,6 +4197,7 @@ pub const ZH: Labels = Labels {
     open_ledger: "排障与账本",
     add_instance: "+ 添加应用",
     add_instance_note: "应用：一台实例（一台模拟器或一部手机）上登录好的一个游戏；一台实例上可以有几个，左栏把它们排在所在的实例下面。「+ 添加应用」打开添加面板：能看这台机器上的模拟器、装着的游戏，以及现在能不能加；前提都满足时，在面板上按一次「添加」就加上模拟器上的应用。手机上的应用仍用 Runtime Tools 里的 actinglab instance add 添加（命令里的 instance 就是这里的应用）",
+    add_instance_note_plain: "应用：一台实例（一台模拟器或一部手机）上登录好的一个游戏；一台实例上可以有几个，左栏把它们排在所在的实例下面。「+ 添加应用」打开添加面板：能看这台机器上的模拟器、装着的游戏，以及现在能不能加；前提都满足时，在面板上按一次「添加」就加上模拟器上的应用。手机上的应用监控台还加不了：要用 Lab 的命令，在设置页勾上「我是开发者」或「已装智能体 harness」后，这里会写明",
     add_no_settings: "打不开添加面板：监控台的设置读不出，找不到安装文件夹（原因见上方红条）",
     add_no_exe: "打不开添加面板：设置文件没写 Runtime 的程序（actingd_exe）在哪，找不到安装文件夹",
     add_no_config: "打不开添加面板：设置文件没写 Runtime 的配置文件（actingd_config）在哪，找不到安装文件夹",
@@ -4263,6 +4289,7 @@ pub const ZH: Labels = Labels {
     add_lab_message: "Lab 说：{}",
     add_lab_next: "Lab 给的下一步（原样）：",
     add_lab_step: "· {}：{}",
+    add_lab_next_hidden: "Lab 还给了下一步要跑的命令；在设置页勾上「我是开发者」或「已装智能体 harness」后，这里会列出",
     add_operation: "没收尾的操作：{}，编号 {}",
     add_operation_id: "没收尾的操作：编号 {}",
     add_look_log: "它的操作记录已抄进技术日志（位置见窗口上方），原文件是 {}",
@@ -4450,6 +4477,8 @@ pub const ZH: Labels = Labels {
     runners_done_backup: "原来的配置留在 {}",
     runners_done_unchanged: "和已登记的一样，没有改",
     runners_restart_head: "没有改：这一步只有重启 Runtime 才收得下（{}）。监控台不替你做；要做的话，照这条命令自己跑：",
+    runners_restart_head_plain: "没有改：这一步只有重启 Runtime 才收得下（{}）。监控台不替你做；要做得用 Lab 的命令，在设置页勾上「我是开发者」或「已装智能体 harness」后，这里会写出那条命令",
+    runners_interrupted_plain: "停在半路（install_operation_interrupted，编号 {}）。监控台不替你做下一步；Lab 给的下一步是它的命令，在设置页勾上「我是开发者」或「已装智能体 harness」后，这里会列出",
     runners_restart_warning: "这一步要重启 Runtime，所有应用会停十来分钟",
     runners_in_use: "没有改：它正被用着（external_runner_in_use），在这些实例上：{}。配置文件和改之前一样，没有等也没有停什么；等这些运行结束再来",
     runners_in_use_runners: "正被用着的外部程序：{}",
@@ -4548,6 +4577,8 @@ pub const ZH: Labels = Labels {
     settings_appearance: "外观",
     developer_declaration: "我是开发者／我知道我在做什么",
     developer_note: "勾上后，监控台会显示只给开发者用的开关；不勾，这些开关不显示，保持默认。",
+    agent_harness_declaration: "已装智能体 harness（要用它做资源和目标）",
+    agent_harness_note: "这两项勾了任意一项，监控台就写出要你自己跑的 Lab 命令；都不勾就不写。只改监控台显示什么：Lab 给智能体的入口（MCP）装没装，是安装时定的，见「Runtime」里那一行。",
     settings_table_not_running: "Runtime 没有运行，看不到它的设置",
     settings_table_unreachable: "现在读不到 Runtime，看不到它的设置",
     settings_table_not_this_root: "在运行的 Runtime 不是这个安装文件夹的，不读它的设置，见上方红字",
@@ -5009,6 +5040,11 @@ pub const ZH: Labels = Labels {
     autostart: "自动拉起 Runtime",
     autostart_note: "没有正常关闭就不在了的 Runtime（崩溃、关窗、电脑重启）会被重新拉起；登录后才运行，重启或登录后第一次拉起要等约 5 分钟",
     autostart_reading: "正在读取…",
+    lab_entries_setting: "Lab 给智能体的入口（MCP）",
+    lab_entries_note: "智能体经 MCP 用 Lab 的两个程序（actinglab-mcp.exe 和 actingcommand-mcp-entry-g2.exe）；安装向导里「我是开发者」和「已装智能体 harness」都不勾就不装，之后的更新也不补",
+    lab_entries_laid: "装了",
+    lab_entries_left_out: "没装（安装时没勾）",
+    lab_entries_unread: "没读到",
     autostart_let_go: "待重新读取",
     autostart_on: "已开启",
     autostart_off: "未开启",
@@ -5131,6 +5167,7 @@ pub const ZH: Labels = Labels {
     card_why_asleep_below_line: "应用睡着，这个任务要用的资源还没回到触发线，到线再叫醒",
     card_why_remedy_value_invalid: "存的补救参数选了任务包里已经没有的选项，先不派；用 Lab 改对或清掉这个值就好",
     card_why_person_required: "停在一个要人处理的页面上，这个应用的任务都先不派；在实例上处理好以后，用 Lab 对这个应用 resume --dealt-with 放开",
+    card_why_person_required_plain: "停在一个要人处理的页面上，这个应用的任务都先不派；在实例上处理好以后要用 Lab 的命令放开它，监控台还没有这一步：在设置页勾上「我是开发者」或「已装智能体 harness」后，这里会写明",
     card_why_device_group_wait: "同一台实例上的另一个应用占着它，这个应用先等",
     card_why_maintenance: "游戏在维护，等一阵再试",
     card_why_runner_not_attached: "任务包要用的外部程序没有挂到这个应用上，挂上以前一直等着",
@@ -6718,6 +6755,7 @@ pub const EN: Labels = Labels {
     open_ledger: "Troubleshooting and Ledger",
     add_instance: "+ Add Application",
     add_instance_note: "An application is one game signed in on an instance, that is, an emulator or a phone; an instance may hold several, which the left column lists under it. \"+ Add Application\" opens the panel to add one: it shows this machine's emulators, the games installed and whether one can be added now, and with every prerequisite met one press of its Add adds an application on an emulator. An application on a phone is still added with actinglab instance add from the Runtime's Tools (the command's instance is an application here)",
+    add_instance_note_plain: "An application is one game signed in on an instance, that is, an emulator or a phone; an instance may hold several, which the left column lists under it. \"+ Add Application\" opens the panel to add one: it shows this machine's emulators, the games installed and whether one can be added now, and with every prerequisite met one press of its Add adds an application on an emulator. The console cannot add an application on a phone yet: that takes a command of the Lab, which shows here once \"I'm a developer\" or \"An agent harness is installed\" is ticked on the Settings page",
     add_no_settings: "The panel to add an application cannot open: the console's settings cannot be read, so there is no installation folder (the red bar above says why)",
     add_no_exe: "The panel to add an application cannot open: the settings file does not say where the Runtime's program (actingd_exe) is, so there is no installation folder",
     add_no_config: "The panel to add an application cannot open: the settings file does not say where the Runtime's configuration file (actingd_config) is, so there is no installation folder",
@@ -6809,6 +6847,7 @@ pub const EN: Labels = Labels {
     add_lab_message: "The Lab says: {}",
     add_lab_next: "The next steps the Lab gives, as it wrote them:",
     add_lab_step: "· {}: {}",
+    add_lab_next_hidden: "The Lab also gave next steps, commands of its own to run; they show here once \"I'm a developer\" or \"An agent harness is installed\" is ticked on the Settings page",
     add_operation: "The operation not wrapped up: {}, operation {}",
     add_operation_id: "The operation not wrapped up: operation {}",
     add_look_log: "Its journal is copied into the technical log (the top of the window says where); the file itself is {}",
@@ -6996,6 +7035,8 @@ pub const EN: Labels = Labels {
     runners_done_backup: "The configuration from before is kept at {}",
     runners_done_unchanged: "It is as registered already; nothing was changed",
     runners_restart_head: "Not changed: only a restart of the Runtime takes this ({}). The console does not do it; to do it, run this command yourself:",
+    runners_restart_head_plain: "Not changed: only a restart of the Runtime takes this ({}). The console does not do it; doing it takes a command of the Lab, which shows here once \"I'm a developer\" or \"An agent harness is installed\" is ticked on the Settings page",
+    runners_interrupted_plain: "Stopped half-way (install_operation_interrupted, operation {}). The console does not take the next step; the next steps the Lab gives are commands of its own, which show here once \"I'm a developer\" or \"An agent harness is installed\" is ticked on the Settings page",
     runners_restart_warning: "This step restarts the Runtime: every application stops for about ten minutes",
     runners_in_use: "Not changed: it is in use (external_runner_in_use), on these instances: {}. The configuration file is as it was before, nothing waited for or stopped; once those runs end, try again",
     runners_in_use_runners: "External runners in use: {}",
@@ -7094,6 +7135,8 @@ pub const EN: Labels = Labels {
     settings_appearance: "Appearance",
     developer_declaration: "I'm a developer / I know what I'm doing",
     developer_note: "Ticked, the console shows switches meant only for developers; unticked, they stay hidden and keep their defaults.",
+    agent_harness_declaration: "An agent harness is installed (to make resources and goals with it)",
+    agent_harness_note: "With either of these two ticked, the console shows the Lab's commands for you to run yourself; with neither, it does not. This changes only what the console shows: whether the Lab's entries for agents (MCP) are installed was decided at the install, as the line under Runtime says.",
     settings_table_not_running: "The Runtime is not running, so its settings cannot be seen",
     settings_table_unreachable: "The Runtime cannot be read right now, so its settings cannot be seen",
     settings_table_not_this_root: "The running Runtime is not this installation folder's, so its settings are not read; see the red words above",
@@ -7561,6 +7604,11 @@ pub const EN: Labels = Labels {
     autostart: "Start the Runtime again automatically",
     autostart_note: "A Runtime gone without a proper shutdown (a crash, a closed window, a restart of the computer) is started again; this runs only once you are signed in, and the first start after a restart or a sign-in takes about 5 minutes",
     autostart_reading: "Reading…",
+    lab_entries_setting: "The Lab's entries for agents (MCP)",
+    lab_entries_note: "The two programs an agent uses the Lab through, by MCP (actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe); left out when the setup wizard's \"I'm a developer\" and \"An agent harness is installed\" are both unticked, and not added by later updates",
+    lab_entries_laid: "Installed",
+    lab_entries_left_out: "Not installed (not ticked at the install)",
+    lab_entries_unread: "Not read",
     autostart_let_go: "To be read again",
     autostart_on: "On",
     autostart_off: "Off",
@@ -7683,6 +7731,7 @@ pub const EN: Labels = Labels {
     card_why_asleep_below_line: "The application sleeps until the resource this task uses is back at its trigger line",
     card_why_remedy_value_invalid: "A stored remedy value names an option the package no longer has; not dispatched until the value is set right or cleared with the Lab",
     card_why_person_required: "Stopped on a page only a person can handle, so none of this application's tasks is dispatched; deal with it on the instance, then release it with the Lab's resume --dealt-with for this application",
+    card_why_person_required_plain: "Stopped on a page only a person can handle, so none of this application's tasks is dispatched; once it is dealt with on the instance, releasing it takes a command of the Lab, which the console has no button for yet: it shows here once \"I'm a developer\" or \"An agent harness is installed\" is ticked on the Settings page",
     card_why_device_group_wait: "Another application on the same instance has the instance; this one waits",
     card_why_maintenance: "The game is under maintenance; it tries again in a while",
     card_why_runner_not_attached: "Its package needs an external program that is not attached to this application; it waits until one is",

@@ -39,6 +39,12 @@
 //! never run. A report is taken at any exit, and only a child that gave none failed. The page
 //! shows what the report says of the task; the rest of it goes in the log, so that the window
 //! shows where the log is when the rest says something is wrong (a Runtime not alive among it).
+//!
+//! And `op status`, with no operation id, right after `alive` in the same round: of it the
+//! settings page shows only whether the root does without the Lab's entries for agents (its MCP
+//! programs), as the setup wizard installed it (`acui_source::workbench::lab_answers::
+//! parse_lab_entries`). It only reads the root's installer state; it is not run while an
+//! installer operation is under way, as nothing here is.
 
 use std::fmt;
 use std::io::{self, Read};
@@ -49,10 +55,10 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 pub use acui_source::workbench::lab_answers::{
-    Displays, LastShutdown, NameTable, PackTable, PackUi, TaskState, WatchdogReport,
+    Displays, LabEntries, LastShutdown, NameTable, PackTable, PackUi, TaskState, WatchdogReport,
 };
 use acui_source::install_guard::{self, InstallState};
-use acui_source::workbench::lab_answers::{parse_packs, parse_watchdog};
+use acui_source::workbench::lab_answers::{parse_lab_entries, parse_packs, parse_watchdog};
 
 use super::read::panic_message;
 use crate::install::{ToolIssue, ToolPaths};
@@ -182,6 +188,37 @@ impl WatchdogRead {
                 matches!(report.task, TaskState::Differs | TaskState::Unread) || report.says_wrong()
             }
             Self::NoTool(_) | Self::Failed(_) | Self::NotThisRoot => true,
+        }
+    }
+}
+
+/// What one run of `op status` said of the Lab's entries for agents.
+pub enum EntriesRead {
+    /// It answered for a root the installer took.
+    Read(LabEntries),
+    /// This run cannot tell where the root's Lab is.
+    NoTool(ToolIssue),
+    Failed(ToolFailure),
+}
+
+impl EntriesRead {
+    /// The line the technical log gets about it.
+    pub fn log_line(&self) -> String {
+        match self {
+            Self::Read(LabEntries::Laid) => "op status: the Lab's entries for agents are laid".to_owned(),
+            Self::Read(LabEntries::LeftOut) => {
+                "op status: without [\"mcp\"], the Lab's entries for agents left out".to_owned()
+            }
+            Self::NoTool(issue) => format!("no op status: {issue}"),
+            Self::Failed(failure) => format!("no op status: {failure}"),
+        }
+    }
+
+    /// What the settings page shows: laid, left out, or not known (`None`).
+    pub fn entries(&self) -> Option<LabEntries> {
+        match self {
+            Self::Read(entries) => Some(*entries),
+            Self::NoTool(_) | Self::Failed(_) => None,
         }
     }
 }
@@ -319,6 +356,17 @@ fn run(paths: &Result<ToolPaths, ToolIssue>, state_root: &Path, commands: &Recei
             };
             let took = started.elapsed();
             report::post(THREAD, move || super::watchdog_read(ask, read, took));
+            // And whether the root does without the Lab's entries for agents, read the same way.
+            let started = Instant::now();
+            let read = match &held {
+                Some(state) => EntriesRead::Failed(install_under_way(state)),
+                None => match catch_unwind(AssertUnwindSafe(|| read_entries(paths))) {
+                    Ok(read) => read,
+                    Err(panic) => EntriesRead::Failed(ToolFailure::Panicked(panic_message(&*panic))),
+                },
+            };
+            let took = started.elapsed();
+            report::post(THREAD, move || super::entries_read(read, took));
         }
     }
 }
@@ -458,6 +506,28 @@ fn watchdog_answer(paths: &ToolPaths) -> Result<WatchdogReport, ToolFailure> {
         Err(_) if !ran.status.success() => Err(ran.refused()),
         Err(what) => Err(ToolFailure::Malformed(what)),
     }
+}
+
+fn read_entries(paths: &Result<ToolPaths, ToolIssue>) -> EntriesRead {
+    let paths = match paths {
+        Ok(paths) => paths,
+        Err(issue) => return EntriesRead::NoTool(issue.clone()),
+    };
+    match entries_answer(paths) {
+        Ok(entries) => EntriesRead::Read(entries),
+        Err(failure) => EntriesRead::Failed(failure),
+    }
+}
+
+/// `op status` with no operation id: the root's installer state (Runtime
+/// `crates/lab-rescue/src/install/status.rs`), of which only `adopted` and `without` are read
+/// (`parse_lab_entries`). It exits 0 with its answer; a refusal (an unreadable state among them)
+/// is a failure, and the page says it was not read.
+fn entries_answer(paths: &ToolPaths) -> Result<LabEntries, ToolFailure> {
+    let mut command = lab_command(paths)?;
+    command.args(["op", "status"]);
+    let stdout = run_tool(command, &paths.actinglab)?;
+    parse_lab_entries(&stdout).map_err(ToolFailure::Malformed)
 }
 
 /// The child's stdout when it exits 0.

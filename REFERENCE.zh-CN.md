@@ -1145,6 +1145,13 @@ Runtime 宿主，留下一个小的 v0.12 状态根（带端口的应用绑定�
 `developer = "yes"`；关掉删掉这个键的每一行（文件里本来就没有，就不写）。安装向导选项页勾了它，写的也是这一行。
 Lab 不读它。
 
+旁边是「已装智能体 harness（要用它做资源和目标）」，默认关，同样写成 `agent_harness = "yes"`。这两个开关开了任意一个，
+监控台才写出要人自己跑、它自己从不跑的 Lab 命令（外部程序要重启才收得下时的命令、改到半路时的下一步、添加面板里
+Lab 给的下一步、手机上的应用怎么加、停在要人处理的页面上的应用怎么放开）；都不开，这些地方只说勾上其中一个后
+会写出 Lab 的命令。它只改监控台显示什么。「Runtime」下面有一行只能看的：这一套装没装 Lab 给智能体的入口（MCP，即
+`actinglab-mcp.exe` 和 `actingcommand-mcp-entry-g2.exe` 两个程序），写「装了」「没装（安装时没勾）」（取 Lab 的
+`op status` 里的 `without`）或「没读到」；进设置页时和自动拉起那一行一起读。
+
 ```toml
 # zh | en
 lang = "zh"
@@ -1168,6 +1175,8 @@ preview_frame_gap_seconds = 5
 resume_elsewhere_reasons = []
 # 可选，只认 "yes"：开发者声明；没有这一行就是没声明；别的值黄字提示，按没声明处理
 developer = "yes"
+# 可选，只认 "yes"：已装智能体 harness，读法同 developer
+agent_harness = "yes"
 ```
 
 开台时读一次；下拉框一改，就只写这一个键：先重读文件，换掉这个键的最后一行（没有就追加一行），其余
@@ -1800,6 +1809,12 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
    限制：它从不拉起一个从没启动过的根，没勾「装完马上启动」时，这一套会一直停着，直到你自己启动它。最后是
    开发者声明，用主人的原话「我是开发者／我知道我在做什么」（默认不勾）：勾上，监控台设置文件在 `lang` 后面多写
    一行 `developer = "yes"`，监控台会显示只给开发者用的开关；不勾，文件里没有这个键。以后在监控台的设置页可以改。
+   再下面是「已装智能体 harness（要用它做资源和目标）」（默认不勾）：勾上，设置文件多写一行 `agent_harness = "yes"`。
+   这两项勾了任意一项，就照旧装 Lab 给智能体和人直接用的入口。两项都不勾：不铺 Tools 里的两个 MCP 程序
+   （`actinglab-mcp.exe`、`actingcommand-mcp-entry-g2.exe`），交给 Runtime 安装器时用 `adopt --mcp false`，它记下来，
+   以后的更新也不补；Lab 本身（`tools\actinglab.exe`）总是装。这时按「下一步」先问安装文件自己的 Lab（`help adopt`；
+   Tools 还没铺进安装位置时，像手机页那样先铺）能不能不装；Runtime 0.12.195 以前的 Lab 不能，页面就写明，不往下走：
+   勾上两项中的一项，或者换更新的安装文件。两项都不勾时，向导和监控台都不写 Lab 的命令行。
 10. **确认**：把安装位置、版本、游戏、用途（「MuMu 模拟器」「安卓真机」或两样都有，一项都没勾时写「只装核心部分，
     不建实例」）、勾了安卓真机时的手机（几部、它们的应用名，或者没有选、以后再加）、应用、选项、会建的文件夹和会写的
     文件列一遍（选的游戏或文字识别模型带许可文件时多一个 `licenses`；有应用又勾了启动和暂停时多一个
@@ -1824,7 +1839,9 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
     uninstall`；建过快捷方式的，列出路径；第 7 页铺下的 Tools（里面的 adb 可能还在后台开着，在重启电脑
     之前占着某个文件）；绑定手机在 `<根>\state\private` 里留下的东西：每次绑定之后，不管它答了什么，在那里找到的每个
     文件（绑定文件，或者写失败时留下的 `.tmp`），可能存着手机的序列号，不要发给别人；还有超时后留着在跑的绑定，它之后
-    可能还会往那里写；这些都随整个文件夹一起删。最后才是删除整个文件夹。
+    可能还会往那里写；这些都随整个文件夹一起删。最后才是删除整个文件夹。没装 Lab 的入口时（开发者声明和智能体
+    harness 都没勾），清单不写 Lab 的命令行：停 Runtime 只写监控台的「请求关闭」，看门狗写成在 Windows 的「任务计划程序」
+    里删掉那一项任务（「任务计划程序库」最上一层，名字以「ActingCommand Runtime watchdog」开头、说明里写着这个文件夹）。
 
 **装成什么样**：
 
@@ -1844,7 +1861,7 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
   actingd.config.json   Runtime 的配置
   install-wizard.config.json  带应用的完整配置（有应用又先暂停时才写，换上之后与上一行相同）
   actingd.config.json.prev-<毫秒>  不带应用的那份配置，第 14 步换上完整配置时由 `config replace` 留下
-  acui.toml             这一套监控台的设置（语言；勾了开发者声明时还有它）
+  acui.toml             这一套监控台的设置（语言；勾了开发者声明、智能体 harness 时还有它们）
   install-wizard.log    安装记录
 ```
 
@@ -1914,7 +1931,8 @@ install`）。没勾的步骤显示「跳过」。所有子程序都不开窗口
 
 **卸载**：没有卸载程序。先在这一套的监控台长按「请求关闭」停下 Runtime；开了「开机后自动运行」的，再运行
 `"<根>\tools\actinglab.exe" watchdog uninstall` 把看门狗关掉（监控台的设置页只能查看它）；
-然后删除整个 `<根>` 文件夹和向导建的快捷方式（完成页列出了它们）即可。
+然后删除整个 `<根>` 文件夹和向导建的快捷方式（完成页列出了它们）即可。没装 Lab 入口的，完成页改为写在「任务计划程序」
+里删掉看门狗那一项任务，同上。
 
 **命令行**：带子命令时不开窗口，输出写到调用它的控制台（Release 版是窗口程序，命令行模式会挂到父控制台上）。
 
@@ -1931,7 +1949,9 @@ acsetup install --set <安装集文件夹> --root <新的安装文件夹> --plan
 （`actingcommand.install-wizard-plan.v1`）：`language`（`zh` 或 `en`）、`games`（游戏文件夹名）、可选的
 `mumu_root`、`instances`（每台的 `index`、`alias`、`game`、`server`，可选 `touch_backend`、`capture_backend`、
 `start_emulator`、`confirmed_in_use`）和 `options`（`desktop_shortcut`、`start_menu_shortcut`、`watchdog`、
-`start_after_install`、`pause_first_start`、`developer`，缺省与窗口相同；没写 `developer` 就是没声明）。规则与窗口相同，不合规则就在写任何东西之前停下。
+`start_after_install`、`pause_first_start`、`developer`、`agent_harness`，缺省与窗口相同；没写 `developer` 就是没声明，
+没写 `agent_harness` 就是没装）。规则与窗口相同，不合规则就在写任何东西之前停下。`developer` 和 `agent_harness` 都没有时，
+检查的最后一步把 Tools 铺进新文件夹、问它的 Lab `help adopt`，`adopt` 不认 `--mcp` 的就在那里停下并写明。
 计划文件里不能写手机：带 `handsets` 的、或者有应用的 `device` 是手机的，都拒，因为手机要用窗口这一次运行自己的密钥盐
 算出的键来指认，这个盐不在任何文件里；手机只能从窗口装，窗口在同一次运行里列出手机、再绑定。所以命令行安装跳过第 7 步。
 

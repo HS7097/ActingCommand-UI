@@ -33,6 +33,9 @@
 //! declared, no line of it is not, any other value an unknown value and not declared. The
 //! settings page's switch writes `"yes"`, or removes every line of the key; it is a gate
 //! only (`Ui::developer_switches_shown`, which reads the switch as it stands now).
+//! And `agent_harness`, an agent harness installed (`acui_model::agent_harness`), read and
+//! written as `developer` is; with it the gate of how to use the Lab directly
+//! (`Ui::lab_entries_shown`).
 //!
 //! The file is kept line by line: a save reads it again, changes the last line
 //! of its one key (or appends one), keeps every other line byte for byte —
@@ -45,7 +48,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use acui_model::developer;
+use acui_model::{agent_harness, developer};
 use acui_source::place::{root_settings, RootSettings};
 use acui_source::workbench::pause_reason_valid;
 
@@ -175,6 +178,9 @@ pub struct Settings {
     /// The developer declaration (`acui_model::developer`): `developer = "yes"`; off when the
     /// file says nothing of it.
     pub developer: bool,
+    /// An agent harness installed (`acui_model::agent_harness`): `agent_harness = "yes"`; off
+    /// when the file says nothing of it.
+    pub agent_harness: bool,
 }
 
 impl Default for Settings {
@@ -191,6 +197,7 @@ impl Default for Settings {
             preview_frame_gap: MIN_FRAME_GAP,
             resume_elsewhere: ResumeElsewhere::default(),
             developer: false,
+            agent_harness: false,
         }
     }
 }
@@ -469,6 +476,13 @@ fn read(path: Option<PathBuf>, root_file: bool, chosen: Chosen) -> Loaded {
                     issues.push(unknown(developer::KEY));
                 }
             }
+            // The same for the agent harness.
+            agent_harness::KEY => {
+                settings.agent_harness = agent_harness::is_declared(value);
+                if !settings.agent_harness {
+                    issues.push(unknown(agent_harness::KEY));
+                }
+            }
             // Reasons the Runtime takes, or none known and an issue, which no other line of
             // the key undoes. The key in quotes is the same key in TOML, so it is this one too;
             // the value as written, before its quotes are stripped, since an array in quotes is
@@ -617,11 +631,23 @@ impl SettingsFile {
     /// wizard leaves it for a person who did not declare. A file with no such line is not
     /// written at all.
     pub fn save_developer(&self, declared: bool) -> Result<(), SettingsIssue> {
-        if declared {
-            self.save_key(developer::KEY, &format!("\"{}\"", developer::DECLARED))
+        self.save_switch(developer::KEY, developer::DECLARED, declared)
+    }
+
+    /// Writes the agent harness, and nothing else, as [`Self::save_developer`] writes its key:
+    /// installed, `agent_harness = "yes"`; not, every line of the key removed.
+    pub fn save_agent_harness(&self, installed: bool) -> Result<(), SettingsIssue> {
+        self.save_switch(agent_harness::KEY, agent_harness::DECLARED, installed)
+    }
+
+    /// One switch of the settings page: on, `key = "<value>"`; off, every line of `key` removed,
+    /// and a file with no such line not written at all.
+    fn save_switch(&self, key: &str, value: &str, on: bool) -> Result<(), SettingsIssue> {
+        if on {
+            self.save_key(key, &format!("\"{value}\""))
         } else {
             self.rewrite(|text| {
-                let kept = without_key(text, developer::KEY);
+                let kept = without_key(text, key);
                 (kept.len() != text.len()).then_some(kept)
             })
         }

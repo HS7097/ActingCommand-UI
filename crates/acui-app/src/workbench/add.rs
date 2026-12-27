@@ -1429,7 +1429,7 @@ fn undoing_text(undoing: &Undoing, labels: &Labels) -> String {
 
 /// What the last hold of "Hold to Undo This Add" came to, as shown under it: its sentences by its
 /// tone (`undo_tone`), and the Lab's own words under them whatever its end.
-fn undo_shown(came: &UndoCame, labels: &Labels, lang: Lang) -> ResultShown {
+fn undo_shown(came: &UndoCame, labels: &Labels, lang: Lang, entries: bool) -> ResultShown {
     let failed = |text: String| ResultShown { text, failed: true, warning: false, lab: String::new(), reread: false };
     match came {
         UndoCame::NotSent(why) => failed(why.in_lang(lang).to_owned()),
@@ -1440,7 +1440,7 @@ fn undo_shown(came: &UndoCame, labels: &Labels, lang: Lang) -> ResultShown {
                 text: run.said().in_lang(lang).to_owned(),
                 failed: tone == Tone::Failed,
                 warning: tone == Tone::Warning,
-                lab: run.lab().map(|lab| lab_text(lab, labels, lang)).unwrap_or_default(),
+                lab: run.lab().map(|lab| lab_text(lab, labels, lang, entries)).unwrap_or_default(),
                 reread: false,
             }
         }
@@ -1686,7 +1686,7 @@ struct Shown {
 /// The panel in the words of `labels`: what the newest read found, with what was picked on it; what
 /// is offered after an add, by the Runtime's state now; the add's button, what it does and why it is
 /// off; the run out, and what the last one came to.
-fn shown(state: &AddPanel, runtime: &RuntimeNow, labels: &Labels) -> Shown {
+fn shown(state: &AddPanel, runtime: &RuntimeNow, labels: &Labels, entries: bool) -> Shown {
     let lang = match labels.tongue {
         Language::Zh => Lang::Zh,
         Language::En => Lang::En,
@@ -1847,7 +1847,7 @@ fn shown(state: &AddPanel, runtime: &RuntimeNow, labels: &Labels) -> Shown {
         data.add_after = after_text(panel, game, picks.server.as_deref(), labels, lang).into();
     }
     if let Some(added) = &state.added {
-        let result = result_shown(added, labels, lang);
+        let result = result_shown(added, labels, lang, entries);
         data.result_title = match added.kind {
             Kind::Add => labels.add_result_title,
             Kind::Release => labels.add_release_result_title,
@@ -1874,7 +1874,7 @@ fn shown(state: &AddPanel, runtime: &RuntimeNow, labels: &Labels) -> Shown {
             data.undo_progress = undoing_text(undoing, labels).into();
         }
         if let Some(came) = &undo.came {
-            let result = undo_shown(came, labels, lang);
+            let result = undo_shown(came, labels, lang, entries);
             data.undo_result = result.text.into();
             data.undo_result_failed = result.failed;
             data.undo_result_warning = result.warning;
@@ -1966,7 +1966,7 @@ struct ResultShown {
 /// it answered, and under an interrupted add "read again". A release or a finish: its sentences by
 /// its tone (`Recovered::tone`), the Lab's own words under them whatever its end, and "read again"
 /// when it was interrupted itself.
-fn result_shown(added: &Added, labels: &Labels, lang: Lang) -> ResultShown {
+fn result_shown(added: &Added, labels: &Labels, lang: Lang, entries: bool) -> ResultShown {
     let failed = |text: String| ResultShown { text, failed: true, warning: false, lab: String::new(), reread: false };
     let run = match &added.came {
         Came::NotSent(why) => return failed(why.in_lang(lang).to_owned()),
@@ -1983,7 +1983,7 @@ fn result_shown(added: &Added, labels: &Labels, lang: Lang) -> ResultShown {
                 text: run.said().in_lang(lang).to_owned(),
                 failed: tone == Tone::Failed,
                 warning: tone == Tone::Warning,
-                lab: run.lab().map(|lab| lab_text(lab, labels, lang)).unwrap_or_default(),
+                lab: run.lab().map(|lab| lab_text(lab, labels, lang, entries)).unwrap_or_default(),
                 reread: run.interrupted(),
             };
         }
@@ -2005,7 +2005,7 @@ fn result_shown(added: &Added, labels: &Labels, lang: Lang) -> ResultShown {
         AddRun::Ran { result, .. } => result,
     };
     let sentence = result.said().map(|said| said.in_lang(lang).to_owned()).unwrap_or_default();
-    let lab = result.lab().map(|lab| lab_text(lab, labels, lang)).unwrap_or_default();
+    let lab = result.lab().map(|lab| lab_text(lab, labels, lang, entries)).unwrap_or_default();
     match result {
         AddResult::Added { .. } => {
             let mut lines = vec![sentence];
@@ -2034,13 +2034,17 @@ fn result_shown(added: &Added, labels: &Labels, lang: Lang) -> ResultShown {
 
 /// The Lab's own words of an answer: its outcome on one line, its message, and each next step it
 /// gives, by the console's words for it (else its name as the Lab wrote it) with its form as the
-/// Lab wrote it, a row of the Lab's as its words, any other as its JSON.
-fn lab_text(lab: &LabWords, labels: &Labels, lang: Lang) -> String {
+/// Lab wrote it, a row of the Lab's as its words, any other as its JSON. The next steps are the
+/// Lab's command lines for a person to run, so they show only with `entries`
+/// (`Ui::lab_entries_shown`); without, one line says the Lab gave some and where they show.
+fn lab_text(lab: &LabWords, labels: &Labels, lang: Lang, entries: bool) -> String {
     let mut lines = vec![fill(labels.add_lab_outcome, &[lab.outcome.as_str()])];
     if let Some(message) = &lab.message {
         lines.push(fill(labels.add_lab_message, &[message.as_str()]));
     }
-    if !lab.next.is_empty() {
+    if !lab.next.is_empty() && !entries {
+        lines.push(labels.add_lab_next_hidden.to_owned());
+    } else if !lab.next.is_empty() {
         lines.push(labels.add_lab_next.to_owned());
         for step in &lab.next {
             let form = match &step.lab_words {
@@ -2069,7 +2073,7 @@ pub fn paint(ui: &Ui) {
     let runtime = runtime_now(ui);
     let Shown { data, emulators, games, servers, notes, alias } = {
         let model = ui.model.borrow();
-        shown(model.add_panel(), &runtime, labels)
+        shown(model.add_panel(), &runtime, labels, ui.lab_entries_shown())
     };
     window.set_add(data);
     sync(window.get_add_emulator_rows(), emulators, |rows| window.set_add_emulator_rows(rows));

@@ -52,7 +52,7 @@ use super::stop::{Review, StopTarget, Stops};
 use super::lift::{Lifts, Request as LiftRequest};
 use super::switch::{Request, SwitchTarget, Switches};
 use super::tasks::{self, Listing, SwitchesNow, TasksNow, TasksView};
-use super::tools::{Displays, LastShutdown, NameTable, NamesRead, PackTable, WatchdogRead};
+use super::tools::{Displays, LabEntries, LastShutdown, NameTable, NamesRead, PackTable, WatchdogRead};
 use crate::ledger::resume::ResumeElsewhere;
 use crate::strings::{fill, Labels, Language};
 
@@ -441,6 +441,10 @@ pub struct Model {
     autostart: Autostart,
     /// How many runs of `watchdog status` were asked for.
     autostart_asks: u64,
+    /// Whether the root does without the Lab's entries for agents, as the newest `op status`
+    /// said (it runs after `alive`, as the settings page is gone to); `None` before one answered
+    /// and after one failed: not known.
+    lab_entries: Option<LabEntries>,
     /// #524 510a: who asked the Runtime to shut down, and when, as a watchdog report that came
     /// while it was not running says (`last_shutdown`); none once the link changes, so a report
     /// of an earlier stop never speaks for a later one.
@@ -638,6 +642,7 @@ impl Model {
             page: Page::Main,
             autostart: Autostart::NotAsked,
             autostart_asks: 0,
+            lab_entries: None,
             stopped_by: None,
             pictures: Pictures::default(),
             rescue: Rescue::default(),
@@ -792,6 +797,16 @@ impl Model {
     /// #524 510a: the link changed: what a report said of an earlier stop goes.
     pub fn forget_stopped_by(&mut self) {
         self.stopped_by = None;
+    }
+
+    /// What the newest `op status` said of the Lab's entries for agents; `None` when it failed.
+    pub fn apply_lab_entries(&mut self, entries: Option<LabEntries>) {
+        self.lab_entries = entries;
+    }
+
+    /// Whether the root does without the Lab's entries for agents; `None`: not known.
+    pub fn lab_entries(&self) -> Option<LabEntries> {
+        self.lab_entries
     }
 
     /// Whether a run of `watchdog status` may be asked for, the settings page being gone to:

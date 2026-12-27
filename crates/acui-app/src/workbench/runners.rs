@@ -998,7 +998,7 @@ fn paint_with(ui: &Ui, refill: bool) {
         let panel = model.runners_panel();
         let (data, rows) = shown(panel, labels);
         let (here, here_rows) = here_view(panel, labels);
-        let edit = edit_view(panel, labels);
+        let edit = edit_view(panel, labels, ui.lab_entries_shown());
         let paused = paused_of(panel, model.lifts());
         (data, rows, here, here_rows, edit, paused, model.online_epoch().is_some())
     };
@@ -1734,8 +1734,11 @@ fn changed_view(changed: &Changed, labels: &Labels) -> AnswerView {
     AnswerView { text, amber: amber_lines(&changed.shown, true, labels), ..AnswerView::default() }
 }
 
-/// What the Lab answered a plan or a change, by the Lab `program` that ran it.
-fn answer_view(answer: &ChangeAnswer, program: &Path, labels: &Labels) -> AnswerView {
+/// What the Lab answered a plan or a change, by the Lab `program` that ran it. The command lines
+/// of the Lab a person would run themselves (a restart's `config replace`, an interrupted
+/// change's next steps), which the console never runs, show only with `entries`
+/// (`Ui::lab_entries_shown`); without, the words say where the switch is that shows them.
+fn answer_view(answer: &ChangeAnswer, program: &Path, labels: &Labels, entries: bool) -> AnswerView {
     let lab = |outcome: &String| vec![fill(labels.runners_lab_outcome, &[outcome.as_str()])];
     match answer {
         ChangeAnswer::Planned(planned) => planned_view(planned, labels),
@@ -1750,6 +1753,14 @@ fn answer_view(answer: &ChangeAnswer, program: &Path, labels: &Labels) -> Answer
                 Some(problem) => format!("{code}, {problem}"),
                 None => code.clone(),
             };
+            if !entries {
+                return AnswerView {
+                    text: vec![fill(labels.runners_restart_head_plain, &[&codes])],
+                    warning: true,
+                    lab: lab(outcome),
+                    ..AnswerView::default()
+                };
+            }
             AnswerView {
                 text: vec![fill(labels.runners_restart_head, &[&codes])],
                 warning: true,
@@ -1775,8 +1786,14 @@ fn answer_view(answer: &ChangeAnswer, program: &Path, labels: &Labels) -> Answer
             ..AnswerView::default()
         },
         ChangeAnswer::Interrupted { operation_id, next, outcome } => {
-            let mut text = vec![fill(labels.runners_interrupted, &[operation_id.as_deref().unwrap_or("?")])];
-            text.extend(next.iter().map(|(_, words)| fill(labels.runners_next_step, &[&command_line(program, words)])));
+            let id = operation_id.as_deref().unwrap_or("?");
+            let text = if entries {
+                let mut text = vec![fill(labels.runners_interrupted, &[id])];
+                text.extend(next.iter().map(|(_, words)| fill(labels.runners_next_step, &[&command_line(program, words)])));
+                text
+            } else {
+                vec![fill(labels.runners_interrupted_plain, &[id])]
+            };
             AnswerView { text, failed: true, lab: lab(outcome), ..AnswerView::default() }
         }
         ChangeAnswer::Refused(refusal) => {
@@ -1804,7 +1821,7 @@ fn planned_view(planned: &Planned, labels: &Labels) -> AnswerView {
 }
 
 /// What a plan or a change came to, as the panel shows it.
-fn came_view(run: &Result<ChangeRun, String>, labels: &Labels, lang: Lang) -> AnswerView {
+fn came_view(run: &Result<ChangeRun, String>, labels: &Labels, lang: Lang, entries: bool) -> AnswerView {
     let failed = |text: String| AnswerView { text: vec![text], failed: true, ..AnswerView::default() };
     let warning = |text: String| AnswerView { text: vec![text], warning: true, ..AnswerView::default() };
     match run {
@@ -1819,7 +1836,7 @@ fn came_view(run: &Result<ChangeRun, String>, labels: &Labels, lang: Lang) -> An
         Ok(ChangeRun::LeftRunning { why, .. }) => {
             failed(format!("{}: {}", labels.runners_change_left_running, why.in_lang(lang)))
         }
-        Ok(ChangeRun::Ran { program, answer, .. }) => answer_view(answer, program, labels),
+        Ok(ChangeRun::Ran { program, answer, .. }) => answer_view(answer, program, labels, entries),
     }
 }
 
@@ -1891,7 +1908,7 @@ fn choices_of(edit: &Edit, listed: Option<&Listed>, labels: &Labels) -> (Vec<Add
     }
 }
 
-fn edit_view(panel: &RunnersPanel, labels: &Labels) -> EditShown {
+fn edit_view(panel: &RunnersPanel, labels: &Labels, entries: bool) -> EditShown {
     let Some(edit) = &panel.edit else {
         return EditShown {
             data: RunnerEditData::default(),
@@ -2005,7 +2022,7 @@ fn edit_view(panel: &RunnersPanel, labels: &Labels) -> EditShown {
         data.progress = fill(doing, &[&since]).into();
     }
     if let Some((_, run)) = &edit.came {
-        let view = came_view(run, labels, lang);
+        let view = came_view(run, labels, lang, entries);
         data.answer = view.text.join("\n").into();
         data.answer_failed = view.failed;
         data.answer_warning = view.warning;

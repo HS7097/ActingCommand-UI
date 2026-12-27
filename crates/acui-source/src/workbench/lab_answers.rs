@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! #524 509y: the two answers the console asks of its root's Lab (`actinglab --json`, in place of
+//! #524 509y: the answers the console asks of its root's Lab (`actinglab --json`, in place of
 //! the Runtime's old `actingctl`, which #434 retires), read as data: `packs`, the task names and
-//! what each game's standard pack declares, and `alive`, the watchdog's report of the root. Running
-//! the Lab stays in `acui-app` (`workbench::tools`); this is what it hands over, kept here so that
-//! it is tested. Nothing of it is a person's words.
+//! what each game's standard pack declares, `alive`, the watchdog's report of the root, and
+//! `op status`, of which only whether the root does without the Lab's entries for agents is read
+//! here ([`parse_lab_entries`]). Running the Lab stays in `acui-app` (`workbench::tools`); this is
+//! what it hands over, kept here so that it is tested. Nothing of it is a person's words.
 //!
 //! Each answer is the one JSON line the Lab prints (Runtime `contracts/lab-operations.json` at
 //! 5a14adc3, `packs` and `alive`): the operation's document with its `outcome` and, where any,
@@ -458,6 +459,47 @@ fn excerpt(text: &str) -> String {
     text.trim().chars().take(EXCERPT).collect()
 }
 
+/// The part of a build a root does without when it lacks the Lab's entries for agents, as
+/// `op status`'s `without` names it (Runtime `contracts/install-cli.md` at 287d6987, lines
+/// 3396-3397 and 3716-3719; `crates/lab-rescue/src/install/manifest.rs` `OptionalPart::Mcp`).
+pub const WITHOUT_MCP: &str = "mcp";
+
+/// Whether the root's Lab entries for agents (its MCP programs) are laid, as `op status` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabEntries {
+    /// The root does not do without them: `without` absent, or a list without `mcp`.
+    Laid,
+    /// The root does without them: they were left out when it was installed (`adopt` or `new`
+    /// with `--mcp false`), and every update keeps it so.
+    LeftOut,
+}
+
+/// `op status`'s one line (no operation id), read for whether the root does without the Lab's
+/// entries for agents: its `without` (Runtime `crates/lab-rescue/src/install/status.rs` at
+/// 287d6987, lines 371-375: `["mcp"]` on such a root, absent when there is none, and absent from
+/// every Lab before 0.12.195, whose roots all hold the entries). Only a root the installer took
+/// says either: one its answer does not call `adopted` (no `install\state.json`, line 353) is not
+/// known. A `without` that is not a list of words is not known either, never taken for "laid".
+pub fn parse_lab_entries(stdout: &[u8]) -> Result<LabEntries, String> {
+    let document: Value =
+        serde_json::from_slice(stdout).map_err(|error| format!("not JSON: {error}"))?;
+    match document.get("adopted") {
+        Some(Value::Bool(true)) => {}
+        Some(Value::Bool(false)) => return Err("the root is not adopted".to_owned()),
+        _ => return Err("the answer's `adopted` is not true or false".to_owned()),
+    }
+    let Some(without) = document.get("without") else {
+        return Ok(LabEntries::Laid);
+    };
+    let parts = without
+        .as_array()
+        .ok_or("`without` is not a list")?
+        .iter()
+        .map(|part| part.as_str().ok_or("a part of `without` is not a word"))
+        .collect::<Result<Vec<&str>, &str>>()?;
+    Ok(if parts.contains(&WITHOUT_MCP) { LabEntries::LeftOut } else { LabEntries::Laid })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,5 +653,45 @@ mod tests {
             .expect("a report");
         assert_eq!(failed.task, TaskState::Unread);
         assert!(parse_watchdog(br#"{"schema_version": "another"}"#).is_err());
+    }
+
+    /// `op status` with no operation id, in the members Runtime
+    /// `crates/lab-rescue/src/install/status.rs` (287d6987) writes, `without` given by `without`
+    /// (none: absent); the others abbreviated.
+    fn status(adopted: &str, without: Option<&str>) -> String {
+        let without = without.map_or_else(String::new, |without| format!(r#""without": {without},"#));
+        format!(
+            r#"{{"root": "X:\\Root", "layout": "single", "adopted": {adopted}, "live": null,
+               "unfinished": null, "last_operations": [], "leftovers": 0, {without}
+               "outcome": {{"code": "install_command_done", "category": "success"}}}}"#
+        )
+    }
+
+    #[test]
+    fn op_status_says_whether_the_lab_entries_are_laid_only_for_an_adopted_root() {
+        // A root that does without the MCP programs; one that does not, by a Lab of 0.12.195 or
+        // of before it alike (neither writes the member).
+        assert_eq!(parse_lab_entries(status("true", Some(r#"["mcp"]"#)).as_bytes()), Ok(LabEntries::LeftOut));
+        assert_eq!(parse_lab_entries(status("true", None).as_bytes()), Ok(LabEntries::Laid));
+        // A later part beside it, or alone.
+        assert_eq!(
+            parse_lab_entries(status("true", Some(r#"["mcp", "later"]"#)).as_bytes()),
+            Ok(LabEntries::LeftOut)
+        );
+        assert_eq!(parse_lab_entries(status("true", Some(r#"["later"]"#)).as_bytes()), Ok(LabEntries::Laid));
+        // Not known: a root not adopted, an answer without `adopted`, a `without` of another shape,
+        // and no JSON at all; never taken for laid.
+        for unknown in [
+            status("false", None),
+            status("false", Some(r#"["mcp"]"#)),
+            status("null", None),
+            status("true", Some(r#""mcp""#)),
+            status("true", Some("[1]")),
+            status("true", Some("null")),
+            "not json".to_owned(),
+            r#"{"outcome": {"code": "state_invalid", "category": "error"}}"#.to_owned(),
+        ] {
+            assert!(parse_lab_entries(unknown.as_bytes()).is_err(), "{unknown}");
+        }
     }
 }
