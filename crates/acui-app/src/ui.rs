@@ -1781,6 +1781,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_export_window_day(labels.export_window_day.into());
     global.set_export_window_week(labels.export_window_week.into());
     global.set_export_open_folder(labels.export_open_folder.into());
+    global.set_export_run(labels.export_run.into());
     global.set_card_show(labels.card_show.into());
     global.set_card_hide(labels.card_hide.into());
     global.set_continue_reading(labels.continue_reading.into());

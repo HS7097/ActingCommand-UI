@@ -235,6 +235,34 @@ pub struct Labels {
     /// The export's thread panicked; Explorer did not start.
     pub export_panicked: &'static str,
     pub export_open_failed: &'static str,
+    /// The screenshots an archive holds (`{}` how many); an answer that says nothing of what is in
+    /// it.
+    pub export_done_frames: &'static str,
+    pub export_done_unsaid: &'static str,
+    /// The parts a report could not read (`report_part_missing`): their list (`{}`), one part with
+    /// why, and one missing several times with how many.
+    pub export_missing: &'static str,
+    pub export_missing_item: &'static str,
+    pub export_missing_items: &'static str,
+    /// Workflow #467 RPT-2: one run's problem report, in the detail pane of an event that names a
+    /// run: the press; before a press, the run it exports (`{}` its id); the Lab at work (the id,
+    /// with screenshots or not, the seconds waited); the archive written (the id, its path, what is
+    /// in it); the ledger holding no such run (the id).
+    pub export_run: &'static str,
+    pub export_run_note: &'static str,
+    pub export_run_running: &'static str,
+    pub export_run_done: &'static str,
+    pub export_run_unknown: &'static str,
+    /// Why the press is not offered, when that is a failure: whether the Lab exports one run cannot
+    /// be told (`{}` why); this console's paths lead to no installation folder; no thread to ask on
+    /// (`{}` the system's words).
+    pub export_run_gate_unknown: &'static str,
+    pub export_run_no_root: &'static str,
+    pub export_run_gate_no_thread: &'static str,
+    /// `report_part` and `report_part_reason` (Runtime a07f72e6 `contracts/problem-report.md:
+    /// 414-415`) in words, by the wire token.
+    pub report_parts: [(&'static str, &'static str); 10],
+    pub report_part_reasons: [(&'static str, &'static str); 8],
     pub card_show: &'static str,
     pub card_hide: &'static str,
     pub continue_reading: &'static str,
@@ -3605,6 +3633,41 @@ pub const ZH: Labels = Labels {
     export_no_thread: "没有导出：导出用的线程起不来：{}",
     export_panicked: "导出的线程出错停了，不知道问题报告写成没有：{}",
     export_open_failed: "资源管理器打不开（{}）",
+    export_done_frames: "{} 张截图",
+    export_done_unsaid: "Lab 的回答没说里面有什么",
+    export_missing: "缺了：{}",
+    export_missing_item: "{}（{}）",
+    export_missing_items: "{} {} 份（{}）",
+    export_run: "只导这一趟的问题报告",
+    export_run_note: "只导出 {} 这一趟，成功的、没跑完的也行：步骤、得分和截图，存成一个压缩包放进你选的文件夹，不发送到任何地方。截图可能拍到玩家名和数字，不想带就取消勾选「带截图」。",
+    export_run_running: "正在导出 {} 这一趟的问题报告（{}），已等 {} 秒；Lab 最多读 2 分钟，然后写压缩包……",
+    export_run_done: "{} 这一趟的问题报告写好了：{}（{}）",
+    export_run_unknown: "没有导出：账本里没有 {} 这一趟运行（这个编号可能属于别的请求，不是一次运行），什么也没写",
+    export_run_gate_unknown: "问不出这个安装的 Lab 能不能只导一趟，所以没有给这个按钮：{}。关掉账本窗口再打开会再问一次",
+    export_run_no_root: "问不了 Lab 能不能只导一趟，所以没有给这个按钮：这个监控台的路径找不到安装文件夹（详情在技术日志里）",
+    export_run_gate_no_thread: "问不了 Lab 能不能只导一趟，所以没有给这个按钮：问它的线程起不来：{}",
+    report_parts: [
+        ("run_listing", "应用的运行列表"),
+        ("run_before", "最新一次之前的那次运行"),
+        ("run_status", "运行的状态"),
+        ("run_steps", "运行的步骤"),
+        ("run_geometry", "运行的画面尺寸记录"),
+        ("run_scores", "出错（或最后）那一步的识别得分"),
+        ("run_excerpt", "出错（或最后）那一步的诊断记录"),
+        ("frame", "截图"),
+        ("errors_view", "应用的错误视图"),
+        ("versions", "版本信息"),
+    ],
+    report_part_reasons: [
+        ("not_read_to_end", "没读完"),
+        ("budget_spent", "导出的时限到了"),
+        ("runtime_refused", "Runtime 没给出，可能已被清理"),
+        ("read_failed", "读的时候出错"),
+        ("not_recorded", "这一趟没留诊断记录"),
+        ("too_large", "太大，没读"),
+        ("unreadable", "读到的内容读不懂"),
+        ("search_windows_spent", "搜到最大范围还没到时段开头"),
+    ],
     card_show: "显示账本信息",
     card_hide: "收起账本信息",
     continue_reading: "读更早",
@@ -6202,6 +6265,41 @@ pub const EN: Labels = Labels {
     export_no_thread: "Not exported: no thread to export on: {}",
     export_panicked: "The export's thread stopped on an error; whether the problem report was written is not known: {}",
     export_open_failed: "Explorer could not be started ({})",
+    export_done_frames: "{} screenshots",
+    export_done_unsaid: "the Lab's answer does not say what is in it",
+    export_missing: "missing: {}",
+    export_missing_item: "{} ({})",
+    export_missing_items: "{}, {} of them ({})",
+    export_run: "Export the Problem Report of This Run",
+    export_run_note: "Exports the run {} alone, whatever it ended with: its steps, scores and screenshots, as one archive in a folder you choose; nothing is sent anywhere. Screenshots may show a player's name and numbers: untick \"With Screenshots\" to leave them out.",
+    export_run_running: "Exporting the problem report of the run {} ({}), {} s so far; the Lab reads for at most 2 minutes, then writes the archive…",
+    export_run_done: "Problem report of the run {} written: {} ({})",
+    export_run_unknown: "Not exported: the ledger holds no run {} (the id may be another request's, not a run's); nothing was written",
+    export_run_gate_unknown: "Whether this installation's Lab exports one run cannot be told, so the press is not offered: {}. Close the ledger window and open it again to ask again",
+    export_run_no_root: "Whether the Lab exports one run cannot be asked, so the press is not offered: this console's paths lead to no installation folder (the technical log has the details)",
+    export_run_gate_no_thread: "Whether the Lab exports one run cannot be asked, so the press is not offered: no thread to ask on: {}",
+    report_parts: [
+        ("run_listing", "an application's run listing"),
+        ("run_before", "the run before the newest"),
+        ("run_status", "the run's status"),
+        ("run_steps", "the run's steps"),
+        ("run_geometry", "the run's display geometry"),
+        ("run_scores", "the recognition scores of the failing (or last) step"),
+        ("run_excerpt", "the diagnostic records of the failing (or last) step"),
+        ("frame", "screenshots"),
+        ("errors_view", "an application's errors view"),
+        ("versions", "the versions"),
+    ],
+    report_part_reasons: [
+        ("not_read_to_end", "not read to its end"),
+        ("budget_spent", "the report's time ran out"),
+        ("runtime_refused", "not given by the Runtime, perhaps cleaned up"),
+        ("read_failed", "the read failed"),
+        ("not_recorded", "the run recorded none"),
+        ("too_large", "too large to read"),
+        ("unreadable", "what was read does not parse"),
+        ("search_windows_spent", "the search reached its widest range before the window's start"),
+    ],
     card_show: "Show Ledger Info",
     card_hide: "Hide Ledger Info",
     continue_reading: "Read Earlier",
@@ -8808,6 +8906,17 @@ impl Labels {
     /// An installer operation's kind in words, or the kind itself.
     pub fn operation_kind<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.add_kinds, wire).unwrap_or(wire)
+    }
+
+    /// #467: a problem report's part (`report_part`) in words, or the token itself.
+    pub fn report_part<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.report_parts, wire).unwrap_or(wire)
+    }
+
+    /// #467: why a problem report's part is missing (`report_part_reason`) in words, or the token
+    /// itself.
+    pub fn report_part_reason<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.report_part_reasons, wire).unwrap_or(wire)
     }
 }
 
