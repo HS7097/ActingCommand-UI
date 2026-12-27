@@ -117,6 +117,9 @@ export global Strings {
     in property <string> opt-pause-note;
     // Under the pause while the wizard's start is not chosen (the pause needs the start).
     in property <string> opt-pause-off-note;
+    // The developer declaration, in the owner's words, and the line under it.
+    in property <string> opt-developer;
+    in property <string> opt-developer-note;
     in property <string> open-console;
     in property <string> open-folder;
     in property <string> copy-error;
@@ -222,6 +225,7 @@ export global Wiz {
     in property <bool> opt-watchdog;
     in property <bool> opt-start;
     in property <bool> opt-pause;
+    in property <bool> opt-developer;
     // 10 Confirm.
     in property <[KeyValue]> summary;
     in property <string> confirm-note;
@@ -1165,6 +1169,19 @@ component OptionsPage inherits ScrollView {
         HorizontalLayout {
             padding-left: 26px;
             Caption { text: Wiz.opt-start ? Strings.opt-pause-note : Strings.opt-pause-off-note; }
+        }
+        // The developer declaration, unticked by default: a gate for the console's switches only
+        // a developer should see, written to its settings file (`console::settings_text`).
+        Tick {
+            text: Strings.opt-developer;
+            checked: Wiz.opt-developer;
+            toggled => {
+                Wiz.option-toggled(5);
+            }
+        }
+        HorizontalLayout {
+            padding-left: 26px;
+            Caption { text: Strings.opt-developer-note; }
         }
     }
 }

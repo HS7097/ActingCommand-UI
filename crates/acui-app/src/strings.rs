@@ -1202,6 +1202,10 @@ pub struct Labels {
     pub settings_advanced: &'static str,
     pub settings_runtime: &'static str,
     pub settings_appearance: &'static str,
+    /// Under how the windows look: the developer declaration's switch, in the owner's words,
+    /// and the line under it saying what it does.
+    pub developer_declaration: &'static str,
+    pub developer_note: &'static str,
     /// What the settings page says instead of the Runtime's settings: no Runtime runs;
     /// none can be read now; none has come yet; the reads fail, or the Runtime reports no
     /// configuration. Or besides them: how many rows of them did not read.
@@ -4289,6 +4293,8 @@ pub const ZH: Labels = Labels {
     settings_advanced: "高级",
     settings_runtime: "Runtime",
     settings_appearance: "外观",
+    developer_declaration: "我是开发者／我知道我在做什么",
+    developer_note: "勾上后，监控台会显示只给开发者用的开关；不勾，这些开关不显示，保持默认。",
     settings_table_not_running: "Runtime 没有运行，看不到它的设置",
     settings_table_unreachable: "现在读不到 Runtime，看不到它的设置",
     settings_table_not_this_root: "在运行的 Runtime 不是这个安装文件夹的，不读它的设置，见上方红字",
@@ -6704,6 +6710,8 @@ pub const EN: Labels = Labels {
     settings_advanced: "Advanced",
     settings_runtime: "Runtime",
     settings_appearance: "Appearance",
+    developer_declaration: "I'm a developer / I know what I'm doing",
+    developer_note: "Ticked, the console shows switches meant only for developers; unticked, they stay hidden and keep their defaults.",
     settings_table_not_running: "The Runtime is not running, so its settings cannot be seen",
     settings_table_unreachable: "The Runtime cannot be read right now, so its settings cannot be seen",
     settings_table_not_this_root: "The running Runtime is not this installation folder's, so its settings are not read; see the red words above",

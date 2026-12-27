@@ -212,6 +212,9 @@ pub struct Labels {
     pub opt_pause: &'static str,
     pub opt_pause_note: &'static str,
     pub opt_pause_off_note: &'static str,
+    /// The developer declaration, in the owner's words, and the line under it.
+    pub opt_developer: &'static str,
+    pub opt_developer_note: &'static str,
     /// The confirm page's line when instances are bound and the first start does not pause.
     pub key_attention: &'static str,
     pub attention_unpaused: &'static str,
@@ -231,7 +234,8 @@ pub struct Labels {
     pub key_files: &'static str,
     pub account_value: &'static str,
     pub accounts_none: &'static str,
-    pub options_short: [&'static str; 5],
+    /// The options ticked, in the options page's order, the developer declaration last.
+    pub options_short: [&'static str; 6],
     pub options_none: &'static str,
     pub folders_value: &'static str,
     /// After the folders, when a game chosen comes with licence files.
@@ -486,6 +490,8 @@ pub const ZH: Labels = Labels {
     opt_pause: "第一次启动时，先让所有应用暂停",
     opt_pause_note: "建议勾选。在监控台里看过每个应用都正常后，按「全部开始执勤」，ActingCommand 才会开始操作游戏。",
     opt_pause_off_note: "要先暂停，向导得先启动一次 ActingCommand，所以不勾「装完马上启动」时这一项用不了：你第一次启动 ActingCommand 时，应用会直接开始执勤。",
+    opt_developer: "我是开发者／我知道我在做什么",
+    opt_developer_note: "勾上后，监控台会显示只给开发者用的开关；不勾，这些开关不显示，保持默认。以后可以在监控台的「设置」里改。",
     key_attention: "注意",
     attention_unpaused: "第一次启动时不会先暂停：ActingCommand 一启动，应用就会开始执勤、操作游戏。",
 
@@ -507,6 +513,7 @@ pub const ZH: Labels = Labels {
         "开机后自动运行",
         "装完马上启动",
         "第一次启动先暂停所有应用",
+        "我是开发者／我知道我在做什么",
     ],
     options_none: "都不选",
     folders_value: "runtime、tools、ui、packages、vision、state",
@@ -743,6 +750,8 @@ pub const EN: Labels = Labels {
     opt_pause: "On the first start, keep every application paused",
     opt_pause_note: "Recommended. ActingCommand starts playing only after you check every application in the console and press \"Put All on Duty\".",
     opt_pause_off_note: "To pause first, the wizard has to start ActingCommand once, so this needs \"Start ActingCommand when setup finishes\": without it, the applications go on duty as soon as you first start ActingCommand.",
+    opt_developer: "I'm a developer / I know what I'm doing",
+    opt_developer_note: "Ticked, the console shows switches meant only for developers; unticked, they stay hidden and keep their defaults. You can change this later in the console's Settings.",
     key_attention: "Note",
     attention_unpaused: "The first start does not pause: as soon as ActingCommand starts, the applications go on duty and play the games.",
 
@@ -764,6 +773,7 @@ pub const EN: Labels = Labels {
         "Run automatically after sign-in",
         "Start when setup finishes",
         "Keep every application paused on the first start",
+        "I'm a developer / I know what I'm doing",
     ],
     options_none: "None",
     folders_value: "runtime, tools, ui, packages, vision, state",

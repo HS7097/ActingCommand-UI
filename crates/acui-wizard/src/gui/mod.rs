@@ -581,6 +581,8 @@ impl App {
         strings.set_opt_pause(l.opt_pause.into());
         strings.set_opt_pause_note(l.opt_pause_note.into());
         strings.set_opt_pause_off_note(l.opt_pause_off_note.into());
+        strings.set_opt_developer(l.opt_developer.into());
+        strings.set_opt_developer_note(l.opt_developer_note.into());
         strings.set_open_console(l.open_console.into());
         strings.set_open_folder(l.open_folder.into());
         strings.set_copy_error(l.copy_error.into());
@@ -1549,6 +1551,8 @@ impl App {
                     options.pause_first_start = options.start_after_install;
                 }
                 4 if options.start_after_install => options.pause_first_start = !options.pause_first_start,
+                // The developer declaration: a choice of its own, which no other option touches.
+                5 => options.developer = !options.developer,
                 _ => {}
             }
         }
@@ -2309,6 +2313,7 @@ fn paint_options(state: &State, wiz: &Wiz<'_>) {
     wiz.set_opt_watchdog(options.watchdog);
     wiz.set_opt_start(options.start_after_install);
     wiz.set_opt_pause(options.pause_first_start);
+    wiz.set_opt_developer(options.developer);
 }
 
 fn plan_of(state: &State) -> Plan {
@@ -2441,6 +2446,7 @@ fn paint_confirm(state: &State, wiz: &Wiz<'_>) {
         options.watchdog,
         options.start_after_install,
         options.pause_first_start && options.start_after_install,
+        options.developer,
     ]
     .iter()
     .zip(l.options_short)
