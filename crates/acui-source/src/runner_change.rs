@@ -331,8 +331,10 @@ pub struct Entry {
     pub args: Vec<String>,
     pub files: u64,
     pub files_sha256_written: u64,
-    /// The bytes of its files and its program.
-    pub bytes: u64,
+    /// The bytes of its files and its program; `None` where the Lab gives `null` or none, as
+    /// External runners' Lab of 0.12.194 does of a change made without a declaration (Runtime
+    /// PR 2406, whose update without one no longer reads the files).
+    pub bytes: Option<u64>,
     /// `listed` by the declaration, or `kept` as the configuration had it.
     pub file_list: String,
     pub device_access: DeviceAccess,
@@ -466,6 +468,14 @@ fn count(value: &Value, member: &str) -> Result<u64, String> {
     value.get(member).and_then(Value::as_u64).ok_or_else(|| lacks(member))
 }
 
+/// A count or `null` (or absent): `None` for either.
+fn maybe_count(value: &Value, member: &str) -> Result<Option<u64>, String> {
+    match value.get(member) {
+        None | Some(Value::Null) => Ok(None),
+        Some(found) => found.as_u64().map(Some).ok_or_else(|| lacks(member)),
+    }
+}
+
 /// A text or `null` (or absent): `None` for either.
 fn maybe_text(value: &Value, member: &str) -> Result<Option<String>, String> {
     match value.get(member) {
@@ -510,7 +520,7 @@ fn entry_of(line: &Value) -> Result<Option<Entry>, String> {
         args: texts(line, "args")?,
         files: count(line, "files")?,
         files_sha256_written: count(line, "files_sha256_written")?,
-        bytes: count(line, "bytes")?,
+        bytes: maybe_count(line, "bytes")?,
         file_list: text(line, "file_list")?.to_owned(),
         device_access: DeviceAccess::of(text(line, "device_access")?),
         max_ms: count(line, "max_ms")?,
@@ -1002,7 +1012,7 @@ mod tests {
         let shown = &planned.shown;
         assert_eq!((shown.action.as_str(), shown.runner.as_str(), shown.entry_sha256.as_deref()), ("add", ENGINE, Some(DIGEST)));
         let entry = shown.entry.as_ref().expect("the entry");
-        assert_eq!((entry.files, entry.bytes, entry.file_list.as_str(), entry.device_access.clone()), (4, 1234, "listed", DeviceAccess::Lent));
+        assert_eq!((entry.files, entry.bytes, entry.file_list.as_str(), entry.device_access.clone()), (4, Some(1234), "listed", DeviceAccess::Lent));
         assert_eq!(entry.args[3], "programs/engine");
         assert_eq!(shown.label.as_deref(), Some("Engine A"));
         assert_eq!(shown.describe.as_ref().and_then(|described| described.version.as_deref()), Some("1.2.3"));
@@ -1044,11 +1054,29 @@ mod tests {
         assert_eq!(planned.shown.also_takes_effect, Also::NotRead);
 
         // An add or an update without its entry, or of another shape: not known.
-        for member in ["entry_sha256", "program", "bytes", "config"] {
+        for member in ["entry_sha256", "program", "config"] {
             let mut lacking = planned_add();
             lacking.as_object_mut().expect("an answer").remove(member);
             assert!(matches!(read_change(Some(0), Some(&lacking)), ChangeAnswer::Unknown(_)), "{member}");
         }
+        // The bytes `null` or left out (the Lab of 0.12.194 without a declaration): none, the rest
+        // read; of another shape, not known.
+        for bytes in [Some(Value::Null), None] {
+            let mut without = planned_add();
+            match bytes {
+                Some(value) => without["bytes"] = value,
+                None => {
+                    without.as_object_mut().expect("an answer").remove("bytes");
+                }
+            }
+            let ChangeAnswer::Planned(planned) = read_change(Some(0), Some(&without)) else {
+                panic!("planned without the bytes");
+            };
+            assert_eq!(planned.shown.entry.as_ref().map(|entry| entry.bytes), Some(None));
+        }
+        let mut odd = planned_add();
+        odd["bytes"] = json!("many");
+        assert!(matches!(read_change(Some(0), Some(&odd)), ChangeAnswer::Unknown(_)));
     }
 
     #[test]
