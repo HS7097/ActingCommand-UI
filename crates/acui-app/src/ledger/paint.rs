@@ -20,6 +20,9 @@ use acui_rows::{
     OriginModule, ProjectedEvent, RuntimeMaterialReadLimit, RuntimeMaterialReadState, Sensitivity,
     WriterFacts,
 };
+use acui_source::workbench::ledger_check_record::{
+    ledger_check_record, LedgerCheckKind, LedgerCheckRecord,
+};
 use acui_source::workbench::live_view_record::{live_view_record, LiveViewRecord};
 use acui_source::workbench::{
     acipb_refusal, client_control, lifecycle_phase, pause_moment, pause_released, runtime_notice,
@@ -855,6 +858,8 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
         lines.extend(released_lines(labels, &released));
     } else if let Some(record) = live_view_record(event) {
         lines.extend(live_view_lines(labels, &record));
+    } else if let Some(record) = ledger_check_record(event) {
+        lines.extend(ledger_check_lines(labels, &record));
     }
     lines.extend(
         links_named(&event.links)
@@ -901,6 +906,7 @@ fn pause_life_short(labels: &Labels, moment: &PauseMoment) -> &'static str {
         PauseMoment::LiftedNotQuiet { .. } => labels.pause_life_lifted_not_quiet,
         PauseMoment::ResumedWithoutBackend => labels.pause_life_resumed_without_backend,
         PauseMoment::ResumedReconnectDeferred => labels.pause_life_resumed_reconnect_deferred,
+        PauseMoment::BattleLeft => labels.pause_life_battle_left,
     }
 }
 
@@ -936,6 +942,9 @@ fn pause_life_lines(labels: &Labels, moment: &PauseMoment) -> Vec<FieldLine> {
         PauseMoment::ResumedReconnectDeferred => {
             (labels.pause_life_resumed_reconnect_deferred_detail, None, None, None)
         }
+        // Always lifted handed back (`released`), as every pause of its reason stands: the stage
+        // says nothing more.
+        PauseMoment::BattleLeft => (labels.pause_life_battle_left_detail, None, None, None),
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), moment.code())];
     if let Some(stage) = stage {
@@ -1077,6 +1086,80 @@ fn live_view_lines(labels: &Labels, record: &LiveViewRecord) -> Vec<FieldLine> {
         LiveViewRecord::Opened { view_id: None } | LiveViewRecord::Ended(None) => {
             lines.push(field(labels, "facts_detail", labels.live_view_page_short.to_owned(), ""));
         }
+    }
+    lines
+}
+
+/// A record the ledger writes of its own background check (`ledger_check_record`; Runtime 0.12.196,
+/// `ledger` 21), in a few words after its row's event name, which stays `ledger.health_observed`'s.
+/// Its level is the record's own: three are infos, listed as any other row and in no Errors tab;
+/// the overdue warning is a warning (contract `event/views.rs:111`).
+fn ledger_check_short(labels: &Labels, record: &LedgerCheckRecord) -> &'static str {
+    match record.kind {
+        LedgerCheckKind::Progress => labels.ledger_check_progress,
+        LedgerCheckKind::RoundEnded => labels.ledger_check_round_ended,
+        LedgerCheckKind::WholeFileStopped => labels.ledger_check_whole_file_stopped,
+        LedgerCheckKind::Overdue => labels.ledger_check_overdue,
+    }
+}
+
+/// The same record's detail: what it is, with its code; then where the check stands
+/// (`check_phase`), what cut the latest whole-file check off and when, and of the overdue warning
+/// what is missing (`check_missing`), each in words, a word this console has no name for as it is.
+/// When the page carries the record whole, the last record checked, the end of the latest round or
+/// since when none has ended, the end of the latest pass over every record, whether the pass reads
+/// only what was written since, and when the missing round was last said; when it does not, as the
+/// window's pages never do, that they are not on the page (Runtime de06eeaf
+/// `contracts/ledger-observer.md:1741-1747, 1783-1787`).
+fn ledger_check_lines(labels: &Labels, record: &LedgerCheckRecord) -> Vec<FieldLine> {
+    let detail = match record.kind {
+        LedgerCheckKind::Progress => labels.ledger_check_progress_detail,
+        LedgerCheckKind::RoundEnded => labels.ledger_check_round_ended_detail,
+        LedgerCheckKind::WholeFileStopped => labels.ledger_check_whole_file_stopped_detail,
+        LedgerCheckKind::Overdue => labels.ledger_check_overdue_detail,
+    };
+    let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), record.kind.code())];
+    if let Some(phase) = &record.phase {
+        let words = labels.ledger_check_phase(phase).to_owned();
+        lines.push(field(labels, "check_phase", words, phase.clone()));
+    }
+    if let Some(missing) = &record.missing {
+        let words = labels.ledger_check_part(missing).to_owned();
+        lines.push(field(labels, "check_missing", words, missing.clone()));
+    }
+    let Some(whole) = &record.whole else {
+        if let Some(by) = &record.interrupted_by {
+            let words = labels.ledger_check_interruption(by).to_owned();
+            lines.push(field(labels, "check_interrupted", words, by.clone()));
+        }
+        lines.push(field(labels, "facts_detail", labels.ledger_check_page_short.to_owned(), ""));
+        return lines;
+    };
+    if let Some(position) = whole.position {
+        lines.push(field(labels, "check_position", position.to_string(), ""));
+    }
+    if let Some(at) = whole.checked_at_unix_ms {
+        lines.push(field(labels, "checked_at", format_full(at), ""));
+    }
+    if let Some(at) = whole.unchecked_since_unix_ms {
+        lines.push(field(labels, "unchecked_since", format_full(at), ""));
+    }
+    if let Some(at) = whole.rows_checked_at_unix_ms {
+        lines.push(field(labels, "rows_checked_at", format_full(at), ""));
+    }
+    if whole.tail_only {
+        lines.push(field(labels, "check_tail_only", labels.ledger_check_tail_only.to_owned(), ""));
+    }
+    if let Some(by) = &record.interrupted_by {
+        let words = labels.ledger_check_interruption(by);
+        let shown = match whole.interrupted_at_unix_ms {
+            Some(at) => format!("{} · {words}", format_full(at)),
+            None => words.to_owned(),
+        };
+        lines.push(field(labels, "check_interrupted", shown, by.clone()));
+    }
+    if let Some(at) = whole.overdue_said_unix_ms {
+        lines.push(field(labels, "overdue_said", format_full(at), ""));
     }
     lines
 }
@@ -1534,6 +1617,10 @@ fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold
         // A live view's two records (`ledger` 20) say which they are, and an end how it ended when
         // the page carries it.
         .or_else(|| live_view_record(event).map(|record| live_view_short(labels, &record)))
+        // The ledger's records of its own background check (`ledger` 21) say which they are.
+        .or_else(|| {
+            ledger_check_record(event).map(|record| ledger_check_short(labels, &record).to_owned())
+        })
         // #524 510b: a lifecycle record says its phase, on a page that asked for it.
         .or_else(|| lifecycle_phase(event).map(|phase| phase_words(labels, &phase)))
         // Workflow #515 ACIPB-WIRE: an input an ACIPB touch refused says that nothing was pressed.
