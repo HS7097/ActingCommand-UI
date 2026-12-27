@@ -354,6 +354,11 @@ export struct GoalRowData {
     bar-blue: float,
     badge: string,
     badge-tone: int,
+    // Workflow #522 BOOK-B5-3: in grey under a need's words, that the evaluation took its holding
+    // from the application's resource book (none otherwise), and what the pointer resting on it
+    // says of that.
+    booked: string,
+    booked-detail: string,
 }
 
 // Around the Goals tab's lines, in words: whether it says what can be changed here (only on a page
@@ -3302,6 +3307,41 @@ component TableCell {
     }
 }
 
+// Workflow #522 BOOK-B5-3: a short mark in grey print, as wide as its words, that says what it
+// means to the pointer resting on it in Slint's own Tooltip, as a daily task's phrase does
+// (`SaidPhrase`): on the Goals tab, under a need's words, that the evaluation took the holding
+// from the resource book.
+component GreyMark {
+    in property <string> text;
+    in property <string> detail;
+    horizontal-stretch: 0;
+    min-width: label.preferred-width;
+    min-height: label.preferred-height;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.detail != "" ? root.text + "; " + root.detail : root.text;
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: Scale.grey-font;
+        color: Look.text-caption;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.detail != "": Tooltip {
+        VerticalLayout {
+            padding: 6px;
+            Text {
+                width: 360px * Scale.factor;
+                text: root.detail;
+                font-size: Scale.grey-font;
+                color: Look.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 // One line of the daily task list (UI-3f1): a group's title; or a package's switch where it has
 // one (UI-3f2), its name, cut short before its badges are, the badges after it in amber; under it
 // in grey where the switch's state comes from, or that it has none here, which wraps; what its last
@@ -4394,6 +4434,17 @@ component GoalLineView {
                     height: parent.height;
                     background: Look.status-held;
                 }
+            }
+        }
+        // Workflow #522 BOOK-B5-3: under the need's words and their bar, the mark of a holding the
+        // evaluation took from the book; on hover, what that means. A layout of its own, packed at
+        // its start, so the mark is as wide as its words and its Tooltip shows over it alone.
+        if root.line.booked != "": HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            GreyMark {
+                text: root.line.booked;
+                detail: root.line.booked-detail;
             }
         }
         if root.line.badge != "": Text {

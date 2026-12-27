@@ -5086,6 +5086,7 @@ fn resource_row(labels: &Labels, line: &ResourceLine, bars: &GoalBars) -> GoalRo
     let (green, orange, blue) = bar.map_or((0.0, 0.0, 0.0), |bar| bar.shares());
     let (badge_text, badge_tone) =
         badge.map_or((String::new(), 0), |badge| badge_words(labels, badge));
+    let (booked, booked_detail) = booked_mark(labels, need);
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: line.title.clone().unwrap_or_else(|| labels.goals_untitled.to_owned()).into(),
@@ -5100,7 +5101,21 @@ fn resource_row(labels: &Labels, line: &ResourceLine, bars: &GoalBars) -> GoalRo
         bar_blue: blue,
         badge: badge_text.into(),
         badge_tone,
+        booked: booked.into(),
+        booked_detail: booked_detail.into(),
         ..GoalRowData::default()
+    }
+}
+
+/// Workflow #522 BOOK-B5-3: of a pool's `needs` row whose holding the evaluation took from the
+/// application's resource book and not from a reading ([`PoolNeed::booked`]), the short grey mark
+/// under its words and what the pointer resting on it says: the scheduler reads the booked amount
+/// for it, in the words of the pool view's mark of the book (`resource_booked`). Nothing of any
+/// other row, nor of a page not asked for the book.
+fn booked_mark(labels: &Labels, need: Option<&PoolNeed>) -> (&'static str, &'static str) {
+    match need {
+        Some(need) if need.booked => (labels.goals_booked, labels.goals_booked_detail),
+        _ => ("", ""),
     }
 }
 
@@ -5185,6 +5200,7 @@ fn other_need_row(labels: &Labels, other: &OtherNeed) -> GoalRowData {
         None => (need_alone_words(labels, need), false, None),
     };
     let (green, orange, blue) = bar.map_or((0.0, 0.0, 0.0), |bar| bar.shares());
+    let (booked, booked_detail) = booked_mark(labels, Some(need));
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: other.name.clone().into(),
@@ -5194,6 +5210,8 @@ fn other_need_row(labels: &Labels, other: &OtherNeed) -> GoalRowData {
         bar_green: green,
         bar_orange: orange,
         bar_blue: blue,
+        booked: booked.into(),
+        booked_detail: booked_detail.into(),
         ..GoalRowData::default()
     }
 }

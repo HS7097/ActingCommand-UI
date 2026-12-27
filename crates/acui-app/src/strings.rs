@@ -2705,6 +2705,12 @@ pub struct Labels {
     pub goals_badge_below_none: &'static str,
     pub goals_badge_not_judged: &'static str,
     pub goals_badge_unknown: &'static str,
+    /// Workflow #522 BOOK-B5-3: in grey under a `needs` row's words, where the evaluation took the
+    /// holding from the application's resource book and not from a reading; and what the pointer
+    /// resting on it says: the scheduler reads the booked amount for it (the words of the book's
+    /// mark on a pool's reading, `resource_booked`).
+    pub goals_booked: &'static str,
+    pub goals_booked_detail: &'static str,
     pub goals_records_add: &'static str,
     pub goals_records_change: &'static str,
     pub goals_records_remove: &'static str,
@@ -5477,6 +5483,8 @@ pub const ZH: Labels = Labels {
     goals_badge_below_none: "线下，眼下没有任务要花它",
     goals_badge_not_judged: "线下，这个数还没评估过",
     goals_badge_unknown: "读数不明，不知道在不在线上",
+    goals_booked: "现有按账面",
+    goals_booked_detail: "这一行算数用的现有，是那次评估从资源账面取的（读数之后运行记下的账），不是读数；调度按账面数算它",
     goals_records_add: "加一个角色",
     goals_records_change: "修改",
     goals_records_remove: "移除",
@@ -8024,6 +8032,8 @@ pub const EN: Labels = Labels {
     goals_badge_below_none: "Below the line, no task would spend it now",
     goals_badge_not_judged: "Below the line, not evaluated at this amount yet",
     goals_badge_unknown: "No reading: whether it is on the line is not known",
+    goals_booked: "Held: by the book",
+    goals_booked_detail: "The holding this row's numbers were worked out from came from the resource book (what runs booked since the reading), not from a reading; the scheduler reads the booked amount for it",
     goals_records_add: "Add a Character",
     goals_records_change: "Change",
     goals_records_remove: "Remove",
