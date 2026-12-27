@@ -4255,7 +4255,10 @@ mod tests {
             .codes_only();
         assert_eq!(PauseMoment::BattleLetGo.code(), "realtime_battle_let_go");
         assert_eq!(moment_of(&let_go), Some(PauseMoment::BattleLetGo));
-        let warning = Outcome::new(host("realtime_hand_over_unresumed"));
+        // As the host writes it (`host/realtime/at_deadline.rs:278-280`): the catalog asks for both.
+        let warning = Outcome::new(host("realtime_hand_over_unresumed"))
+            .alias("alpha")
+            .due_at_unix_ms(1_798_000_000_000_u64);
         let own = Outcome::new(host("realtime_hand_over_at_deadline"))
             .pause_reason("agent.realtime")
             .caused_by(warning)
