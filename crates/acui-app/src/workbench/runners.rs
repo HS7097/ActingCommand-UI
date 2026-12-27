@@ -199,7 +199,10 @@ impl Edit {
                 let (declaration, folders) = declared()?;
                 Change::Add { declaration, folders, id: self.id_given() }
             }
-            EditWhat::Update { runner, again: false } => Change::Update { runner: runner.clone(), declaration: None },
+            // Never sent: the Lab of 0.12.194 refuses an update without a declaration (Runtime
+            // PR 2406), and the panel opens an update with its declaration asked
+            // ([`update_pressed`]).
+            EditWhat::Update { again: false, .. } => return Err(Off::Declaration),
             EditWhat::Update { runner, again: true } => Change::Update { runner: runner.clone(), declaration: Some(declared()?) },
             EditWhat::Remove { runner } => Change::Remove { runner: runner.clone() },
         })
@@ -393,8 +396,11 @@ pub fn add_pressed(ui: &Ui) {
     open_edit(ui, EditWhat::Add);
 }
 
+/// A row's "Update…": made from its declaration and folders again, as the Lab of 0.12.194 asks
+/// of every update (Runtime PR 2406: an update without a declaration no longer hashes the files
+/// and is refused). Checking a program again after it was upgraded is this same update.
 pub fn update_pressed(ui: &Ui, runner: &str) {
-    open_edit(ui, EditWhat::Update { runner: runner.to_owned(), again: false });
+    open_edit(ui, EditWhat::Update { runner: runner.to_owned(), again: true });
 }
 
 pub fn remove_pressed(ui: &Ui, runner: &str) {
@@ -1111,10 +1117,17 @@ fn shown_lines(shown: &ChangeShown, labels: &Labels) -> Vec<String> {
         } else {
             fill(labels.runners_plan_args, &[&entry.args.join(" ")])
         });
-        lines.push(fill(
-            labels.runners_plan_files,
-            &[&entry.files.to_string(), &entry.bytes.to_string(), &entry.files_sha256_written.to_string()],
-        ));
+        lines.push(match entry.bytes {
+            Some(bytes) => fill(
+                labels.runners_plan_files,
+                &[&entry.files.to_string(), &bytes.to_string(), &entry.files_sha256_written.to_string()],
+            ),
+            // The Lab gave no byte count (`null`): the files and their digests alone.
+            None => fill(
+                labels.runners_plan_files_unsized,
+                &[&entry.files.to_string(), &entry.files_sha256_written.to_string()],
+            ),
+        });
         lines.push(if entry.file_list == "kept" { labels.runners_plan_kept } else { labels.runners_plan_listed }.to_owned());
         lines.push(access_said(&entry.device_access, labels));
         lines.push(longest_said(entry.max_ms, labels));
@@ -1342,10 +1355,10 @@ fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<Runn
     };
     let (title, confirm, note) = match &edit.what {
         EditWhat::Add => (labels.runners_add_title.to_owned(), labels.runners_confirm_add, ""),
-        EditWhat::Update { runner, again } => (
+        EditWhat::Update { runner, .. } => (
             fill(labels.runners_update_title, &[runner]),
             labels.runners_confirm_update,
-            if *again { "" } else { labels.runners_kept_note },
+            labels.runners_update_note,
         ),
         EditWhat::Remove { runner } => (fill(labels.runners_remove_title, &[runner]), labels.runners_confirm_remove, labels.runners_remove_note),
     };
