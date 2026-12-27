@@ -251,9 +251,9 @@ mod tests {
     /// Health views and out of the Errors view.
     #[test]
     fn an_info_health_record_reads_and_stays_out_of_the_errors_view() {
-        let recorded = recorded(progress());
-        assert_eq!(recorded.event_type(), EventType::LedgerHealthObserved);
-        for event in [public(&recorded), whole(&recorded)] {
+        let progress_record = recorded(progress());
+        assert_eq!(progress_record.event_type(), EventType::LedgerHealthObserved);
+        for event in [public(&progress_record), whole(&progress_record)] {
             assert_eq!(event.severity, EventSeverity::Info);
             assert!(event.views.contains(&LedgerView::Health), "{:?}", event.views);
             assert!(event.views.contains(&LedgerView::Events), "{:?}", event.views);
