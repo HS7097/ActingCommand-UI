@@ -28,7 +28,9 @@ zip = { workspace = true }
 getrandom = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true }
+# On top of the workspace's features: the file picker's kinds (COMDLG_FILTERSPEC), for an external
+# runner's declaration. The same windows crate, so the lock gains none.
+windows = { workspace = true, features = ["Win32_UI_Shell_Common"] }
 
 [build-dependencies]
 slint-build = { workspace = true }

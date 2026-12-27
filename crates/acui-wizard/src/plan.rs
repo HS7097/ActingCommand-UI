@@ -10,6 +10,11 @@
 //! the file is read; and the device key the window names it by is made under the run's own key
 //! salt, which no file holds and no later run has. Phones are the window's alone, which lists
 //! them and installs them in one run.
+//!
+//! The external runners (`runners`, External runners E3) are a file's as well as the window's:
+//! each is a declaration file and a folder for each folder it names, paths on this machine that
+//! hold until the person moves the program, registered during the install by the install set's
+//! own Lab (`crate::runners`). The program is placed by the person; nothing is downloaded.
 
 use std::collections::BTreeSet;
 
@@ -23,6 +28,7 @@ use crate::config::{
     HANDSET_KIND, HANDSET_TOUCH_DEFAULT,
 };
 use crate::text::{Lang, Said};
+use crate::winpath::{drive_absolute, network_or_device};
 
 pub const PLAN_SCHEMA: &str = "actingcommand.install-wizard-plan.v1";
 
@@ -42,8 +48,31 @@ pub struct Plan {
     /// The phones' instances: the window's alone, never a file's ([`parse_plan`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handsets: Vec<PlanHandset>,
+    /// The external runners the install registers into the configuration's candidate, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runners: Vec<PlanRunner>,
     #[serde(default)]
     pub options: PlanOptions,
+}
+
+/// An external runner the install registers (External runners E3; `crate::runners`): its
+/// declaration file and, for each folder the declaration names, where that folder is on this
+/// machine, all full paths; `id` the identifier to register it by in place of the declaration's own
+/// (`--id`), whose form the Lab judges.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRunner {
+    pub declaration: String,
+    #[serde(default)]
+    pub folders: Vec<PlanFolder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+/// One folder a runner's declaration names (`--dir <name>=<path>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanFolder {
+    pub name: String,
+    pub path: String,
 }
 
 /// A phone's instance (an Android phone over USB, `config::HandsetInstance`): its alias, game,
@@ -165,6 +194,9 @@ pub fn parse_plan(bytes: &[u8]) -> Result<Plan, Said> {
 /// [`HANDSET_ALIAS_LIMIT`] bytes too and once among every instance's, its backends a phone's,
 /// its phone named by a device key and no phone taken twice (one device drives one instance,
 /// Runtime `contracts/device-binding.md`, "The private binding file");
+/// each external runner's declaration and folders full paths, each folder named once, an
+/// identifier given in place of a declaration's own given once (what the declaration says is the
+/// Lab's to judge, during the install);
 /// with instances, the first-start pause only together with the wizard's start, which alone can
 /// set it (a first start with the instances and without the pause the options page promised is
 /// never possible). The watchdog needs no rule: it never
@@ -266,6 +298,38 @@ pub fn plan_problems(plan: &Plan, games: &[Game]) -> Vec<Said> {
             problems.push(problem.with(&named));
         }
     }
+    // The external runners: the declaration and every folder a full path, as the Lab takes a folder
+    // (`--dir <name>=<absolute path>`); each folder of a runner named, and once; an identifier given
+    // in place of the declaration's own given once (the Lab refuses the second as `runner_exists`).
+    let mut ids = BTreeSet::new();
+    for runner in &plan.runners {
+        if !full_path(&runner.declaration) {
+            problems.push(
+                Said::new("外部程序的声明文件要写完整路径", "an external runner's declaration is named by its full path")
+                    .with(&runner.declaration),
+            );
+        }
+        let mut names = BTreeSet::new();
+        for folder in &runner.folders {
+            if folder.name.is_empty() || !names.insert(folder.name.as_str()) {
+                problems.push(
+                    Said::new("外部程序的文件夹没有名字，或者名字写了两次", "an external runner's folder has no name, or its name is given twice")
+                        .with(format!("{}: {}", runner.declaration, folder.name)),
+                );
+            }
+            if !full_path(&folder.path) {
+                problems.push(
+                    Said::new("外部程序的文件夹要写完整路径", "an external runner's folder is named by its full path")
+                        .with(format!("{}: {}={}", runner.declaration, folder.name, folder.path)),
+                );
+            }
+        }
+        if let Some(id) = &runner.id {
+            if !ids.insert(id.as_str()) {
+                problems.push(Said::new("两个外部程序要登记成同一个名字", "two external runners are to be registered by one identifier").with(id));
+            }
+        }
+    }
     let instances = !plan.instances.is_empty() || !plan.handsets.is_empty();
     if instances && plan.options.pause_first_start && !plan.options.start_after_install {
         problems.push(Said::new(
@@ -274,6 +338,11 @@ pub fn plan_problems(plan: &Plan, games: &[Game]) -> Vec<Said> {
         ));
     }
     problems
+}
+
+/// Whether `text` is a full path on Windows: `X:\…` (or `X:/…`), or a network or device path.
+fn full_path(text: &str) -> bool {
+    drive_absolute(text) || network_or_device(text)
 }
 
 #[cfg(test)]
@@ -454,5 +523,51 @@ mod tests {
         let problems = plan_problems(&alone, &games());
         assert_eq!(problems.len(), 1);
         assert!(problems[0].en.contains("start after install"), "{}", problems[0]);
+    }
+
+    #[test]
+    fn a_plan_file_names_external_runners_by_full_paths() {
+        // Paths of a machine that is no one's: the rules read their text alone.
+        let text = GOOD.replace(
+            "\"options\"",
+            r#""runners": [
+            {"declaration": "X:\\Programs\\engine\\runner.json",
+             "folders": [{"name": "host", "path": "X:\\Programs\\host"}, {"name": "engine", "path": "X:/Programs/engine"}]},
+            {"declaration": "\\\\server\\share\\other.json", "id": "engine_b"}
+        ],
+        "options""#,
+        );
+        let good = plan(&text);
+        assert_eq!(plan_problems(&good, &games()), Vec::<Said>::new());
+        assert_eq!(good.runners.len(), 2);
+        assert_eq!(good.runners[0].folders[1], PlanFolder { name: "engine".to_owned(), path: "X:/Programs/engine".to_owned() });
+        assert_eq!((good.runners[0].id.as_deref(), good.runners[1].id.as_deref()), (None, Some("engine_b")));
+        assert!(good.runners[1].folders.is_empty());
+        // Written back, a plan without runners says nothing of them, and one with them reads again the same.
+        assert!(!serde_json::to_string(&plan(GOOD)).expect("json").contains("runners"));
+        let again: Plan = serde_json::from_str(&serde_json::to_string(&good).expect("json")).expect("a plan");
+        assert_eq!(again, good);
+        let runner = |declaration: &str, folders: &[(&str, &str)], id: Option<&str>| PlanRunner {
+            declaration: declaration.to_owned(),
+            folders: folders.iter().map(|(name, path)| PlanFolder { name: (*name).to_owned(), path: (*path).to_owned() }).collect(),
+            id: id.map(str::to_owned),
+        };
+        let with = |runners: Vec<PlanRunner>| Plan { runners, ..plan(GOOD) };
+        let broken = [
+            // A declaration or a folder that is no full path, a folder without a name or named twice.
+            vec![runner("runner.json", &[], None)],
+            vec![runner(r"X:\a.json", &[("host", r"Programs\host")], None)],
+            vec![runner(r"X:\a.json", &[("", r"X:\host")], None)],
+            vec![runner(r"X:\a.json", &[("host", r"X:\one"), ("host", r"X:\two")], None)],
+            // One identifier given to two runners.
+            vec![runner(r"X:\a.json", &[], Some("engine_b")), runner(r"X:\b.json", &[], Some("engine_b"))],
+        ];
+        for runners in broken {
+            let named = format!("{runners:?}");
+            assert!(!plan_problems(&with(runners), &games()).is_empty(), "{named}");
+        }
+        // The same declaration twice, each by an identifier of its own, is the Lab's to judge.
+        let twice = with(vec![runner(r"X:\a.json", &[], Some("engine_b")), runner(r"X:\a.json", &[], Some("engine_c"))]);
+        assert_eq!(plan_problems(&twice, &games()), Vec::<Said>::new());
     }
 }

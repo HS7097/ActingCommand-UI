@@ -7,12 +7,17 @@
 //!
 //! The modules came out of the wizard as they were; the wizard names them by the same paths
 //! (`acui_wizard::alias` and so on), so its behavior does not change.
+//!
+//! External runners E3: which folders a runner's declaration names and the words of the Lab's rows
+//! that change one runner ([`external_runner`]) came out of the console's Settings page
+//! (`acui-source` `runner_change`), for the wizard to register a runner during an install.
 
 pub mod alias;
 pub mod apps;
 pub mod backends;
 pub mod child;
 pub mod digest;
+pub mod external_runner;
 pub mod key_salt;
 pub mod lab;
 pub mod mumu;

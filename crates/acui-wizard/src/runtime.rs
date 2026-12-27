@@ -3,7 +3,7 @@
 //! leads to (Runtime `contracts/lab-two-entries.md`: `actingctl` leaves with LAB-7, the Lab's
 //! rows take its place): a row of `tools\actinglab.exe` wherever one serves the step, the
 //! Runtime's own `runtime\actingcommand-actingd.exe check-config` where none can yet, and the
-//! Lab's `shutdown --wait` for step 14's close (#524 509y: in place of `actingctl request-shutdown`,
+//! Lab's `shutdown --wait` for step 15's close (#524 509y: in place of `actingctl request-shutdown`,
 //! which #434 retires; the Lab's formal stop, `down`, keeps a hold the console does not lift). Every Lab
 //! process the wizard starts is `ACTINGCOMMAND_INITIATOR=Lab-救急` (the same contract, §4.2: the
 //! word for "a Lab process the UI starts outside its workbench: the launcher, acsetup, the
@@ -15,6 +15,8 @@
 //! |---|---|---|
 //! | the phone page, before the install | `actinglab --json help devices`, `help devices bind`, then `actinglab --json devices --root <root> --key-salt-env <variable>` (`devices`) | core rows; `help` reads the operation table the Lab's build embeds and nothing else; `devices` lists on a root that holds only its tools, its adb the root's own |
 //! | the phones' bind | `actinglab --json devices bind <alias> --device-key <key> --key-salt-env <variable> --config <candidate> --bound-via ui --root <root>` (`devices`) | core row; with `--config` it checks the alias in the candidate and writes the state root the candidate names, before check-config |
+//! | the external runners' page, before the install | `actinglab --json help external-runner add` (`runners`) | rescue row; `help` reads the operation table the Lab's build embeds and nothing else |
+//! | the external runners' registration | `actinglab --json external-runner add --declaration <file> --dir <name>=<absolute path>… [--id <id>] --config <candidate> --plan`, then the same with `--expect <entry_sha256>` (`runners`) | rescue row; with `--config` it changes the candidate in place of the root's own configuration, asks no Runtime and journals nothing, the version before kept as `<candidate>.prev-<ms>`, before check-config |
 //! | configuration check | `runtime\actingcommand-actingd.exe check-config --config <candidate> --install-root <root>` (`apps/actingd/src/check_config.rs` `run`) | the Lab's `check-config` row checks the root's own configuration file and needs it in place to locate the root (`crates/lab-ops/src/locate.rs`; `crates/lab-rescue/src/rescue.rs` `check_config`); the candidate is checked before it is put in place |
 //! | standard packages | `actinglab --json standard-pack check --root <game root>` (`apps/actinglab/src/standard_pack_cli.rs`) | the one command; it reads only the game root, no configuration |
 //! | adopt | `actinglab --json adopt` (rescue row; `rescue.rs` `installer` → `install adopt --root`) | served row; journals the initiator |
@@ -64,7 +66,9 @@ use crate::winpath::strip_verbatim;
 
 /// The Lab itself and a program's answer are shared with the console (`acui_host::lab`); the
 /// wizard names them by their old paths.
-pub use acui_host::lab::{actinglab, lab, lab_salted, Answer, ACTINGLAB_EXE, INITIATOR_VARIABLE, RESCUE_INITIATOR};
+pub use acui_host::lab::{
+    actinglab, lab, lab_or_left, lab_salted, Answer, ACTINGLAB_EXE, INITIATOR_VARIABLE, RESCUE_INITIATOR,
+};
 use acui_host::lab::{answer, words};
 
 pub const ACTINGD_EXE: &str = "actingcommand-actingd.exe";

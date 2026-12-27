@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the window asks of Windows beyond the back end: the caller's console for the command
 //! line (the release build is a window program), the user's interface language, the shell's
-//! folder picker, the default install location, the console started apart from the wizard,
+//! folder picker (and file picker, for an external runner's declaration), the default install location, the console started apart from the wizard,
 //! Explorer, and a message box for a window that cannot open. On any other platform each fails
 //! loud or says it on stderr; the window opens in Chinese there.
 
@@ -178,15 +178,27 @@ mod imp {
     /// apartment of its own); `None` when the person cancels. Owned by `owner` (the window's
     /// handle), it stays above that window, and the window takes no input until it closes.
     pub fn pick_folder(title: &str, owner: Option<isize>) -> Result<Option<PathBuf>, String> {
-        use windows::core::HSTRING;
+        pick(title, owner, None)
+    }
+
+    /// The same picker for one file that is there, offering the files `patterns` (`*.json`) under
+    /// the name `kinds`: an external runner's declaration.
+    pub fn pick_file(title: &str, kinds: &str, patterns: &str, owner: Option<isize>) -> Result<Option<PathBuf>, String> {
+        pick(title, owner, Some((kinds, patterns)))
+    }
+
+    /// A folder, or with `file` a file of its kinds and patterns.
+    fn pick(title: &str, owner: Option<isize>, file: Option<(&str, &str)>) -> Result<Option<PathBuf>, String> {
+        use windows::core::{HSTRING, PCWSTR};
         use windows::Win32::Foundation::HWND;
         use windows::Win32::System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
             COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
         };
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
         use windows::Win32::UI::Shell::{
-            FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
-            SIGDN_FILESYSPATH,
+            FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+            FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
         };
         /// `HRESULT_FROM_WIN32(ERROR_CANCELLED)`: the person closed the picker.
         const CANCELLED: u32 = 0x8007_04C7;
@@ -208,9 +220,21 @@ mod imp {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|error| error.to_string())?;
             let options = dialog.GetOptions().map_err(|error| error.to_string())?;
-            dialog
-                .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
-                .map_err(|error| error.to_string())?;
+            match file {
+                None => dialog
+                    .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+                    .map_err(|error| error.to_string())?,
+                Some((kinds, patterns)) => {
+                    // Both texts outlive the call that takes their pointers.
+                    let name = HSTRING::from(kinds);
+                    let spec = HSTRING::from(patterns);
+                    let filters = [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }];
+                    dialog.SetFileTypes(&filters).map_err(|error| error.to_string())?;
+                    dialog
+                        .SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+                        .map_err(|error| error.to_string())?;
+                }
+            }
             dialog.SetTitle(&HSTRING::from(title)).map_err(|error| error.to_string())?;
             if let Err(error) = dialog.Show(owner.map(|window| HWND(window as *mut c_void))) {
                 if error.code().0 as u32 == CANCELLED {
@@ -297,6 +321,10 @@ mod imp {
         Err(WINDOWS_ONLY.to_owned())
     }
 
+    pub fn pick_file(_title: &str, _kinds: &str, _patterns: &str, _owner: Option<isize>) -> Result<Option<PathBuf>, String> {
+        Err(WINDOWS_ONLY.to_owned())
+    }
+
     pub fn start_console(_root: &Path) -> io::Result<()> {
         Err(io::Error::other(WINDOWS_ONLY))
     }
@@ -311,5 +339,6 @@ mod imp {
 }
 
 pub use imp::{
-    active_window, alert, attach_console, default_root, open_with_explorer, pick_folder, start_console, system_lang,
+    active_window, alert, attach_console, default_root, open_with_explorer, pick_file, pick_folder, start_console,
+    system_lang,
 };

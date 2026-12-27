@@ -13,7 +13,10 @@
 //! instances are bound (the Runtime is then closed, its `config replace` puts them in place, and
 //! its next start restores the pause before any instance is prepared). A phone is listed and
 //! bound by the root's own Lab (`devices`), which the wizard lays before the install for that
-//! alone (`engine::pre_lay_tools`).
+//! and, when the phones did not lay it, to ask whether it can register an external runner
+//! (`engine::pre_lay_tools`). The external runners a person placed (MAA, MaaFramework) are
+//! registered into the configuration by the same Lab before its check (`runners`); nothing is
+//! downloaded.
 //!
 //! It never writes the console's global settings file, never touches another installation,
 //! and never deletes anything: a failed step stops the install and leaves what it wrote, and
@@ -29,6 +32,7 @@ pub mod log;
 pub mod manifest;
 pub mod plan;
 pub mod root;
+pub mod runners;
 pub mod runtime;
 pub mod set;
 

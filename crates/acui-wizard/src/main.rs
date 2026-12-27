@@ -299,6 +299,9 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
             for shortcut in &done.shortcuts {
                 println!("  已建快捷方式 / shortcut created: {}", shortcut.display());
             }
+            if !done.runners.is_empty() {
+                println!("  已登记的外部程序 / external runners registered: {}", done.runners.join(", "));
+            }
             if done.paused {
                 println!("  所有应用已暂停：在监控台确认无误后点「全部开始执勤」 / every application is paused: after a look in the console, press \"put all on duty\"");
             } else if done.instances > 0 {

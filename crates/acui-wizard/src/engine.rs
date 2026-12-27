@@ -8,7 +8,8 @@
 //!
 //! One thing is written before the install, and only for it: the Tools, laid into `<root>\tools`
 //! for the phone page, whose device bridge (the root's own adb and Lab, the very ones the Runtime
-//! will use) runs before "Install" ([`pre_lay_tools`]). An install whose request says so takes
+//! will use) runs before "Install", or for the external runners' page, which asks that Lab whether
+//! it can register one ([`pre_lay_tools`]). An install whose request says so takes
 //! them as its own ([`Request::pre_laid`]): its checks accept a root that holds that folder alone,
 //! each file of it checked against the set before anything else is written; step 2 checks them
 //! again and writes them no more; the log carries what was said when they were laid, at the time
@@ -16,7 +17,7 @@
 //! ([`Left::pre_laid_tools`]). Without it, nothing changes: the root must be new or empty.
 //!
 //! A phone's instance is bound to its phone in step 7, between the configuration's candidate
-//! (step 6) and its check (step 8), which refuses a phone without a binding
+//! (step 6) and its check (step 9), which refuses a phone without a binding
 //! (`device_binding_missing`): the root's own Lab binds each by the device key the phone page
 //! listed it with, under the same run's key salt ([`Request::key_salt`]), against the candidate
 //! (`devices`). The bind writes in the state root `<root>\state`, which step 1 created empty: its
@@ -27,12 +28,20 @@
 //! binds left there, every entry of `private` read back after each whatever it answered, and a
 //! bind left running that may still write there ([`Left::bindings`]).
 //!
+//! The external runners the plan names (MAA, MaaFramework: programs the person placed, nothing
+//! downloaded) are registered into the same candidate in step 8, after the phones and before the
+//! check, by the root's own Lab ([`crate::runners`]): asked first whether its `external-runner add`
+//! takes a candidate, then for each a plan and the change carrying the plan's digest. Each change
+//! keeps the candidate as it was beside it, `actingd.config.json.part.prev-<ms>`, in the root; the
+//! check reads the candidate with every runner in it, and the first start takes them with the
+//! rest of the configuration.
+//!
 //! The order departs from the design in two places:
 //!
 //! - With instances and the first-start pause, the Runtime first starts with the same
 //!   configuration without its instances, and the pause is set: a global pause stops no run
 //!   already under way, so a Runtime started with its instances could dispatch before the pause
-//!   holds. Step 14 then connects the instances in three parts, each answer checked: the formal
+//!   holds. Step 15 then connects the instances in three parts, each answer checked: the formal
 //!   close (`actingctl request-shutdown --wait 60`, `runtime_shutdown_completed`), the full
 //!   configuration put in place by the Runtime's `config replace` while no Runtime runs
 //!   (`runtime_running` false), and the installer's start again (`actinglab up`, exit 0, no
@@ -78,9 +87,10 @@ use crate::log::{unix_ms, InstallLog};
 use crate::manifest::{ManifestFile, Program, MANIFEST_FILE};
 use crate::mumu;
 use crate::occupancy;
-use crate::plan::{plan_problems, Plan};
+use crate::plan::{plan_problems, Plan, PlanRunner};
 use crate::platform;
 use crate::root::{check_root, check_root_beside_tools, text_issues, RootIssue};
+use crate::runners;
 use crate::runtime::{self, FIRST_START_REASON};
 use crate::set::{
     verify_set, PlacedFile, VerifiedProgram, VerifiedSet, DIRECTML_LIBRARY, LICENSES_DIR, VISION_LICENSES_DIR,
@@ -99,6 +109,8 @@ pub enum Step {
     Config,
     /// The phones' instances bound to their phones (see the module's description).
     Phones,
+    /// The external runners registered into the candidate (see the module's description).
+    Runners,
     CheckConfig,
     Adopt,
     ConsoleSettings,
@@ -111,7 +123,7 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 16] = [
+    pub const ALL: [Step; 17] = [
         Step::Prepare,
         Step::Programs,
         Step::Vision,
@@ -119,6 +131,7 @@ impl Step {
         Step::PackCheck,
         Step::Config,
         Step::Phones,
+        Step::Runners,
         Step::CheckConfig,
         Step::Adopt,
         Step::ConsoleSettings,
@@ -130,7 +143,7 @@ impl Step {
         Step::Watchdog,
     ];
 
-    /// 1 to 16.
+    /// 1 to 17.
     pub fn number(self) -> usize {
         Step::ALL.iter().position(|step| *step == self).map_or(0, |at| at + 1)
     }
@@ -144,6 +157,10 @@ impl Step {
             Step::PackCheck => Said::new("检查标准包", "Check the standard packages"),
             Step::Config => Said::new("生成配置", "Write the configuration"),
             Step::Phones => Said::new("绑定手机", "Bind the phones"),
+            Step::Runners => Said::new(
+                "登记外部程序（MAA、MaaFramework）",
+                "Register the external runners (MAA, MaaFramework)",
+            ),
             Step::CheckConfig => Said::new("用 Runtime 校验配置", "Check the configuration with the Runtime"),
             Step::Adopt => Said::new("交给 Runtime 的安装器接管", "Hand the root to the Runtime's installer"),
             Step::ConsoleSettings => Said::new("写监控台设置", "Write the console's settings"),
@@ -170,7 +187,7 @@ pub enum Event {
     /// A line of what was done or found (also in the log).
     Line(Said),
     /// What the checks before the install just did, or which part of a step of several parts
-    /// runs now (step 14's close, swap and start), in a person's words: no path, repository or
+    /// runs now (step 15's close, swap and start), in a person's words: no path, repository or
     /// commit (the `Line` beside it carries those, for the log and the command line). The
     /// window shows these as they come; nothing writes them down.
     Plain(Said),
@@ -199,7 +216,7 @@ pub struct Left {
     /// A Runtime of the root may be running: the wizard ran its start (a start that did not
     /// answer in time, or failed, may have left it running) and has not seen it closed since.
     pub running: bool,
-    /// The wizard closed the Runtime it had started (`runtime_shutdown_completed`: step 14's
+    /// The wizard closed the Runtime it had started (`runtime_shutdown_completed`: step 15's
     /// formal close, or the close after a failure) and has not started it again.
     pub closed: bool,
     /// The close was the one after a failure ([`Run::stop_after_failure`]).
@@ -227,6 +244,9 @@ pub struct Left {
     /// A bind past its time was left running ([`crate::child::OnTimeout::Leave`]): it may still
     /// write there.
     pub bind_left_running: bool,
+    /// An external runner's registration past its time was left running (step 8): it may still
+    /// write the configuration's candidate in the root.
+    pub runner_left_running: bool,
 }
 
 /// What a person does about what a failed install left, in order, each with the command or the
@@ -237,7 +257,8 @@ pub struct Left {
 /// folder from being deleted (the adb server the phone page's adb may have left running); what
 /// the phones' binds left in the state root's `private` folder, each file as read back, which goes
 /// with the folder and may hold the phones' serials, and a bind left running that may still write
-/// there; then delete the folder. Only what the install did is named.
+/// there; an external runner's registration left running, which may still write in the root; then
+/// delete the folder. Only what the install did is named.
 pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
     let root = strip_verbatim(&root.to_string_lossy()).trim_end_matches(['\\', '/']).to_owned();
     // #524 509y: the root's Lab, which acts on its own root with no `--root`.
@@ -354,6 +375,13 @@ pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
         zh.push_str("这些都在安装文件夹里面，随整个文件夹一起删掉。");
         en.push_str(" All of it lies inside the install folder and goes when the whole folder is deleted.");
         steps.push(Said::new(zh, en));
+    }
+    if left.runner_left_running {
+        let candidate = format!("{root}\\{CONFIG_PART}");
+        steps.push(Said::new(
+            format!("有一次登记外部程序超时后还留着在跑（向导没有终止它），它之后可能还会改写 {candidate}：等它结束，或者重启电脑以后，再删文件夹。"),
+            format!("A registration of an external runner that did not finish in time was left running (the wizard did not end it), and it may still write {candidate}: wait for it to end, or restart the computer, before deleting the folder."),
+        ));
     }
     steps.push(if steps.is_empty() {
         Said::new(
@@ -679,6 +707,8 @@ pub struct Done {
     pub instances: usize,
     /// The phones' instances step 7 bound, by alias.
     pub phones: Vec<String>,
+    /// The external runners step 8 registered, by identifier.
+    pub runners: Vec<String>,
     /// What each step did, in order.
     pub summary: Vec<(Step, Said)>,
 }
@@ -777,7 +807,7 @@ impl Run<'_> {
     }
 
     /// After a failure, a Runtime of the root that may be running without a pause the install
-    /// confirmed ([`Pause::Held`]) is closed formally (`request-shutdown`, judged as step 14's
+    /// confirmed ([`Pause::Held`]) is closed formally (`request-shutdown`, judged as step 15's
     /// close is): a failed install leaves no Runtime playing the games. A close that is refused
     /// or fails leaves `running` set, so the failure says how to stop it by hand ([`cleanup`]).
     fn stop_after_failure(&mut self) {
@@ -927,6 +957,16 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
         // The checks refuse phones without the salt; should one get here, it fails loud.
         (false, None) => run.step(Step::Phones, |_| Err(no_key_salt()))?,
     }
+    let mut runners = Vec::new();
+    if plan.runners.is_empty() {
+        run.skip(Step::Runners, Said::new("没有选外部程序", "no external runner chosen"))?;
+    } else {
+        run.step(Step::Runners, |run| {
+            let (registered, summary) = register_runners(run, &part, &plan.runners)?;
+            runners = registered;
+            Ok(summary)
+        })?;
+    }
     let config_path = root.join(CONFIG_FILE);
     let full_path = staged.then(|| root.join(FULL_CONFIG));
     run.step(Step::CheckConfig, |run| {
@@ -989,6 +1029,7 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
         watchdog: plan.options.watchdog,
         instances: aliases.len(),
         phones: run.left.phones.clone(),
+        runners,
         summary: run.summary,
         root,
     })
@@ -1189,6 +1230,18 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
                 .collect::<Vec<_>>()
                 .join(", "),
         ))?;
+    }
+    // Each external runner's declaration reads before anything is written; whether it is right,
+    // and whether its folders hold what it names, is the Lab's to say in step 8.
+    for wanted in &plan.runners {
+        let declared = runners::read_declaration(Path::new(&wanted.declaration))?;
+        let folders: Vec<String> = wanted.folders.iter().map(|folder| format!("{}={}", folder.name, folder.path)).collect();
+        run.say(Said::new("外部程序（安装时登记）", "external runner (registered during the install)").with(format!(
+            "{} {} [{}]",
+            wanted.id.as_deref().or(declared.id.as_deref()).unwrap_or("?"),
+            wanted.declaration,
+            folders.join(", ")
+        )))?;
     }
     Ok(Checked {
         set,
@@ -1577,6 +1630,79 @@ fn read_back_bindings(private: &Path, left: &mut Left) {
     }
 }
 
+/// Step 8 (see the module's description): each external runner of `wanted` registered into the
+/// candidate `part` step 6 wrote, by the root's own Lab ([`runners`]). The Lab is asked first
+/// whether its `external-runner add` takes a candidate ([`runners::ask`]); then, for each in order,
+/// the plan ([`runners::read_plan`]: the entry and its digest; one with anything a link led out of
+/// its folder stops here, since no one is there to say they read it) and the change carrying the
+/// plan's digest ([`runners::judge_add`]: that entry written, the candidate before kept beside it).
+/// A change past its time is left running and counted ([`Left::runner_left_running`]). The first
+/// that fails stops the step, the runners before it registered in the candidate. Then the candidate
+/// is read back: every runner registered in it. The identifiers registered, and the summary.
+fn register_runners(run: &mut Run<'_>, part: &Path, wanted: &[PlanRunner]) -> Result<(Vec<String>, Said), Said> {
+    let root = run.root.clone();
+    run.plain(Said::new("正在问 Lab 能不能在安装时登记外部程序……", "Asking the Lab whether it registers external runners during the install…"));
+    let asked = runners::ask(&root)?;
+    run.answered(Said::new("help external-runner add 答复", "help external-runner add answered"), &asked.answer)?;
+    if !asked.missing.is_empty() {
+        return Err(Said::new(
+            "安装集里的 Lab 不能在安装时把外部程序登记进设置，它缺",
+            "the install set's Lab cannot register an external runner into the configuration during the install: it lacks",
+        )
+        .with(asked.missing.join(", ")));
+    }
+    let mut registered: Vec<String> = Vec::new();
+    let mut backups: Vec<String> = Vec::new();
+    for wanted in wanted {
+        let name = runners::runner_name(wanted);
+        let not_registered = |problem: Said| {
+            Said::new("外部程序没有登记", "the external runner was not registered").with(&wanted.declaration).with_said(&problem)
+        };
+        run.plain(Said::new(format!("正在登记外部程序「{name}」……"), format!("Registering the external runner \"{name}\"…")));
+        let change = runners::change_of(wanted);
+        let answer = runners::plan(&root, &change, part).map_err(not_registered)?;
+        run.answered(Said::new("external-runner add --plan 答复", "external-runner add --plan answered").with(&name), &answer)?;
+        let planned = runners::read_plan(answer.code, answer.line.as_ref()).map_err(not_registered)?;
+        if !planned.outside.is_empty() {
+            return Err(not_registered(Said::new(
+                "有链接把它的文件引到了选的文件夹外面；向导不替人确认这件事，可以装好以后在监控台的「设置」页里看过再添加",
+                "links lead some of its files out of the folders chosen; the wizard does not take that as read for anyone, so add it after the install on the console's Settings page, where it is shown first",
+            )
+            .with(planned.outside.join("; "))));
+        }
+        let added = runners::add(&root, &change, &planned.entry_sha256, part);
+        run.left.runner_left_running |= matches!(&added, Err(failed) if failed.left_running);
+        let answer = added.map_err(|failed| not_registered(failed.reason))?;
+        run.answered(Said::new("external-runner add 答复", "external-runner add answered").with(&name), &answer)?;
+        let added = runners::judge_add(answer.code, answer.line.as_ref(), &planned.entry_sha256).map_err(not_registered)?;
+        let label = planned.label.as_ref().map_or_else(String::new, |label| format!(" ({label})"));
+        run.say(Said::new("外部程序已登记", "the external runner is registered").with(format!(
+            "{}{label} ← {}, {} files; the candidate before kept as {}",
+            added.runner, wanted.declaration, planned.files, added.backup
+        )))?;
+        registered.push(added.runner);
+        backups.push(added.backup);
+    }
+    let text = fs::read_to_string(part).map_err(|error| io_said("读不回配置候选", "the candidate cannot be read back", part, error))?;
+    let document: Value =
+        serde_json::from_str(&text).map_err(|error| Said::new("配置候选读不懂", "the candidate does not parse").with(error))?;
+    let missing: Vec<&str> = registered.iter().map(String::as_str).filter(|runner| !runners::registered(&document, runner)).collect();
+    if !missing.is_empty() {
+        return Err(Said::new(
+            "登记都答复了成功，配置候选里却没有这些外部程序",
+            "every registration answered success, yet the candidate does not register these external runners",
+        )
+        .with(format!("{}: {}", part.display(), missing.join(", "))));
+    }
+    let summary = Said::new("已登记", "registered").with(format!(
+        "{} → {}; the candidate before each kept as {}",
+        registered.join(", "),
+        part.display(),
+        backups.join(", ")
+    ));
+    Ok((registered, summary))
+}
+
 fn write_new(path: &Path, text: &str) -> Result<(), Said> {
     use std::io::Write;
     let mut file = OpenOptions::new()
@@ -1748,7 +1874,7 @@ fn pause(run: &mut Run<'_>) -> Result<Said, Said> {
     .with(format!("reason {FIRST_START_REASON}")))
 }
 
-/// Step 14 (see the module's description), three parts, each answer judged: the formal close
+/// Step 15 (see the module's description), three parts, each answer judged: the formal close
 /// ([`runtime::judge_shutdown`]); the full configuration at `full` put in place by the Runtime's
 /// `config replace` (bound to its SHA-256) while no Runtime runs ([`runtime::judge_replace`]),
 /// and the file in place read back; the installer's start again ([`runtime::judge_up`]), which
@@ -1886,14 +2012,16 @@ mod tests {
 
     #[test]
     fn the_steps_are_numbered_in_their_order() {
-        assert_eq!(Step::ALL.len(), 16);
+        assert_eq!(Step::ALL.len(), 17);
         for (at, step) in Step::ALL.iter().enumerate() {
             assert_eq!(step.number(), at + 1);
             assert!(!step.title().zh.is_empty() && !step.title().en.is_empty());
         }
-        // The phones are bound against the candidate, before its check.
+        // The phones are bound and the external runners registered against the candidate, before
+        // its check.
         assert_eq!(Step::Config.number() + 1, Step::Phones.number());
-        assert_eq!(Step::Phones.number() + 1, Step::CheckConfig.number());
+        assert_eq!(Step::Phones.number() + 1, Step::Runners.number());
+        assert_eq!(Step::Runners.number() + 1, Step::CheckConfig.number());
         // The instances come after the pause, the last read after them, the watchdog last.
         assert!(Step::Pause.number() < Step::Bind.number());
         assert!(Step::Bind.number() < Step::Status.number());
@@ -1924,6 +2052,7 @@ mod tests {
                 bindings: Vec::new(),
                 bindings_unread: None,
                 bind_left_running: false,
+                runner_left_running: false,
             },
         );
         assert_eq!(all.len(), 4);
@@ -1962,7 +2091,7 @@ mod tests {
         assert!(bind_running[0].en.contains(r"wrote nothing in X:\Root\state\private yet"), "{}", bind_running[0]);
         assert!(bind_running[0].en.contains(r"may write in X:\Root\state\private later"), "{}", bind_running[0]);
         assert!(bind_running[0].en.contains("serials") && bind_running[0].zh.contains("之后可能还会往"), "{}", bind_running[0]);
-        // Step 14 closed the Runtime and failed before it started again: nothing to stop, the
+        // Step 15 closed the Runtime and failed before it started again: nothing to stop, the
         // pause kept; no command to stop it is given.
         let closed = cleanup(root, &Left { closed: true, pause: Pause::Held, ..Left::default() });
         assert_eq!(closed.len(), 2);
@@ -1991,6 +2120,13 @@ mod tests {
         let shortcuts = cleanup(root, &Left { shortcuts: vec![PathBuf::from(r"X:\Desk\a.lnk")], ..Left::default() });
         assert_eq!(shortcuts.len(), 2);
         assert!(!shortcuts.iter().any(|said| said.en.contains("actinglab")));
+        // An external runner's registration left running may still write the candidate: it is
+        // waited for before the folder goes.
+        let registering = cleanup(root, &Left { runner_left_running: true, ..Left::default() });
+        assert_eq!(registering.len(), 2);
+        assert!(registering[0].en.contains(r"may still write X:\Root\actingd.config.json.part"), "{}", registering[0]);
+        assert!(registering[0].zh.contains("重启电脑"), "{}", registering[0]);
+        assert!(registering[1].en.starts_with("Then delete the whole"));
     }
 
     #[test]

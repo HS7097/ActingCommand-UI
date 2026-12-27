@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The 0.12 setup wizard's window (Workflow #429 UI-W2b): twelve pages, a step bar on the left,
+// The 0.12 setup wizard's window (Workflow #429 UI-W2b): thirteen pages, a step bar on the left,
 // the language switch at the top right, Back / Next / Cancel at the bottom. It is drawn with
 // the console's kit in its flat skin, so the two programs look like one family. Every word is
 // the Rust side's (src/gui/labels.rs): the static ones through `Strings`, everything that
@@ -68,6 +68,19 @@ export struct AccountRow {
     phone: bool,
 }
 
+// One external runner the page lists: its name, then its declaration and each folder, one a line.
+export struct RunnerRow {
+    head: string,
+    detail: string,
+}
+
+// One folder the declaration of the runner being added names: its name and where it is, or that
+// it is not chosen yet (`chosen` false).
+export struct RunnerFolderRow {
+    text: string,
+    chosen: bool,
+}
+
 // The words that never change while a language is shown.
 export global Strings {
     in property <string> window-title;
@@ -117,6 +130,12 @@ export global Strings {
     in property <string> opt-pause-note;
     // Under the pause while the wizard's start is not chosen (the pause needs the start).
     in property <string> opt-pause-off-note;
+    // The external runners' page.
+    in property <string> runners-body;
+    in property <string> pick-declaration;
+    in property <string> runner-add;
+    in property <string> runner-drop;
+    in property <string> draft-open;
     in property <string> open-console;
     in property <string> open-folder;
     in property <string> copy-error;
@@ -141,6 +160,7 @@ export global Pages {
     in property <int> phones;
     in property <int> accounts;
     in property <int> options;
+    in property <int> runners;
     in property <int> confirm;
     in property <int> install;
     in property <int> finish;
@@ -222,17 +242,34 @@ export global Wiz {
     in property <bool> opt-watchdog;
     in property <bool> opt-start;
     in property <bool> opt-pause;
-    // 10 Confirm.
+    // 10 External runners: the Lab asked (and the device bridge laid to ask it), the runners
+    // listed, and the one being added (`draft-*`), offered once the Lab answered it can.
+    in property <string> runners-note;
+    in property <string> runners-text;
+    in property <bool> runners-busy;
+    in property <float> runners-progress;
+    in property <bool> runners-indeterminate;
+    in property <string> runners-line;
+    in property <string> runners-problem;
+    in property <bool> runners-retry;
+    in property <bool> runners-offered;
+    in property <[RunnerRow]> runners;
+    in property <bool> draft-shown;
+    in property <string> draft-head;
+    in property <[RunnerFolderRow]> draft-folders;
+    in property <string> draft-problem;
+    in property <bool> draft-addable;
+    // 11 Confirm.
     in property <[KeyValue]> summary;
     in property <string> confirm-note;
-    // 11 Install: `install-current` is the row of the step under way, -1 before the first.
+    // 12 Install: `install-current` is the row of the step under way, -1 before the first.
     in property <string> install-pre;
     in property <[MarkLine]> install-steps;
     in property <int> install-current;
     in property <string> install-detail;
     in property <float> install-progress;
     in property <bool> install-indeterminate;
-    // 12 Finish.
+    // 13 Finish.
     in property <bool> finished-ok;
     in property <string> finish-body;
     in property <string> finish-next;
@@ -266,6 +303,14 @@ export global Wiz {
     callback start-toggled(int);
     callback advanced-toggled(int);
     callback option-toggled(int);
+    // The external runners' page: a declaration to pick, a folder for its n-th folder, the runner
+    // being added put in the list or let go, the n-th runner listed dropped, the Lab asked again.
+    callback runner-declaration-pick();
+    callback runner-folder-pick(int);
+    callback runner-add();
+    callback runner-draft-cancel();
+    callback runner-drop(int);
+    callback runner-retry();
     callback open-console();
     callback open-folder();
     callback open-log();
@@ -1169,6 +1214,173 @@ component OptionsPage inherits ScrollView {
     }
 }
 
+// A text that wraps whole inside a layout a `for` or an `if` repeats: placed by hand, it takes the
+// height its lines need at the width it gets (see KeyValueCard).
+component Words inherits Rectangle {
+    in property <string> text;
+    in property <brush> tint: Look.text;
+    in property <bool> small;
+    in property <bool> bold;
+    height: words.preferred-height;
+    words := Text {
+        x: 0;
+        y: 0;
+        width: root.width;
+        text: root.text;
+        font-size: root.small ? Scale.grey-font : Scale.body-font;
+        font-weight: root.bold ? 700 : 400;
+        color: root.tint;
+        wrap: word-wrap;
+    }
+}
+
+// One external runner of the list: its name, its declaration and folders under it, and the button
+// that drops it.
+component RunnerItem inherits Rectangle {
+    in property <RunnerRow> row;
+    callback dropped();
+    height: card.preferred-height;
+    card := Card {
+        x: 0;
+        y: 0;
+        width: root.width;
+        VerticalLayout {
+            padding: Look.pad;
+            spacing: 6px;
+            Words {
+                text: root.row.head;
+                bold: true;
+            }
+            Words {
+                text: root.row.detail;
+                small: true;
+                tint: Look.text-caption;
+            }
+            HorizontalLayout {
+                alignment: start;
+                SkinButton {
+                    text: Strings.runner-drop;
+                    enabled: !Wiz.picking;
+                    clicked => {
+                        root.dropped();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MAA, MaaFramework or another program a package's external step runs, placed by the person: each
+// by its declaration file and the folder on this machine for each folder it names. Offered once the
+// install folder's Lab answered it can register them during the install; a runner is added in a
+// card of its own, its folders chosen one by one, and counts once it is in the list.
+component RunnersPage inherits ScrollView {
+    viewport-width: self.visible-width;
+    VerticalLayout {
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: start;
+        Body { text: Strings.runners-body; }
+        if Wiz.runners-note != "": Caption { text: Wiz.runners-note; }
+        if Wiz.runners-text != "": Body { text: Wiz.runners-text; }
+        if Wiz.runners-busy: VerticalLayout {
+            spacing: 6px;
+            ProgressIndicator {
+                progress: Wiz.runners-progress;
+                indeterminate: Wiz.runners-indeterminate;
+            }
+            Caption {
+                text: Wiz.runners-line;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+        }
+        if Wiz.runners-problem != "": Problem { text: Wiz.runners-problem; }
+        if Wiz.runners-retry: HorizontalLayout {
+            alignment: start;
+            SkinButton {
+                text: Strings.refresh;
+                clicked => {
+                    Wiz.runner-retry();
+                }
+            }
+        }
+        for row[index] in Wiz.runners: RunnerItem {
+            row: row;
+            dropped => {
+                Wiz.runner-drop(index);
+            }
+        }
+        if Wiz.runners-offered && !Wiz.draft-shown: HorizontalLayout {
+            alignment: start;
+            SkinButton {
+                text: Strings.pick-declaration;
+                enabled: !Wiz.picking;
+                clicked => {
+                    Wiz.runner-declaration-pick();
+                }
+            }
+        }
+        if Wiz.draft-shown: Rectangle {
+            height: draft.preferred-height;
+            draft := Card {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                VerticalLayout {
+                    padding: Look.pad;
+                    spacing: 6px;
+                    Words { text: Wiz.draft-head; }
+                    for folder[index] in Wiz.draft-folders: VerticalLayout {
+                        spacing: 4px;
+                        Words {
+                            text: folder.text;
+                            tint: folder.chosen ? Look.text : Look.text-secondary;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            SkinButton {
+                                text: Strings.choose-folder;
+                                enabled: !Wiz.picking;
+                                clicked => {
+                                    Wiz.runner-folder-pick(index);
+                                }
+                            }
+                        }
+                    }
+                    if Wiz.draft-problem != "": Words {
+                        text: Wiz.draft-problem;
+                        tint: Look.status-fault;
+                    }
+                    Words {
+                        text: Strings.draft-open;
+                        small: true;
+                        tint: Look.status-attention;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        SkinButton {
+                            text: Strings.runner-add;
+                            enabled: Wiz.draft-addable && !Wiz.picking;
+                            clicked => {
+                                Wiz.runner-add();
+                            }
+                        }
+                        SkinButton {
+                            text: Strings.cancel;
+                            enabled: !Wiz.picking;
+                            clicked => {
+                                Wiz.runner-draft-cancel();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component ConfirmPage inherits ScrollView {
     viewport-width: self.visible-width;
     VerticalLayout {
@@ -1378,6 +1590,7 @@ export component WizardWindow inherits Window {
                 if Wiz.page == Pages.phones: PhonesPage { }
                 if Wiz.page == Pages.accounts: AccountsPage { }
                 if Wiz.page == Pages.options: OptionsPage { }
+                if Wiz.page == Pages.runners: RunnersPage { }
                 if Wiz.page == Pages.confirm: ConfirmPage { }
                 if Wiz.page == Pages.install: InstallPage { }
                 if Wiz.page == Pages.finish: FinishPage { }
