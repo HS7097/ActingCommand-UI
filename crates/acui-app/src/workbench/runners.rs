@@ -38,6 +38,26 @@
 //! made: the panel shows the Lab's command, which the console never runs, and that a restart stops
 //! every application for about ten minutes. Every refusal is said in words with its code. There is
 //! no undo here.
+//!
+//! **External runners L1** (Runtime 0.12.194, `actingd-config` 71; the owner's direction of
+//! 2026-12-27 that one copy of a program, one folder, serves one application): while the Runtime
+//! declares that revision (`acui_source::runner_change::attach_offered`; the read's `attach`), each
+//! row says the application it is attached to, its kind and its folder, or in amber that it is
+//! attached to none, which no application may use; an add asks, beside its declaration, which
+//! application it is attached to (one of those the list names, required) and the program's own
+//! folder (`--instance`, `--home`). Below that revision, all of it stays as before. An
+//! application's Auto Rules have the section 「外部程序」 (`follow`, from the rescue bar's paint,
+//! while the panel's Runtime declares the revision): the runners attached to it, each with
+//! "another folder…" (`update <runner> --home`) and "take off (remove the entry)" (`remove
+//! <runner>`), and "attach a registered one…", which picks a copy attached to none and gives it this
+//! application (`update <runner> --instance <alias>`, its folder too when it has none or another is
+//! typed, `Change::attach`). The section is fed by the same read as the Settings page's, which it
+//! asks as it first shows for an application and on its "read again"; its changes are this panel's,
+//! two presses each as the Settings page's, the panel showing under the section it was begun from.
+//! Every refusal of where a runner belongs is said by its members, `json_pointer` deciding the
+//! sentence (`Refusal::place`). A finished change that names tasks their own rule keeps paused
+//! (`paused_tasks`) lists them in amber, each with the daily task list's "release (checked)", one
+//! lift of that task (`super::lift::runner_task_pressed`).
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -50,18 +70,19 @@ use acui_source::external_runners::{
 };
 use acui_source::install_guard::InstallState;
 use acui_source::runner_change::{
-    read_declaration, run_change, Also, Change, ChangeAnswer, ChangeRun, ChangeShown, Changed,
-    Declaration, Planned, Refusal, Step,
+    read_declaration, run_change, Also, Attach, Change, ChangeAnswer, ChangeRun, ChangeShown, Changed,
+    Declaration, EntryPart, PausedTask, PlaceRefusal, Planned, Refusal, Step,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use super::paint::{now_ms, sync};
+use super::lift::{runner_task_key, LiftSaid};
+use super::paint::{lift_said_text, now_ms, row_task_name, sync, SaidTone};
 use super::read::panic_message;
 use crate::launcher::spawn_worker;
 use crate::report;
 use crate::strings::{fill, Labels, Language, EN, ZH};
 use crate::ui::Ui;
-use crate::{RunnerEditData, RunnerFolderView, RunnerView, RunnersData};
+use crate::{AddChoice, RunnerEditData, RunnerFolderView, RunnerPausedView, RunnerView, RunnersData, RunnersHereData};
 
 /// The thread a read runs on, and what the technical log's lines of the section are under.
 pub const THREAD: &str = "acui-runners";
@@ -88,6 +109,9 @@ pub struct RunnersPanel {
     /// number.
     edits_asked: u64,
     dialogs: u64,
+    /// L1: the application whose Auto Rules show the section of the runners attached to it, by its
+    /// alias; `None` while none does.
+    here: Option<String>,
 }
 
 /// Why there is no installation folder to read with.
@@ -112,6 +136,16 @@ enum EditWhat {
     /// A row's update: its files hashed again, or (`again`) from its declaration and folders again.
     Update { runner: String, again: bool },
     Remove { runner: String },
+    /// L1: a registered copy attached to none, given to the application `alias`.
+    Attach { alias: String },
+    /// L1: the program of `runner` followed to another folder.
+    Home { runner: String },
+}
+
+/// Which folder a folder dialog is for: one the declaration names, or the program's own (L1).
+enum Folder {
+    Named(String),
+    Home,
 }
 
 /// A plan or a change out: its number, which, and since when.
@@ -140,6 +174,17 @@ struct Edit {
     ack: bool,
     /// An add's identifier as typed: empty, the declaration's own.
     id: String,
+    /// L1: the application whose Auto Rules it was begun from; `None` for the Settings page's.
+    of: Option<String>,
+    /// L1: an add attaches its runner to an application (`--instance`, `--home`): the read found the
+    /// Runtime declares the revision.
+    attach: bool,
+    /// L1: an add's application picked, by its alias.
+    instance: Option<String>,
+    /// L1: an attach's copy picked, and its folder as the list has it.
+    picked: Option<(String, Option<String>)>,
+    /// L1: the program's own folder, as picked or typed.
+    home: String,
 }
 
 /// Why a plan or the confirm cannot be sent.
@@ -147,6 +192,10 @@ enum Off {
     Busy,
     Declaration,
     Folders,
+    /// L1: no application picked, no copy picked, no folder for the program.
+    Instance,
+    Pick,
+    Home,
     Plan,
     Unchanged,
     Ack,
@@ -164,6 +213,11 @@ impl Edit {
             came: None,
             ack: false,
             id: String::new(),
+            of: None,
+            attach: false,
+            instance: None,
+            picked: None,
+            home: String::new(),
         }
     }
 
@@ -171,6 +225,18 @@ impl Edit {
     fn id_given(&self) -> Option<String> {
         let id = self.id.trim();
         (!id.is_empty()).then(|| id.to_owned())
+    }
+
+    /// L1: the program's folder typed or picked, its spaces before and after taken off; `None` when
+    /// none is.
+    fn home_given(&self) -> Option<String> {
+        let home = self.home.trim();
+        (!home.is_empty()).then(|| home.to_owned())
+    }
+
+    /// L1: whether the program's own folder is asked.
+    fn home_asked(&self) -> bool {
+        matches!(self.what, EditWhat::Attach { .. } | EditWhat::Home { .. }) || (self.attach && matches!(self.what, EditWhat::Add))
     }
 
     /// Whether this change is made from a declaration.
@@ -197,14 +263,28 @@ impl Edit {
         Ok(match &self.what {
             EditWhat::Add => {
                 let (declaration, folders) = declared()?;
-                Change::Add { declaration, folders, id: self.id_given() }
+                let attach = if self.attach {
+                    let instance = self.instance.clone().ok_or(Off::Instance)?;
+                    let home = self.home_given().ok_or(Off::Home)?;
+                    Some(Attach { instance, home: PathBuf::from(home) })
+                } else {
+                    None
+                };
+                Change::Add { declaration, folders, id: self.id_given(), attach }
             }
             // Never sent: the Lab of 0.12.194 refuses an update without a declaration (Runtime
             // PR 2406), and the panel opens an update with its declaration asked
             // ([`update_pressed`]).
             EditWhat::Update { again: false, .. } => return Err(Off::Declaration),
-            EditWhat::Update { runner, again: true } => Change::Update { runner: runner.clone(), declaration: Some(declared()?) },
+            EditWhat::Update { runner, again: true } => {
+                Change::Update { runner: runner.clone(), declaration: Some(declared()?), instance: None, home: None }
+            }
             EditWhat::Remove { runner } => Change::Remove { runner: runner.clone() },
+            EditWhat::Attach { alias } => {
+                let (runner, registered) = self.picked.as_ref().ok_or(Off::Pick)?;
+                Change::attach(runner, alias, registered.as_deref(), &self.home).ok_or(Off::Home)?
+            }
+            EditWhat::Home { runner } => Change::moved(runner, &self.home).ok_or(Off::Home)?,
         })
     }
 
@@ -260,6 +340,46 @@ fn edit_out(panel: &RunnersPanel) -> bool {
 /// Whether the read found the Lab's change rows and the list answered: a change may be offered.
 fn edits_offered(panel: &RunnersPanel) -> bool {
     matches!(&panel.came, Some(Came::Read(RunnersRead::Ran { list, edits: Ok(true), .. })) if list.answer.is_ok())
+}
+
+/// The list the newest read answered, when it did.
+fn listed(panel: &RunnersPanel) -> Option<&Listed> {
+    match &panel.came {
+        Some(Came::Read(RunnersRead::Ran { list, .. })) => list.answer.as_ref().ok(),
+        _ => None,
+    }
+}
+
+/// L1: whether the newest read found the Runtime declares the revision whose Lab attaches each
+/// runner to one application.
+fn attach_on(panel: &RunnersPanel) -> bool {
+    matches!(&panel.came, Some(Came::Read(RunnersRead::Ran { attach: Ok(true), .. })))
+}
+
+/// L1: the section of the runners attached to the application `here`, or none, as the rules panel
+/// shows it now (from the rescue bar's paint): the read of this machine's runners is asked as it
+/// first shows for an application, or while none came; a change prepared in the section of another
+/// application, and not out, goes. Then the section is painted.
+pub fn follow(ui: &Ui, here: Option<String>) {
+    let read = {
+        let mut model = ui.model.borrow_mut();
+        let panel = model.runners_panel_mut();
+        let moved = panel.here != here;
+        if moved {
+            let stale = panel.edit.as_ref().is_some_and(|edit| edit.of.is_some() && edit.of != here && edit.out.is_none());
+            if stale {
+                panel.edit = None;
+            }
+            panel.here = here.clone();
+        }
+        let none_came = panel.came.is_none() && panel.out.is_none();
+        here.is_some() && (moved || none_came)
+    };
+    if read {
+        // Nothing while a read or a change is out, which reads again once it is over.
+        ask(ui);
+    }
+    paint(ui);
 }
 
 /// The Settings page gone to, or its section's "Read Again": a read, unless one is out, or a change
@@ -327,8 +447,8 @@ fn worth_a_note(read: &Result<RunnersRead, String>) -> bool {
 fn landed(seq: u64, read: Result<RunnersRead, String>, took: Duration) {
     let ms = took.as_millis();
     let line = match &read {
-        Ok(RunnersRead::Ran { list, check, edits }) => format!(
-            "read {seq} came ({ms} ms): {} {}; {} {}; changes offered: {edits:?}",
+        Ok(RunnersRead::Ran { list, check, edits, attach }) => format!(
+            "read {seq} came ({ms} ms): {} {}; {} {}; changes offered: {edits:?}; attached to applications: {attach:?}",
             list.command,
             match &list.answer {
                 Ok(listed) => format!("{} runner(s)", listed.runners.len()),
@@ -377,34 +497,128 @@ fn settle(ui: &Ui, seq: u64, came: Came) {
 // ---------------------------------------------------------------------------------------------
 // Changing one runner (External runners E3).
 
-/// "Add…", a row's "Update…" or "Remove…": the panel opens for it, in place of one prepared and not
-/// out; nothing while a change is out or none is offered.
-fn open_edit(ui: &Ui, what: EditWhat) {
+/// "Add…", a row's "Update…" or "Remove…", or one of the section's changes (L1, of the application
+/// `of`): the panel opens for it, in place of one prepared and not out; nothing while a change is
+/// out or none is offered, nor a change of the section without the revision. An add attaches its
+/// runner while the Runtime declares the revision; an attach of a single copy picks it at once.
+fn open_edit(ui: &Ui, what: EditWhat, of: Option<String>) {
     {
         let mut model = ui.model.borrow_mut();
         let panel = model.runners_panel_mut();
-        if !edits_offered(panel) || edit_out(panel) {
+        let l1 = attach_on(panel);
+        if !edits_offered(panel) || edit_out(panel) || (of.is_some() && !l1) {
             report::log_quiet(THREAD, "a change pressed while none can be prepared: nothing opened");
             return;
         }
-        panel.edit = Some(Edit::new(what));
+        let mut edit = Edit::new(what);
+        edit.of = of;
+        edit.attach = l1;
+        if matches!(edit.what, EditWhat::Attach { .. }) {
+            let only = match listed(panel).map(Listed::unattached).unwrap_or_default().as_slice() {
+                [only] => Some((only.runner.clone(), only.home.clone())),
+                _ => None,
+            };
+            if let Some((runner, home)) = only {
+                edit.home = home.clone().unwrap_or_default();
+                edit.picked = Some((runner, home));
+            }
+        }
+        panel.edit = Some(edit);
     }
     paint_with(ui, true);
 }
 
 pub fn add_pressed(ui: &Ui) {
-    open_edit(ui, EditWhat::Add);
+    open_edit(ui, EditWhat::Add, None);
+}
+
+/// L1: the section's "Attach a Registered One…": the panel opens under it, for its application.
+pub fn attach_pressed(ui: &Ui) {
+    let Some(alias) = ui.model.borrow().runners_panel().here.clone() else {
+        return;
+    };
+    open_edit(ui, EditWhat::Attach { alias: alias.clone() }, Some(alias));
+}
+
+/// L1: a row's "Another Folder…" in the section: the program of `runner` followed to another
+/// folder.
+pub fn home_pressed(ui: &Ui, runner: &str) {
+    let Some(alias) = ui.model.borrow().runners_panel().here.clone() else {
+        return;
+    };
+    open_edit(ui, EditWhat::Home { runner: runner.to_owned() }, Some(alias));
+}
+
+/// L1: a row's "Take Off (Remove the Entry)" in the section: the entry and its application go
+/// together, as a removal on the Settings page.
+pub fn detach_pressed(ui: &Ui, runner: &str) {
+    let Some(alias) = ui.model.borrow().runners_panel().here.clone() else {
+        return;
+    };
+    open_edit(ui, EditWhat::Remove { runner: runner.to_owned() }, Some(alias));
 }
 
 /// A row's "Update…": made from its declaration and folders again, as the Lab of 0.12.194 asks
 /// of every update (Runtime PR 2406: an update without a declaration no longer hashes the files
 /// and is refused). Checking a program again after it was upgraded is this same update.
 pub fn update_pressed(ui: &Ui, runner: &str) {
-    open_edit(ui, EditWhat::Update { runner: runner.to_owned(), again: true });
+    open_edit(ui, EditWhat::Update { runner: runner.to_owned(), again: true }, None);
 }
 
 pub fn remove_pressed(ui: &Ui, runner: &str) {
-    open_edit(ui, EditWhat::Remove { runner: runner.to_owned() });
+    open_edit(ui, EditWhat::Remove { runner: runner.to_owned() }, None);
+}
+
+/// L1: a choice of the panel picked, by its key: an add's application, one the list names; an
+/// attach's copy, one attached to none, whose folder as the list has it fills the folder's field.
+/// What was looked at goes.
+pub fn choice_picked(ui: &Ui, key: &str) {
+    let refill = {
+        let mut model = ui.model.borrow_mut();
+        let panel = model.runners_panel_mut();
+        let applications: Vec<String> = listed(panel).map(|listed| listed.applications().into_iter().map(str::to_owned).collect()).unwrap_or_default();
+        let free: Vec<(String, Option<String>)> = listed(panel)
+            .map(|listed| listed.unattached().into_iter().map(|runner| (runner.runner.clone(), runner.home.clone())).collect())
+            .unwrap_or_default();
+        let Some(edit) = panel.edit.as_mut().filter(|edit| edit.out.is_none() && edit.dialog.is_none()) else {
+            return;
+        };
+        let adding = edit.attach && matches!(edit.what, EditWhat::Add);
+        let attaching = matches!(edit.what, EditWhat::Attach { .. });
+        if adding && applications.iter().any(|alias| alias == key) {
+            edit.instance = Some(key.to_owned());
+            edit.forget();
+            false
+        } else if attaching {
+            let Some(copy) = free.into_iter().find(|(runner, _)| runner == key) else {
+                report::log_quiet(THREAD, &format!("{key} picked while it is not a copy attached to none: nothing picked"));
+                return;
+            };
+            edit.home = copy.1.clone().unwrap_or_default();
+            edit.picked = Some(copy);
+            edit.forget();
+            true
+        } else {
+            report::log_quiet(THREAD, &format!("{key} picked while the panel offers no such choice: nothing picked"));
+            return;
+        }
+    };
+    paint_with(ui, refill);
+}
+
+/// L1: the program's folder as typed or pasted: what was looked at goes when it changes.
+pub fn home_edited(ui: &Ui, text: &str) {
+    {
+        let mut model = ui.model.borrow_mut();
+        let Some(edit) = model.runners_panel_mut().edit.as_mut().filter(|edit| edit.out.is_none()) else {
+            return;
+        };
+        if edit.home_asked() && edit.home != text {
+            edit.home = text.to_owned();
+            edit.forget();
+        }
+    }
+    paint(ui);
 }
 
 /// The panel's "Close": it goes, unless its change is out.
@@ -537,6 +751,16 @@ fn declaration_picked(seq: u64, picked: Result<Option<(PathBuf, Result<Declarati
 
 /// A folder's "Choose…": the system's folder dialog.
 pub fn folder_pick(ui: &Ui, name: &str) {
+    pick_folder(ui, Folder::Named(name.to_owned()));
+}
+
+/// L1: the program's folder's "Choose…".
+pub fn home_pick(ui: &Ui) {
+    pick_folder(ui, Folder::Home);
+}
+
+/// The system's folder dialog for `folder`.
+fn pick_folder(ui: &Ui, folder: Folder) {
     let Some(window) = ui.workbench() else {
         return;
     };
@@ -544,11 +768,14 @@ pub fn folder_pick(ui: &Ui, name: &str) {
         paint(ui);
         return;
     };
-    let title = fill(ui.labels().runners_folder_dialog, &[name]);
+    let labels = ui.labels();
+    let title = match &folder {
+        Folder::Named(name) => fill(labels.runners_folder_dialog, &[name]),
+        Folder::Home => labels.runners_home_dialog.to_owned(),
+    };
     let handle = window.window().window_handle();
-    let name = name.to_owned();
     let asked = acui_glass::pick_folder(&handle, &title, move |picked| {
-        report::post(THREAD, move || folder_picked(seq, name, picked));
+        report::post(THREAD, move || folder_picked(seq, folder, picked));
     });
     if let Err(why) = asked {
         dialog_not_shown(ui, seq, why);
@@ -557,7 +784,7 @@ pub fn folder_pick(ui: &Ui, name: &str) {
 }
 
 /// A folder's dialog closed, on the event loop: a folder picked is that folder's path.
-fn folder_picked(seq: u64, name: String, picked: Result<Option<PathBuf>, String>) {
+fn folder_picked(seq: u64, folder: Folder, picked: Result<Option<PathBuf>, String>) {
     let Some(ui) = crate::ui::current() else {
         return;
     };
@@ -574,12 +801,20 @@ fn folder_picked(seq: u64, name: String, picked: Result<Option<PathBuf>, String>
                 report::log(THREAD, &format!("dialog {seq} failed: {why}"));
                 edit.dialog_failed = Some(why);
             }
-            Ok(Some(path)) => {
-                if let Some((_, folder)) = edit.folders.iter_mut().find(|(known, _)| *known == name) {
-                    *folder = path.display().to_string();
-                    edit.forget();
+            Ok(Some(path)) => match &folder {
+                Folder::Named(name) => {
+                    if let Some((_, chosen)) = edit.folders.iter_mut().find(|(known, _)| known == name) {
+                        *chosen = path.display().to_string();
+                        edit.forget();
+                    }
                 }
-            }
+                Folder::Home => {
+                    if edit.home_asked() {
+                        edit.home = path.display().to_string();
+                        edit.forget();
+                    }
+                }
+            },
         }
     }
     paint_with(&ui, true);
@@ -750,31 +985,113 @@ pub fn paint(ui: &Ui) {
     paint_with(ui, false);
 }
 
-/// The same; with `refill` the folders' rows and the identifier's field are made anew, so that each
-/// field shows its text again (a path picked by a dialog, another declaration's, a panel opened
-/// anew), whatever was typed into it.
+/// The same; with `refill` the folders' rows and the identifier's and the program's folder's fields
+/// are made anew, so that each field shows its text again (a path picked by a dialog, another
+/// declaration's, a copy picked, a panel opened anew), whatever was typed into it.
 fn paint_with(ui: &Ui, refill: bool) {
     let Some(window) = ui.workbench() else {
         return;
     };
     let labels = ui.labels();
-    let (data, rows, edit, folders, id_field) = {
+    let (data, rows, here, here_rows, mut edit, paused, online) = {
         let model = ui.model.borrow();
         let panel = model.runners_panel();
         let (data, rows) = shown(panel, labels);
-        let (edit, folders, id_field) = edit_view(panel, labels);
-        (data, rows, edit, folders, id_field)
+        let (here, here_rows) = here_view(panel, labels);
+        let edit = edit_view(panel, labels);
+        let paused = paused_of(panel, model.lifts());
+        (data, rows, here, here_rows, edit, paused, model.online_epoch().is_some())
     };
-    window.set_runners(data);
-    sync(window.get_runner_rows(), rows, |rows| window.set_runner_rows(rows));
-    window.set_runner_edit(edit);
-    if refill {
-        window.set_runner_folders(ModelRc::new(VecModel::from(folders)));
-        window.set_runner_id_field(ModelRc::new(VecModel::from(id_field)));
-    } else {
-        sync(window.get_runner_folders(), folders, |rows| window.set_runner_folders(rows));
-        sync(window.get_runner_id_field(), id_field, |rows| window.set_runner_id_field(rows));
+    // Outside the model's borrow: a lift's words may borrow it mutably (`lift_said_text`).
+    let (head, note, paused) = paused_views(ui, labels, paused, online);
+    edit.data.paused = head.into();
+    edit.data.paused_note = note.into();
+    // Painted with every paint of the rescue bar too (`follow`): each set only when it changed.
+    if window.get_runners() != data {
+        window.set_runners(data);
     }
+    sync(window.get_runner_rows(), rows, |rows| window.set_runner_rows(rows));
+    if window.get_runners_here() != here {
+        window.set_runners_here(here);
+    }
+    sync(window.get_runners_here_rows(), here_rows, |rows| window.set_runners_here_rows(rows));
+    if window.get_runner_edit() != edit.data {
+        window.set_runner_edit(edit.data);
+    }
+    sync(window.get_runner_choices(), edit.choices, |rows| window.set_runner_choices(rows));
+    sync(window.get_runner_paused(), paused, |rows| window.set_runner_paused(rows));
+    if refill {
+        window.set_runner_folders(ModelRc::new(VecModel::from(edit.folders)));
+        window.set_runner_id_field(ModelRc::new(VecModel::from(edit.id_field)));
+        window.set_runner_home_field(ModelRc::new(VecModel::from(edit.home_field)));
+    } else {
+        sync(window.get_runner_folders(), edit.folders, |rows| window.set_runner_folders(rows));
+        sync(window.get_runner_id_field(), edit.id_field, |rows| window.set_runner_id_field(rows));
+        sync(window.get_runner_home_field(), edit.home_field, |rows| window.set_runner_home_field(rows));
+    }
+}
+
+/// A task a finished change named as still paused, and what its lift is now: the lift's last word,
+/// and whether a lift of its application is out.
+struct PausedNow {
+    task: PausedTask,
+    said: Option<LiftSaid>,
+    busy: bool,
+}
+
+/// The tasks the panel's finished change names as still paused (`paused_tasks`), each with its lift
+/// now (`super::lift`, under `runner_task_key`).
+fn paused_of(panel: &RunnersPanel, lifts: &super::lift::Lifts) -> Vec<PausedNow> {
+    let Some(Edit { came: Some((true, Ok(ChangeRun::Ran { answer: ChangeAnswer::Changed(changed), .. }))), .. }) = &panel.edit else {
+        return Vec::new();
+    };
+    changed
+        .paused_tasks
+        .iter()
+        .map(|task| {
+            let now = lifts.now(&task.instance_alias);
+            let said = now.said.and_then(|said| said.get(&runner_task_key(&task.task_id))).cloned();
+            PausedNow { task: task.clone(), said, busy: now.busy }
+        })
+        .collect()
+}
+
+/// The tasks still paused in words: the amber line that names them all, why none can be released
+/// now (no Runtime connected), and each task's hold with what its last lift came to. A task by its
+/// name in the language shown where the names' table has it (`row_task_name`), else its id.
+fn paused_views(ui: &Ui, labels: &Labels, paused: Vec<PausedNow>, online: bool) -> (String, String, Vec<RunnerPausedView>) {
+    if paused.is_empty() {
+        return (String::new(), String::new(), Vec::new());
+    }
+    let lines: Vec<String> = paused
+        .iter()
+        .map(|now| {
+            let task = row_task_name(ui, labels, &now.task.task_id);
+            fill(labels.runners_paused_row, &[&now.task.instance_alias, &task, &now.task.external_runner])
+        })
+        .collect();
+    let head = fill(labels.runners_paused_head, &[&lines.join(labels.runners_paused_join)]);
+    let note = if online { String::new() } else { labels.runners_paused_offline.to_owned() };
+    let rows = paused
+        .into_iter()
+        .zip(lines)
+        .map(|(now, line)| {
+            let (said, tone) = match &now.said {
+                Some(said) => lift_said_text(ui, labels, said),
+                None => (String::new(), SaidTone::Plain),
+            };
+            RunnerPausedView {
+                alias: now.task.instance_alias.as_str().into(),
+                task: now.task.task_id.as_str().into(),
+                line: line.into(),
+                enabled: online && !now.busy,
+                said: said.into(),
+                said_failed: matches!(tone, SaidTone::Failed),
+                said_warning: matches!(tone, SaidTone::Warning),
+            }
+        })
+        .collect();
+    (head, note, rows)
 }
 
 /// The page's line on the read, and how it shows: plain, amber, red.
@@ -803,20 +1120,35 @@ fn lang_of(labels: &Labels) -> Lang {
     }
 }
 
+/// The line the newest read says on the Settings page, and, when the list answered, the section's
+/// lines and rows into `data` and `rows`.
+fn came_status(
+    panel: &RunnersPanel,
+    labels: &Labels,
+    lang: Lang,
+    data: &mut RunnersData,
+    rows: &mut Vec<RunnerView>,
+) -> Option<Status> {
+    let status = match &panel.came {
+        None => None,
+        Some(Came::NoRoot(NoRoot::Settings)) => Some(Status::failed(labels.runners_no_settings.to_owned())),
+        Some(Came::NoRoot(NoRoot::Tools(issue))) => Some(Status::failed(fill(labels.runners_no_root, &[issue]))),
+        Some(Came::Failed(why)) => Some(Status::failed(fill(labels.runners_failed, &[why]))),
+        Some(Came::Read(read)) => read_status(read, labels, lang, data, rows, &panel.open),
+    };
+    if panel.out.is_some() {
+        return Some(Status::plain(labels.runners_reading.to_owned()));
+    }
+    status
+}
+
 /// What the window shows of the section.
 fn shown(panel: &RunnersPanel, labels: &Labels) -> (RunnersData, Vec<RunnerView>) {
     let lang = lang_of(labels);
     let busy = panel.out.is_some() || edit_out(panel);
     let mut data = RunnersData { reading: panel.out.is_some(), busy, ..RunnersData::default() };
     let mut rows = Vec::new();
-    let status = match &panel.came {
-        None => None,
-        Some(Came::NoRoot(NoRoot::Settings)) => Some(Status::failed(labels.runners_no_settings.to_owned())),
-        Some(Came::NoRoot(NoRoot::Tools(issue))) => Some(Status::failed(fill(labels.runners_no_root, &[issue]))),
-        Some(Came::Failed(why)) => Some(Status::failed(fill(labels.runners_failed, &[why]))),
-        Some(Came::Read(read)) => read_status(read, labels, lang, &mut data, &mut rows, &panel.open),
-    };
-    let status = if panel.out.is_some() { Some(Status::plain(labels.runners_reading.to_owned())) } else { status };
+    let status = came_status(panel, labels, lang, &mut data, &mut rows);
     if let Some(status) = status {
         data.status = status.text.into();
         data.status_failed = status.failed;
@@ -837,7 +1169,7 @@ fn read_status(
     rows: &mut Vec<RunnerView>,
     open: &BTreeSet<String>,
 ) -> Option<Status> {
-    let (list, check, edits) = match read {
+    let (list, check, edits, l1) = match read {
         RunnersRead::NotThisRoot => return Some(Status::warning(labels.runners_not_this_root.to_owned())),
         RunnersRead::NotRun(InstallState::Unreadable(why)) => {
             return Some(Status::failed(fill(labels.runners_install_unreadable, &[why])))
@@ -857,7 +1189,7 @@ fn read_status(
         }
         // A Runtime before the rows: said, no error.
         RunnersRead::Lacking(lacking) => return Some(Status::plain(fill(labels.runners_lacking, &[&lacking.join(", ")]))),
-        RunnersRead::Ran { list, check, edits } => (list, check, edits),
+        RunnersRead::Ran { list, check, edits, attach } => (list, check, edits, matches!(attach, Ok(true))),
     };
     let listed = match &list.answer {
         Ok(listed) => listed,
@@ -876,22 +1208,83 @@ fn read_status(
         &[&listed.config.path, &in_effect_said(&listed.config.in_effect, labels)],
     )
     .into();
+    let mut notes = warning_notes(listed, &check.answer, labels);
+    // L1: a Lab of the revision whose list does not say where each runner belongs.
+    if l1 && listed.instances.is_none() {
+        notes.push(labels.runners_instances_unsaid.to_owned());
+    }
+    data.notes = notes.join("\n").into();
+    let l1 = l1 && listed.instances.is_some();
+    rows.extend(
+        listed
+            .runners
+            .iter()
+            .map(|runner| row_view(runner, listed, &check.answer, open.contains(&runner.runner), l1, labels)),
+    );
+    listed.runners.is_empty().then(|| Status::plain(labels.runners_none.to_owned()))
+}
+
+/// What of the Runtime the list and the check could not read, each once.
+fn warning_notes(listed: &Listed, check: &Result<Checked, NotAnswered>, labels: &Labels) -> Vec<String> {
     let mut notes: Vec<String> = Vec::new();
-    let checked_warnings = check.answer.as_ref().map(|checked| checked.warnings.as_slice()).unwrap_or_default();
+    let checked_warnings = check.as_ref().map(|checked| checked.warnings.as_slice()).unwrap_or_default();
     for warning in listed.warnings.iter().chain(checked_warnings) {
         let note = fill(labels.runners_warning, &[warning]);
         if !notes.contains(&note) {
             notes.push(note);
         }
     }
-    data.notes = notes.join("\n").into();
-    rows.extend(
-        listed
-            .runners
-            .iter()
-            .map(|runner| row_view(runner, listed, &check.answer, open.contains(&runner.runner), labels)),
-    );
-    listed.runners.is_empty().then(|| Status::plain(labels.runners_none.to_owned()))
+    notes
+}
+
+/// L1: the section 「外部程序」 of the application `panel.here` names, and its rows: the runners
+/// attached to it, from the newest read of this machine's runners; what that read says when it did
+/// not list them; that none is attached; whether its changes show and can be begun, and whether a
+/// copy attached to none is there to attach. Nothing while no application's Auto Rules show it.
+fn here_view(panel: &RunnersPanel, labels: &Labels) -> (RunnersHereData, Vec<RunnerView>) {
+    let Some(alias) = panel.here.as_deref() else {
+        return (RunnersHereData::default(), Vec::new());
+    };
+    let lang = lang_of(labels);
+    let busy = panel.out.is_some() || edit_out(panel);
+    let mut data = RunnersHereData { shown: true, reread_enabled: !busy, ..RunnersHereData::default() };
+    let mut rows = Vec::new();
+    let ran = match &panel.came {
+        Some(Came::Read(RunnersRead::Ran { list, check, .. })) => list.answer.as_ref().ok().map(|listed| (listed, check)),
+        _ => None,
+    };
+    let status = match ran {
+        // What the read says when it listed none: as the Settings page says it.
+        None => came_status(panel, labels, lang, &mut RunnersData::default(), &mut Vec::new()),
+        Some((listed, _)) if listed.instances.is_none() => Some(Status::failed(labels.runners_instances_unsaid.to_owned())),
+        Some((listed, check)) => {
+            data.notes = warning_notes(listed, &check.answer, labels).join("\n").into();
+            rows.extend(
+                listed
+                    .attached_to(alias)
+                    .into_iter()
+                    .map(|runner| row_view(runner, listed, &check.answer, panel.open.contains(&runner.runner), true, labels)),
+            );
+            if rows.is_empty() {
+                data.empty = labels.runners_here_none.into();
+            }
+            data.edits = edits_offered(panel) && attach_on(panel);
+            data.edit_enabled = data.edits && !busy;
+            if listed.unattached().is_empty() {
+                data.attach_off = labels.runners_here_no_copy.into();
+            } else {
+                data.attach_enabled = data.edit_enabled;
+            }
+            (!listed.applications().contains(&alias)).then(|| Status::warning(fill(labels.runners_here_unknown, &[alias])))
+        }
+    };
+    let status = if panel.out.is_some() { Some(Status::plain(labels.runners_reading.to_owned())) } else { status };
+    if let Some(status) = status {
+        data.status = status.text.into();
+        data.status_failed = status.failed;
+        data.status_warning = status.warning;
+    }
+    (data, rows)
 }
 
 fn in_effect_said(in_effect: &InEffect, labels: &Labels) -> String {
@@ -1036,14 +1429,27 @@ fn subtitle(label: Option<&str>, described: Option<&Described>) -> String {
     parts.join(" · ")
 }
 
-/// One runner's row.
+/// L1: the application a runner is attached to, its kind and its folder; or, amber (`true`), that
+/// it is attached to none, which no application may use.
+fn attached_said(runner: &RunnerListed, labels: &Labels) -> (String, bool) {
+    let kind = runner.kind.as_deref().unwrap_or("?");
+    match (&runner.instance, &runner.home) {
+        (Some(alias), Some(home)) => (fill(labels.runners_attached, &[alias, kind, home]), false),
+        (Some(alias), None) => (fill(labels.runners_attached_no_home, &[alias, kind]), false),
+        (None, _) => (labels.runners_unattached.to_owned(), true),
+    }
+}
+
+/// One runner's row; with `l1`, the application it is attached to.
 fn row_view(
     runner: &RunnerListed,
     listed: &Listed,
     check: &Result<Checked, NotAnswered>,
     open: bool,
+    l1: bool,
     labels: &Labels,
 ) -> RunnerView {
+    let (attached, attached_warning) = if l1 { attached_said(runner, labels) } else { (String::new(), false) };
     let program = if runner.program_sha256_written { labels.runners_program } else { labels.runners_program_unhashed };
     let lines = [
         fill(labels.runners_line_in_effect, &[&in_effect_said(&runner.in_effect, labels)]),
@@ -1064,6 +1470,8 @@ fn row_view(
         files_offered: !files.is_empty(),
         files_open: open,
         files: if open { files.join("\n").into() } else { SharedString::new() },
+        attached: attached.into(),
+        attached_warning,
     }
 }
 
@@ -1108,6 +1516,18 @@ fn shown_lines(shown: &ChangeShown, labels: &Labels) -> Vec<String> {
     }
     if let Some(described) = &shown.describe {
         lines.push(described_line(described, labels));
+    }
+    // L1: where the entry belongs, as the change leaves it (a removal's as it was); a Lab before L1
+    // names none of it.
+    if let Some(kind) = &shown.kind {
+        lines.push(fill(labels.runners_plan_kind, &[kind]));
+        lines.push(match &shown.instance {
+            Some(alias) => fill(labels.runners_plan_instance, &[alias]),
+            None => labels.runners_plan_unattached.to_owned(),
+        });
+    }
+    if let Some(home) = &shown.home {
+        lines.push(fill(labels.runners_plan_home, &[home]));
     }
     if let Some(entry) = &shown.entry {
         let program = if entry.program_sha256_written { labels.runners_program } else { labels.runners_program_unhashed };
@@ -1198,17 +1618,59 @@ fn amber_lines(shown: &ChangeShown, done: bool, labels: &Labels) -> Vec<String> 
     lines
 }
 
+/// L1: a part of an entry a refusal names, in words, counted from 1 for a person.
+fn part_said(part: &EntryPart, labels: &Labels) -> String {
+    match part {
+        EntryPart::Home => labels.runners_part_home.to_owned(),
+        EntryPart::Program => labels.runners_part_program.to_owned(),
+        EntryPart::File(n) => fill(labels.runners_part_file, &[&(n + 1).to_string()]),
+        EntryPart::Arg(n) => fill(labels.runners_part_arg, &[&(n + 1).to_string()]),
+        EntryPart::Other(pointer) => fill(labels.runners_part_other, &[pointer]),
+    }
+}
+
+/// L1: a refusal of where a runner belongs or of the copy it is, by its members (`Refusal::place`):
+/// for `runner_home_in_use` the pointer `/home` says the folder given is another application's copy,
+/// any other that a part of the entry still names that copy.
+fn place_said(place: &PlaceRefusal, labels: &Labels) -> String {
+    let mark = |value: &Option<String>| value.clone().unwrap_or_else(|| "?".to_owned());
+    let part_of = |named: &Option<EntryPart>| named.as_ref().map_or_else(|| "?".to_owned(), |named| part_said(named, labels));
+    match place {
+        PlaceRefusal::CopyTaken { alias: Some(alias), path, .. } => fill(labels.runners_copy_taken, &[alias, &mark(path)]),
+        PlaceRefusal::CopyTaken { alias: None, runner, path } => {
+            fill(labels.runners_copy_taken_unattached, &[&mark(runner), &mark(path)])
+        }
+        PlaceRefusal::CopyNamed { part, alias: Some(alias), path, .. } => {
+            fill(labels.runners_copy_named, &[&part_said(part, labels), alias, &mark(path)])
+        }
+        PlaceRefusal::CopyNamed { part, alias: None, runner, path } => {
+            fill(labels.runners_copy_named_unattached, &[&part_said(part, labels), &mark(runner), &mark(path)])
+        }
+        PlaceRefusal::KindTaken { alias, runner } => fill(labels.runners_kind_taken, &[&mark(alias), &mark(runner)]),
+        PlaceRefusal::Unrelated { part: None, runner, path } => fill(labels.runners_home_unrelated, &[&mark(path), &mark(runner)]),
+        PlaceRefusal::Unrelated { part: named, path, .. } => {
+            fill(labels.runners_home_unrelated_named, &[&mark(path), &part_of(named)])
+        }
+        PlaceRefusal::FileChanged { path, expected, actual, .. } => {
+            fill(labels.runners_file_changed, &[&mark(path), &mark(expected), &mark(actual)])
+        }
+        PlaceRefusal::LeftNamed { part: named, path, .. } => fill(labels.runners_home_left_named, &[&part_of(named), &mark(path)]),
+        PlaceRefusal::NoApplication { alias } => fill(labels.runners_no_application, &[&mark(alias)]),
+    }
+}
+
 /// A refusal in words, by its code.
 fn refusal_said(refusal: &Refusal, labels: &Labels) -> String {
     let or_mark = |value: &Option<String>| value.clone().unwrap_or_else(|| "?".to_owned());
+    // L1 (Runtime 0.12.194): where a runner belongs, by its members.
+    if let Some(place) = refusal.place() {
+        return place_said(&place, labels);
+    }
     // External runners R1 (Runtime 0.12.194): one copy of a program registered twice, and two
     // runners of one kind on one application, as the configuration's check refuses them (runtime-
-    // config `codes.rs:175-181` at 36e96c4a) and as the Lab's change refuses them before it
-    // (lab-rescue `install/runner_edit.rs:805-822`), in the same words.
+    // config `codes.rs:175-181` at 36e96c4a), in the same words.
     let problem = refusal.problem.as_deref();
     match refusal.code.as_str() {
-        "runner_home_in_use" => fill(labels.runners_refused_home_shared, &[&refusal.code]),
-        "runner_kind_in_use" => fill(labels.runners_refused_kind_repeated, &[&refusal.code]),
         _ if problem == Some("runner_home_shared") => {
             fill(labels.runners_refused_home_shared, &["runner_home_shared"])
         }
@@ -1351,11 +1813,83 @@ fn came_view(run: &Result<ChangeRun, String>, labels: &Labels, lang: Lang) -> An
     }
 }
 
-/// What the window shows of the panel of a change, its folders' rows, and an add's identifier field
-/// (one row with the text typed; none for another change).
-fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<RunnerFolderView>, Vec<SharedString>) {
+/// What the window shows of the panel of a change: its words, its folders' rows, an add's
+/// identifier field (one row with the text typed; none for another change), L1's choices and the
+/// program's folder's field (one row while it is asked).
+struct EditShown {
+    data: RunnerEditData,
+    folders: Vec<RunnerFolderView>,
+    id_field: Vec<SharedString>,
+    choices: Vec<AddChoice>,
+    home_field: Vec<SharedString>,
+}
+
+/// L1: an add's applications to pick from, each with the kinds attached to it; an attach's copies,
+/// those attached to none, each with its program and its folder as the list has them. Their
+/// caption, and why there are none.
+fn choices_of(edit: &Edit, listed: Option<&Listed>, labels: &Labels) -> (Vec<AddChoice>, String, String) {
+    let choice = |key: &str, title: String, note: String, selected: bool| AddChoice {
+        key: key.into(),
+        title: title.into(),
+        note: note.into(),
+        why: SharedString::new(),
+        warning: false,
+        enabled: true,
+        selected,
+    };
+    match &edit.what {
+        EditWhat::Add if edit.attach => {
+            let applications = listed.and_then(|listed| listed.instances.as_ref());
+            let rows: Vec<AddChoice> = applications
+                .into_iter()
+                .flatten()
+                .map(|application| {
+                    let kinds: Vec<&str> = application.runners.iter().map(|runner| runner.kind.as_str()).collect();
+                    let note = if kinds.is_empty() {
+                        labels.runners_application_empty.to_owned()
+                    } else {
+                        fill(labels.runners_application_kinds, &[&kinds.join(", ")])
+                    };
+                    let selected = edit.instance.as_deref() == Some(application.instance.as_str());
+                    choice(application.instance.as_str(), application.instance.clone(), note, selected)
+                })
+                .collect();
+            let none = if rows.is_empty() { labels.runners_no_applications.to_owned() } else { String::new() };
+            (rows, labels.runners_choose_application.to_owned(), none)
+        }
+        EditWhat::Attach { .. } => {
+            let rows: Vec<AddChoice> = listed
+                .map(Listed::unattached)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|runner| {
+                    let named = subtitle(runner.label.as_deref(), runner.describe.as_ref());
+                    let title = if named.is_empty() { runner.runner.clone() } else { format!("{} · {named}", runner.runner) };
+                    let mut note = fill(labels.runners_program, &[&runner.program]);
+                    if let Some(home) = &runner.home {
+                        note.push('\n');
+                        note.push_str(&fill(labels.runners_plan_home, &[home]));
+                    }
+                    let selected = edit.picked.as_ref().is_some_and(|(picked, _)| *picked == runner.runner);
+                    choice(runner.runner.as_str(), title, note, selected)
+                })
+                .collect();
+            let none = if rows.is_empty() { labels.runners_here_no_copy.to_owned() } else { String::new() };
+            (rows, labels.runners_choose_copy.to_owned(), none)
+        }
+        _ => (Vec::new(), String::new(), String::new()),
+    }
+}
+
+fn edit_view(panel: &RunnersPanel, labels: &Labels) -> EditShown {
     let Some(edit) = &panel.edit else {
-        return (RunnerEditData::default(), Vec::new(), Vec::new());
+        return EditShown {
+            data: RunnerEditData::default(),
+            folders: Vec::new(),
+            id_field: Vec::new(),
+            choices: Vec::new(),
+            home_field: Vec::new(),
+        };
     };
     let lang = lang_of(labels);
     let free = edit.out.is_none() && edit.dialog.is_none();
@@ -1364,20 +1898,45 @@ fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<Runn
         pick_enabled: free,
         close_enabled: edit.out.is_none(),
         ack: edit.ack,
+        from_rules: edit.of.is_some(),
         ..RunnerEditData::default()
     };
+    let shown_home = |runner: &str| {
+        listed(panel).and_then(|listed| listed.runner(runner)).and_then(|row| row.home.clone()).unwrap_or_else(|| "?".to_owned())
+    };
     let (title, confirm, note) = match &edit.what {
-        EditWhat::Add => (labels.runners_add_title.to_owned(), labels.runners_confirm_add, ""),
+        EditWhat::Add if edit.attach => (labels.runners_add_title.to_owned(), labels.runners_confirm_add, labels.runners_add_attach_note.to_owned()),
+        EditWhat::Add => (labels.runners_add_title.to_owned(), labels.runners_confirm_add, String::new()),
         EditWhat::Update { runner, .. } => (
             fill(labels.runners_update_title, &[runner]),
             labels.runners_confirm_update,
-            labels.runners_update_note,
+            labels.runners_update_note.to_owned(),
         ),
-        EditWhat::Remove { runner } => (fill(labels.runners_remove_title, &[runner]), labels.runners_confirm_remove, labels.runners_remove_note),
+        // L1: taken off from an application's Auto Rules: the entry and its application together.
+        EditWhat::Remove { runner } if edit.of.is_some() => (
+            fill(labels.runners_detach_title, &[runner, edit.of.as_deref().unwrap_or("?")]),
+            labels.runners_confirm_detach,
+            labels.runners_detach_note.to_owned(),
+        ),
+        EditWhat::Remove { runner } => {
+            (fill(labels.runners_remove_title, &[runner]), labels.runners_confirm_remove, labels.runners_remove_note.to_owned())
+        }
+        EditWhat::Attach { alias } => {
+            (fill(labels.runners_attach_title, &[alias]), labels.runners_confirm_attach, labels.runners_attach_note.to_owned())
+        }
+        EditWhat::Home { runner } => (
+            fill(labels.runners_home_title, &[runner]),
+            labels.runners_confirm_home,
+            fill(labels.runners_home_note, &[&shown_home(runner.as_str())]),
+        ),
     };
     data.title = title.into();
     data.confirm_label = confirm.into();
     data.note = note.into();
+    let (choices, caption, none) = choices_of(edit, listed(panel), labels);
+    data.choices_caption = caption.into();
+    data.choices_note = none.into();
+    let home_field = if edit.home_asked() { vec![edit.home.as_str().into()] } else { Vec::new() };
     data.redeclare_offered = matches!(edit.what, EditWhat::Update { again: false, .. });
     data.declaration_shown = edit.declared();
     if edit.declared() {
@@ -1453,7 +2012,7 @@ fn edit_view(panel: &RunnersPanel, labels: &Labels) -> (RunnerEditData, Vec<Runn
         .iter()
         .map(|(name, folder)| RunnerFolderView { name: name.as_str().into(), path: folder.as_str().into() })
         .collect();
-    (data, folders, id_field)
+    EditShown { data, folders, id_field, choices, home_field }
 }
 
 /// Why a plan or the confirm cannot be sent, in words; nothing while one runs, which the panel says
@@ -1464,6 +2023,9 @@ fn off_said(off: &Off, edit: &Edit, labels: &Labels) -> String {
         Off::Busy => labels.runners_plan_off_busy.to_owned(),
         Off::Declaration => labels.runners_plan_off_declaration.to_owned(),
         Off::Folders => labels.runners_plan_off_folders.to_owned(),
+        Off::Instance => labels.runners_plan_off_instance.to_owned(),
+        Off::Pick => labels.runners_plan_off_pick.to_owned(),
+        Off::Home => labels.runners_plan_off_home.to_owned(),
         Off::Plan => labels.runners_confirm_off_plan.to_owned(),
         Off::Unchanged => labels.runners_confirm_off_unchanged.to_owned(),
         Off::Ack => labels.runners_confirm_off_ack.to_owned(),

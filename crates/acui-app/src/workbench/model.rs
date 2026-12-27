@@ -1497,6 +1497,12 @@ impl Model {
         &mut self.lifts
     }
 
+    /// External runners L1: the lifts, for the tasks a finished change of a runner names
+    /// (`super::runners`).
+    pub fn lifts(&self) -> &Lifts {
+        &self.lifts
+    }
+
     /// The daily task list of the account whose picture the right column names (UI-3f1), as the
     /// reads leave it at `now`: no row of an answer that is not of this account and epoch, or not
     /// new, or after a failure. Above its rows the account's pause or fence as its card says it.
