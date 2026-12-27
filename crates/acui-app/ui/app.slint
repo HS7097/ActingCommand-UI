@@ -392,6 +392,52 @@ export struct SettingItem {
     note: string,
 }
 
+// Runtime 0.12.197: one line of the adb gate among the developer settings, in words: a program on
+// its list, or one it turned away; in grey what more there is of it; its button's words, where it
+// has one ("remove" of the list's, "let it through" of a refused one's), and whether it can be
+// pressed.
+export struct GateLine {
+    text: string,
+    note: string,
+    button: string,
+    enabled: bool,
+}
+
+// The developer settings' heading and the adb gate in words, while the developer declaration is
+// made (`shown`). The editor of its mode, while it shows: its name, the three modes' words and which
+// is in effect, whether one can be pressed, "back to the file's setting", the grey note. The editor
+// of its list, while it shows: its name, what it says with no entry or when it does not read,
+// whether it can be changed, "back to the file's setting", the grey note. What the last change of
+// either came to, red when that is a failure. How the gate stands, red when something keeps it, and
+// the caption over the programs it turned away.
+export struct GateData {
+    shown: bool,
+    title: string,
+    mode-shown: bool,
+    mode-name: string,
+    mode-enforce-label: string,
+    mode-observe-label: string,
+    mode-off-label: string,
+    mode-enforce: bool,
+    mode-observe: bool,
+    mode-off: bool,
+    mode-can-write: bool,
+    mode-back: bool,
+    mode-note: string,
+    allow-shown: bool,
+    allow-name: string,
+    allow-empty: string,
+    allow-can-write: bool,
+    allow-back: bool,
+    allow-note: string,
+    write-line: string,
+    write-failed: bool,
+    status-title: string,
+    status: string,
+    status-failed: bool,
+    refused-title: string,
+}
+
 // One line of the settings page's table of the instances (#524 509m), in words: a device's own
 // line (`head`), with its name and how many applications it serves, and whether its emulator
 // runs; or an instance's row, under a device (`member`) or on its own, with its account, its
@@ -6459,6 +6505,13 @@ export component WorkbenchWindow inherits Window {
     in property <bool> evidence-writable;
     in property <bool> evidence-ready;
     in property <[SettingItem]> advanced-settings-after;
+    // Runtime 0.12.197: after them, only while the developer declaration is made, the developer
+    // settings: the rows of that tier, then the adb gate (`GateData`), the programs on its list and
+    // those it turned away.
+    in property <[SettingItem]> developer-settings;
+    in property <GateData> gate;
+    in property <[GateLine]> gate-allow;
+    in property <[GateLine]> gate-refused;
     // Before them all, the table of the instances (#524 509m), as the newest fact snapshot and
     // `Status` have them, with what the presses left; none while there is none.
     in property <[InstanceRowItem]> instance-rows;
@@ -6610,6 +6663,14 @@ export component WorkbenchWindow inherits Window {
     callback concurrency-back-to-file();
     callback evidence-edited(string);
     callback evidence-save();
+    // The adb gate's mode picked, by its place among the three (enforce, observe, off), and its
+    // "back to the file's setting"; a program's "remove" from the list, by its index there, and the
+    // list's "back to the file's setting"; a refused program's "let it through", by its row's index.
+    callback gate-mode-picked(int);
+    callback gate-mode-back();
+    callback gate-allow-remove(int);
+    callback gate-allow-back();
+    callback gate-allow-add(int);
     // A device's group, by the device it names: a box picked, at its choice's index; "apply";
     // the question's box, "apply both" and "cancel"; "use the file's value" of the touch row
     // (true) or of the capture row.
@@ -8318,6 +8379,185 @@ export component WorkbenchWindow inherits Window {
                                     for item in root.advanced-settings-after: SettingLine {
                                         setting: item;
                                     }
+                                    // Runtime 0.12.197: the developer settings, only while the
+                                    // developer declaration is made: the rows of that tier, the adb
+                                    // gate's mode and list laid out as SettingLines with their
+                                    // presses where the value is, what the last change came to,
+                                    // how the gate stands and whom it turned away.
+                                    if root.gate.shown: CardTitle {
+                                        text: root.gate.title;
+                                    }
+                                    if root.gate.shown: VerticalLayout {
+                                        spacing: 6px;
+                                        vertical-stretch: 0;
+                                        for item in root.developer-settings: SettingLine {
+                                            setting: item;
+                                        }
+                                        if root.gate.mode-shown: VerticalLayout {
+                                            spacing: 2px;
+                                            vertical-stretch: 0;
+                                            HorizontalLayout {
+                                                spacing: 12px;
+                                                Text {
+                                                    text: root.gate.mode-name;
+                                                    font-size: Scale.body-font;
+                                                    color: Look.text;
+                                                    wrap: word-wrap;
+                                                    vertical-alignment: center;
+                                                    width: 240px * Scale.factor;
+                                                    min-height: self.preferred-height;
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    horizontal-stretch: 1;
+                                                    SkinSegment {
+                                                        label: root.gate.mode-enforce-label;
+                                                        selected: root.gate.mode-enforce;
+                                                        enabled: root.gate.mode-can-write;
+                                                        clicked => {
+                                                            root.gate-mode-picked(0);
+                                                        }
+                                                    }
+                                                    SkinSegment {
+                                                        label: root.gate.mode-observe-label;
+                                                        selected: root.gate.mode-observe;
+                                                        enabled: root.gate.mode-can-write;
+                                                        clicked => {
+                                                            root.gate-mode-picked(1);
+                                                        }
+                                                    }
+                                                    SkinSegment {
+                                                        label: root.gate.mode-off-label;
+                                                        selected: root.gate.mode-off;
+                                                        enabled: root.gate.mode-can-write;
+                                                        clicked => {
+                                                            root.gate-mode-picked(2);
+                                                        }
+                                                    }
+                                                    if root.gate.mode-back: SkinButton {
+                                                        text: Strings.back-to-file;
+                                                        enabled: root.gate.mode-can-write;
+                                                        clicked => {
+                                                            root.gate-mode-back();
+                                                        }
+                                                    }
+                                                    Rectangle { horizontal-stretch: 1; }
+                                                }
+                                            }
+                                            Notice {
+                                                text: root.gate.mode-note;
+                                                font-size: Scale.grey-font;
+                                            }
+                                        }
+                                        if root.gate.allow-shown: VerticalLayout {
+                                            spacing: 2px;
+                                            vertical-stretch: 0;
+                                            HorizontalLayout {
+                                                spacing: 12px;
+                                                Text {
+                                                    text: root.gate.allow-name;
+                                                    font-size: Scale.body-font;
+                                                    color: Look.text;
+                                                    wrap: word-wrap;
+                                                    width: 240px * Scale.factor;
+                                                    min-height: self.preferred-height;
+                                                }
+                                                VerticalLayout {
+                                                    spacing: 4px;
+                                                    horizontal-stretch: 1;
+                                                    if root.gate.allow-empty != "": Text {
+                                                        text: root.gate.allow-empty;
+                                                        font-size: Scale.body-font;
+                                                        font-weight: 700;
+                                                        color: Look.text;
+                                                        wrap: word-wrap;
+                                                        min-height: self.preferred-height;
+                                                    }
+                                                    for entry[index] in root.gate-allow: HorizontalLayout {
+                                                        spacing: 6px;
+                                                        Text {
+                                                            text: entry.text;
+                                                            font-size: Scale.body-font;
+                                                            color: Look.text;
+                                                            wrap: word-wrap;
+                                                            vertical-alignment: center;
+                                                            min-width: 40px * Scale.factor;
+                                                            min-height: self.preferred-height;
+                                                            horizontal-stretch: 1;
+                                                        }
+                                                        if entry.button != "": SkinButton {
+                                                            text: entry.button;
+                                                            enabled: entry.enabled;
+                                                            clicked => {
+                                                                root.gate-allow-remove(index);
+                                                            }
+                                                        }
+                                                    }
+                                                    if root.gate.allow-back: HorizontalLayout {
+                                                        spacing: 6px;
+                                                        SkinButton {
+                                                            text: Strings.back-to-file;
+                                                            enabled: root.gate.allow-can-write;
+                                                            clicked => {
+                                                                root.gate-allow-back();
+                                                            }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                }
+                                            }
+                                            Notice {
+                                                text: root.gate.allow-note;
+                                                font-size: Scale.grey-font;
+                                            }
+                                        }
+                                        if root.gate.write-line != "": Notice {
+                                            text: root.gate.write-line;
+                                            failed: root.gate.write-failed;
+                                        }
+                                        Text {
+                                            text: root.gate.status-title;
+                                            font-size: Scale.body-font;
+                                            font-weight: 700;
+                                            color: Look.text;
+                                            wrap: word-wrap;
+                                            min-height: self.preferred-height;
+                                        }
+                                        Notice {
+                                            text: root.gate.status;
+                                            warning: root.gate.status-failed;
+                                        }
+                                        if root.gate-refused.length > 0: Caption {
+                                            text: root.gate.refused-title;
+                                        }
+                                        for refused[index] in root.gate-refused: VerticalLayout {
+                                            spacing: 2px;
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                Text {
+                                                    text: refused.text;
+                                                    font-size: Scale.body-font;
+                                                    color: Look.text;
+                                                    wrap: word-wrap;
+                                                    vertical-alignment: center;
+                                                    min-width: 40px * Scale.factor;
+                                                    min-height: self.preferred-height;
+                                                    horizontal-stretch: 1;
+                                                }
+                                                if refused.button != "": SkinButton {
+                                                    text: refused.button;
+                                                    enabled: refused.enabled;
+                                                    clicked => {
+                                                        root.gate-allow-add(index);
+                                                    }
+                                                }
+                                            }
+                                            Notice {
+                                                text: refused.note;
+                                                font-size: Scale.grey-font;
+                                            }
+                                        }
+                                    }
                                     HorizontalLayout {
                                         spacing: 14px;
                                         Caption { text: Strings.config-file; }
@@ -8604,7 +8844,7 @@ export component WorkbenchWindow inherits Window {
                                     }
                                     // The developer declaration, in the owner's words: a gate only.
                                     // Declared, the switches only a developer should see show
-                                    // (`Ui::developer_switches_shown`); none is here yet.
+                                    // (`Ui::developer_switches_shown`): since Runtime 0.12.197 the developer settings above.
                                     // Never built by `if`, so the window's alias to its tick holds.
                                     HorizontalLayout {
                                         alignment: start;

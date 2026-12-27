@@ -548,6 +548,16 @@ impl LedgerHandle {
         }
         let labels = ui.labels();
         let runtime_ready = ui.launcher_view.borrow().runtime_ready();
+        // Runtime 0.12.197: who a program the adb gate turned away was is read from the gate's fact,
+        // which the workbench reads with the settings; a paint while the workbench's model is out
+        // has none at hand, and says so.
+        let gate = paint::GateSeen {
+            read: ui.model.try_borrow().ok().and_then(|model| {
+                let gate = model.config_read()?.adb_gate.clone();
+                Some(gate)
+            }),
+            developer: ui.developer_switches_shown(),
+        };
         let (lookup, runs, busy) = {
             let mut guard = self.lock();
             let state = &mut *guard;
@@ -557,7 +567,7 @@ impl LedgerHandle {
             let runs = wanted_run_maps(state);
             tasks::sync(self, tasks::wanted(state));
             export::sync(self, ui, state);
-            paint::refresh(&self.window, self, state, labels, runtime_ready);
+            paint::refresh(&self.window, self, state, labels, runtime_ready, &gate);
             tasks::paint(&self.window, self, ui, labels, state);
             export::paint(&self.window, self, labels, state);
             (lookup, runs, state.busy.is_some())

@@ -44,6 +44,9 @@ use acui_source::workbench::goals::{
     Unapplied, ValueControl, VariableLine, VariableState, WriteInvalid, WriteProblem,
     ORDER_SEARCH_FROM, VALUE_BYTES,
 };
+use acui_source::workbench::adb_gate::{
+    self, AllowRead, GateMode, GateRead, Place as GatePlace, RefusedProgram, Standing, ADB_OWN_PORT,
+};
 use acui_source::workbench::inventory::{self, Amount, Booked, PoolBookStop, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
 use acui_source::workbench::preview::Overlay;
@@ -64,7 +67,8 @@ use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedStr
 
 use super::actions::{
     AccountEntry, AccountRules, AccountSaid, AccountWrite, ActionsView, Choice, EvidenceView,
-    Field, FormProblem, GapRule, GroupState, HostQuiet, PresetState, PresetView, QuietFormView,
+    Field, FormProblem, GapRule, GateOffer, GroupState, HostQuiet, PresetState, PresetView,
+    QuietFormView,
     QuietRule, QuietTarget, Reread, ResumeEntry, RowEdit, RuleItem, RulesHold, RulesView, Said, StartRule,
     StepperView, Write, PRESET_ADAPTIVE, PRESET_LIGHT, PRESET_STANDARD,
 };
@@ -82,7 +86,8 @@ use super::picture::{
 use super::preview;
 use super::rescue::{Button, ButtonWhy, RescueHold, RescueRows, RescueView, Rescued, Watch};
 use super::settings::{
-    self, AutostartView, BackendGroup, CheckEntry, ReportedAccount, ReportedLine, SelfCheckView,
+    self, AutostartView, BackendGroup, CheckEntry, GateView, ReportedAccount, ReportedLine,
+    SelfCheckView,
     SettingLine, SettingsView, StartView, TableRow,
 };
 use super::stop::{CloseRefusal, CloseWhy, StopLine, StopSaid, TaskClose};
@@ -99,7 +104,7 @@ use crate::report;
 use crate::strings::{fill, outcome_informs, outcome_short, Labels};
 use crate::ui::Ui;
 use crate::{
-    AccountCard, GoalControl, GoalLaneChoice, GoalListData, GoalOffer, GoalPick,
+    AccountCard, GateData, GateLine, GoalControl, GoalLaneChoice, GoalListData, GoalOffer, GoalPick,
     GoalPickRow, GoalPickerData, GoalRowData, GoalRowKind, IdlePick, InstanceRowItem, OverlayItem,
     PresetChoice, QuietData, QuietEditor, QuietLine, RescueBar, RescueOp, ResourceRowView,
     ResourceTileView, RulesData, SettingItem,
@@ -2620,7 +2625,240 @@ pub fn settings(ui: &Ui) {
     sync(window.get_advanced_settings_after(), after, |rows| {
         window.set_advanced_settings_after(rows);
     });
+    developer_settings(ui, &window, labels, &view);
     instance_rows(ui, &window, labels, table);
+}
+
+/// Runtime 0.12.197: the developer settings, only while the developer declaration is made
+/// (`Ui::developer_switches_shown`): the rows of that tier as lines, the adb gate's editors of its
+/// mode and its list with what the last change of them came to, how the gate stands, and whom it
+/// turned away, each with its "let it through" where the list can do it. Otherwise none of it shows,
+/// and nothing of it changes. What does not read goes to the log once.
+fn developer_settings(ui: &Ui, window: &WorkbenchWindow, labels: &Labels, view: &SettingsView) {
+    let shown = match view {
+        SettingsView::Read { developer, gate, .. } if ui.developer_switches_shown() => {
+            Some((developer, gate))
+        }
+        _ => None,
+    };
+    let Some((developer, gate)) = shown else {
+        if window.get_gate() != GateData::default() {
+            window.set_gate(GateData::default());
+        }
+        sync(window.get_developer_settings(), Vec::new(), |rows| {
+            window.set_developer_settings(rows);
+        });
+        sync(window.get_gate_allow(), Vec::new(), |rows| window.set_gate_allow(rows));
+        sync(window.get_gate_refused(), Vec::new(), |rows| window.set_gate_refused(rows));
+        return;
+    };
+    let (write_line, write_failed) =
+        settings_text(labels, &ui.model.borrow().actions_view(), Field::AdbGate);
+    let (status, status_failed) = gate_status(ui, labels, gate);
+    let mut data = GateData {
+        shown: true,
+        title: labels.settings_developer.into(),
+        write_line: write_line.into(),
+        write_failed,
+        status_title: labels.gate_title.into(),
+        status: status.into(),
+        status_failed,
+        refused_title: labels.gate_refused_title.into(),
+        ..GateData::default()
+    };
+    if let Some(mode) = &gate.mode {
+        let mut note = vec![fill(labels.setting_source_line, &[source_text(labels, mode.source)])];
+        if mode.now.is_none() {
+            note.push(fill(labels.gate_mode_now_other, &[&mode.word]));
+        }
+        note.push(labels.gate_mode_explain.to_owned());
+        note.push(labels.setting_effect_gate.to_owned());
+        data.mode_shown = true;
+        data.mode_name = labels.setting_adb_gate_mode.into();
+        data.mode_enforce_label = settings::gate_mode_words(labels, GateMode::Enforce).into();
+        data.mode_observe_label = settings::gate_mode_words(labels, GateMode::Observe).into();
+        data.mode_off_label = settings::gate_mode_words(labels, GateMode::Off).into();
+        data.mode_enforce = mode.now == Some(GateMode::Enforce);
+        data.mode_observe = mode.now == Some(GateMode::Observe);
+        data.mode_off = mode.now == Some(GateMode::Off);
+        data.mode_can_write = mode.can_write;
+        data.mode_back = mode.back_to_file;
+        data.mode_note = note.join(" · ").into();
+    }
+    let mut allow_lines: Vec<GateLine> = Vec::new();
+    if let Some(allow) = &gate.allow {
+        let source = fill(labels.setting_source_line, &[source_text(labels, allow.source)]);
+        data.allow_shown = true;
+        data.allow_name = labels.setting_adb_gate_allow.into();
+        data.allow_can_write = allow.can_write;
+        data.allow_back = allow.back_to_file;
+        data.allow_note = format!("{source} · {}", labels.setting_effect_gate).into();
+        match &allow.list {
+            AllowRead::Read(list) if list.is_empty() => {
+                data.allow_empty = labels.gate_allow_none.into();
+            }
+            AllowRead::Read(list) => {
+                allow_lines = list
+                    .iter()
+                    .map(|entry| GateLine {
+                        text: format!("{} · {}", entry.program, digest_words(labels, &entry.sha256))
+                            .into(),
+                        note: SharedString::new(),
+                        button: labels.gate_remove_button.into(),
+                        enabled: allow.can_write,
+                    })
+                    .collect();
+            }
+            AllowRead::Unread(why) => {
+                tell_once(ui, &format!("adb_gate.allow does not read: {why}"), true);
+                data.allow_empty = labels.gate_allow_unread.into();
+            }
+        }
+    }
+    let refused_lines: Vec<GateLine> = match &gate.read {
+        GateRead::Read(fact) => fact
+            .refused
+            .iter()
+            .zip(gate.offers.iter())
+            .map(|(row, offer)| refused_line(labels, row, offer))
+            .collect(),
+        GateRead::NoRecord | GateRead::NoneKept | GateRead::Unread(_) => Vec::new(),
+    };
+    if window.get_gate() != data {
+        window.set_gate(data);
+    }
+    sync(window.get_developer_settings(), setting_items(ui, labels, developer), |rows| {
+        window.set_developer_settings(rows);
+    });
+    sync(window.get_gate_allow(), allow_lines, |rows| window.set_gate_allow(rows));
+    sync(window.get_gate_refused(), refused_lines, |rows| window.set_gate_refused(rows));
+}
+
+/// How the adb gate stands, a line each, and whether that says something is wrong.
+fn gate_status(ui: &Ui, labels: &Labels, gate: &GateView) -> (String, bool) {
+    match adb_gate::standing(&gate.read, gate.server_port) {
+        Standing::OwnPort => (fill(labels.gate_own_port, &[&ADB_OWN_PORT.to_string()]), false),
+        Standing::NoneYet { port } => (fill(labels.gate_none_yet, &[&port.to_string()]), false),
+        Standing::NoGate => (labels.gate_none.to_owned(), false),
+        Standing::Unread => {
+            if let GateRead::Unread(why) = &gate.read {
+                tell_once(ui, &format!("provider.adb_gate does not read: {why}"), true);
+            }
+            (labels.gate_unread.to_owned(), true)
+        }
+        Standing::Silent(stands) => {
+            (fill(labels.gate_silent, &[&place_words(labels, &stands.stand, true)]), true)
+        }
+        Standing::Answers(fact) => {
+            let stands = &fact.stands;
+            let own = ADB_OWN_PORT.to_string();
+            let mut lines =
+                vec![fill(labels.gate_stand_line, &[&own, &place_words(labels, &stands.stand, true)])];
+            if let Some(server) = &stands.server {
+                let mut words = place_words(labels, server, false);
+                if matches!(server, GatePlace::Held { .. }) {
+                    match stands.server_started {
+                        Some(true) => words.push_str(labels.gate_server_started_by),
+                        Some(false) => words.push_str(labels.gate_server_found),
+                        None => {}
+                    }
+                }
+                lines.push(fill(labels.gate_server_line, &[&stands.server_port.to_string(), &words]));
+            }
+            if let Some(mode) = &stands.mode {
+                let mode = GateMode::named(mode)
+                    .map_or_else(|| mode.clone(), |named| settings::gate_mode_words(labels, named).to_owned());
+                let allowed = stands.allowed_programs.map_or_else(|| labels.none.to_owned(), |n| n.to_string());
+                lines.push(fill(labels.gate_mode_line, &[&mode, &allowed]));
+            }
+            if let Some(began) = stands.began_at_unix_ms {
+                lines.push(fill(labels.gate_began, &[&acui_rows::format_minute(began)]));
+            }
+            if let (Some(programs), Some(requests)) = (stands.refused_programs, stands.refused_requests) {
+                let mut line =
+                    fill(labels.gate_refused_counts, &[&programs.to_string(), &requests.to_string()]);
+                if let Some(last) = stands.last_refused_at_unix_ms {
+                    line.push_str(&fill(labels.gate_last_at, &[&acui_rows::format_minute(last)]));
+                }
+                if stands.counts_incomplete {
+                    line.push_str(labels.gate_counts_incomplete);
+                }
+                lines.push(line);
+            }
+            if let Some(closed) = stands.closed_servers {
+                let mut line = fill(labels.gate_closed_counts, &[&closed.to_string()]);
+                if let Some(last) = stands.last_closed_at_unix_ms {
+                    line.push_str(&fill(labels.gate_last_at, &[&acui_rows::format_minute(last)]));
+                }
+                lines.push(line);
+            }
+            let trouble = matches!(stands.stand, GatePlace::Trouble { .. })
+                || matches!(stands.server, Some(GatePlace::Trouble { .. }));
+            (lines.join("\n"), trouble)
+        }
+    }
+}
+
+/// One of the gate's places in words: who has it, with its process; `stand` for adb's own port,
+/// else the real server's.
+fn place_words(labels: &Labels, place: &GatePlace, stand: bool) -> String {
+    let process = |process_id: &Option<i64>| {
+        process_id.map_or_else(String::new, |id| fill(labels.gate_process, &[&id.to_string()]))
+    };
+    match place {
+        GatePlace::Held { process_id } => {
+            let held = if stand { labels.gate_stand_held } else { labels.gate_server_held };
+            format!("{held}{}", process(process_id))
+        }
+        GatePlace::Pending => labels.gate_place_pending.to_owned(),
+        GatePlace::Trouble { trouble, process_id } => {
+            let what = trouble.as_deref().map_or(labels.none, |word| labels.gate_trouble(word));
+            format!("{}{}", fill(labels.gate_place_trouble, &[what]), process(process_id))
+        }
+        GatePlace::Other(word) => word.clone(),
+    }
+}
+
+/// A program's file digest, short: its first 12 digits.
+fn digest_words(labels: &Labels, sha256: &str) -> String {
+    let digits = sha256.strip_prefix("sha256:").unwrap_or(sha256);
+    fill(labels.gate_digest, &[digits.get(..12).unwrap_or(digits)])
+}
+
+/// One program the gate turned away: which, why, what it wanted, how often and when; and "let it
+/// through" where the list can do it.
+fn refused_line(labels: &Labels, row: &RefusedProgram, offer: &GateOffer) -> GateLine {
+    let time = |at: Option<u64>| at.map_or_else(|| labels.none.to_owned(), acui_rows::format_minute);
+    let request = row.request.as_deref().map_or(labels.none, |word| labels.gate_request(word));
+    let mut note = fill(
+        labels.gate_refused_note,
+        &[
+            labels.gate_refusal(&row.refusal),
+            request,
+            &row.refused_requests.map_or_else(|| labels.none.to_owned(), |n| n.to_string()),
+            &time(row.first_refused_at_unix_ms),
+            &time(row.last_refused_at_unix_ms),
+        ],
+    );
+    if let Some(sha256) = &row.sha256 {
+        note.push_str(" · ");
+        note.push_str(&digest_words(labels, sha256));
+    }
+    let (button, enabled) = match offer {
+        GateOffer::Allow { enabled, .. } => (labels.gate_allow_button, *enabled),
+        GateOffer::Listed => {
+            note.push_str(" · ");
+            note.push_str(labels.gate_listed);
+            ("", false)
+        }
+        GateOffer::Nothing => ("", false),
+    };
+    GateLine {
+        text: row.program.as_deref().unwrap_or(labels.gate_program_untold).into(),
+        note: note.into(),
+        button: button.into(),
+        enabled,
+    }
 }
 
 /// The table of the instances (#524 509m), a line of the list the window shows at a time: a
@@ -3289,6 +3527,7 @@ fn settings_text(labels: &Labels, view: &ActionsView, field: Field) -> (String, 
         Field::TopBar => &view.settings_said,
         Field::EvidenceDays => &view.evidence_said,
         Field::Backends => &view.backends_said,
+        Field::AdbGate => &view.gate_said,
         // A rule's line is its panel's, never one of these, and that of every account's quiet
         // times is their editor's.
         Field::Rules(_) | Field::HostQuiet => return (String::new(), false),
@@ -3316,6 +3555,7 @@ fn settings_text(labels: &Labels, view: &ActionsView, field: Field) -> (String, 
             let account = view.backends_account.as_deref().unwrap_or(labels.start_account_gone);
             (fill(labels.backend_said, &[account, &text]), failed)
         }
+        Field::AdbGate => (fill(labels.gate_said, &[&text]), failed),
         Field::Rules(_) | Field::HostQuiet => (String::new(), false),
     }
 }
@@ -3426,6 +3666,8 @@ fn said_text(labels: &Labels, view: &ActionsView, said: &Said) -> (String, bool)
         Said::NotWhole => (labels.concurrency_not_whole.to_owned(), true),
         // Only the quiet times' line says it: only their "delete" comes to it.
         Said::QuietTooBig => (labels.rules_delete_too_big.to_owned(), true),
+        // Only the adb gate's line says it.
+        Said::GateListTooBig => (labels.gate_list_too_big.to_owned(), true),
         Said::GapNotSent(problem) => (gap_problem_text(labels, *problem), true),
         Said::Rereading(Reread::Switch) => (labels.backend_unconfirmed.to_owned(), true),
         Said::BackendRefused(refusal) => (backend_refusal_text(labels, refusal), true),
