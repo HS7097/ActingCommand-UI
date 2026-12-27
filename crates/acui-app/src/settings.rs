@@ -32,7 +32,7 @@
 //! And `developer`, the developer declaration (`acui_model::developer`): `"yes"` is
 //! declared, no line of it is not, any other value an unknown value and not declared. The
 //! settings page's switch writes `"yes"`, or removes every line of the key; it is a gate
-//! only ([`developer_switches_shown`]).
+//! only (`Ui::developer_switches_shown`, which reads the switch as it stands now).
 //!
 //! The file is kept line by line: a save reads it again, changes the last line
 //! of its one key (or appends one), keeps every other line byte for byte —
@@ -175,14 +175,6 @@ pub struct Settings {
     /// The developer declaration (`acui_model::developer`): `developer = "yes"`; off when the
     /// file says nothing of it.
     pub developer: bool,
-}
-
-/// The one gate of the switches only a developer should see: shown when the developer
-/// declaration is made, else hidden, each keeping its default. Nothing asks it yet; the first
-/// such switch is the Runtime's to come.
-#[allow(dead_code)] // The gate of the developer switches to come.
-pub fn developer_switches_shown(settings: &Settings) -> bool {
-    settings.developer
 }
 
 impl Default for Settings {

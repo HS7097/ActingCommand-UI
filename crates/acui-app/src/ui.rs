@@ -81,7 +81,7 @@ pub struct Ui {
     /// #524 509l: light or dark in the flat skin.
     pub color_scheme: Cell<ColorScheme>,
     /// The developer declaration as it stands now: the settings file's at the start, then the
-    /// settings page's switch (`settings::developer_switches_shown` is its gate).
+    /// settings page's switch ([`Ui::developer_switches_shown`] is its gate).
     pub developer: Cell<bool>,
     /// Each window's look, by the theme.
     pub skins: Skins,
@@ -468,10 +468,19 @@ impl Ui {
         self.settings_saved(saved);
     }
 
+    /// The one gate of the switches only a developer should see: shown when the developer
+    /// declaration is made, as the settings page's switch stands now (not as the file was read
+    /// at the start), else hidden, each keeping its default. Nothing asks it yet; the first such
+    /// switch is the Runtime's to come.
+    #[allow(dead_code)] // The gate of the developer switches to come.
+    pub fn developer_switches_shown(&self) -> bool {
+        self.developer.get()
+    }
+
     /// The developer declaration turned on or off on the settings page: saved (`"yes"`, or the
     /// key's lines removed), and so for the rest of this run whether or not the save went
     /// through, a failure said at the top, as the boxes' are. A gate only
-    /// (`settings::developer_switches_shown`): no switch hangs on it yet.
+    /// ([`Self::developer_switches_shown`]): no switch hangs on it yet.
     pub fn set_developer(&self, declared: bool) {
         let saved = self.settings.save_developer(declared);
         self.developer.set(declared);
