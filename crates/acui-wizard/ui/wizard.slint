@@ -120,6 +120,9 @@ export global Strings {
     // The developer declaration, in the owner's words, and the line under it.
     in property <string> opt-developer;
     in property <string> opt-developer-note;
+    // The agent harness, and the line under it: what either of the two boxes lays.
+    in property <string> opt-agent-harness;
+    in property <string> opt-agent-harness-note;
     in property <string> open-console;
     in property <string> open-folder;
     in property <string> copy-error;
@@ -226,6 +229,15 @@ export global Wiz {
     in property <bool> opt-start;
     in property <bool> opt-pause;
     in property <bool> opt-developer;
+    in property <bool> opt-agent-harness;
+    // With neither of the two ticked, "Next" asks the set's Lab whether it can leave the Lab's
+    // entries out: what it does now (with a progress bar while busy, determinate while it lays
+    // the Lab), and what stops the page.
+    in property <string> entries-text;
+    in property <bool> entries-busy;
+    in property <float> entries-progress;
+    in property <bool> entries-indeterminate;
+    in property <string> entries-problem;
     // 10 Confirm.
     in property <[KeyValue]> summary;
     in property <string> confirm-note;
@@ -1183,6 +1195,27 @@ component OptionsPage inherits ScrollView {
             padding-left: 26px;
             Caption { text: Strings.opt-developer-note; }
         }
+        // The agent harness, unticked by default: with the developer declaration it decides
+        // whether the Lab's entries for agents and for people are laid (`plan::lab_entries`),
+        // written to the console's settings file too (`console::settings_text`).
+        Tick {
+            text: Strings.opt-agent-harness;
+            checked: Wiz.opt-agent-harness;
+            toggled => {
+                Wiz.option-toggled(6);
+            }
+        }
+        HorizontalLayout {
+            padding-left: 26px;
+            Caption { text: Strings.opt-agent-harness-note; }
+        }
+        // Neither ticked: the question to the set's Lab, asked on "Next".
+        if Wiz.entries-text != "": Body { text: Wiz.entries-text; }
+        if Wiz.entries-busy: ProgressIndicator {
+            progress: Wiz.entries-progress;
+            indeterminate: Wiz.entries-indeterminate;
+        }
+        if Wiz.entries-problem != "": Problem { text: Wiz.entries-problem; }
     }
 }
 

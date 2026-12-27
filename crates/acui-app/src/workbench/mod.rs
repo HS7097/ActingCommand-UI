@@ -131,7 +131,7 @@ use self::read::{
     Lane, Landing, List, Listed, PanelFor, Paneled, Poke, Read, Shared, Tally, TasksFor,
     START_RETRY, START_TRIES,
 };
-use self::tools::{Job, NamesRead, ToolFailure, WatchdogRead};
+use self::tools::{EntriesRead, Job, NamesRead, ToolFailure, WatchdogRead};
 use crate::launcher;
 use crate::report;
 use crate::ui::Ui;
@@ -1245,6 +1245,23 @@ fn watchdog_read(ask: u64, read: WatchdogRead, took: Duration) {
     if let Some(ui) = crate::ui::current() {
         autostart_landed(&ui, ask, read, took);
     }
+}
+
+/// A run of the Lab's `op status`, the one after `alive`, is over, on the event loop: whether the
+/// root does without the Lab's entries for agents, for the settings page; a read that failed says
+/// so there, and in the log so that the window shows where the log is.
+fn entries_read(read: EntriesRead, took: Duration) {
+    let Some(ui) = crate::ui::current() else {
+        return;
+    };
+    let line = format!("{} ({} ms)", read.log_line(), took.as_millis());
+    match read.entries() {
+        Some(_) => report::log_quiet(tools::THREAD, &line),
+        None => report::log(tools::THREAD, &line),
+    }
+    ui.model.borrow_mut().apply_lab_entries(read.entries());
+    paint::lab_entries(&ui);
+    ui.paint_log_notes();
 }
 
 /// Every run goes in the log too, as few as they are: quietly when nothing is wrong, and

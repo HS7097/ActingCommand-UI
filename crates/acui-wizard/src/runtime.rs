@@ -17,7 +17,8 @@
 //! | the phones' bind | `actinglab --json devices bind <alias> --device-key <key> --key-salt-env <variable> --config <candidate> --bound-via ui --root <root>` (`devices`) | core row; with `--config` it checks the alias in the candidate and writes the state root the candidate names, before check-config |
 //! | configuration check | `runtime\actingcommand-actingd.exe check-config --config <candidate> --install-root <root>` (`apps/actingd/src/check_config.rs` `run`) | the Lab's `check-config` row checks the root's own configuration file and needs it in place to locate the root (`crates/lab-ops/src/locate.rs`; `crates/lab-rescue/src/rescue.rs` `check_config`); the candidate is checked before it is put in place |
 //! | standard packages | `actinglab --json standard-pack check --root <game root>` (`apps/actinglab/src/standard_pack_cli.rs`) | the one command; it reads only the game root, no configuration |
-//! | adopt | `actinglab --json adopt` (rescue row; `rescue.rs` `installer` → `install adopt --root`) | served row; journals the initiator |
+//! | the Lab's entries, before the install | `actinglab --json help adopt` (`lab_entry::ask`), only when the options page ticks neither the developer declaration nor the agent harness | `help` reads the operation table the Lab's build embeds and nothing else; `adopt` lists `mcp` since 0.12.195 |
+//! | adopt | `actinglab --json adopt`, or `adopt --mcp false` when the Lab's entries are left out (rescue row; `rescue.rs` `installer` → `install adopt --root`; `lab_entry::adopt_words`) | served row; journals the initiator; `--mcp false` takes the root without the Tools' two MCP programs and records it (`contracts/install-cli.md` at 287d6987, 225-245) |
 //! | start | `actinglab --json up` (rescue row; on a single-location root `install start`: `rescue.rs` `up`; `crates/lab-rescue/src/install/deploy.rs` `start_command`) | served row; the installer's start with its post-start checks, which a start reports and never refuses on (`deploy.rs`: a `Start` operation ends done whatever `failed` holds), so the wizard reads them ([`judge_up`]) |
 //! | first pause | `actinglab --json pause --reason first-start` (core row, global without an instance: `crates/lab-ops/src/scheduling.rs`) | served row; Lab envelopes are taken since 0.12.58 (LAB-6S1b) |
 //! | the instances, 1: close | `actinglab --json shutdown --wait 60s` (core row: `crates/lab-ops/src/core_ops.rs` `shutdown_line`, 236-260 at 5a14adc3; `crates/lab-ops/src/shutdown.rs` `wait`) | the formal close, answered `runtime_shutdown_completed` once the owner closed and its process exited ([`judge_shutdown`]); not `actinglab down`, whose installer stop keeps a hold of its own (`lab-down-<ms>`, `rescue.rs` `down`) that the console does not lift |
@@ -154,9 +155,12 @@ pub fn standard_pack_check(root: &Path, game_root: &Path) -> Result<Answer, Said
 }
 
 /// `actinglab --json adopt`: the installer takes the root (both manifests, every file's
-/// SHA-256, a kept copy in `install\builds\<commit>\`, `install\state.json`).
-pub fn adopt(root: &Path) -> Result<Answer, Said> {
-    lab(root, &words(&["adopt"]), ADOPT_TIMEOUT, OnTimeout::Leave)
+/// SHA-256, a kept copy in `install\builds\<commit>\`, `install\state.json`). Without the Lab's
+/// entries (`lab_entries` false) it is `adopt --mcp false` (`lab_entry::adopt_words`): the Tools'
+/// two MCP programs are not checked and not kept, and `install\state.json` records
+/// `"without": ["mcp"]`.
+pub fn adopt(root: &Path, lab_entries: bool) -> Result<Answer, Said> {
+    lab(root, &words(crate::lab_entry::adopt_words(lab_entries)), ADOPT_TIMEOUT, OnTimeout::Leave)
 }
 
 /// `actinglab --json up`: the installer's start of the root, ready or refused.

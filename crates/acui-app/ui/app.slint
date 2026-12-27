@@ -1094,6 +1094,9 @@ export global Strings {
     // the grey line under it.
     in property <string> developer-declaration;
     in property <string> developer-note;
+    // Beside it: the agent harness's switch, and the grey line under it.
+    in property <string> agent-harness-declaration;
+    in property <string> agent-harness-note;
     // The title of the workbench's live view, in its right column, and the box beside it that
     // draws the recognition's boxes and the inputs' points on a task's frame.
     in property <string> picture-title;
@@ -6431,6 +6434,8 @@ export component WorkbenchWindow inherits Window {
     // why it may not work, amber; or, grey, that it is read again when the page is next
     // gone to.
     in property <SettingItem> autostart;
+    // Whether the root holds the Lab's entries for agents (MCP), as `op status` says; only shown.
+    in property <SettingItem> lab-entries;
     in property <string> autostart-problem;
     in property <bool> autostart-failed;
     in property <bool> autostart-warning;
@@ -6441,6 +6446,8 @@ export component WorkbenchWindow inherits Window {
     in-out property <int> scheme-index <=> scheme-box.current-index;
     // The developer declaration's switch on the settings page, as it stands.
     in-out property <bool> developer-declared <=> developer-box.checked;
+    // The agent harness's switch beside it, as it stands.
+    in-out property <bool> agent-harness-declared <=> harness-box.checked;
 
     callback page-picked(WorkbenchPage);
     // By the card's alias: the card picked, and its own "pause this account" and "resume this
@@ -6618,6 +6625,8 @@ export component WorkbenchWindow inherits Window {
     callback color-scheme-changed(int);
     // The developer declaration's switch turned, to on or off.
     callback developer-toggled(bool);
+    // The agent harness's switch turned, to on or off.
+    callback agent-harness-toggled(bool);
     // #524 509o: a look picked on the top bar's choice card, by its place there.
     callback color-scheme-picked(int);
     // #524 509s: a background picture asked for on the choice card, or the gradient again; and
@@ -8302,6 +8311,9 @@ export component WorkbenchWindow inherits Window {
                                         failed: root.autostart-failed;
                                         warning: root.autostart-warning;
                                     }
+                                    SettingLine {
+                                        setting: root.lab-entries;
+                                    }
                                 }
                             }
                             // This machine's external runners (External runners E2), read
@@ -8553,6 +8565,22 @@ export component WorkbenchWindow inherits Window {
                                     }
                                     Notice {
                                         text: Strings.developer-note;
+                                        font-size: Scale.grey-font;
+                                    }
+                                    // The agent harness: with the developer declaration, the gate
+                                    // of the Lab's command lines the console shows a person
+                                    // (`Ui::lab_entries_shown`). Never built by `if`, as above.
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        harness-box := SkinCheckBox {
+                                            text: Strings.agent-harness-declaration;
+                                            toggled => {
+                                                root.agent-harness-toggled(self.checked);
+                                            }
+                                        }
+                                    }
+                                    Notice {
+                                        text: Strings.agent-harness-note;
                                         font-size: Scale.grey-font;
                                     }
                                     if root.place-note != "": Notice {

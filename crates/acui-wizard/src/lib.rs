@@ -13,7 +13,9 @@
 //! instances are bound (the Runtime is then closed, its `config replace` puts them in place, and
 //! its next start restores the pause before any instance is prepared). A phone is listed and
 //! bound by the root's own Lab (`devices`), which the wizard lays before the install for that
-//! alone (`engine::pre_lay_tools`).
+//! alone (`engine::pre_lay_tools`). With neither the developer declaration nor the agent harness
+//! ticked, the Tools' two MCP programs are left out and the root is adopted with `--mcp false`,
+//! once the set's Lab, laid the same way, said it can (`lab_entry`).
 //!
 //! It never writes the console's global settings file, never touches another installation,
 //! and never deletes anything: a failed step stops the install and leaves what it wrote, and
@@ -24,6 +26,7 @@ pub mod config;
 pub mod console;
 pub mod devices;
 pub mod engine;
+pub mod lab_entry;
 pub mod layout;
 pub mod log;
 pub mod manifest;
@@ -35,5 +38,8 @@ pub mod set;
 // What the console shares (Workflow #492 slice B), under the paths the wizard always named.
 pub use acui_host::{alias, apps, child, digest, key_salt, mumu, occupancy, platform, text, winpath};
 
-pub use engine::{cleanup, install, pre_lay_tools, Done, Event, Failure, Left, PreLaid, PreLayFailure, Request, Step};
+pub use engine::{
+    cleanup, install, pre_lay_tools, watchdog_task_said, Done, Event, Failure, LaidFor, Left, PreLaid, PreLayFailure, Request,
+    Step,
+};
 pub use text::{Lang, Said};

@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use acui_model::developer;
+use acui_model::{agent_harness, developer};
 use acui_model::scheme::{caption_of, caption_shown, CaptionLook};
 use acui_rows::LedgerView;
 use acui_source::SourceMode;
@@ -83,6 +83,10 @@ pub struct Ui {
     /// The developer declaration as it stands now: the settings file's at the start, then the
     /// settings page's switch ([`Ui::developer_switches_shown`] is its gate).
     pub developer: Cell<bool>,
+    /// An agent harness installed, as it stands now: the settings file's at the start, then the
+    /// settings page's switch; with the developer declaration the gate of how to use the Lab
+    /// directly ([`Ui::lab_entries_shown`]).
+    pub agent_harness: Cell<bool>,
     /// Each window's look, by the theme.
     pub skins: Skins,
     /// The settings file the boxes save to.
@@ -161,6 +165,7 @@ impl Ui {
             theme: Cell::new(stored.theme),
             color_scheme: Cell::new(stored.color_scheme),
             developer: Cell::new(stored.developer),
+            agent_harness: Cell::new(stored.agent_harness),
             skins: Skins::detect(),
             settings,
             resume_elsewhere: stored.resume_elsewhere.clone(),
@@ -214,6 +219,7 @@ impl Ui {
         install_workbench(&window);
         apply_appearance!(&window, self, WindowKey::Workbench);
         window.set_developer_declared(self.developer.get());
+        window.set_agent_harness_declared(self.agent_harness.get());
         *self.workbench.borrow_mut() = Some(window.clone_strong());
         self.paint_workbench();
         self.paint_notices();
@@ -479,8 +485,10 @@ impl Ui {
 
     /// The developer declaration turned on or off on the settings page: saved (`"yes"`, or the
     /// key's lines removed), and so for the rest of this run whether or not the save went
-    /// through, a failure said at the top, as the boxes' are. A gate only
-    /// ([`Self::developer_switches_shown`]): no switch hangs on it yet.
+    /// through, a failure said at the top, as the boxes' are. A gate
+    /// ([`Self::developer_switches_shown`], where no switch hangs yet), and with the agent
+    /// harness the gate of how to use the Lab directly ([`Self::lab_entries_shown`]), whose
+    /// words are painted again at once.
     pub fn set_developer(&self, declared: bool) {
         let saved = self.settings.save_developer(declared);
         self.developer.set(declared);
@@ -494,6 +502,53 @@ impl Ui {
             });
         }
         self.settings_saved(saved);
+        self.paint_lab_entries_gate();
+    }
+
+    /// Whether the console shows a person how to use the Lab directly, the command lines of the
+    /// Lab it would have them run (it never runs them itself): when the developer declaration is
+    /// made or an agent harness is installed, as the settings page's switches stand now
+    /// (`acui_model::agent_harness::lab_entries_shown`). With neither, the setup wizard left the
+    /// Lab's entries for agents out, and the console's words say how to see them instead.
+    pub fn lab_entries_shown(&self) -> bool {
+        agent_harness::lab_entries_shown(self.developer.get(), self.agent_harness.get())
+    }
+
+    /// The agent harness turned on or off on the settings page, saved and said as the developer
+    /// declaration is ([`Self::set_developer`]).
+    pub fn set_agent_harness(&self, installed: bool) {
+        let saved = self.settings.save_agent_harness(installed);
+        self.agent_harness.set(installed);
+        if let Some(window) = self.workbench() {
+            window.set_agent_harness_declared(installed);
+        }
+        if saved.is_ok() {
+            self.notices.borrow_mut().settings.retain(|issue| {
+                !matches!(issue, SettingsIssue::UnknownValue { key: agent_harness::KEY, .. })
+            });
+        }
+        self.settings_saved(saved);
+        self.paint_lab_entries_gate();
+    }
+
+    /// Everything [`Self::lab_entries_shown`] gates, painted again: the note of the instances'
+    /// card, the cards' reasons, the add panel and the external runners' panel.
+    fn paint_lab_entries_gate(&self) {
+        self.paint_add_instance_note();
+        workbench::paint::cards(self);
+        workbench::add::paint(self);
+        workbench::runners::paint(self);
+    }
+
+    /// The note under "+ Add Application": how an application on a phone is added names the Lab's
+    /// command only while [`Self::lab_entries_shown`].
+    pub fn paint_add_instance_note(&self) {
+        let Some(window) = self.workbench() else {
+            return;
+        };
+        let labels = self.labels();
+        let note = if self.lab_entries_shown() { labels.add_instance_note } else { labels.add_instance_note_plain };
+        window.global::<Strings>().set_add_instance_note(note.into());
     }
 
     /// #524 509o: a look picked on the workbench's choice card, by its place there (light, dark,
@@ -865,6 +920,8 @@ impl Ui {
         workbench::paint::settings(self);
         workbench::paint::start(self);
         workbench::paint::autostart(self);
+        workbench::paint::lab_entries(self);
+        self.paint_add_instance_note();
         workbench::add::paint(self);
         workbench::runners::paint(self);
     }
@@ -1616,6 +1673,11 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.set_developer(declared);
         }
     });
+    window.on_agent_harness_toggled(|installed| {
+        if let Some(ui) = current() {
+            ui.set_agent_harness(installed);
+        }
+    });
     window.on_color_scheme_picked(|index| {
         if let Some(ui) = current() {
             ui.pick_color_scheme(index);
@@ -1775,7 +1837,8 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_request_shutdown_hold(labels.request_shutdown_hold.into());
     global.set_open_ledger(labels.open_ledger.into());
     global.set_add_instance(labels.add_instance.into());
-    global.set_add_instance_note(labels.add_instance_note.into());
+    // `add_instance_note` follows the gate of how to use the Lab directly: the workbench's paint
+    // sets it (`Ui::paint_add_instance_note`).
     global.set_add_title(labels.add_title.into());
     global.set_add_reread(labels.add_reread.into());
     global.set_add_close(labels.add_close.into());
@@ -1821,6 +1884,8 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_settings_appearance(labels.settings_appearance.into());
     global.set_developer_declaration(labels.developer_declaration.into());
     global.set_developer_note(labels.developer_note.into());
+    global.set_agent_harness_declaration(labels.agent_harness_declaration.into());
+    global.set_agent_harness_note(labels.agent_harness_note.into());
     global.set_picture_title(labels.picture_title.into());
     global.set_picture_overlays(labels.picture_overlays.into());
     global.set_tasks_tab(labels.tasks_tab.into());
