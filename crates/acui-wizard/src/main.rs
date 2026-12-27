@@ -302,6 +302,9 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
             if !done.runners.is_empty() {
                 println!("  已登记的外部程序 / external runners registered: {}", done.runners.join(", "));
             }
+            for backup in &done.runner_backups {
+                println!("  登记外部程序之前的设置留底 / the settings before an external runner's registration, kept: {backup}");
+            }
             if done.paused {
                 println!("  所有应用已暂停：在监控台确认无误后点「全部开始执勤」 / every application is paused: after a look in the console, press \"put all on duty\"");
             } else if done.instances > 0 {

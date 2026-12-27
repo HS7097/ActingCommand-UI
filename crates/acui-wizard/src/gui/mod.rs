@@ -3,9 +3,10 @@
 //! uses too. The pages only gather choices and run read-only checks (the install set, the
 //! folder, MuMu, the other ActingCommand and the phones); nothing is written before "Install" on
 //! page 11 but the device bridge (the Tools, with adb and the Lab) the phone page lays into the
-//! install folder to find the phones with, or the external runners' page to ask its Lab with
-//! when the phone page laid none there (`acui_wizard::pre_lay_tools`, said on those pages and kept
-//! by the install), and then `acui_wizard::install` does it all on a worker thread, step by step.
+//! install folder to find the phones with, or the external runners' page to ask its Lab with once
+//! a person picks a runner's declaration there and the phone page laid none (`acui_wizard::
+//! pre_lay_tools`, said on those pages and kept by the install), and then `acui_wizard::install`
+//! does it all on a worker thread, step by step.
 //! What the usage page ticks decides the pages after the games: without MuMu, the emulator page is
 //! passed by and MuMu is not looked for; without Android phones, the phone page; with neither,
 //! the instance page too.
@@ -14,8 +15,11 @@
 //! after the options: a person picks a runner's declaration file and the folder on this machine
 //! for each folder it names, as the console's Settings page asks them, may add several and drop
 //! one; the install registers each (`acui_wizard::runners`). The program is the person's to place:
-//! nothing is downloaded. The page asks the install set's Lab first whether its `external-runner
-//! add` registers into a candidate, and is passed by when it does not.
+//! nothing is downloaded. Whether the install set's Lab registers into a candidate (`external-runner
+//! add`) is asked on entering the page only where the phone page laid the device bridge already;
+//! else the page shows as it is, and the bridge is laid and the Lab asked once a person picks a
+//! declaration, which opts in. A Lab that cannot is said on the page, the runner being added let
+//! go, and Next goes on; the page is passed by once the Lab of the set checked now said so.
 //!
 //! Everything the window shows is painted from `State` in the language picked: a switch of
 //! language paints it all again. Work that waits (hashing the set, a folder check, the emulator
@@ -177,10 +181,10 @@ enum PhoneState {
 /// set's Lab registers an external runner into the configuration's candidate during the install
 /// (`runners::ask`). The answer is the set's, wherever its Tools are laid.
 enum RunnerLab {
-    /// Not asked yet.
+    /// Not asked yet: the page shows as it is, nothing laid for it.
     Idle,
-    /// Laying the Tools into the install folder (the phone page laid none there): the line said
-    /// last, the bytes laid.
+    /// Laying the Tools into the install folder, a declaration picked (the phone page laid none
+    /// there): the line said last, the bytes laid.
     Laying { line: Option<Said>, done: u64, total: u64 },
     Asking,
     /// The set checked as `set` (`State::set_generation`) answered: what its Lab lacks. Empty, the
@@ -321,6 +325,11 @@ struct State {
     /// runners listed, and the one being added.
     runner_lab: RunnerLab,
     runner_generation: u64,
+    /// The question under way, or last asked, came of a declaration picked (a person opted in),
+    /// not of entering the page where the device bridge was laid already.
+    runner_opted_in: bool,
+    /// The install folder this page laid the device bridge into, when it did: the page says so.
+    runner_laid_root: Option<PathBuf>,
     runners: Vec<RunnerEntry>,
     runner_draft: Option<RunnerDraft>,
     install: InstallState,
@@ -533,6 +542,8 @@ pub fn run() -> ExitCode {
         options: PlanOptions::default(),
         runner_lab: RunnerLab::Idle,
         runner_generation: 0,
+        runner_opted_in: false,
+        runner_laid_root: None,
         runners: Vec::new(),
         runner_draft: None,
         install: InstallState::NotStarted,
@@ -817,7 +828,7 @@ impl App {
         match page {
             WELCOME | USAGE | FILES | LOCATION | ACCOUNTS => self.go(page + 1),
             // The external runners' page is passed by once the set's Lab answered it cannot
-            // register one (`State::runners_offered`); while that is not known the page asks.
+            // register one (`State::runners_offered`); while that is not known the page shows.
             OPTIONS => {
                 let offered = self.state.borrow().runners_offered();
                 self.go(if offered == Some(false) { CONFIRM } else { RUNNERS });
@@ -934,8 +945,9 @@ impl App {
                 }
             }
             ACCOUNTS => self.paint_accounts(),
-            // Asked once for the set checked now, and again after a failure; passed by when the
-            // answer is that its Lab cannot register a runner.
+            // Asked on entering only where the device bridge is laid already (the phone page laid
+            // it): nothing is laid for a page only visited (`App::runner_work`). Passed by once the
+            // Lab of the set checked now answered that it cannot register a runner.
             RUNNERS => {
                 let (offered, busy) = {
                     let state = self.state.borrow();
@@ -946,7 +958,7 @@ impl App {
                         self.go(CONFIRM);
                         return;
                     }
-                    None if !busy => self.runner_work(),
+                    None if !busy => self.runner_work(false),
                     _ => {}
                 }
             }
@@ -1242,9 +1254,11 @@ impl App {
         match what {
             Pick::Set | Pick::Root => {}
             // A declaration picked opens the runner being added, the folders it names not chosen
-            // yet: one picked before is put aside.
+            // yet: one picked before is put aside. One that reads is a person opting in: while the
+            // Lab has not answered for the set checked now, the device bridge is laid (unless it is
+            // there) and the Lab asked (`App::runner_work`).
             Pick::Declaration => {
-                {
+                let ask = {
                     let mut state = self.state.borrow_mut();
                     let read = read.unwrap_or_else(|| {
                         Err(Said::new("这份声明没有读", "this declaration was not read").with(dir.display()))
@@ -1253,9 +1267,15 @@ impl App {
                         Ok(declared) => declared.folders.iter().map(|name| (name.clone(), None)).collect(),
                         Err(_) => Vec::new(),
                     };
+                    let readable = read.is_ok();
                     state.runner_draft = Some(RunnerDraft { declaration: dir, read, folders });
+                    readable && state.runners_offered().is_none() && !state.runners_busy()
+                };
+                if ask {
+                    self.runner_work(true);
+                } else {
+                    self.paint();
                 }
-                self.paint();
                 return;
             }
             Pick::Folder(at) => {
@@ -1744,25 +1764,30 @@ impl App {
 
     // ---- 10 External runners ---------------------------------------------------------------
 
-    /// The external runners' page's question, on a worker ([`runners_worker`]): the device bridge
-    /// laid into the install folder unless the phone page or this page laid it there, then the Lab
-    /// asked whether it registers an external runner into a candidate during the install. Each run
-    /// is a question of its own (`State::runner_generation`): a result of one asked before is not
-    /// shown, but what a lay wrote is kept whatever. With no checked set nothing is asked (the files
-    /// page lets no one past one that is not checked).
-    fn runner_work(&self) {
+    /// The external runners' page's question, on a worker ([`runners_worker`]): the Lab asked
+    /// whether it registers an external runner into a candidate during the install, the device
+    /// bridge laid into the install folder first when the phone page or this page has not laid it
+    /// there. It is laid only for a person who `opted_in` (picked a declaration, or pressed
+    /// "Refresh" after that failed): entering the page asks only where it is laid already, and
+    /// lays nothing. Each run is a question of its own (`State::runner_generation`): a result of one
+    /// asked before is not shown, but what a lay wrote is kept whatever. With no checked set nothing
+    /// is asked (the files page lets no one past one that is not checked).
+    fn runner_work(&self, opted_in: bool) {
         let job = {
             let mut state = self.state.borrow_mut();
             let set = state.verified().cloned();
+            let laid = state.pre_laid_here().is_some();
             match set {
                 None => {
                     state.runner_lab = RunnerLab::Idle;
                     None
                 }
+                // Only visited: nothing is laid for it.
+                Some(_) if !laid && !opted_in => None,
                 Some(set) => {
                     let root = state.root();
-                    let laid = state.pre_laid_here().is_some();
                     state.runner_generation += 1;
+                    state.runner_opted_in = opted_in;
                     state.runner_lab =
                         if laid { RunnerLab::Asking } else { RunnerLab::Laying { line: None, done: 0, total: 0 } };
                     Some((set, root, laid, state.runner_generation, state.set_generation))
@@ -1781,11 +1806,15 @@ impl App {
         self.paint();
     }
 
-    /// "Refresh" after a failure: the question again, unless one is under way.
+    /// "Refresh" after a failure: the question again, unless one is under way, laying the device
+    /// bridge again only when the question that failed was a person's opting in.
     fn runner_retry(&self) {
-        let busy = self.state.borrow().runners_busy();
+        let (busy, opted_in) = {
+            let state = self.state.borrow();
+            (state.runners_busy(), state.runner_opted_in)
+        };
         if !busy {
-            self.runner_work();
+            self.runner_work(opted_in);
         }
     }
 
@@ -1814,6 +1843,7 @@ impl App {
             let shown = match result {
                 Ok(laid) => {
                     state.pre_laid.retain(|other| other.root != laid.root);
+                    state.runner_laid_root = Some(laid.root.clone());
                     state.pre_laid.push(laid);
                     RunnerLab::Asking
                 }
@@ -1833,8 +1863,10 @@ impl App {
     }
 
     /// The Lab's answer for the set checked as `set`, into the install log with the device bridge
-    /// laid into `root` (`App::note_answer`). A Lab that cannot register a runner passes the page
-    /// by: what was chosen on it is let go, and a person on it goes on to the confirm page.
+    /// laid into `root` (`App::note_answer`). A Lab that cannot register a runner: what was chosen on
+    /// the page is let go (the runner being added too) and Next goes on. Asked because a person
+    /// opted in, that is said on the page; asked on entering it, where the phone page laid the
+    /// bridge, a person on it goes on to the confirm page; either way the page is passed by after.
     fn runners_asked(&self, generation: u64, set: u64, root: PathBuf, asked: Result<runners::Asked, Said>) {
         let passed_by = {
             let mut state = self.state.borrow_mut();
@@ -1853,7 +1885,7 @@ impl App {
                 state.runners.clear();
                 state.runner_draft = None;
             }
-            unable && state.page == RUNNERS
+            unable && !state.runner_opted_in && state.page == RUNNERS
         };
         if passed_by {
             self.go(CONFIRM);
@@ -2708,24 +2740,28 @@ fn draft_problem(state: &State) -> Option<String> {
     }
 }
 
-/// Whether the runner being added may join the list: its declaration reads, every folder it names
-/// is chosen, and nothing else stops it ([`draft_problem`]).
+/// Whether the runner being added may join the list: the Lab of the set checked now answered that
+/// it registers runners, its declaration reads, every folder it names is chosen, and nothing else
+/// stops it ([`draft_problem`]).
 fn draft_addable(state: &State) -> bool {
-    state
-        .runner_draft
-        .as_ref()
-        .is_some_and(|draft| draft.read.is_ok() && draft.folders.iter().all(|(_, path)| path.is_some()))
+    state.runners_offered() == Some(true)
+        && state
+            .runner_draft
+            .as_ref()
+            .is_some_and(|draft| draft.read.is_ok() && draft.folders.iter().all(|(_, path)| path.is_some()))
         && draft_problem(state).is_none()
 }
 
 fn paint_runners(state: &State, wiz: &Wiz<'_>) {
     let l = state.labels();
     let lang = state.lang;
-    // The one write before the install, said while this page lays it and once it is there.
-    let tools = strip_verbatim(&state.root().join(Program::Tools.dir()).to_string_lossy());
+    // The write before the install, said only when this page lays it (a declaration picked) and
+    // once it is there; where the phone page laid it, that page said so.
+    let root = state.root();
+    let tools = strip_verbatim(&root.join(Program::Tools.dir()).to_string_lossy());
     let laying = matches!(state.runner_lab, RunnerLab::Laying { .. });
-    let noted = laying || state.pre_laid_here().is_some();
-    wiz.set_runners_note(if noted { fill(l.runners_write_note, &[&tools]) } else { String::new() }.into());
+    let laid_here = state.runner_laid_root.as_ref() == Some(&root) && state.pre_laid_here().is_some();
+    wiz.set_runners_note(if laying || laid_here { fill(l.runners_write_note, &[&tools]) } else { String::new() }.into());
     let offered = state.runners_offered() == Some(true);
     let mut text = String::new();
     let mut busy = false;
@@ -2735,7 +2771,8 @@ fn paint_runners(state: &State, wiz: &Wiz<'_>) {
     let mut problems: Vec<String> = Vec::new();
     let mut retry = false;
     match &state.runner_lab {
-        RunnerLab::Idle => {}
+        // Not asked: nothing laid for a page only visited; a declaration picked asks.
+        RunnerLab::Idle => text = l.runners_empty.to_owned(),
         RunnerLab::Laying { line: last, done, total } => {
             text = l.runners_laying.to_owned();
             busy = true;
@@ -2749,13 +2786,18 @@ fn paint_runners(state: &State, wiz: &Wiz<'_>) {
             text = l.runners_asking.to_owned();
             busy = true;
         }
-        // Passed by when its Lab cannot (`App::runners_asked`); asked of another set, it is asked
-        // again (`App::go`).
-        RunnerLab::Answered { .. } => {
-            if offered {
-                text = if state.runners.is_empty() { l.runners_empty } else { l.runners_listed }.to_owned();
+        // A Lab that cannot is said here once a person opted in, and Next goes on (the page is
+        // passed by after, `App::go`); one asked of another set is not asked again until a
+        // declaration is picked, or the page entered where the device bridge is laid.
+        RunnerLab::Answered { missing, .. } => match state.runners_offered() {
+            Some(true) => text = if state.runners.is_empty() { l.runners_empty } else { l.runners_listed }.to_owned(),
+            Some(false) => {
+                text = l.runners_unable.to_owned();
+                text.push('\n');
+                text.push_str(&fill(l.runners_lacks, &[&missing.join(l.list_separator)]));
             }
-        }
+            None => text = l.runners_empty.to_owned(),
+        },
         RunnerLab::LayFailed(failure) => {
             let mut problem = fill(l.runners_lay_failed, &[&said(&failure.reason, lang)]);
             problem.push('\n');
@@ -2794,11 +2836,13 @@ fn paint_runners(state: &State, wiz: &Wiz<'_>) {
     wiz.set_runners_line(line.into());
     wiz.set_runners_problem(problems.join("\n").into());
     wiz.set_runners_retry(retry);
-    wiz.set_runners_offered(offered);
+    // A declaration may be picked unless the Lab said it cannot, while none is being added (the
+    // window holds the button while the Lab is asked or its bridge laid, `runners-busy`).
+    wiz.set_runners_pickable(state.runners_offered() != Some(false) && state.runner_draft.is_none());
     wiz.set_runners(model(rows));
     // The runner being added: its declaration and what it names, a row for each folder, chosen or
-    // not yet, and what stops it.
-    let draft = state.runner_draft.as_ref().filter(|_| offered);
+    // not yet, and what stops it; it is added once the Lab answered it can (`draft_addable`).
+    let draft = state.runner_draft.as_ref();
     wiz.set_draft_shown(draft.is_some());
     let (head, folders) = match draft {
         None => (String::new(), Vec::new()),
@@ -2994,9 +3038,9 @@ fn paint_confirm(state: &State, wiz: &Wiz<'_>) {
         value: if chosen.is_empty() { l.options_none.to_owned() } else { chosen.join(l.list_separator) }.into(),
     });
     // The external runners the install registers, as the plan takes them (`plan_runners`); none
-    // said when the page was offered and nothing added; nothing when it was passed by.
+    // said when the page was shown and nothing added; nothing when the Lab said it cannot.
     let runners = plan_runners(state);
-    if state.runners_offered() == Some(true) {
+    if state.runners_offered() != Some(false) {
         let value = if runners.is_empty() {
             l.confirm_runners_none.to_owned()
         } else {
@@ -3131,6 +3175,12 @@ fn paint_finish(state: &State, wiz: &Wiz<'_>) {
             if !done.shortcuts.is_empty() {
                 let made: Vec<String> = done.shortcuts.iter().map(|path| path.display().to_string()).collect();
                 note.push_str(&fill(l.finish_shortcuts, &[&made.join(l.list_separator)]));
+                note.push('\n');
+            }
+            // The files the external runners' registrations kept: the settings before each.
+            if !done.runner_backups.is_empty() {
+                let kept: Vec<String> = done.runner_backups.iter().map(|path| strip_verbatim(path)).collect();
+                note.push_str(&fill(l.finish_runner_backups, &[&kept.join(l.list_separator)]));
                 note.push('\n');
             }
             note.push_str(&if done.watchdog {

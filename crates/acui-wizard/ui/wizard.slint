@@ -242,8 +242,10 @@ export global Wiz {
     in property <bool> opt-watchdog;
     in property <bool> opt-start;
     in property <bool> opt-pause;
-    // 10 External runners: the Lab asked (and the device bridge laid to ask it), the runners
-    // listed, and the one being added (`draft-*`), offered once the Lab answered it can.
+    // 10 External runners: the Lab asked (and the device bridge laid to ask it, once a declaration
+    // is picked), the runners listed, and the one being added (`draft-*`), added once the Lab
+    // answered it can. `runners-pickable`: a declaration may be picked (none being added, and the
+    // Lab has not said it cannot).
     in property <string> runners-note;
     in property <string> runners-text;
     in property <bool> runners-busy;
@@ -252,7 +254,7 @@ export global Wiz {
     in property <string> runners-line;
     in property <string> runners-problem;
     in property <bool> runners-retry;
-    in property <bool> runners-offered;
+    in property <bool> runners-pickable;
     in property <[RunnerRow]> runners;
     in property <bool> draft-shown;
     in property <string> draft-head;
@@ -1271,9 +1273,10 @@ component RunnerItem inherits Rectangle {
 }
 
 // MAA, MaaFramework or another program a package's external step runs, placed by the person: each
-// by its declaration file and the folder on this machine for each folder it names. Offered once the
-// install folder's Lab answered it can register them during the install; a runner is added in a
-// card of its own, its folders chosen one by one, and counts once it is in the list.
+// by its declaration file and the folder on this machine for each folder it names. Picking a
+// declaration opts in: the install folder's Lab is asked then (its device bridge laid first when
+// the phone page laid none); a runner is added in a card of its own, its folders chosen one by
+// one, and counts once it is in the list. The pick button is held while the Lab is asked.
 component RunnersPage inherits ScrollView {
     viewport-width: self.visible-width;
     VerticalLayout {
@@ -1311,11 +1314,11 @@ component RunnersPage inherits ScrollView {
                 Wiz.runner-drop(index);
             }
         }
-        if Wiz.runners-offered && !Wiz.draft-shown: HorizontalLayout {
+        if Wiz.runners-pickable: HorizontalLayout {
             alignment: start;
             SkinButton {
                 text: Strings.pick-declaration;
-                enabled: !Wiz.picking;
+                enabled: !Wiz.picking && !Wiz.runners-busy;
                 clicked => {
                     Wiz.runner-declaration-pick();
                 }

@@ -8,8 +8,9 @@
 //!
 //! One thing is written before the install, and only for it: the Tools, laid into `<root>\tools`
 //! for the phone page, whose device bridge (the root's own adb and Lab, the very ones the Runtime
-//! will use) runs before "Install", or for the external runners' page, which asks that Lab whether
-//! it can register one ([`pre_lay_tools`]). An install whose request says so takes
+//! will use) runs before "Install", or for the external runners' page once a person picks a
+//! runner's declaration there, to ask that Lab whether it can register one ([`pre_lay_tools`]).
+//! An install whose request says so takes
 //! them as its own ([`Request::pre_laid`]): its checks accept a root that holds that folder alone,
 //! each file of it checked against the set before anything else is written; step 2 checks them
 //! again and writes them no more; the log carries what was said when they were laid, at the time
@@ -709,6 +710,9 @@ pub struct Done {
     pub phones: Vec<String>,
     /// The external runners step 8 registered, by identifier.
     pub runners: Vec<String>,
+    /// Where each of those registrations kept the candidate as it was before it
+    /// (`actingd.config.json.part.prev-<ms>`, in the root): files the install wrote and left.
+    pub runner_backups: Vec<String>,
     /// What each step did, in order.
     pub summary: Vec<(Step, Said)>,
 }
@@ -958,13 +962,15 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
         (false, None) => run.step(Step::Phones, |_| Err(no_key_salt()))?,
     }
     let mut runners = Vec::new();
+    let mut runner_backups = Vec::new();
     if plan.runners.is_empty() {
         run.skip(Step::Runners, Said::new("没有选外部程序", "no external runner chosen"))?;
     } else {
         run.step(Step::Runners, |run| {
-            let (registered, summary) = register_runners(run, &part, &plan.runners)?;
-            runners = registered;
-            Ok(summary)
+            let registered = register_runners(run, &part, &plan.runners)?;
+            runners = registered.runners;
+            runner_backups = registered.backups;
+            Ok(registered.summary)
         })?;
     }
     let config_path = root.join(CONFIG_FILE);
@@ -1030,6 +1036,7 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
         instances: aliases.len(),
         phones: run.left.phones.clone(),
         runners,
+        runner_backups,
         summary: run.summary,
         root,
     })
@@ -1638,8 +1645,8 @@ fn read_back_bindings(private: &Path, left: &mut Left) {
 /// plan's digest ([`runners::judge_add`]: that entry written, the candidate before kept beside it).
 /// A change past its time is left running and counted ([`Left::runner_left_running`]). The first
 /// that fails stops the step, the runners before it registered in the candidate. Then the candidate
-/// is read back: every runner registered in it. The identifiers registered, and the summary.
-fn register_runners(run: &mut Run<'_>, part: &Path, wanted: &[PlanRunner]) -> Result<(Vec<String>, Said), Said> {
+/// is read back: every runner registered in it.
+fn register_runners(run: &mut Run<'_>, part: &Path, wanted: &[PlanRunner]) -> Result<Registered, Said> {
     let root = run.root.clone();
     run.plain(Said::new("正在问 Lab 能不能在安装时登记外部程序……", "Asking the Lab whether it registers external runners during the install…"));
     let asked = runners::ask(&root)?;
@@ -1700,7 +1707,15 @@ fn register_runners(run: &mut Run<'_>, part: &Path, wanted: &[PlanRunner]) -> Re
         part.display(),
         backups.join(", ")
     ));
-    Ok((registered, summary))
+    Ok(Registered { runners: registered, backups, summary })
+}
+
+/// What step 8 did: the runners registered, by identifier; where each registration kept the
+/// candidate before it; the step's summary.
+struct Registered {
+    runners: Vec<String>,
+    backups: Vec<String>,
+    summary: Said,
 }
 
 fn write_new(path: &Path, text: &str) -> Result<(), Said> {

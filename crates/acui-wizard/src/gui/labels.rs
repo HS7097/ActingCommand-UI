@@ -219,12 +219,16 @@ pub struct Labels {
     // 10 External runners (MAA and MaaFramework, optional).
     /// What the page is for; nothing is downloaded.
     pub runners_body: &'static str,
-    /// The write before the install, when this page lays the device bridge: where it goes.
+    /// The write before the install, when this page lays the device bridge (a declaration
+    /// picked): where it goes.
     pub runners_write_note: &'static str,
     pub runners_laying: &'static str,
     pub runners_asking: &'static str,
     pub runners_empty: &'static str,
     pub runners_listed: &'static str,
+    /// The set's Lab cannot register a runner during the install, and what it lacks.
+    pub runners_unable: &'static str,
+    pub runners_lacks: &'static str,
     pub runners_lay_failed: &'static str,
     pub runners_ask_failed: &'static str,
     /// Runners listed that the Lab of the set checked now was not asked about.
@@ -293,6 +297,8 @@ pub struct Labels {
     pub finish_phones: &'static str,
     /// The external runners registered.
     pub finish_runners: &'static str,
+    /// The files their registrations kept: the settings as they were before each.
+    pub finish_runner_backups: &'static str,
     pub finish_paused: &'static str,
     pub finish_running: &'static str,
     pub finish_installed: &'static str,
@@ -536,11 +542,13 @@ pub const ZH: Labels = Labels {
     attention_unpaused: "第一次启动时不会先暂停：ActingCommand 一启动，应用就会开始执勤、操作游戏。",
 
     runners_body: "MAA 或 MaaFramework 已经在这台电脑上放好的话，可以在这里把它登记给 ActingCommand，任务包里的外部步骤会运行它。先选它的声明文件（随适配器一起提供的一个小 JSON 文件），再给声明里写到的每个文件夹选好它在这台电脑上的位置；可以加好几个。向导不下载任何东西，程序要你自己先放好。用不上就直接按「下一步」；装好以后也可以在监控台「设置」页的「外部程序」一节里添加。",
-    runners_write_note: "向导要先问安装位置里自己的 Lab 能不能在安装时登记它们，所以把设备桥（adb 和 Lab）铺进 {}：安装时会逐个核对后接着用。不装了的话，它会留在那里，向导不删除。",
+    runners_write_note: "选了声明文件，向导就要问安装位置里自己的 Lab 能不能在安装时登记它，所以把设备桥（adb 和 Lab）铺进了 {}：安装时会逐个核对后接着用。不装了的话，它会留在那里，向导不删除。",
     runners_laying: "正在把设备桥（adb 和 Lab）铺进安装位置……",
     runners_asking: "正在问 Lab：能不能在安装时登记外部程序……",
     runners_empty: "还没有加。不加也可以，直接按「下一步」。",
     runners_listed: "安装时会登记下面这些：",
+    runners_unable: "这份安装集里的 Lab 不能在安装时登记外部程序，这里加不了。装好以后可以在监控台「设置」页的「外部程序」一节里添加。直接按「下一步」。",
+    runners_lacks: "它的 Lab 缺少：{}",
     runners_lay_failed: "设备桥没能铺进安装位置：{}。",
     runners_ask_failed: "问 Lab 时出了问题：{}。可以按「刷新」再试；不加的话，直接按「下一步」。",
     runners_unasked: "Lab 还没有答复，上面这些登记不了：按「刷新」再试，或者把它们移出列表。",
@@ -614,6 +622,7 @@ pub const ZH: Labels = Labels {
 
     finish_phones: "手机实例已绑定：{}。它们能连接、能看画面；跑任务要等后续版本。",
     finish_runners: "已登记的外部程序：{}。",
+    finish_runner_backups: "登记外部程序之前的设置留底在：{}（向导不删除）",
     finish_paused: "ActingCommand 已装到 {}，正在运行，所有应用都先暂停着。",
     finish_running: "ActingCommand 已装到 {}，正在运行。",
     finish_installed: "ActingCommand 已装到 {}。打开监控台后按「启动」即可运行。",
@@ -824,11 +833,13 @@ pub const EN: Labels = Labels {
     attention_unpaused: "The first start does not pause: as soon as ActingCommand starts, the applications go on duty and play the games.",
 
     runners_body: "If MAA or MaaFramework is already in place on this computer, you can register it with ActingCommand here, and the external steps of a task package will run it. Pick its declaration file (a small JSON file that comes with its adapter), then choose where each folder the declaration names is on this computer; you can add several. The wizard downloads nothing: put the program in place yourself first. If you do not need this, just press Next; you can also add them after setup in the External Runners section of the console's Settings page.",
-    runners_write_note: "The wizard first asks the install folder's own Lab whether it can register them during the install, so it lays the device bridge (adb and the Lab) into {}, which the install checks file by file and goes on with. Should you not install, it stays there; the wizard deletes nothing.",
+    runners_write_note: "With a declaration picked, the wizard asks the install folder's own Lab whether it can register it during the install, so it has laid the device bridge (adb and the Lab) into {}, which the install checks file by file and goes on with. Should you not install, it stays there; the wizard deletes nothing.",
     runners_laying: "Laying the device bridge (adb and the Lab) into the install folder…",
     runners_asking: "Asking the Lab whether it can register external runners during the install…",
     runners_empty: "None added. You can go on without any: press Next.",
     runners_listed: "The install registers these:",
+    runners_unable: "The Lab in this setup package cannot register external runners during the install, so none can be added here. After setup you can add them in the External Runners section of the console's Settings page. Press Next.",
+    runners_lacks: "Its Lab lacks: {}",
     runners_lay_failed: "The device bridge could not be laid into the install folder: {}.",
     runners_ask_failed: "Something went wrong asking the Lab: {}. Press Refresh to try again, or go on without them: press Next.",
     runners_unasked: "The Lab has not answered, so the runners above cannot be registered: press Refresh to try again, or remove them from the list.",
@@ -902,6 +913,7 @@ pub const EN: Labels = Labels {
 
     finish_phones: "The phone instances are bound: {}. They connect and show their screens; running tasks comes in a later version.",
     finish_runners: "External runners registered: {}.",
+    finish_runner_backups: "The settings as they were before each external runner was registered are kept in: {} (the wizard deletes nothing)",
     finish_paused: "ActingCommand is installed in {} and running, with every application paused for now.",
     finish_running: "ActingCommand is installed in {} and running.",
     finish_installed: "ActingCommand is installed in {}. Open the console and press Start to run it.",
