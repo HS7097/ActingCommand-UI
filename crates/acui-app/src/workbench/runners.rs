@@ -1048,6 +1048,7 @@ fn paused_of(panel: &RunnersPanel, lifts: &super::lift::Lifts) -> Vec<PausedNow>
     changed
         .paused_tasks
         .iter()
+        .flatten()
         .map(|task| {
             let now = lifts.now(&task.instance_alias);
             let said = now.said.and_then(|said| said.get(&runner_task_key(&task.task_id))).cloned();
@@ -1537,6 +1538,10 @@ fn shown_lines(shown: &ChangeShown, labels: &Labels) -> Vec<String> {
         } else {
             fill(labels.runners_plan_args, &[&entry.args.join(" ")])
         });
+        // `{home}` as written (Runtime 0.12.194): the program's folder, filled in at each start.
+        if entry.args.iter().any(|arg| arg.contains("{home}")) {
+            lines.push(labels.runners_plan_home_note.to_owned());
+        }
         lines.push(match entry.bytes {
             Some(bytes) => fill(
                 labels.runners_plan_files,
@@ -1712,11 +1717,16 @@ fn command_line(program: &Path, words: &[String]) -> String {
 /// What a finished change says.
 fn changed_view(changed: &Changed, labels: &Labels) -> AnswerView {
     let done = match (changed.runtime_running, changed.applied) {
-        (true, true) => labels.runners_done_applied,
-        (true, false) => labels.runners_done_already,
+        (true, Some(true)) => labels.runners_done_applied,
+        (true, Some(false)) => labels.runners_done_already,
+        (true, None) => labels.runners_done_unclear,
         (false, _) => labels.runners_done_stopped,
     };
     let mut text = vec![done.to_owned()];
+    // Which tasks their own rule still keeps paused, not known (`null`): said, never taken for none.
+    if changed.paused_tasks.is_none() {
+        text.push(labels.runners_paused_unclear.to_owned());
+    }
     if let Some(backup) = &changed.backup {
         text.push(fill(labels.runners_done_backup, &[backup]));
     }

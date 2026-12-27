@@ -508,12 +508,15 @@ pub struct Changed {
     /// Whether a Runtime ran and whether it took the change (`false` with one running: the file
     /// alone was swapped, the Runtime had the change already).
     pub runtime_running: bool,
-    pub applied: bool,
+    /// `None` where the Lab answers `null`: whether the Runtime used the change at the time is not
+    /// known (an undo asked again, Runtime main ahead of 0.12.195).
+    pub applied: Option<bool>,
     /// The names of its steps: `check_config`, `dry_run`, `apply`, or `check_config`, `swap`.
     pub steps: Vec<String>,
     /// The tasks their own rule keeps paused over a runner, which the Runtime did not release; none
-    /// when the answer names none, as a Runtime before `runtime-client` 40 never does.
-    pub paused_tasks: Vec<PausedTask>,
+    /// when the answer names none, as a Runtime before `runtime-client` 40 never does; `None` where
+    /// the Lab answers `null`, which tasks are still paused not known.
+    pub paused_tasks: Option<Vec<PausedTask>>,
 }
 
 /// A refusal, by its code and the values that say where.
@@ -821,8 +824,12 @@ fn shown_of(line: &Value) -> Result<ChangeShown, String> {
     })
 }
 
-/// A finished change's `paused_tasks`: none when it names none.
-fn paused_tasks_of(line: &Value) -> Result<Vec<PausedTask>, String> {
+/// A finished change's `paused_tasks`: none when it names none, not known (`None`) when it is
+/// `null`.
+fn paused_tasks_of(line: &Value) -> Result<Option<Vec<PausedTask>>, String> {
+    if line.get("paused_tasks").is_some_and(Value::is_null) {
+        return Ok(None);
+    }
     rows(line, "paused_tasks", |row| {
         Ok(PausedTask {
             instance_alias: text(row, "instance_alias")?.to_owned(),
@@ -830,6 +837,16 @@ fn paused_tasks_of(line: &Value) -> Result<Vec<PausedTask>, String> {
             external_runner: text(row, "external_runner")?.to_owned(),
         })
     })
+    .map(Some)
+}
+
+/// A flag or `null`: `None` for `null`; absent or of another shape, not known.
+fn flag_or_null(value: &Value, member: &str) -> Result<Option<bool>, String> {
+    match value.get(member) {
+        Some(Value::Null) => Ok(None),
+        Some(Value::Bool(flag)) => Ok(Some(*flag)),
+        _ => Err(lacks(member)),
+    }
 }
 
 fn config_of(line: &Value) -> Result<ConfigSeen, String> {
@@ -925,7 +942,7 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
                 operation_id: outcome.pointer("/values/install_operation_id").and_then(Value::as_str).map(str::to_owned),
                 backup: maybe_text(line, "backup")?,
                 runtime_running: flag(line, "runtime_running")?,
-                applied: flag(line, "applied")?,
+                applied: flag_or_null(line, "applied")?,
                 steps,
                 paused_tasks: paused_tasks_of(line)?,
                 shown,
@@ -1458,7 +1475,7 @@ mod tests {
         };
         assert_eq!(
             (changed.operation_id.as_deref(), changed.backup.as_deref(), changed.runtime_running, changed.applied),
-            (Some("op-7"), Some("actingd.config.json.prev-1"), true, true)
+            (Some("op-7"), Some("actingd.config.json.prev-1"), true, Some(true))
         );
         assert_eq!(changed.steps, ["check_config", "dry_run", "apply"]);
         // c1: with none running, the file alone, and what takes effect with it not known.
@@ -1469,7 +1486,18 @@ mod tests {
         let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&line)) else {
             panic!("changed");
         };
-        assert_eq!((changed.runtime_running, changed.applied, changed.shown.also_takes_effect.clone()), (false, false, Also::NotRead));
+        assert_eq!((changed.runtime_running, changed.applied, changed.shown.also_takes_effect.clone()), (false, Some(false), Also::NotRead));
+        // Whether the Runtime used it, not known (`null`); left out, or of another shape: not known.
+        line["applied"] = Value::Null;
+        let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&line)) else {
+            panic!("changed with applied null");
+        };
+        assert_eq!(changed.applied, None);
+        line["applied"] = json!("yes");
+        assert!(matches!(read_change(Some(0), Some(&line)), ChangeAnswer::Unknown(_)));
+        line.as_object_mut().expect("an answer").remove("applied");
+        assert!(matches!(read_change(Some(0), Some(&line)), ChangeAnswer::Unknown(_)));
+        line["applied"] = json!(false);
         // Without its steps, or an exit that does not go with it: not known.
         line.as_object_mut().expect("an answer").remove("steps");
         assert!(matches!(read_change(Some(0), Some(&line)), ChangeAnswer::Unknown(_)));
@@ -1624,15 +1652,21 @@ mod tests {
         let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&finished_add())) else {
             panic!("changed");
         };
-        assert!(changed.paused_tasks.is_empty());
+        assert_eq!(changed.paused_tasks, Some(Vec::new()));
         let mut paused = finished_add();
+        // `null`: which tasks are still paused, not known; told apart from none.
+        paused["paused_tasks"] = Value::Null;
+        let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&paused)) else {
+            panic!("changed with paused_tasks null");
+        };
+        assert_eq!(changed.paused_tasks, None);
         paused["paused_tasks"] = json!([{"instance_alias": "neutral.a", "task_id": "neutral.task", "external_runner": ENGINE}]);
         let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&paused)) else {
             panic!("changed");
         };
         assert_eq!(
             changed.paused_tasks,
-            [PausedTask { instance_alias: "neutral.a".to_owned(), task_id: "neutral.task".to_owned(), external_runner: ENGINE.to_owned() }]
+            Some(vec![PausedTask { instance_alias: "neutral.a".to_owned(), task_id: "neutral.task".to_owned(), external_runner: ENGINE.to_owned() }])
         );
         // Of another shape: not known.
         paused["paused_tasks"] = json!([{"instance_alias": "neutral.a", "task_id": 7, "external_runner": ENGINE}]);
