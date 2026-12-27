@@ -1123,6 +1123,11 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::PauseHeld { .. } => labels.notice_pause_held,
         RuntimeNotice::ReadingUnresolved { .. } => labels.notice_reading_unresolved,
         RuntimeNotice::ReadingRecovered { .. } => labels.notice_reading_recovered,
+        RuntimeNotice::RestHereSetAside => labels.notice_rest_here_set_aside,
+        RuntimeNotice::RestHereNotBack { .. } => labels.notice_rest_here_not_back,
+        RuntimeNotice::RestHereTakenMeanwhile => labels.notice_rest_here_taken,
+        RuntimeNotice::AdbCommandRefused { .. } => labels.notice_adb_command_refused,
+        RuntimeNotice::AdbServerChanged => labels.notice_adb_server_changed,
     }
 }
 
@@ -1233,6 +1238,13 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         }
         RuntimeNotice::ReadingUnresolved { .. } => (labels.notice_reading_unresolved_detail, None),
         RuntimeNotice::ReadingRecovered { .. } => (labels.notice_reading_recovered_detail, None),
+        RuntimeNotice::RestHereSetAside => (labels.notice_rest_here_set_aside_detail, None),
+        RuntimeNotice::RestHereNotBack { .. } => (labels.notice_rest_here_not_back_detail, None),
+        RuntimeNotice::RestHereTakenMeanwhile => (labels.notice_rest_here_taken_detail, None),
+        RuntimeNotice::AdbCommandRefused { .. } => {
+            (labels.notice_adb_command_refused_detail, None)
+        }
+        RuntimeNotice::AdbServerChanged => (labels.notice_adb_server_changed_detail, None),
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
     // A switch that keeps failing (Runtime 0.12.147) names the step its latest failure was at.
@@ -1273,6 +1285,17 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
     {
         let words = labels.reading_problem(problem).to_owned();
         lines.push(field(labels, "reading_problem", words, problem.clone()));
+    }
+    // A member a failed move stopped and did not get back in front (Runtime 0.12.193) names why
+    // its start was not tried, in the words of a rest withheld; commands the adb guard refused
+    // (0.12.194) name why.
+    if let RuntimeNotice::RestHereNotBack { hold: Some(hold) } = notice {
+        let words = labels.idle_hold(hold).to_owned();
+        lines.push(field(labels, "rest_here_hold", words, hold.clone()));
+    }
+    if let RuntimeNotice::AdbCommandRefused { refusal: Some(refusal) } = notice {
+        let words = labels.adb_refusal(refusal).to_owned();
+        lines.push(field(labels, "adb_refusal", words, refusal.clone()));
     }
     if let Some(code) = cause {
         let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());

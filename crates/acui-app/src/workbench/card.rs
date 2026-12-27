@@ -232,6 +232,13 @@ pub enum ReasonClass {
     /// how many did in a row. That count is the Runtime's own backoff, never shown; the wait's
     /// end is the row's wake (`acui_source::workbench::maintenance_wait`). A plain wait.
     Maintenance,
+    /// Runtime 0.12.194 on (External runners R3; `contracts/scheduling-blackout.md`, "Order of the
+    /// deferrals", position 5b, at 36e96c4a; runtime-host `policy_host.rs:2199-2236`): the task's
+    /// package has a step for an external runner of a kind none of the runners attached to this
+    /// application is (`external_runner_not_attached`, info), so the task waits, with no wake of its
+    /// own; nothing failed and the application's other tasks go on. A person attaches one (the
+    /// entry's `home` and `instance`), and the next evaluation dispatches it, so it is amber.
+    RunnerNotAttached,
     /// The Runtime gave a decision no reason: its fault, which the log hears of.
     ReasonMissing,
     /// No sentence of its own: a general one says it is not scheduled now, and the log
@@ -336,6 +343,8 @@ impl ReasonClass {
             "person_required_pending" => Self::PersonRequired,
             "device_group_waiting" => Self::DeviceGroupWait,
             "maintenance_pending" => Self::Maintenance,
+            // Runtime 0.12.194 on; a string on the wire, read as the pinned client reads any.
+            "external_runner_not_attached" => Self::RunnerNotAttached,
             "decision_reason_missing" => Self::ReasonMissing,
             other if other.starts_with("perf_") => Self::Paced,
             _ => Self::Unlisted,
@@ -476,6 +485,7 @@ impl ReasonClass {
             Self::PersonRequired => "person_required",
             Self::DeviceGroupWait => "device_group_wait",
             Self::Maintenance => "maintenance",
+            Self::RunnerNotAttached => "runner_not_attached",
             Self::ReasonMissing => "reason_missing",
             Self::Unlisted => "unlisted",
         }
@@ -496,6 +506,7 @@ impl ReasonClass {
             | Self::FailureSetAside
             | Self::RemedyValueInvalid
             | Self::PersonRequired
+            | Self::RunnerNotAttached
             | Self::ReasonMissing => Band::Attention,
             _ => Band::Ok,
         }

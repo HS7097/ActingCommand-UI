@@ -1201,7 +1201,20 @@ fn amber_lines(shown: &ChangeShown, done: bool, labels: &Labels) -> Vec<String> 
 /// A refusal in words, by its code.
 fn refusal_said(refusal: &Refusal, labels: &Labels) -> String {
     let or_mark = |value: &Option<String>| value.clone().unwrap_or_else(|| "?".to_owned());
+    // External runners R1 (Runtime 0.12.194): one copy of a program registered twice, and two
+    // runners of one kind on one application, as the configuration's check refuses them (runtime-
+    // config `codes.rs:175-181` at 36e96c4a) and as the Lab's change refuses them before it
+    // (lab-rescue `install/runner_edit.rs:805-822`), in the same words.
+    let problem = refusal.problem.as_deref();
     match refusal.code.as_str() {
+        "runner_home_in_use" => fill(labels.runners_refused_home_shared, &[&refusal.code]),
+        "runner_kind_in_use" => fill(labels.runners_refused_kind_repeated, &[&refusal.code]),
+        _ if problem == Some("runner_home_shared") => {
+            fill(labels.runners_refused_home_shared, &["runner_home_shared"])
+        }
+        _ if problem == Some("runner_kind_repeated") => {
+            fill(labels.runners_refused_kind_repeated, &["runner_kind_repeated"])
+        }
         "runner_exists" => fill(labels.runners_refused_exists, &[&or_mark(&refusal.runner)]),
         "runner_declaration_invalid" => match refusal.json_pointer.as_deref() {
             Some("") => labels.runners_refused_invalid_entry.to_owned(),

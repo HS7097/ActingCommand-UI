@@ -1378,6 +1378,29 @@ const PAUSE_HELD: &str = "policy_task_pause_held";
 const READING_UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
 const READING_RECOVERED: &str = "contained_task_resource_reading_recovered";
 const READING_PROBLEM: &str = "reading_problem";
+/// Workflow #526 rest here (Runtime 0.12.193; runtime-host `codes.rs:4096-4126` at 36e96c4a): an
+/// idle device shared by several applications that the idle check was to move to the member it is
+/// told to rest on (`idle.rest_device_here`). The move failed (warning, `host/idle.rs:731-746`);
+/// the member a failed move had stopped is not in front again (warning, `host/idle.rs:3368-3382`);
+/// another application was in front right before a start (info, `host/idle.rs:3351-3363`). Each a
+/// `runtime.lifecycle_observed` record (phase `device_state_observed`) at info under the instance
+/// (`record_idle`, `host/idle.rs:4236-4252`). Of their values the public projection keeps
+/// `operation` and the vocabulary token `idle_hold` (contract `outcome.rs:933-939`,
+/// `outcome/keys.rs:1046`); the aliases, the counts, the time and the application it drops.
+const REST_HERE_SET_ASIDE: &str = "instance_idle_rest_here_set_aside";
+const REST_HERE_NOT_BACK: &str = "instance_idle_rest_here_not_back";
+const REST_HERE_TAKEN: &str = "instance_idle_rest_here_taken_meanwhile";
+/// The adb guard of an external step (Runtime 0.12.194; runtime-host `codes.rs:2286-2305` at
+/// 36e96c4a, written at `host/external_adb.rs:336-380`): commands of the step's program the guard
+/// refused, one record per subcommand and class (warning), and the machine's adb server another
+/// process, or none, after the step (error; the step fails, `host/external_adb.rs:270-290`). Each
+/// a `runtime.failed` record under the run (`host/external_step.rs:2497-2525`). Of their values the
+/// public projection keeps `operation` and the vocabulary token `adb_refusal` (contract
+/// `outcome/keys.rs:1119`, its words `external_adb.rs:74-93`); the runner, the subcommand, the
+/// count and the processes it drops.
+const ADB_COMMAND_REFUSED: &str = "external_adb_command_refused";
+const ADB_SERVER_CHANGED: &str = "external_adb_server_changed";
+const ADB_REFUSAL: &str = "adb_refusal";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -1576,6 +1599,29 @@ pub enum RuntimeNotice {
     ReadingUnresolved { problem: Option<String> },
     /// `contained_task_resource_reading_recovered` (info): a later successful run read it again.
     ReadingRecovered { problem: Option<String> },
+    /// `instance_idle_rest_here_set_aside` (warning, Runtime 0.12.193, Workflow #526 rest here):
+    /// the idle check's move of a device shared by several applications to this member, the one it
+    /// is told to rest on, failed; the switch's own failure is recorded before it. The move is set
+    /// aside for a while, and after the third failure since the device last worked, until it works
+    /// again; how long, and how many tries are left, the projection drops.
+    RestHereSetAside,
+    /// `instance_idle_rest_here_not_back` (warning): a failed move had stopped this member, the
+    /// one in front, and its one start after it did not put it back in front. `hold`: why the start
+    /// was not tried, the record's `idle_hold`; none when it was tried and failed.
+    RestHereNotBack { hold: Option<String> },
+    /// `instance_idle_rest_here_taken_meanwhile` (info): right before the idle check started this
+    /// member, another application was in front; it was started over it, which was neither stopped
+    /// nor pressed. No failure. Which application, the projection drops.
+    RestHereTakenMeanwhile,
+    /// `external_adb_command_refused` (warning, Runtime 0.12.194): the adb guard refused commands
+    /// of an external step's program; none of them reached adb, and the refusal fails nothing.
+    /// `refusal`: why, the record's `adb_refusal`. Which command and how often, the projection
+    /// drops.
+    AdbCommandRefused { refusal: Option<String> },
+    /// `external_adb_server_changed` (error, Runtime 0.12.194): after an external step the
+    /// machine's adb server was another process, or none, so every device's adb connection was
+    /// dropped; the step failed, and a scheduled task is held at this first failure.
+    AdbServerChanged,
 }
 
 impl RuntimeNotice {
@@ -1615,6 +1661,11 @@ impl RuntimeNotice {
             Self::PauseHeld { .. } => PAUSE_HELD,
             Self::ReadingUnresolved { .. } => READING_UNRESOLVED,
             Self::ReadingRecovered { .. } => READING_RECOVERED,
+            Self::RestHereSetAside => REST_HERE_SET_ASIDE,
+            Self::RestHereNotBack { .. } => REST_HERE_NOT_BACK,
+            Self::RestHereTakenMeanwhile => REST_HERE_TAKEN,
+            Self::AdbCommandRefused { .. } => ADB_COMMAND_REFUSED,
+            Self::AdbServerChanged => ADB_SERVER_CHANGED,
         }
     }
 }
@@ -1628,7 +1679,7 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the thirty-three codes on top. Any other
+/// family whose public projection's outcome has one of the thirty-eight codes on top. Any other
 /// record is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1721,6 +1772,17 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
                 RuntimeNotice::ReadingRecovered { problem }
             }
         }
+        REST_HERE_SET_ASIDE => RuntimeNotice::RestHereSetAside,
+        REST_HERE_NOT_BACK => {
+            let hold = outcome.value(IDLE_HOLD).and_then(|value| value.as_str());
+            RuntimeNotice::RestHereNotBack { hold: hold.map(str::to_owned) }
+        }
+        REST_HERE_TAKEN => RuntimeNotice::RestHereTakenMeanwhile,
+        ADB_COMMAND_REFUSED => {
+            let refusal = outcome.value(ADB_REFUSAL).and_then(|value| value.as_str());
+            RuntimeNotice::AdbCommandRefused { refusal: refusal.map(str::to_owned) }
+        }
+        ADB_SERVER_CHANGED => RuntimeNotice::AdbServerChanged,
         _ => return None,
     })
 }
@@ -3138,6 +3200,12 @@ pub enum SettingName {
     /// `ui_tier.rs:85-86` at 17677bc6): the package an instance rests by in place of its game's
     /// return-home package, by its `package_id`; none set, it rests at home. Shown as written.
     StandbyPackage,
+    /// Workflow #526 rest here (Runtime 0.12.193, `actingd-config` 70; a daily key, runtime-config
+    /// `ui_tier.rs:87-88` at 36e96c4a; `idle.rs:89, 309-318`): whether the idle check
+    /// rests the instance's device, shared by several applications, on this one; per instance,
+    /// settable, no default (absent is `false`), and of no effect on an instance alone on its
+    /// device. Shown as the flag it is, unset where none is written.
+    RestDeviceHere,
     /// Where the MuMu emulator is.
     MumuRoot,
     /// How many days an evidence frame nobody confirmed reading is kept.
@@ -3207,6 +3275,7 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::PerInstance(idle::ACTION) => SettingName::IdleAction,
         KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS) => SettingName::RestGap,
         KeyName::PerInstance(idle::STANDBY_PACKAGE) => SettingName::StandbyPackage,
+        KeyName::PerInstance(idle::REST_DEVICE_HERE) => SettingName::RestDeviceHere,
         KeyName::Exact(MUMU_ROOT) => SettingName::MumuRoot,
         KeyName::Exact(EVIDENCE_MAX_AGE_DAYS) => SettingName::EvidenceMaxAgeDays,
         KeyName::Exact(PROCESS_MEMORY_PRIORITY) => SettingName::MemoryPriority,
@@ -4542,6 +4611,87 @@ mod tests {
             assert_eq!(notice.code(), code);
             assert_eq!(notice_of(&reading), Some(notice), "{code}");
         }
+        // Workflow #526 rest here (0.12.193) and the adb guard of an external step (0.12.194), as
+        // written and then projected: the projection keeps `idle_hold` and `adb_refusal`, and drops
+        // the aliases, the counts, the time, the application, the runner, the subcommand and the
+        // processes.
+        for (code, category, values, notice) in [
+            (
+                "instance_idle_rest_here_set_aside",
+                "warning",
+                serde_json::json!({
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "attempts": 1,
+                    "remaining_count": 2,
+                    "next_eligible_unix_ms": 1_763_740_000_000_u64,
+                }),
+                RuntimeNotice::RestHereSetAside,
+            ),
+            (
+                "instance_idle_rest_here_not_back",
+                "warning",
+                serde_json::json!({
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "idle_hold": "handset_unready",
+                    "idle_hold_alias": "beta",
+                }),
+                RuntimeNotice::RestHereNotBack { hold: Some("handset_unready".to_owned()) },
+            ),
+            (
+                "instance_idle_rest_here_not_back",
+                "warning",
+                serde_json::json!({"operation": "run_idle_action", "alias": "alpha"}),
+                RuntimeNotice::RestHereNotBack { hold: None },
+            ),
+            (
+                "instance_idle_rest_here_taken_meanwhile",
+                "info",
+                serde_json::json!({
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "application_id": "com.example.other",
+                }),
+                RuntimeNotice::RestHereTakenMeanwhile,
+            ),
+            (
+                "external_adb_command_refused",
+                "warning",
+                serde_json::json!({
+                    "pack_operation_id": "external",
+                    "external_runner": "engine_a",
+                    "subcommand": "kill-server",
+                    "adb_refusal": "command_not_allowed",
+                    "count": 2,
+                }),
+                RuntimeNotice::AdbCommandRefused { refusal: Some("command_not_allowed".to_owned()) },
+            ),
+            (
+                "external_adb_server_changed",
+                "error",
+                serde_json::json!({
+                    "pack_operation_id": "external",
+                    "external_runner": "engine_a",
+                    "replaced_pid": 4_100,
+                    "pid": 4_200,
+                }),
+                RuntimeNotice::AdbServerChanged,
+            ),
+        ] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": values,
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            for dropped in ["alias", "idle_hold_alias", "application_id", "external_runner", "subcommand", "count"] {
+                assert!(projected.value(dropped).is_none(), "{code} {dropped}");
+            }
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
         // Another `runtime.failed` record: the scheduler driver's after a stopped run.
         let stopped = Outcome::new(host("contained_task_cancelled")).codes_only();
         assert_eq!(notice_of(&stopped), None);
@@ -4987,6 +5137,33 @@ mod tests {
                 (Some("i2"), &super::ShownValue::Unset, true),
             ]
         );
+        assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
+    }
+
+    /// Workflow #526 rest here (Runtime 0.12.193, a daily key): whether a shared device rests on an
+    /// instance is a named row of the settings page, the flag as written; one that names none is
+    /// unset, and settable as the key table says.
+    #[test]
+    fn the_member_a_device_rests_on_is_a_named_row() {
+        let records = vec![parameters(
+            "instance",
+            vec![parameter("instance.i1.idle.rest_device_here", FactScalar::Boolean(true))],
+        )];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty());
+        let rows = settings.rows(&["i1", "i2"]);
+        let here: Vec<_> =
+            rows.iter().filter(|row| row.name == super::SettingName::RestDeviceHere).collect();
+        let said: Vec<_> =
+            here.iter().map(|row| (row.instance.as_deref(), &row.value, row.settable)).collect();
+        assert_eq!(
+            said,
+            [
+                (Some("i1"), &super::ShownValue::Flag(true), true),
+                (Some("i2"), &super::ShownValue::Unset, true),
+            ]
+        );
+        assert!(here.iter().all(|row| row.tier == super::SettingTier::Daily));
         assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
     }
 
