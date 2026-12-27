@@ -1340,6 +1340,24 @@ const SIGNAL_SLOW: &str = "perf_signal_slow";
 const SIGNAL_SLOW_UNRESOLVED: &str = "perf_signal_slow_unresolved";
 const SIGNAL_RECOVERED: &str = "perf_signal_recovered";
 const SIGNAL_KIND: &str = "signal_kind";
+/// #503 MEM-5 (Runtime 0.12.191; runtime-host `codes.rs:195-214` at 17677bc6, written at
+/// `host/emulator_autostart.rs:2615-2669`): the automatic emulator starts put off while the host's
+/// available physical memory is below what a start asks for, once per such episode for the whole
+/// host (warning); the memory back and the start going on (info); and the start going on all the
+/// same after its longest wait (warning). Each a `runtime.failed` record under the instance; the
+/// public projection drops the alias, the bytes and how long it lasted.
+const MEMORY_SHORT: &str = "emulator_autostart_memory_short";
+const MEMORY_READY: &str = "emulator_autostart_memory_ready";
+const MEMORY_WAITED_OUT: &str = "emulator_autostart_memory_waited_out";
+/// Workflow #526 standby (Runtime 0.12.192; runtime-host `codes.rs:4059-4069` at 17677bc6, written
+/// at `host/idle.rs:648-669, 2688-2706, 3493-3507`): a rest of the instance on its standby package
+/// did not leave it on that package's screen, and the package is set aside for a while; a
+/// `runtime.lifecycle_observed` record (phase `device_state_observed`, the record at info, its
+/// code a warning) under the instance, once per failure. Of its values the public projection keeps the vocabulary token
+/// `standby_problem` (contract `outcome/keys.rs:1048-1051`; its words execution-kernel
+/// `codes.rs:691-772`); the alias, the package, the count and the time it drops.
+const STANDBY_SET_ASIDE: &str = "instance_idle_standby_set_aside";
+const STANDBY_PROBLEM: &str = "standby_problem";
 /// #524 509y: the records the Runtime writes of a task a settlement holds paused (0.12.163,
 /// PAUSE-LOUD), and of a reading a successful run left unresolved or read again (0.12.161,
 /// MARK-LOUD), each a `runtime.failed` record (`contracts/outcome-codes/runtime-host.json` at
@@ -1518,6 +1536,25 @@ pub enum RuntimeNotice {
     /// `perf_signal_recovered` (info): the channel judged slow stayed below its limit for its
     /// recover time; that episode ends.
     ChannelRecovered { signal: Option<String> },
+    /// `emulator_autostart_memory_short` (warning, Runtime 0.12.191, #503 MEM-5): automatic
+    /// emulator starts are put off, the host's available physical memory being below what a start
+    /// asks for (`emulator_control.start_memory_reserve_bytes`); the one first in line waits, read
+    /// again every 5 seconds, at most `emulator_control.start_memory_wait_ms`. Once per such
+    /// episode for the whole host. A start by hand, any stop and the ladder's restart never wait.
+    MemoryShort,
+    /// `emulator_autostart_memory_ready` (info): the physical memory is back at or above that, and
+    /// the start put off goes on.
+    MemoryReady,
+    /// `emulator_autostart_memory_waited_out` (warning): the start put off waited its longest time
+    /// and goes on all the same, the memory still below what it asks for.
+    MemoryWaitedOut,
+    /// `instance_idle_standby_set_aside` (warning, Runtime 0.12.192, Workflow #526 standby): a rest
+    /// on the instance's standby package (`idle.standby_package`) did not leave it on that
+    /// package's screen; the package is set aside (10 minutes, doubled for each failure in a row,
+    /// at most two hours) and the instance rests at home meanwhile. `problem`: why, the record's
+    /// `standby_problem`: `run_failed` (its run did not complete), or a rule it breaks, so it was
+    /// not run and nothing was sent.
+    StandbySetAside { problem: Option<String> },
     /// `policy_task_pause_held` (warning, Runtime 0.12.163, PAUSE-LOUD): a settlement held a task
     /// of the instance paused, so it waits for a person; once per paused dispatch, also across
     /// restarts. `cause`: why, its `pause_cause`; `failure`: the failure, its `failure_code`.
@@ -1561,6 +1598,10 @@ impl RuntimeNotice {
             Self::ChannelSlow { .. } => SIGNAL_SLOW,
             Self::ChannelSlowAfterRestart { .. } => SIGNAL_SLOW_UNRESOLVED,
             Self::ChannelRecovered { .. } => SIGNAL_RECOVERED,
+            Self::MemoryShort => MEMORY_SHORT,
+            Self::MemoryReady => MEMORY_READY,
+            Self::MemoryWaitedOut => MEMORY_WAITED_OUT,
+            Self::StandbySetAside { .. } => STANDBY_SET_ASIDE,
             Self::PauseHeld { .. } => PAUSE_HELD,
             Self::ReadingUnresolved { .. } => READING_UNRESOLVED,
             Self::ReadingRecovered { .. } => READING_RECOVERED,
@@ -1577,7 +1618,7 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the twenty-nine codes on top. Any other
+/// family whose public projection's outcome has one of the thirty-three codes on top. Any other
 /// record is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1649,6 +1690,13 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
                 SIGNAL_SLOW_UNRESOLVED => RuntimeNotice::ChannelSlowAfterRestart { signal },
                 _ => RuntimeNotice::ChannelRecovered { signal },
             }
+        }
+        MEMORY_SHORT => RuntimeNotice::MemoryShort,
+        MEMORY_READY => RuntimeNotice::MemoryReady,
+        MEMORY_WAITED_OUT => RuntimeNotice::MemoryWaitedOut,
+        STANDBY_SET_ASIDE => {
+            let problem = outcome.value(STANDBY_PROBLEM).and_then(|value| value.as_str());
+            RuntimeNotice::StandbySetAside { problem: problem.map(str::to_owned) }
         }
         PAUSE_HELD => {
             let why = outcome.value(PAUSE_CAUSE).and_then(|value| value.as_str());
@@ -3076,6 +3124,10 @@ pub enum SettingName {
     IdleAction,
     /// How long an instance has no task before it rests at home (Workflow #526).
     RestGap,
+    /// Workflow #526 standby (Runtime 0.12.192, `actingd-config` 68; a daily key, runtime-config
+    /// `ui_tier.rs:85-86` at 17677bc6): the package an instance rests by in place of its game's
+    /// return-home package, by its `package_id`; none set, it rests at home. Shown as written.
+    StandbyPackage,
     /// Where the MuMu emulator is.
     MumuRoot,
     /// How many days an evidence frame nobody confirmed reading is kept.
@@ -3144,6 +3196,7 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::PerInstance(START_EMULATOR) => SettingName::StartEmulator,
         KeyName::PerInstance(idle::ACTION) => SettingName::IdleAction,
         KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS) => SettingName::RestGap,
+        KeyName::PerInstance(idle::STANDBY_PACKAGE) => SettingName::StandbyPackage,
         KeyName::Exact(MUMU_ROOT) => SettingName::MumuRoot,
         KeyName::Exact(EVIDENCE_MAX_AGE_DAYS) => SettingName::EvidenceMaxAgeDays,
         KeyName::Exact(PROCESS_MEMORY_PRIORITY) => SettingName::MemoryPriority,
@@ -4390,6 +4443,62 @@ mod tests {
             assert_eq!(notice.code(), code);
             assert_eq!(notice_of(&projected), Some(notice), "{code}");
         }
+        // The automatic starts put off for physical memory, the memory back, and the start gone on
+        // after its longest wait (0.12.191, #503 MEM-5), as written and then projected: only the
+        // code chooses the words; the alias, the bytes and the time are dropped.
+        for (code, category, notice) in [
+            ("emulator_autostart_memory_short", "warning", RuntimeNotice::MemoryShort),
+            ("emulator_autostart_memory_ready", "info", RuntimeNotice::MemoryReady),
+            ("emulator_autostart_memory_waited_out", "warning", RuntimeNotice::MemoryWaitedOut),
+        ] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": {
+                    "alias": "alpha",
+                    "elapsed_ms": 65_000,
+                    "memory_available_bytes": 1_000_000_000_u64,
+                    "memory_total_bytes": 16_000_000_000_u64,
+                    "memory_reserve_bytes": 2_000_000_000_u64,
+                },
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            assert!(projected.value("alias").is_none(), "{code}");
+            assert!(projected.value("memory_available_bytes").is_none(), "{code}");
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
+        // A standby package set aside (0.12.192, Workflow #526 standby): the projection keeps
+        // `standby_problem` and drops the alias, the package, the count and the time.
+        for problem in ["run_failed", "not_registered", "end_page_unlisted"] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "instance_idle_standby_set_aside",
+                "category": "warning",
+                "values": {
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "package_id": "neutral_standby",
+                    "standby_problem": problem,
+                    "attempts": 2,
+                    "next_eligible_unix_ms": 1_763_740_000_000_u64,
+                },
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            assert!(projected.value("alias").is_none());
+            assert!(projected.value("package_id").is_none());
+            let notice = RuntimeNotice::StandbySetAside { problem: Some(problem.to_owned()) };
+            assert_eq!(notice.code(), "instance_idle_standby_set_aside");
+            assert_eq!(notice_of(&projected), Some(notice), "{problem}");
+        }
+        let bare: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "instance_idle_standby_set_aside",
+            "category": "warning",
+            "values": {},
+        }))
+        .expect("a record outcome's form");
+        assert_eq!(notice_of(&bare), Some(RuntimeNotice::StandbySetAside { problem: None }));
         // #524 509y: a task held paused, with why and the failure; a reading left unresolved and
         // read again, with its problem; as projected, the task and the reading's id dropped.
         let held: Outcome = serde_json::from_value(serde_json::json!({
@@ -4840,6 +4949,34 @@ mod tests {
         assert_eq!(gaps.len(), 1);
         assert_eq!(gaps[0].instance.as_deref(), Some("i1"));
         assert_eq!(gaps[0].value, super::ShownValue::Duration(600_000));
+        assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
+    }
+
+    /// Workflow #526 standby: an instance's standby package is a named row of the settings page,
+    /// the package as written; one that names none is unset, and settable as the key table says.
+    #[test]
+    fn the_standby_package_is_a_named_row_as_written() {
+        let records = vec![parameters(
+            "instance",
+            vec![parameter(
+                "instance.i1.idle.standby_package",
+                FactScalar::String("neutral_standby".to_owned()),
+            )],
+        )];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty());
+        let rows = settings.rows(&["i1", "i2"]);
+        let standby: Vec<_> =
+            rows.iter().filter(|row| row.name == super::SettingName::StandbyPackage).collect();
+        let said: Vec<_> =
+            standby.iter().map(|row| (row.instance.as_deref(), &row.value, row.settable)).collect();
+        assert_eq!(
+            said,
+            [
+                (Some("i1"), &super::ShownValue::Word("neutral_standby".to_owned()), true),
+                (Some("i2"), &super::ShownValue::Unset, true),
+            ]
+        );
         assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
     }
 

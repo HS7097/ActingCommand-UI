@@ -1061,6 +1061,10 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::ChannelSlow { .. } => labels.notice_channel_slow,
         RuntimeNotice::ChannelSlowAfterRestart { .. } => labels.notice_channel_slow_restart,
         RuntimeNotice::ChannelRecovered { .. } => labels.notice_channel_recovered,
+        RuntimeNotice::MemoryShort => labels.notice_memory_short,
+        RuntimeNotice::MemoryReady => labels.notice_memory_ready,
+        RuntimeNotice::MemoryWaitedOut => labels.notice_memory_waited_out,
+        RuntimeNotice::StandbySetAside { .. } => labels.notice_standby_set_aside,
         RuntimeNotice::PauseHeld { .. } => labels.notice_pause_held,
         RuntimeNotice::ReadingUnresolved { .. } => labels.notice_reading_unresolved,
         RuntimeNotice::ReadingRecovered { .. } => labels.notice_reading_recovered,
@@ -1165,6 +1169,10 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
             (labels.notice_channel_slow_restart_detail, None)
         }
         RuntimeNotice::ChannelRecovered { .. } => (labels.notice_channel_recovered_detail, None),
+        RuntimeNotice::MemoryShort => (labels.notice_memory_short_detail, None),
+        RuntimeNotice::MemoryReady => (labels.notice_memory_ready_detail, None),
+        RuntimeNotice::MemoryWaitedOut => (labels.notice_memory_waited_out_detail, None),
+        RuntimeNotice::StandbySetAside { .. } => (labels.notice_standby_set_aside_detail, None),
         RuntimeNotice::PauseHeld { failure, .. } => {
             (labels.notice_pause_held_detail, failure.as_deref())
         }
@@ -1193,6 +1201,11 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
     {
         let words = labels.signal_kind(signal).to_owned();
         lines.push(field(labels, "signal_kind", words, signal.clone()));
+    }
+    // A standby package set aside (Runtime 0.12.192) names why.
+    if let RuntimeNotice::StandbySetAside { problem: Some(problem) } = notice {
+        let words = labels.standby_problem(problem).to_owned();
+        lines.push(field(labels, "standby_problem", words, problem.clone()));
     }
     // #524 509y: why a task is held paused (Runtime 0.12.163), and what a reading's last miss was
     // (0.12.161).
