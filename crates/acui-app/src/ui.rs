@@ -1552,6 +1552,45 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::runners::confirm_held(&ui);
         }
     });
+    // External runners L1: the section of an application's Auto Rules: "attach a registered one",
+    // a row's "another folder" and "take off" (its identifier); the panel's choice picked (its key),
+    // the program's folder's dialog and its text as typed; a paused task's hold (its application's
+    // alias, its task).
+    window.on_runners_attach_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::runners::attach_pressed(&ui);
+        }
+    });
+    window.on_runners_home_pressed(|runner| {
+        if let Some(ui) = current() {
+            workbench::runners::home_pressed(&ui, &runner);
+        }
+    });
+    window.on_runners_detach_pressed(|runner| {
+        if let Some(ui) = current() {
+            workbench::runners::detach_pressed(&ui, &runner);
+        }
+    });
+    window.on_runners_choice_picked(|key| {
+        if let Some(ui) = current() {
+            workbench::runners::choice_picked(&ui, &key);
+        }
+    });
+    window.on_runners_home_pick(|| {
+        if let Some(ui) = current() {
+            workbench::runners::home_pick(&ui);
+        }
+    });
+    window.on_runners_home_edited(|text| {
+        if let Some(ui) = current() {
+            workbench::runners::home_edited(&ui, &text);
+        }
+    });
+    window.on_runners_paused_lift(|alias, task| {
+        if let Some(ui) = current() {
+            workbench::lift::runner_task_pressed(&ui, &alias, &task);
+        }
+    });
     window.on_text_size_changed(|index| {
         if let Some(ui) = current() {
             ui.set_text_size(TextSize::from_index(index));
@@ -1766,6 +1805,12 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_runners_redeclare(labels.runners_redeclare.into());
     global.set_runners_plan(labels.runners_plan.into());
     global.set_runners_ack(labels.runners_ack.into());
+    global.set_runners_here_hint(labels.runners_here_hint.into());
+    global.set_runners_attach(labels.runners_attach.into());
+    global.set_runners_move_home(labels.runners_move_home.into());
+    global.set_runners_detach(labels.runners_detach.into());
+    global.set_runners_home(labels.runners_home.into());
+    global.set_runners_lift(labels.tasks_lift.into());
     global.set_config_file(labels.config_file.into());
     global.set_start_log(labels.start_log.into());
     global.set_open_settings(labels.open_settings.into());

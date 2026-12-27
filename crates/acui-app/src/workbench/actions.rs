@@ -2262,6 +2262,11 @@ pub struct AccountRules {
     /// application rests by (`acui_source::standby::offered`), so the panel has that section
     /// (`super::standby`); not while what it declares does not read.
     pub standby: bool,
+    /// External runners L1: its Runtime declares the revision whose Lab attaches each external
+    /// runner to one application (`acui_source::runner_change::attach_offered`), so the panel has the
+    /// section of the runners attached to this one (`super::runners`); not while what it declares
+    /// does not read.
+    pub runners: bool,
 }
 
 /// Why no rule of an account can be changed now, the first that holds in this order; then each
@@ -2515,6 +2520,7 @@ pub fn rules_view(
         gap,
         start,
         standby: acui_source::standby::offered(read.config_revision.as_ref().ok().copied()),
+        runners: acui_source::runner_change::attach_offered(read.config_revision.as_ref().ok().copied()),
     })
 }
 

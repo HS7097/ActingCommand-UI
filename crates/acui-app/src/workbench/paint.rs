@@ -922,6 +922,14 @@ pub fn rescue(ui: &Ui) {
         _ => None,
     };
     super::standby::follow(ui, standby);
+    // External runners L1: under them, while its Runtime declares the revision whose Lab attaches
+    // each runner to one application, the section of the runners attached to it, which the read of
+    // this machine's runners (the Settings page's) feeds.
+    let runners_here = match (&rules, alias.as_deref()) {
+        (Some(RulesView::Read(read)), Some(alias)) if read.runners => Some(alias.to_owned()),
+        _ => None,
+    };
+    super::runners::follow(ui, runners_here);
     if window.get_rescue() != bar {
         window.set_rescue(bar);
     }
@@ -5792,7 +5800,7 @@ fn pack_source_text(labels: &Labels, state: &PackState) -> String {
 
 /// The colour of what a press came to: as the grey lines are, amber while the person is the one to
 /// look again, red for a failure.
-enum SaidTone {
+pub(super) enum SaidTone {
     Plain,
     Warning,
     Failed,
@@ -5840,8 +5848,10 @@ fn switch_said_text(ui: &Ui, labels: &Labels, said: &SwitchSaid) -> (String, Sai
 
 /// What the last press of a package's "Release (Checked)" came to, in words, with when it landed:
 /// of each task sent, by its title when there were more than one, then that the rest were not
-/// sent; never a code, which the log has. Its colour is the worst of them.
-fn lift_said_text(ui: &Ui, labels: &Labels, said: &LiftSaid) -> (String, SaidTone) {
+/// sent; never a code, which the log has. Its colour is the worst of them. Also what the lift of a
+/// task an external runner's change named came to (`super::runners`). It may borrow the model
+/// mutably (`lift_words`): never call it while the model is borrowed.
+pub(super) fn lift_said_text(ui: &Ui, labels: &Labels, said: &LiftSaid) -> (String, SaidTone) {
     let at = |template: &str, at_ms: u64| fill(template, &[&format_second(at_ms)]);
     let (at_ms, tasks, not_sent) = match said {
         LiftSaid::Sending => return (labels.tasks_lift_sending.to_owned(), SaidTone::Plain),
