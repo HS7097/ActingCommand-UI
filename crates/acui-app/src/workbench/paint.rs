@@ -6604,6 +6604,9 @@ fn reason_words(ui: &Ui, labels: &Labels, class: ReasonClass, why: &str) -> Stri
         ReasonClass::DeviceGroupWait => labels.card_why_device_group_wait,
         // Its end is the row's wake, which follows; its count is never shown.
         ReasonClass::Maintenance => labels.card_why_maintenance,
+        // Runtime 0.12.194 on: it waits until a runner of that kind is attached; which kind, the
+        // row does not say.
+        ReasonClass::RunnerNotAttached => labels.card_why_runner_not_attached,
         ReasonClass::ReasonMissing => {
             let line = format!("the Runtime gave a decision no reason: {why}");
             if ui.model.borrow_mut().first_told(&line) {

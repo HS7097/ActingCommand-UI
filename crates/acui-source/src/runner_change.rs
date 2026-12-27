@@ -409,6 +409,11 @@ pub struct Refusal {
     /// For a line the Lab could not use: the word at fault and what is wrong with it.
     pub argument: Option<String>,
     pub argument_problem: Option<String>,
+    /// The Runtime's `config_value_problem` of a refusal of the configuration, its own or a link's
+    /// at any depth: since 0.12.194 (External runners R1, Runtime 36e96c4a runtime-config
+    /// `codes.rs:175-181`, `external_runners.rs:1095-1128`) `runner_home_shared`, two runners that
+    /// are one copy of a program, and `runner_kind_repeated`, two of one kind on one application.
+    pub problem: Option<String>,
     /// Its outcome on one line, every value and link, and its `message`.
     pub outcome: String,
     pub message: Option<String>,
@@ -766,6 +771,7 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
         actual_sha256: value("actual_sha256"),
         argument: value("argument"),
         argument_problem: value("argument_problem"),
+        problem: any_value(outcome, "config_value_problem").and_then(Value::as_str).map(str::to_owned),
         outcome: words,
         message: line.get("message").and_then(Value::as_str).map(str::to_owned),
     })
@@ -1238,6 +1244,26 @@ mod tests {
         let usage = read(envelope("actingctl_usage_invalid", "error", json!({"argument": "--dir data", "argument_problem": "required"})));
         assert_eq!((usage.code.as_str(), usage.argument.as_deref(), usage.argument_problem.as_deref()), ("actingctl_usage_invalid", Some("--dir data"), Some("required")));
         assert!(usage.outcome.contains("--dir data"), "{}", usage.outcome);
+        assert_eq!(usage.problem, None);
+        // External runners R1 (0.12.194): a refusal of the configuration caused by two runners
+        // that are one copy, its problem read from the link that says it.
+        let mut shared = refused("config_refused_by_target", json!({}));
+        shared["causes"] = json!([{
+            "code": "config_value_invalid",
+            "category": "error",
+            "relation": "caused_by",
+            "values": {
+                "config_key": "external_runners",
+                "config_value_problem": "runner_home_shared",
+                "external_runner": "engine_b",
+                "keys": ["external_runners.engine_a"],
+            },
+        }]);
+        let shared = read(shared);
+        assert_eq!(
+            (shared.code.as_str(), shared.problem.as_deref()),
+            ("config_refused_by_target", Some("runner_home_shared"))
+        );
     }
 
     #[test]

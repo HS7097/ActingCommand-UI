@@ -2573,6 +2573,9 @@ mod tests {
             records_set_at_unix_ms: 1_699_999_000_000,
             fresh_until_unix_ms: None,
             current: false,
+            // Runtime 36e96c4a (`runtime-client` 41, contract `runtime/goals.rs:995-996`): only a
+            // page asked `with_book` carries it, and this console asks none.
+            booked_pools: None,
         };
         let pool = |pool_id: &str, kind: GoalNeedKind, goal: Option<GoalNeedGoal>| {
             GoalPageRow::Pool {
