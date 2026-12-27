@@ -8,9 +8,7 @@
 //!
 //! One thing is written before the install, and only for it: the Tools, laid into `<root>\tools`
 //! for the phone page, whose device bridge (the root's own adb and Lab, the very ones the Runtime
-//! will use) runs before "Install", or for the external runners' page once a person picks a
-//! runner's declaration there, to ask that Lab whether it can register one ([`pre_lay_tools`]).
-//! An install whose request says so takes
+//! will use) runs before "Install" ([`pre_lay_tools`]). An install whose request says so takes
 //! them as its own ([`Request::pre_laid`]): its checks accept a root that holds that folder alone,
 //! each file of it checked against the set before anything else is written; step 2 checks them
 //! again and writes them no more; the log carries what was said when they were laid, at the time

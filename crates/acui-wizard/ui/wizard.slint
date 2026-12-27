@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The 0.12 setup wizard's window (Workflow #429 UI-W2b): thirteen pages, a step bar on the left,
+// The 0.12 setup wizard's window (Workflow #429 UI-W2b): twelve pages, a step bar on the left,
 // the language switch at the top right, Back / Next / Cancel at the bottom. It is drawn with
 // the console's kit in its flat skin, so the two programs look like one family. Every word is
 // the Rust side's (src/gui/labels.rs): the static ones through `Strings`, everything that
@@ -54,6 +54,7 @@ export struct PhoneRow {
 // One account: the emulator or the phone, its name, and what it plays. The first entry of
 // `games` and of `servers` is "choose…", which stands for none chosen. A phone's (`phone`) touch
 // and capture indexes are into a phone's own lists, and it has no emulator to open.
+// `maa-folder` is its external program's folder as given, or that none is (`maa-chosen` false).
 export struct AccountRow {
     emulator: string,
     alias: string,
@@ -66,19 +67,8 @@ export struct AccountRow {
     start-emulator: bool,
     advanced: bool,
     phone: bool,
-}
-
-// One external runner the page lists: its name, then its declaration and each folder, one a line.
-export struct RunnerRow {
-    head: string,
-    detail: string,
-}
-
-// One folder the declaration of the runner being added names: its name and where it is, or that
-// it is not chosen yet (`chosen` false).
-export struct RunnerFolderRow {
-    text: string,
-    chosen: bool,
+    maa-folder: string,
+    maa-chosen: bool,
 }
 
 // The words that never change while a language is shown.
@@ -121,6 +111,13 @@ export global Strings {
     in property <string> capture-label;
     in property <string> start-emulator;
     in property <string> advanced-note;
+    // An application's optional external program (MAA): the page's note, each row's head, its
+    // picker and the button that lets the folder go, and the line that discovery is not connected.
+    in property <string> maa-note;
+    in property <string> maa-head;
+    in property <string> maa-pick;
+    in property <string> maa-clear;
+    in property <string> maa-unlinked;
     in property <string> opt-desktop;
     in property <string> opt-start-menu;
     in property <string> opt-watchdog;
@@ -130,12 +127,6 @@ export global Strings {
     in property <string> opt-pause-note;
     // Under the pause while the wizard's start is not chosen (the pause needs the start).
     in property <string> opt-pause-off-note;
-    // The external runners' page.
-    in property <string> runners-body;
-    in property <string> pick-declaration;
-    in property <string> runner-add;
-    in property <string> runner-drop;
-    in property <string> draft-open;
     in property <string> open-console;
     in property <string> open-folder;
     in property <string> copy-error;
@@ -160,7 +151,6 @@ export global Pages {
     in property <int> phones;
     in property <int> accounts;
     in property <int> options;
-    in property <int> runners;
     in property <int> confirm;
     in property <int> install;
     in property <int> finish;
@@ -232,46 +222,29 @@ export global Wiz {
     in property <string> phones-caution;
     in property <[PhoneRow]> phones;
     in property <bool> phones-refreshable;
-    // 8 Accounts: the note for the kinds of instance the page holds.
+    // 8 Accounts: the note for the kinds of instance the page holds; `maa-problem`, why an
+    // external program's folder picker did not open, which stops nothing.
     in property <[AccountRow]> accounts;
     in property <string> accounts-note;
     in property <[string]> account-problems;
+    in property <string> maa-problem;
     // 9 Options.
     in property <bool> opt-desktop;
     in property <bool> opt-start-menu;
     in property <bool> opt-watchdog;
     in property <bool> opt-start;
     in property <bool> opt-pause;
-    // 10 External runners: the Lab asked (and the device bridge laid to ask it, once a declaration
-    // is picked), the runners listed, and the one being added (`draft-*`), added once the Lab
-    // answered it can. `runners-pickable`: a declaration may be picked (none being added, and the
-    // Lab has not said it cannot).
-    in property <string> runners-note;
-    in property <string> runners-text;
-    in property <bool> runners-busy;
-    in property <float> runners-progress;
-    in property <bool> runners-indeterminate;
-    in property <string> runners-line;
-    in property <string> runners-problem;
-    in property <bool> runners-retry;
-    in property <bool> runners-pickable;
-    in property <[RunnerRow]> runners;
-    in property <bool> draft-shown;
-    in property <string> draft-head;
-    in property <[RunnerFolderRow]> draft-folders;
-    in property <string> draft-problem;
-    in property <bool> draft-addable;
-    // 11 Confirm.
+    // 10 Confirm.
     in property <[KeyValue]> summary;
     in property <string> confirm-note;
-    // 12 Install: `install-current` is the row of the step under way, -1 before the first.
+    // 11 Install: `install-current` is the row of the step under way, -1 before the first.
     in property <string> install-pre;
     in property <[MarkLine]> install-steps;
     in property <int> install-current;
     in property <string> install-detail;
     in property <float> install-progress;
     in property <bool> install-indeterminate;
-    // 13 Finish.
+    // 12 Finish.
     in property <bool> finished-ok;
     in property <string> finish-body;
     in property <string> finish-next;
@@ -304,15 +277,10 @@ export global Wiz {
     callback capture-picked(int, int);
     callback start-toggled(int);
     callback advanced-toggled(int);
+    // The n-th application's external program: its folder to pick, or to let go of.
+    callback maa-pick(int);
+    callback maa-clear(int);
     callback option-toggled(int);
-    // The external runners' page: a declaration to pick, a folder for its n-th folder, the runner
-    // being added put in the list or let go, the n-th runner listed dropped, the Lab asked again.
-    callback runner-declaration-pick();
-    callback runner-folder-pick(int);
-    callback runner-add();
-    callback runner-draft-cancel();
-    callback runner-drop(int);
-    callback runner-retry();
     callback open-console();
     callback open-folder();
     callback open-log();
@@ -982,7 +950,25 @@ component FoldSwitch {
     }
 }
 
-// One account's row of the table, and its fold of advanced settings.
+// A text that wraps whole inside a layout a `for` or an `if` repeats: placed by hand, it takes the
+// height its lines need at the width it gets (see KeyValueCard).
+component Words inherits Rectangle {
+    in property <string> text;
+    in property <brush> tint: Look.text;
+    in property <bool> small;
+    height: words.preferred-height;
+    words := Text {
+        x: 0;
+        y: 0;
+        width: root.width;
+        text: root.text;
+        font-size: root.small ? Scale.grey-font : Scale.body-font;
+        color: root.tint;
+        wrap: word-wrap;
+    }
+}
+
+// One account's row of the table, its fold of advanced settings, and its external program.
 //
 // Each line that holds a dropdown has a height of its own. Slint 1.17 measures the height of
 // what a `for` or an `if` repeats at that thing's preferred width, and hands the whole width
@@ -1103,6 +1089,41 @@ component AccountLine inherits VerticalLayout {
         }
         Caption { text: Strings.advanced-note; }
     }
+    // Its external program, optional: MAA's own folder, as the person placed it. The folder is
+    // only kept for now; the last line says nothing looks into it yet.
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text {
+            text: Strings.maa-head;
+            font-size: Scale.grey-font;
+            color: Look.text-secondary;
+            vertical-alignment: center;
+        }
+        SkinButton {
+            text: Strings.maa-pick;
+            enabled: !Wiz.picking;
+            clicked => {
+                Wiz.maa-pick(root.index);
+            }
+        }
+        SkinButton {
+            text: Strings.maa-clear;
+            enabled: root.account.maa-chosen && !Wiz.picking;
+            clicked => {
+                Wiz.maa-clear(root.index);
+            }
+        }
+    }
+    Words {
+        text: root.account.maa-folder;
+        tint: root.account.maa-chosen ? Look.text : Look.text-secondary;
+    }
+    Words {
+        text: Strings.maa-unlinked;
+        small: true;
+        tint: Look.text-caption;
+    }
     // The boxes follow the row whenever the Rust side changes it (a game picked anew resets
     // the server), since a pick by hand ends their bindings to it.
     changed account => {
@@ -1127,6 +1148,7 @@ component AccountsPage inherits ScrollView {
         Body { text: Strings.accounts-body; }
         if Wiz.accounts-note != "": Body { text: Wiz.accounts-note; }
         Caption { text: Strings.name-hint; }
+        Caption { text: Strings.maa-note; }
         HorizontalLayout {
             spacing: 8px;
             Text {
@@ -1159,6 +1181,7 @@ component AccountsPage inherits ScrollView {
             Rectangle { height: 4px; }
         }
         for problem in Wiz.account-problems: Problem { text: problem; }
+        if Wiz.maa-problem != "": Caution { text: Wiz.maa-problem; }
     }
 }
 
@@ -1212,174 +1235,6 @@ component OptionsPage inherits ScrollView {
         HorizontalLayout {
             padding-left: 26px;
             Caption { text: Wiz.opt-start ? Strings.opt-pause-note : Strings.opt-pause-off-note; }
-        }
-    }
-}
-
-// A text that wraps whole inside a layout a `for` or an `if` repeats: placed by hand, it takes the
-// height its lines need at the width it gets (see KeyValueCard).
-component Words inherits Rectangle {
-    in property <string> text;
-    in property <brush> tint: Look.text;
-    in property <bool> small;
-    in property <bool> bold;
-    height: words.preferred-height;
-    words := Text {
-        x: 0;
-        y: 0;
-        width: root.width;
-        text: root.text;
-        font-size: root.small ? Scale.grey-font : Scale.body-font;
-        font-weight: root.bold ? 700 : 400;
-        color: root.tint;
-        wrap: word-wrap;
-    }
-}
-
-// One external runner of the list: its name, its declaration and folders under it, and the button
-// that drops it.
-component RunnerItem inherits Rectangle {
-    in property <RunnerRow> runner;
-    callback dropped();
-    height: card.preferred-height;
-    card := Card {
-        x: 0;
-        y: 0;
-        width: root.width;
-        VerticalLayout {
-            padding: Look.pad;
-            spacing: 6px;
-            Words {
-                text: root.runner.head;
-                bold: true;
-            }
-            Words {
-                text: root.runner.detail;
-                small: true;
-                tint: Look.text-caption;
-            }
-            HorizontalLayout {
-                alignment: start;
-                SkinButton {
-                    text: Strings.runner-drop;
-                    enabled: !Wiz.picking;
-                    clicked => {
-                        root.dropped();
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MAA, MaaFramework or another program a package's external step runs, placed by the person: each
-// by its declaration file and the folder on this machine for each folder it names. Picking a
-// declaration opts in: the install folder's Lab is asked then (its device bridge laid first when
-// the phone page laid none); a runner is added in a card of its own, its folders chosen one by
-// one, and counts once it is in the list. The pick button is held while the Lab is asked.
-component RunnersPage inherits ScrollView {
-    viewport-width: self.visible-width;
-    VerticalLayout {
-        padding-right: 16px;
-        spacing: 8px;
-        alignment: start;
-        Body { text: Strings.runners-body; }
-        if Wiz.runners-note != "": Caption { text: Wiz.runners-note; }
-        if Wiz.runners-text != "": Body { text: Wiz.runners-text; }
-        if Wiz.runners-busy: VerticalLayout {
-            spacing: 6px;
-            ProgressIndicator {
-                progress: Wiz.runners-progress;
-                indeterminate: Wiz.runners-indeterminate;
-            }
-            Caption {
-                text: Wiz.runners-line;
-                wrap: no-wrap;
-                overflow: elide;
-            }
-        }
-        if Wiz.runners-problem != "": Problem { text: Wiz.runners-problem; }
-        if Wiz.runners-retry: HorizontalLayout {
-            alignment: start;
-            SkinButton {
-                text: Strings.refresh;
-                clicked => {
-                    Wiz.runner-retry();
-                }
-            }
-        }
-        for runner[index] in Wiz.runners: RunnerItem {
-            runner: runner;
-            dropped => {
-                Wiz.runner-drop(index);
-            }
-        }
-        if Wiz.runners-pickable: HorizontalLayout {
-            alignment: start;
-            SkinButton {
-                text: Strings.pick-declaration;
-                enabled: !Wiz.picking && !Wiz.runners-busy;
-                clicked => {
-                    Wiz.runner-declaration-pick();
-                }
-            }
-        }
-        if Wiz.draft-shown: Rectangle {
-            height: draft.preferred-height;
-            draft := Card {
-                x: 0;
-                y: 0;
-                width: parent.width;
-                VerticalLayout {
-                    padding: Look.pad;
-                    spacing: 6px;
-                    Words { text: Wiz.draft-head; }
-                    for folder[index] in Wiz.draft-folders: VerticalLayout {
-                        spacing: 4px;
-                        Words {
-                            text: folder.text;
-                            tint: folder.chosen ? Look.text : Look.text-secondary;
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            SkinButton {
-                                text: Strings.choose-folder;
-                                enabled: !Wiz.picking;
-                                clicked => {
-                                    Wiz.runner-folder-pick(index);
-                                }
-                            }
-                        }
-                    }
-                    if Wiz.draft-problem != "": Words {
-                        text: Wiz.draft-problem;
-                        tint: Look.status-fault;
-                    }
-                    Words {
-                        text: Strings.draft-open;
-                        small: true;
-                        tint: Look.status-attention;
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        spacing: 8px;
-                        SkinButton {
-                            text: Strings.runner-add;
-                            enabled: Wiz.draft-addable && !Wiz.picking;
-                            clicked => {
-                                Wiz.runner-add();
-                            }
-                        }
-                        SkinButton {
-                            text: Strings.cancel;
-                            enabled: !Wiz.picking;
-                            clicked => {
-                                Wiz.runner-draft-cancel();
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -1593,7 +1448,6 @@ export component WizardWindow inherits Window {
                 if Wiz.page == Pages.phones: PhonesPage { }
                 if Wiz.page == Pages.accounts: AccountsPage { }
                 if Wiz.page == Pages.options: OptionsPage { }
-                if Wiz.page == Pages.runners: RunnersPage { }
                 if Wiz.page == Pages.confirm: ConfirmPage { }
                 if Wiz.page == Pages.install: InstallPage { }
                 if Wiz.page == Pages.finish: FinishPage { }

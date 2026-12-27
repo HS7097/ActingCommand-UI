@@ -202,6 +202,19 @@ pub struct Labels {
     pub accounts_duplicate: &'static str,
     pub accounts_choose: &'static str,
     pub accounts_backend: &'static str,
+    /// An application's optional external program (MAA): the page's note, once, then each row's
+    /// head (the confirm page's key too), its picker and the picker's title (with the application's
+    /// name), the folder let go of, none given, and the fixed line that discovery is not connected
+    /// yet (the confirm page's too).
+    pub maa_note: &'static str,
+    pub maa_head: &'static str,
+    pub maa_pick: &'static str,
+    pub maa_dialog_title: &'static str,
+    pub maa_clear: &'static str,
+    pub maa_none: &'static str,
+    pub maa_unlinked: &'static str,
+    /// The confirm page's line for an application: its name and its external program's folder.
+    pub maa_confirm_line: &'static str,
 
     // 9 Options.
     pub opt_desktop: &'static str,
@@ -216,46 +229,7 @@ pub struct Labels {
     pub key_attention: &'static str,
     pub attention_unpaused: &'static str,
 
-    // 10 External runners (MAA and MaaFramework, optional).
-    /// What the page is for; nothing is downloaded.
-    pub runners_body: &'static str,
-    /// The write before the install, when this page lays the device bridge (a declaration
-    /// picked): where it goes.
-    pub runners_write_note: &'static str,
-    pub runners_laying: &'static str,
-    pub runners_asking: &'static str,
-    pub runners_empty: &'static str,
-    pub runners_listed: &'static str,
-    /// The set's Lab cannot register a runner during the install, and what it lacks.
-    pub runners_unable: &'static str,
-    pub runners_lacks: &'static str,
-    pub runners_lay_failed: &'static str,
-    pub runners_ask_failed: &'static str,
-    /// Runners listed that the Lab of the set checked now was not asked about.
-    pub runners_unasked: &'static str,
-    pub pick_declaration: &'static str,
-    pub declaration_dialog_title: &'static str,
-    /// The kinds of file the declaration's picker offers.
-    pub declaration_kinds: &'static str,
-    /// The picker's title for a folder the declaration names.
-    pub runner_folder_dialog_title: &'static str,
-    pub draft_declaration: &'static str,
-    /// The runner being added and the folders it names.
-    pub draft_names: &'static str,
-    pub draft_names_none: &'static str,
-    pub draft_unread: &'static str,
-    pub draft_duplicate: &'static str,
-    /// Under the runner being added: it counts once added.
-    pub draft_open: &'static str,
-    /// A folder of a runner: its name in the declaration and where it is.
-    pub runner_folder: &'static str,
-    pub runner_folder_unchosen: &'static str,
-    /// A runner's name and identifier.
-    pub runner_named: &'static str,
-    pub runner_add: &'static str,
-    pub runner_drop: &'static str,
-
-    // 11 Confirm.
+    // 10 Confirm.
     pub key_root: &'static str,
     pub key_usage: &'static str,
     /// The usage with nothing ticked.
@@ -280,19 +254,14 @@ pub struct Labels {
     pub file_full_config: &'static str,
     /// After the files, with phones: their binding file.
     pub file_bindings: &'static str,
-    /// The external runners chosen, or none.
-    pub key_runners: &'static str,
-    pub confirm_runners_none: &'static str,
-    /// After the files, with external runners: the candidate kept before each registration.
-    pub file_runner_backups: &'static str,
     pub confirm_note: &'static str,
 
-    // 12 Install, in the order the install runs them (`Step::ALL`).
+    // 11 Install, in the order the install runs them (`Step::ALL`).
     pub install_steps: [&'static str; 17],
     pub install_skipped: &'static str,
     pub install_pre: &'static str,
 
-    // 13 Finish.
+    // 12 Finish.
     /// The phones' instances bound, and what they do today.
     pub finish_phones: &'static str,
     /// The external runners registered.
@@ -358,10 +327,7 @@ pub const ZH: Labels = Labels {
     window_title: "ActingCommand 安装向导",
     side_name: "ActingCommand",
     side_title: "安装向导",
-    steps: [
-        "欢迎", "用途", "安装文件", "安装位置", "游戏", "模拟器", "手机", "应用", "选项", "MAA 与 MaaFramework", "确认", "安装",
-        "完成",
-    ],
+    steps: ["欢迎", "用途", "安装文件", "安装位置", "游戏", "模拟器", "手机", "应用", "选项", "确认", "安装", "完成"],
     titles: [
         "欢迎使用 ActingCommand",
         "选择用途",
@@ -372,7 +338,6 @@ pub const ZH: Labels = Labels {
         "选择手机",
         "设置应用",
         "其他选项",
-        "MAA 与 MaaFramework（可选）",
         "确认安装",
         "正在安装",
         "安装完成",
@@ -395,8 +360,8 @@ pub const ZH: Labels = Labels {
     details: "详细：{}",
     window_failed: "安装向导的窗口打不开：{}",
     worker_failed: "向导没能在后台开始这项工作：{}",
-    dialog_failed: "选择文件或文件夹的窗口打不开：{}",
-    picking_note: "请在打开的窗口里选好。",
+    dialog_failed: "选择文件夹的窗口打不开：{}",
+    picking_note: "请在打开的窗口里选好文件夹。",
 
     welcome_body: "这个向导会把 ActingCommand 装进你选的一个文件夹，再按你选的用途，接上模拟器或手机里登录好的游戏。大约需要 5 分钟。",
     welcome_what_head: "将要安装",
@@ -529,6 +494,14 @@ pub const ZH: Labels = Labels {
     accounts_duplicate: "有两个应用用了同一个名字，请改成不同的。",
     accounts_choose: "请给每个应用选好游戏和区服。",
     accounts_backend: "{} 的触控方式和截图方式配不上：{}。",
+    maa_note: "每个应用还可以接一个外部程序（可选），不接也照常调度。已经在这台电脑上放好 MAA 的话，只要指出它自己的文件夹；一个文件夹里的这一份只能给一个应用用。向导不下载任何东西。",
+    maa_head: "外部程序（可选）",
+    maa_pick: "MAA 所在的文件夹…",
+    maa_dialog_title: "选择「{}」要用的 MAA 所在的文件夹",
+    maa_clear: "清除",
+    maa_none: "没有选",
+    maa_unlinked: "识别还没有接上：向导现在只记下选的文件夹，不查看里面的 MAA，安装时也不会把它接给应用。",
+    maa_confirm_line: "{}：{}",
 
     opt_desktop: "在桌面放「ActingCommand 监控台」快捷方式",
     opt_start_menu: "在开始菜单放快捷方式",
@@ -540,33 +513,6 @@ pub const ZH: Labels = Labels {
     opt_pause_off_note: "要先暂停，向导得先启动一次 ActingCommand，所以不勾「装完马上启动」时这一项用不了：你第一次启动 ActingCommand 时，应用会直接开始执勤。",
     key_attention: "注意",
     attention_unpaused: "第一次启动时不会先暂停：ActingCommand 一启动，应用就会开始执勤、操作游戏。",
-
-    runners_body: "MAA 或 MaaFramework 已经在这台电脑上放好的话，可以在这里把它登记给 ActingCommand，任务包里的外部步骤会运行它。先选它的声明文件（随适配器一起提供的一个小 JSON 文件），再给声明里写到的每个文件夹选好它在这台电脑上的位置；可以加好几个。向导不下载任何东西，程序要你自己先放好。用不上就直接按「下一步」；装好以后也可以在监控台「设置」页的「外部程序」一节里添加。",
-    runners_write_note: "选了声明文件，向导就要问安装位置里自己的 Lab 能不能在安装时登记它，所以把设备桥（adb 和 Lab）铺进了 {}：安装时会逐个核对后接着用。不装了的话，它会留在那里，向导不删除。",
-    runners_laying: "正在把设备桥（adb 和 Lab）铺进安装位置……",
-    runners_asking: "正在问 Lab：能不能在安装时登记外部程序……",
-    runners_empty: "还没有加。不加也可以，直接按「下一步」。",
-    runners_listed: "安装时会登记下面这些：",
-    runners_unable: "这份安装集里的 Lab 不能在安装时登记外部程序，这里加不了。装好以后可以在监控台「设置」页的「外部程序」一节里添加。直接按「下一步」。",
-    runners_lacks: "它的 Lab 缺少：{}",
-    runners_lay_failed: "设备桥没能铺进安装位置：{}。",
-    runners_ask_failed: "问 Lab 时出了问题：{}。可以按「刷新」再试；不加的话，直接按「下一步」。",
-    runners_unasked: "Lab 还没有答复，上面这些登记不了：按「刷新」再试，或者把它们移出列表。",
-    pick_declaration: "选择声明文件…",
-    declaration_dialog_title: "选择外部程序的声明文件",
-    declaration_kinds: "声明文件 (*.json)",
-    runner_folder_dialog_title: "选择声明里的「{}」文件夹",
-    draft_declaration: "声明文件：{}",
-    draft_names: "{} 要用到下面这些文件夹，请逐个选好它们在这台电脑上的位置：",
-    draft_names_none: "{} 没有写到要选的文件夹。",
-    draft_unread: "这份声明用不了：{}。",
-    draft_duplicate: "列表里已经有一个登记成「{}」的外部程序了。",
-    draft_open: "选好以后按「加进列表」才算加上；不要了就按「取消」。",
-    runner_folder: "文件夹「{}」：{}",
-    runner_folder_unchosen: "文件夹「{}」：还没选",
-    runner_named: "{}（{}）",
-    runner_add: "加进列表",
-    runner_drop: "移出列表",
 
     key_root: "安装位置",
     key_usage: "用途",
@@ -593,9 +539,6 @@ pub const ZH: Labels = Labels {
     files_value: "actingd.config.json（设置）、acui.toml（监控台设置）、install-wizard.log（安装记录）",
     file_full_config: "install-wizard.config.json（带应用的设置：暂停之后先停下 ActingCommand，再换上）",
     file_bindings: "state\\private\\device-bindings.json（手机绑定：手机的序列号只记在这里）",
-    key_runners: "MAA 与 MaaFramework",
-    confirm_runners_none: "没有加（装好以后可以在监控台「设置」页的「外部程序」一节里添加）",
-    file_runner_backups: "actingd.config.json.part.prev-…（登记每个外部程序之前的设置留底，向导不删除）",
     confirm_note: "按「开始安装」后，向导会把文件写进 {}。安装时请不要关窗口。开始以后就不能再回到前面几页了。",
 
     install_steps: [
@@ -639,7 +582,7 @@ pub const ZH: Labels = Labels {
     failed_checks_step: "写入前的检查",
     failed_kept: "已经写进 {} 的文件都原样留着，向导没有删除任何东西。可以把下面的错误信息和安装记录发给提供安装包的人（安装记录里写着安装位置等文件夹的路径）。要重新安装，请依次：",
     failed_nothing: "还没有写入任何文件。可以把下面的错误信息发给提供安装包的人，或者改好以后重新运行向导。",
-    failed_nothing_laid: "这次安装还没有写入任何文件；安装之前先铺的设备桥见本页最下面。可以把下面的错误信息发给提供安装包的人，或者改好以后重新运行向导。",
+    failed_nothing_laid: "这次安装还没有写入任何文件；之前为找手机铺的设备桥见本页最下面。可以把下面的错误信息发给提供安装包的人，或者改好以后重新运行向导。",
     copy_error: "复制错误信息",
     open_log: "打开安装记录",
     open_failed: "打不开：{}",
@@ -650,8 +593,8 @@ pub const EN: Labels = Labels {
     side_name: "ActingCommand",
     side_title: "Setup",
     steps: [
-        "Welcome", "Usage", "Files", "Location", "Games", "Emulator", "Phones", "Applications", "Options",
-        "MAA & MaaFramework", "Confirm", "Install", "Finish",
+        "Welcome", "Usage", "Files", "Location", "Games", "Emulator", "Phones", "Applications", "Options", "Confirm",
+        "Install", "Finish",
     ],
     titles: [
         "Welcome to ActingCommand",
@@ -663,7 +606,6 @@ pub const EN: Labels = Labels {
         "Choose phones",
         "Set up applications",
         "Other options",
-        "MAA and MaaFramework (optional)",
         "Ready to install",
         "Installing",
         "Setup complete",
@@ -686,8 +628,8 @@ pub const EN: Labels = Labels {
     details: "Details: {}",
     window_failed: "The setup window cannot open: {}",
     worker_failed: "The wizard could not start this work in the background: {}",
-    dialog_failed: "The file or folder picker cannot open: {}",
-    picking_note: "Choose in the window that opened.",
+    dialog_failed: "The folder picker cannot open: {}",
+    picking_note: "Choose the folder in the window that opened.",
 
     welcome_body: "This wizard installs ActingCommand into a folder you choose, then connects the signed-in games on your emulators or phones, as you choose to use it. It takes about 5 minutes.",
     welcome_what_head: "What will be installed",
@@ -820,6 +762,14 @@ pub const EN: Labels = Labels {
     accounts_duplicate: "Two applications have the same name. Give them different names.",
     accounts_choose: "Choose a game and server for every application.",
     accounts_backend: "The touch and capture methods of {} do not go together: {}.",
+    maa_note: "Each application may also use an external program (optional); scheduling works without one. If MAA is already in place on this computer, give only its own folder; the copy in one folder serves one application only. The wizard downloads nothing.",
+    maa_head: "External program (optional)",
+    maa_pick: "MAA's folder…",
+    maa_dialog_title: "Choose the folder of the MAA \"{}\" is to use",
+    maa_clear: "Clear",
+    maa_none: "None chosen",
+    maa_unlinked: "Discovery is not connected yet: for now the wizard only keeps the folder chosen; it does not look into the MAA there, and the install does not attach it to the application.",
+    maa_confirm_line: "{}: {}",
 
     opt_desktop: "Put an \"ActingCommand Console\" shortcut on the desktop",
     opt_start_menu: "Add it to the Start menu",
@@ -831,33 +781,6 @@ pub const EN: Labels = Labels {
     opt_pause_off_note: "To pause first, the wizard has to start ActingCommand once, so this needs \"Start ActingCommand when setup finishes\": without it, the applications go on duty as soon as you first start ActingCommand.",
     key_attention: "Note",
     attention_unpaused: "The first start does not pause: as soon as ActingCommand starts, the applications go on duty and play the games.",
-
-    runners_body: "If MAA or MaaFramework is already in place on this computer, you can register it with ActingCommand here, and the external steps of a task package will run it. Pick its declaration file (a small JSON file that comes with its adapter), then choose where each folder the declaration names is on this computer; you can add several. The wizard downloads nothing: put the program in place yourself first. If you do not need this, just press Next; you can also add them after setup in the External Runners section of the console's Settings page.",
-    runners_write_note: "With a declaration picked, the wizard asks the install folder's own Lab whether it can register it during the install, so it has laid the device bridge (adb and the Lab) into {}, which the install checks file by file and goes on with. Should you not install, it stays there; the wizard deletes nothing.",
-    runners_laying: "Laying the device bridge (adb and the Lab) into the install folder…",
-    runners_asking: "Asking the Lab whether it can register external runners during the install…",
-    runners_empty: "None added. You can go on without any: press Next.",
-    runners_listed: "The install registers these:",
-    runners_unable: "The Lab in this setup package cannot register external runners during the install, so none can be added here. After setup you can add them in the External Runners section of the console's Settings page. Press Next.",
-    runners_lacks: "Its Lab lacks: {}",
-    runners_lay_failed: "The device bridge could not be laid into the install folder: {}.",
-    runners_ask_failed: "Something went wrong asking the Lab: {}. Press Refresh to try again, or go on without them: press Next.",
-    runners_unasked: "The Lab has not answered, so the runners above cannot be registered: press Refresh to try again, or remove them from the list.",
-    pick_declaration: "Pick a declaration file…",
-    declaration_dialog_title: "Choose the external runner's declaration file",
-    declaration_kinds: "Declaration files (*.json)",
-    runner_folder_dialog_title: "Choose the folder the declaration calls \"{}\"",
-    draft_declaration: "Declaration: {}",
-    draft_names: "{} names the folders below; choose where each is on this computer:",
-    draft_names_none: "{} names no folder to choose.",
-    draft_unread: "This declaration cannot be used: {}.",
-    draft_duplicate: "The list already holds an external runner registered as \"{}\".",
-    draft_open: "It is added only once you press Add to List; press Cancel to leave it.",
-    runner_folder: "Folder \"{}\": {}",
-    runner_folder_unchosen: "Folder \"{}\": not chosen yet",
-    runner_named: "{} ({})",
-    runner_add: "Add to List",
-    runner_drop: "Remove from List",
 
     key_root: "Location",
     key_usage: "Usage",
@@ -884,9 +807,6 @@ pub const EN: Labels = Labels {
     files_value: "actingd.config.json (settings), acui.toml (console settings), install-wizard.log (setup log)",
     file_full_config: "install-wizard.config.json (the settings with the applications: after the pause, ActingCommand is stopped and they are put in place)",
     file_bindings: "state\\private\\device-bindings.json (the phone bindings: the only place the phones' serial numbers are kept)",
-    key_runners: "MAA and MaaFramework",
-    confirm_runners_none: "None added (you can add them after setup in the External Runners section of the console's Settings page)",
-    file_runner_backups: "actingd.config.json.part.prev-… (the settings as they were before each external runner was registered, kept; the wizard deletes nothing)",
     confirm_note: "When you press Install, the wizard writes files into {}. Keep this window open while it installs. Once it starts you cannot go back to the earlier pages.",
 
     install_steps: [
@@ -930,7 +850,7 @@ pub const EN: Labels = Labels {
     failed_checks_step: "the checks before writing",
     failed_kept: "Files already written to {} are left as they are; the wizard deleted nothing. You can send the error and the setup log below to whoever gave you the package (the log holds the paths of the install folder and others). To install again:",
     failed_nothing: "Nothing has been written yet. Send the error below to whoever gave you the package, or fix the problem and run the wizard again.",
-    failed_nothing_laid: "This install has not written anything yet; the device bridge laid before it is named at the foot of this page. Send the error below to whoever gave you the package, or fix the problem and run the wizard again.",
+    failed_nothing_laid: "This install has not written anything yet; the device bridge laid earlier to find the phones is named at the foot of this page. Send the error below to whoever gave you the package, or fix the problem and run the wizard again.",
     copy_error: "Copy error",
     open_log: "Open setup log",
     open_failed: "Could not open it: {}",
