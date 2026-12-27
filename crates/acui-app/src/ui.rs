@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use acui_model::developer;
 use acui_model::scheme::{caption_of, caption_shown, CaptionLook};
 use acui_rows::LedgerView;
 use acui_source::SourceMode;
@@ -79,6 +80,9 @@ pub struct Ui {
     pub theme: Cell<Theme>,
     /// #524 509l: light or dark in the flat skin.
     pub color_scheme: Cell<ColorScheme>,
+    /// The developer declaration as it stands now: the settings file's at the start, then the
+    /// settings page's switch ([`Ui::developer_switches_shown`] is its gate).
+    pub developer: Cell<bool>,
     /// Each window's look, by the theme.
     pub skins: Skins,
     /// The settings file the boxes save to.
@@ -156,6 +160,7 @@ impl Ui {
             text_size: Cell::new(stored.text_size),
             theme: Cell::new(stored.theme),
             color_scheme: Cell::new(stored.color_scheme),
+            developer: Cell::new(stored.developer),
             skins: Skins::detect(),
             settings,
             resume_elsewhere: stored.resume_elsewhere.clone(),
@@ -208,6 +213,7 @@ impl Ui {
     pub fn show_workbench(&self, window: WorkbenchWindow) -> Result<(), PlatformError> {
         install_workbench(&window);
         apply_appearance!(&window, self, WindowKey::Workbench);
+        window.set_developer_declared(self.developer.get());
         *self.workbench.borrow_mut() = Some(window.clone_strong());
         self.paint_workbench();
         self.paint_notices();
@@ -457,6 +463,34 @@ impl Ui {
         if saved.is_ok() {
             self.notices.borrow_mut().settings.retain(|issue| {
                 !matches!(issue, SettingsIssue::UnknownValue { key: "color_scheme", .. })
+            });
+        }
+        self.settings_saved(saved);
+    }
+
+    /// The one gate of the switches only a developer should see: shown when the developer
+    /// declaration is made, as the settings page's switch stands now (not as the file was read
+    /// at the start), else hidden, each keeping its default. Nothing asks it yet; the first such
+    /// switch is the Runtime's to come.
+    #[allow(dead_code)] // The gate of the developer switches to come.
+    pub fn developer_switches_shown(&self) -> bool {
+        self.developer.get()
+    }
+
+    /// The developer declaration turned on or off on the settings page: saved (`"yes"`, or the
+    /// key's lines removed), and so for the rest of this run whether or not the save went
+    /// through, a failure said at the top, as the boxes' are. A gate only
+    /// ([`Self::developer_switches_shown`]): no switch hangs on it yet.
+    pub fn set_developer(&self, declared: bool) {
+        let saved = self.settings.save_developer(declared);
+        self.developer.set(declared);
+        if let Some(window) = self.workbench() {
+            window.set_developer_declared(declared);
+        }
+        // The save rewrote or removed the line a value not understood stood on.
+        if saved.is_ok() {
+            self.notices.borrow_mut().settings.retain(|issue| {
+                !matches!(issue, SettingsIssue::UnknownValue { key: developer::KEY, .. })
             });
         }
         self.settings_saved(saved);
@@ -1510,6 +1544,11 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.set_color_scheme(ColorScheme::from_index(index));
         }
     });
+    window.on_developer_toggled(|declared| {
+        if let Some(ui) = current() {
+            ui.set_developer(declared);
+        }
+    });
     window.on_color_scheme_picked(|index| {
         if let Some(ui) = current() {
             ui.pick_color_scheme(index);
@@ -1707,6 +1746,8 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_settings_advanced(labels.settings_advanced.into());
     global.set_settings_runtime(labels.settings_runtime.into());
     global.set_settings_appearance(labels.settings_appearance.into());
+    global.set_developer_declaration(labels.developer_declaration.into());
+    global.set_developer_note(labels.developer_note.into());
     global.set_picture_title(labels.picture_title.into());
     global.set_picture_overlays(labels.picture_overlays.into());
     global.set_tasks_tab(labels.tasks_tab.into());

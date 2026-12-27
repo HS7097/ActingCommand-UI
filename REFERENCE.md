@@ -1812,6 +1812,13 @@ startup, and the whole run reads and writes that one only:
 On the workbench's settings page, a line under "Appearance" names the installation folder in use, if any,
 and the file the settings are saved in.
 
+Under "Appearance" too is the developer declaration, a switch in the owner's words, "I'm a developer / I
+know what I'm doing", off by default. It is a gate and nothing more: declared, the console shows the
+switches only a developer should see; not declared, they stay hidden and keep their defaults (no such
+switch is there yet). Turned on it writes `developer = "yes"`; turned off it removes every line of the key
+(a file with none is not written). The setup wizard writes the same line when its options page's box is
+ticked. The Lab does not read it.
+
 ```toml
 # zh | en
 lang = "zh"
@@ -1836,6 +1843,9 @@ preview_frame_gap_seconds = 5
 # optional, one line, default none, e.g. ["a-reason", "b.reason"]: the pause reasons the console
 # offers no resume for, since only whoever set such a pause lifts it
 resume_elsewhere_reasons = []
+# optional, "yes" only: the developer declaration; no line, not declared; any other value is said
+# in amber and is not declared
+developer = "yes"
 ```
 
 It is read once at startup, and a dropdown change writes its one key: the file is read again, the last
@@ -1861,7 +1871,7 @@ their reasons: a pause with one of them gets neither Put All on Duty, Resume Thi
 Scheduling…", only the words "this pause is to be lifted by whoever set it", on the top bar, on the
 application cards and in the ledger window. No box writes the key, and a save of another key keeps its line byte for byte, like any
 line; the 0.12 setup wizard never writes this global file (it writes only `<root>\acui.toml` in the root
-it installs, with the one line `lang`; see "Setup wizard acsetup"), so it never drops the line. It is one line, its key bare or in quotes, a TOML array of
+it installs, with the line `lang` and, when declared, `developer`; see "Setup wizard acsetup"), so it never drops the line. It is one line, its key bare or in quotes, a TOML array of
 strings in double or single quotes, a trailing comma allowed; `[]`, or no line at all, is the default:
 none. Each item must be a reason the Runtime itself takes for a pause (checked by the Runtime's own
 `SchedulingPauseReason`: 1–64 characters of `a-z`, `0-9`, `_`, `.` and `-`), so there is nothing to
@@ -2845,7 +2855,10 @@ but that bridge, which the question then names (closing is held off while it is 
    start: without "start when setup finishes" it is greyed out and unticked, and the page says that the
    applications then go on duty at the first start (a plan file with applications that asks for the pause without
    the start is refused). The watchdog needs no rule: it never starts a root that never started, so without
-   "start when setup finishes" the installation stays down until you start it.
+   "start when setup finishes" the installation stays down until you start it. Last, the developer
+   declaration in the owner's words, "I'm a developer / I know what I'm doing" (off): ticked, the console's
+   settings file gets `developer = "yes"` after `lang`, and the console shows the switches only a developer
+   should see; unticked, the file names no such key. The console's settings page turns it on and off later.
 10. **Confirm**: the location, versions, games, the usage ("MuMu emulator", "Android phone", both, or
     with nothing ticked "only the core, no instance"), with Android phone ticked the phones (how many and
     their applications' names, or none chosen, to be added later), applications, options, the folders created
@@ -2905,7 +2918,8 @@ but that bridge, which the question then names (closing is held off while it is 
                         pause only; once in place, the same as the line above)
   actingd.config.json.prev-<ms>  the configuration without the applications, kept by `config replace`
                         when step 14 puts the full one in place
-  acui.toml             this installation's console settings (the language only)
+  acui.toml             this installation's console settings (the language, and the developer
+                        declaration when ticked)
   install-wizard.log    the setup log
 ```
 
@@ -3025,8 +3039,8 @@ as the failure page does), 2 usage. The plan file holds what the
 window gathers on pages 1 to 10, the usage and the phones aside (`actingcommand.install-wizard-plan.v1`): `language` (`zh` or `en`), `games`
 (game folder names), an optional `mumu_root`, `instances` (the applications, each with `index`, `alias`, `game`, `server`, and
 optionally `touch_backend`, `capture_backend`, `start_emulator`, `confirmed_in_use`) and `options`
-(`desktop_shortcut`, `start_menu_shortcut`, `watchdog`, `start_after_install`, `pause_first_start`, with the
-window's defaults). Its rules are the window's; a plan that breaks one stops before anything is written. A
+(`desktop_shortcut`, `start_menu_shortcut`, `watchdog`, `start_after_install`, `pause_first_start`,
+`developer`, with the window's defaults; a plan without `developer` is not declared). Its rules are the window's; a plan that breaks one stops before anything is written. A
 plan file names no phone: one with `handsets` or an `instances` entry whose `device` is a phone's is refused, since a
 phone is named by a key made under the window's own run's salt, which no file holds; phones are installed
 from the window, which lists them and binds them in one run. So the command line skips step 7.

@@ -934,8 +934,13 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
     })?;
     run.step(Step::Adopt, |run| adopt(run))?;
     run.step(Step::ConsoleSettings, |run| {
-        let path = console::write_settings(&run.root, run.lang)?;
-        Ok(Said::new("已写", "written").with(path.display()))
+        let developer = plan.options.developer;
+        let path = console::write_settings(&run.root, run.lang, developer)?;
+        Ok(if developer {
+            Said::new("已写，带开发者声明", "written, with the developer declaration").with(path.display())
+        } else {
+            Said::new("已写", "written").with(path.display())
+        })
     })?;
     if plan.options.desktop_shortcut || plan.options.start_menu_shortcut {
         run.step(Step::Shortcuts, |run| make_shortcuts(run, plan))?;
