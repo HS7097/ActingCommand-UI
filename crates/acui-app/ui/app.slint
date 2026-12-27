@@ -984,6 +984,10 @@ export global Strings {
     in property <string> settings-advanced;
     in property <string> settings-runtime;
     in property <string> settings-appearance;
+    // Under how the windows look: the developer declaration's switch, in the owner's words, and
+    // the grey line under it.
+    in property <string> developer-declaration;
+    in property <string> developer-note;
     // The title of the workbench's live view, in its right column, and the box beside it that
     // draws the recognition's boxes and the inputs' points on a task's frame.
     in property <string> picture-title;
@@ -5749,6 +5753,8 @@ export component WorkbenchWindow inherits Window {
     in-out property <int> language-index <=> language-box.current-index;
     in-out property <int> theme-index <=> theme-box.current-index;
     in-out property <int> scheme-index <=> scheme-box.current-index;
+    // The developer declaration's switch on the settings page, as it stands.
+    in-out property <bool> developer-declared <=> developer-box.checked;
 
     callback page-picked(WorkbenchPage);
     // By the card's alias: the card picked, and its own "pause this account" and "resume this
@@ -5907,6 +5913,8 @@ export component WorkbenchWindow inherits Window {
     callback language-changed(int);
     callback theme-changed(int);
     callback color-scheme-changed(int);
+    // The developer declaration's switch turned, to on or off.
+    callback developer-toggled(bool);
     // #524 509o: a look picked on the top bar's choice card, by its place there.
     callback color-scheme-picked(int);
     // #524 509s: a background picture asked for on the choice card, or the gradient again; and
@@ -7869,6 +7877,23 @@ export component WorkbenchWindow inherits Window {
                                                 root.color-scheme-changed(self.current-index);
                                             }
                                         }
+                                    }
+                                    // The developer declaration, in the owner's words: a gate only.
+                                    // Declared, the switches only a developer should see show
+                                    // (`settings::developer_switches_shown`); none is here yet.
+                                    // Never built by `if`, so the window's alias to its tick holds.
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        developer-box := SkinCheckBox {
+                                            text: Strings.developer-declaration;
+                                            toggled => {
+                                                root.developer-toggled(self.checked);
+                                            }
+                                        }
+                                    }
+                                    Notice {
+                                        text: Strings.developer-note;
+                                        font-size: Scale.grey-font;
                                     }
                                     if root.place-note != "": Notice {
                                         text: root.place-note;

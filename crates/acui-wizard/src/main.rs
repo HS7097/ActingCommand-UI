@@ -299,6 +299,9 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
             for shortcut in &done.shortcuts {
                 println!("  已建快捷方式 / shortcut created: {}", shortcut.display());
             }
+            if request.plan.options.developer {
+                println!("  已声明是开发者：监控台会显示只给开发者用的开关 / declared a developer: the console shows the switches meant only for developers");
+            }
             if done.paused {
                 println!("  所有应用已暂停：在监控台确认无误后点「全部开始执勤」 / every application is paused: after a look in the console, press \"put all on duty\"");
             } else if done.instances > 0 {
