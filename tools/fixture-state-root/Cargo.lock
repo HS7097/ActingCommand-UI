@@ -19,6 +19,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
+name = "actingcommand-adb-gate-link"
+version = "0.1.0"
+source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=854724542d68d687a88854b83f21949863b1ffdf#854724542d68d687a88854b83f21949863b1ffdf"
+dependencies = [
+ "actingcommand-contract",
+ "actingcommand-runtime-config",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "actingcommand-agent-forward"
 version = "0.1.0"
 source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=854724542d68d687a88854b83f21949863b1ffdf#854724542d68d687a88854b83f21949863b1ffdf"
@@ -228,6 +240,7 @@ name = "actingcommand-runtime-host"
 version = "0.1.0"
 source = "git+https://github.com/HS7097/ActingCommand-Runtime.git?rev=854724542d68d687a88854b83f21949863b1ffdf#854724542d68d687a88854b83f21949863b1ffdf"
 dependencies = [
+ "actingcommand-adb-gate-link",
  "actingcommand-agent-forward",
  "actingcommand-artifact-store",
  "actingcommand-contract",
