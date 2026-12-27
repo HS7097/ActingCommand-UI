@@ -272,7 +272,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 64],
+    pub fields: [(&'static str, &'static str); 65],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -292,6 +292,9 @@ pub struct Labels {
     /// `signal_kind`, by wire value (runtime-host `codes.rs:3796-3806` at b621056f): which channel
     /// the shadow measurement judged.
     pub signal_kinds: [(&'static str, &'static str); 4],
+    /// `standby_problem`, by wire value (Runtime 0.12.192, Workflow #526 standby; execution-kernel
+    /// `codes.rs:691-772` at 17677bc6): why a standby package was set aside, as the Runtime says it.
+    pub standby_problems: [(&'static str, &'static str); 32],
     /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
@@ -1483,6 +1486,18 @@ pub struct Labels {
     pub notice_channel_slow_restart_detail: &'static str,
     pub notice_channel_recovered: &'static str,
     pub notice_channel_recovered_detail: &'static str,
+    /// Automatic emulator starts put off for physical memory, the memory back, and a start gone
+    /// on after its longest wait (Runtime 0.12.191, #503 MEM-5); a standby package set aside
+    /// (0.12.192, Workflow #526 standby), with why on its own line (`standby_problems`). Each
+    /// short and in detail, only what is and why.
+    pub notice_memory_short: &'static str,
+    pub notice_memory_short_detail: &'static str,
+    pub notice_memory_ready: &'static str,
+    pub notice_memory_ready_detail: &'static str,
+    pub notice_memory_waited_out: &'static str,
+    pub notice_memory_waited_out_detail: &'static str,
+    pub notice_standby_set_aside: &'static str,
+    pub notice_standby_set_aside_detail: &'static str,
     /// #524 509y: a task held paused (Runtime 0.12.163), and a reading a successful run left
     /// unresolved or read again (0.12.161), each short and in detail.
     pub notice_pause_held: &'static str,
@@ -1650,6 +1665,8 @@ pub struct Labels {
     /// Workflow #526: how long an account has no task before it rests at home, on the rules panel
     /// too.
     pub setting_rest_gap: &'static str,
+    /// Workflow #526 standby: the package an account rests by in place of going home.
+    pub setting_standby_package: &'static str,
     pub setting_mumu_root: &'static str,
     pub setting_evidence_days: &'static str,
     pub setting_memory_priority: &'static str,
@@ -2776,6 +2793,24 @@ pub struct Labels {
     pub resource_title: &'static str,
     pub resource_of_capacity: &'static str,
     pub resource_projected: &'static str,
+    /// Workflow #522 BOOK-B5-1: beside a pool's reading, what the application's resource book
+    /// makes the scheduler read instead: the booked amount (the amount over its capacity, as the
+    /// reading's), and with a gain in it no page has shown yet; or that it waits for a reading,
+    /// with why: each word of the contract's closed list (`stopped_by`).
+    pub resource_booked: &'static str,
+    pub resource_booked_gain: &'static str,
+    pub resource_book_stopped: &'static str,
+    pub resource_book_run_unbooked: &'static str,
+    pub resource_book_underflow: &'static str,
+    pub resource_book_max_runs: &'static str,
+    pub resource_book_takeover: &'static str,
+    pub resource_book_outside_input: &'static str,
+    pub resource_book_restart: &'static str,
+    pub resource_book_turns_uncounted: &'static str,
+    pub resource_book_unwritten: &'static str,
+    pub resource_book_unreadable: &'static str,
+    pub resource_book_switched_off: &'static str,
+    pub resource_book_past_capacity: &'static str,
     pub device_screen: &'static str,
     pub rescue_target: &'static str,
     pub rescue_target_idle: &'static str,
@@ -3433,6 +3468,7 @@ pub const ZH: Labels = Labels {
         ("placement_hold", "挡着的原因"),
         ("idle_hold", "没歇的原因"),
         ("signal_kind", "哪条通道"),
+        ("standby_problem", "放到一边的原因"),
         ("pause_cause", "挂住的原因"),
         ("lift_reason", "放开的理由"),
         ("reading_problem", "读数的问题"),
@@ -3551,6 +3587,40 @@ pub const ZH: Labels = Labels {
         ("capture_acquire", "截图"),
         ("timer", "主机的计时探针"),
         ("message", "主机的消息探针"),
+    ],
+    standby_problems: [
+        ("game_unknown", "调度没给这个应用配游戏和区服"),
+        ("root_unreadable", "这个游戏的标准包不在，或读不出来"),
+        ("not_installed", "这个游戏的标准包里没有这个包"),
+        ("other_server", "这个包是别的区服的"),
+        ("not_registered", "这个游戏的标准包没把它登记成待机包"),
+        ("package_unreadable", "这个包，或它前面要先跑的包，读不出来或没通过准入"),
+        ("store_update", "它会在应用商店里更新应用"),
+        ("resource_readings", "它会写资源读数"),
+        ("resource_adjustments", "它会按做了什么去增减读数"),
+        ("resource_bookings", "它会给花掉或得到的资源记账"),
+        ("read_list", "它会读一张列表"),
+        ("linear_loop", "它会一轮一轮地循环"),
+        ("linear_again", "它会把一段步骤再走一遍"),
+        ("presses_maximum", "它会按对话框里的最大值"),
+        ("external_step", "它会把设备交给外部程序"),
+        ("field_lists", "它会把读到的字段归成列表"),
+        ("host_run_refused", "它声明了 Runtime 自己发起的运行不能做的事"),
+        ("post_admission_ocr", "它会在准入以后再读字段"),
+        ("designated_operation", "它指定了要做的操作，不只是走到某一页"),
+        ("application_effect", "它会启动、重启或关掉应用"),
+        ("irreversible", "它提供的功能标成了做了就撤不回"),
+        ("presses", "它会把一个按钮按指定的次数"),
+        ("select_step", "它会按规则挑一个选项按下去"),
+        ("consumes_pool", "游戏的标准包登记它会花掉资源"),
+        ("produces_pool", "游戏的标准包登记它会领到资源"),
+        ("business_rule", "游戏的标准包把它当正经任务来跑"),
+        ("return_home_undeclared", "这个区服没登记回主页的包，不知道哪一页能回主页"),
+        ("end_page_unknown", "说不清它会停在哪些页"),
+        ("end_page_unlisted", "它可能停在的一页，回主页的包和页面表都不认识"),
+        ("navigation_missing", "它可能停在的一页回主页的包不认识，游戏的标准包也没有导航表"),
+        ("route_missing", "它可能停在的一页回主页的包不认识，导航表里也没有从那一页回主页的路"),
+        ("run_failed", "它这一趟没跑完（那一趟自己的记录里有原因）"),
     ],
     pause_causes: [
         ("severe_failure", "严重失败"),
@@ -4369,6 +4439,14 @@ pub const ZH: Labels = Labels {
     notice_channel_slow_restart_detail: "记下变慢以后，这个模拟器又被启动过（不管是谁启动的），启动以后同一条通道（见下一行）还是一直慢。每次变慢只记一次",
     notice_channel_recovered: "触控或截图不慢了",
     notice_channel_recovered_detail: "之前记下变慢的那条通道（见下一行）在设定的时长里一直正常，这次变慢到此结束，不用处理",
+    notice_memory_short: "物理内存不够，自动开模拟器先等着",
+    notice_memory_short_detail: "电脑可用的物理内存低于自动开模拟器要留出的量，排在最前面的自动开模拟器先等着，每 5 秒看一次，内存回来就接着开，最多等设定的时长。人手开模拟器、关模拟器和恢复时重启模拟器都不等。常有这一条，就少同时开几个模拟器或程序",
+    notice_memory_ready: "物理内存回来了，自动开模拟器接着开",
+    notice_memory_ready_detail: "电脑可用的物理内存回到了自动开模拟器要留出的量以上，等着的那次自动开模拟器接着开，不用处理",
+    notice_memory_waited_out: "物理内存一直不够，等满了照样开",
+    notice_memory_waited_out_detail: "自动开模拟器为物理内存等满了设定的最长时长，内存还是不够，照样开了：内存紧只会让电脑变慢，一直等下去这个应用就一直开不了。这次开可能很慢；用不着的程序或模拟器可以关掉",
+    notice_standby_set_aside: "待机包没用成，先放到一边",
+    notice_standby_set_aside_detail: "这个应用歇着时改跑的待机包没把它停在那个包的画面上，原因见下一行。这个包先放到一边（先放 10 分钟，连着失败一次翻一倍，最多两小时），这期间歇着照旧回主页，到时再试。原因是「这一趟没跑完」时看那一趟自己的记录；别的原因说明这个包现在不能当待机包，它没跑，什么也没按",
     account_pause_watching: "还没收到确认，正在看它立住没有…",
     account_pause_late: "确认得晚：这个应用已暂停调度",
     account_pause_not_held: "这次暂停没有立住：现在这个应用没有暂停，可以再按一次",
@@ -4471,6 +4549,7 @@ pub const ZH: Labels = Labels {
     setting_start_emulator: "自动启动并看护模拟器",
     setting_idle_action: "空闲时",
     setting_rest_gap: "至少空多久才回主页歇着",
+    setting_standby_package: "歇着时改跑的待机包",
     setting_mumu_root: "MuMu 模拟器目录",
     setting_evidence_days: "未确认的证据帧保留天数",
     setting_memory_priority: "Runtime 的内存优先级",
@@ -5246,6 +5325,20 @@ pub const ZH: Labels = Labels {
     resource_title: "资源读数",
     resource_of_capacity: "{} / {}",
     resource_projected: "推算 {}",
+    resource_booked: "调度按账面 {}",
+    resource_booked_gain: "调度按账面 {}（含还没见到的收入）",
+    resource_book_stopped: "调度等它重读：{}",
+    resource_book_run_unbooked: "有一趟运行可能动了它却没记账",
+    resource_book_underflow: "记账算出了范围",
+    resource_book_max_runs: "一次读数上记的趟数到了上限",
+    resource_book_takeover: "这个应用被暂停接管过",
+    resource_book_outside_input: "有不是运行发出的输入",
+    resource_book_restart: "Runtime 重新启动过",
+    resource_book_turns_uncounted: "有一趟运行的轮数没法记账",
+    resource_book_unwritten: "账面没写进去",
+    resource_book_unreadable: "存下的账面读不出来",
+    resource_book_switched_off: "资源记账关掉了",
+    resource_book_past_capacity: "账面超过了上限",
     device_screen: "{} · 这台实例的屏幕",
     rescue_target: "下面的按钮作用在应用「{}」上",
     rescue_target_idle: "现在没有应用在用这台实例：要启动或重启游戏，点进那个应用的页面",
@@ -5769,6 +5862,7 @@ pub const EN: Labels = Labels {
         ("placement_hold", "What Held It"),
         ("idle_hold", "Why It Did Not Rest"),
         ("signal_kind", "Which Channel"),
+        ("standby_problem", "Why It Was Set Aside"),
         ("pause_cause", "Why It Is Held"),
         ("lift_reason", "Why It Was Released"),
         ("reading_problem", "Reading Problem"),
@@ -5887,6 +5981,40 @@ pub const EN: Labels = Labels {
         ("capture_acquire", "Capture"),
         ("timer", "The host's timer probe"),
         ("message", "The host's message probe"),
+    ],
+    standby_problems: [
+        ("game_unknown", "No game and server are set for this application"),
+        ("root_unreadable", "The game's standard pack is missing or does not read"),
+        ("not_installed", "The game's standard pack has no such package"),
+        ("other_server", "The package is another server's"),
+        ("not_registered", "The game's standard pack does not register it as a standby package"),
+        ("package_unreadable", "The package, or one run before it, does not read or is not admitted"),
+        ("store_update", "It updates the application in a store"),
+        ("resource_readings", "It writes resource readings"),
+        ("resource_adjustments", "It adjusts readings by what it did"),
+        ("resource_bookings", "It books what it spends or gains"),
+        ("read_list", "It reads a list"),
+        ("linear_loop", "It goes round a loop"),
+        ("linear_again", "It goes through a block of its steps again"),
+        ("presses_maximum", "It presses a dialog's maximum"),
+        ("external_step", "It lends the device to an external runner"),
+        ("field_lists", "It groups the fields it reads into a list"),
+        ("host_run_refused", "It declares something a run the Runtime starts itself may not do"),
+        ("post_admission_ocr", "It reads fields after its admission"),
+        ("designated_operation", "It names an operation to do, not only a page to walk to"),
+        ("application_effect", "It starts, restarts or stops the application"),
+        ("irreversible", "It marks something it provides as not to be undone"),
+        ("presses", "It presses a control a set number of times"),
+        ("select_step", "It picks a choice by a rule and presses it"),
+        ("consumes_pool", "The game's standard pack registers it as spending a resource"),
+        ("produces_pool", "The game's standard pack registers it as claiming a resource"),
+        ("business_rule", "The game's standard pack runs it as a task of its own"),
+        ("return_home_undeclared", "The server registers no package that goes home, so no page is known to lead home"),
+        ("end_page_unknown", "The pages it may end on cannot be told"),
+        ("end_page_unlisted", "A page it may end on is known neither to the package that goes home nor to the pages list"),
+        ("navigation_missing", "The package that goes home does not know a page it may end on, and the game's standard pack has no navigation file"),
+        ("route_missing", "The package that goes home does not know a page it may end on, and no route leads home from it"),
+        ("run_failed", "Its run did not complete (that run's own records say why)"),
     ],
     pause_causes: [
         ("severe_failure", "a severe failure"),
@@ -6705,6 +6833,14 @@ pub const EN: Labels = Labels {
     notice_channel_slow_restart_detail: "Since it was found slow, this emulator was started again (by whoever), and the same channel (on the next line) stayed slow after the start. Told once each time it turns slow",
     notice_channel_recovered: "Touch or Capture Is No Longer Slow",
     notice_channel_recovered_detail: "The channel found slow (on the next line) stayed normal for the time set; that slow spell is over, and nothing needs doing",
+    notice_memory_short: "Low Physical Memory, Automatic Emulator Starts Wait",
+    notice_memory_short_detail: "The computer's available physical memory is below what an automatic emulator start keeps free, so the automatic start first in line waits, checking every 5 seconds, and goes on once memory is back, or after the longest wait set. Starting an emulator by hand, any stop and the restart of an emulator in a recovery never wait for it. If this is told often, run fewer emulators or programs at once",
+    notice_memory_ready: "Physical Memory Back, the Automatic Start Goes On",
+    notice_memory_ready_detail: "The computer's available physical memory is back at or above what an automatic emulator start keeps free, and the start that waited goes on; nothing needs doing",
+    notice_memory_waited_out: "Physical Memory Still Low, the Automatic Start Goes On After Its Wait",
+    notice_memory_waited_out_detail: "An automatic emulator start waited the longest time set for physical memory and goes on all the same with memory still low: low memory only slows the computer, while waiting on would leave this application stopped. This start may be slow; close programs or emulators that are not needed",
+    notice_standby_set_aside: "Standby Package Set Aside",
+    notice_standby_set_aside_detail: "The standby package this application rests by did not leave it on that package's screen; why is on the next line. The package is set aside (10 minutes first, doubled for each failure in a row, at most two hours), rests go home meanwhile, and it is tried again after that. With \"its run did not complete\", that run's own records say more; any other reason means the package may not be a standby package now, so it was not run and nothing was pressed",
     account_pause_watching: "Not confirmed yet: watching whether the pause took hold…",
     account_pause_late: "Confirmed late: this application's scheduling is paused",
     account_pause_not_held: "This pause did not take hold: this application is not paused now. You can press it again",
@@ -6807,6 +6943,7 @@ pub const EN: Labels = Labels {
     setting_start_emulator: "Start and watch the emulator",
     setting_idle_action: "When idle",
     setting_rest_gap: "Rest at home when free for at least",
+    setting_standby_package: "Standby package to rest by",
     setting_mumu_root: "MuMu emulator folder",
     setting_evidence_days: "Days to keep unconfirmed evidence frames",
     setting_memory_priority: "The Runtime's memory priority",
@@ -7588,6 +7725,20 @@ pub const EN: Labels = Labels {
     resource_title: "Resource readings",
     resource_of_capacity: "{} / {}",
     resource_projected: "Projected {}",
+    resource_booked: "Scheduled by the book: {}",
+    resource_booked_gain: "Scheduled by the book: {} (with a gain not seen yet)",
+    resource_book_stopped: "Scheduling waits for a reading: {}",
+    resource_book_run_unbooked: "a run may have changed it without booking it",
+    resource_book_underflow: "a booking took it out of range",
+    resource_book_max_runs: "the most runs one reading may carry were booked",
+    resource_book_takeover: "the application was paused from outside",
+    resource_book_outside_input: "an input came from outside a run",
+    resource_book_restart: "the Runtime started again",
+    resource_book_turns_uncounted: "a run made turns its booking cannot count",
+    resource_book_unwritten: "the book could not be written",
+    resource_book_unreadable: "the stored book could not be read",
+    resource_book_switched_off: "the resource book was switched off",
+    resource_book_past_capacity: "the booked amount is past the capacity",
     device_screen: "{} · This Instance's Screen",
     rescue_target: "The buttons below act on the application {}",
     rescue_target_idle: "No application uses this instance now: to launch or restart a game, open that application's page",
@@ -7886,6 +8037,12 @@ impl Labels {
     /// The words of a judged channel (`signal_kind`), or the wire token itself.
     pub fn signal_kind<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.signal_kinds, wire).unwrap_or(wire)
+    }
+
+    /// The words of why a standby package was set aside (`standby_problem`), or the wire token
+    /// itself.
+    pub fn standby_problem<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.standby_problems, wire).unwrap_or(wire)
     }
 
     /// #524 509y: the words of why a task is held paused, or the wire token itself.

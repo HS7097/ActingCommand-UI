@@ -501,6 +501,7 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::StartEmulator => labels.setting_start_emulator,
         SettingName::IdleAction => labels.setting_idle_action,
         SettingName::RestGap => labels.setting_rest_gap,
+        SettingName::StandbyPackage => labels.setting_standby_package,
         SettingName::MumuRoot => labels.setting_mumu_root,
         SettingName::EvidenceMaxAgeDays => labels.setting_evidence_days,
         SettingName::MemoryPriority => labels.setting_memory_priority,
@@ -636,7 +637,11 @@ pub fn change_words(labels: &Labels, change: Change) -> &'static str {
 pub fn effect_words(labels: &Labels, name: &SettingName, settable: bool) -> Option<&'static str> {
     match name {
         SettingName::QuietTimesHost | SettingName::QuietTimes => Some(labels.setting_effect_round),
-        SettingName::IdleAction | SettingName::RestGap => Some(labels.setting_effect_idle),
+        // Workflow #526 standby: read at every idle check (Runtime 17677bc6
+        // `contracts/runtime-config.md:2263`).
+        SettingName::IdleAction | SettingName::RestGap | SettingName::StandbyPackage => {
+            Some(labels.setting_effect_idle)
+        }
         SettingName::EvidenceMaxAgeDays => Some(labels.setting_effect_frames),
         SettingName::TouchBackend | SettingName::CaptureBackend | SettingName::HostNextStart => None,
         SettingName::StartEmulator if settable => Some(labels.setting_effect_autostart),

@@ -754,7 +754,9 @@ export struct RunnerView {
 }
 
 // #524 509r2: one resource's reading under the live view: its name, how much (or why there is
-// none), its goal, and when it was read; each in the console's words.
+// none), its goal, and when it was read; each in the console's words. Workflow #522 BOOK-B5-1:
+// `book`, what the resource book makes the scheduler read instead, empty where it reads the
+// reading.
 export struct ResourceRowView {
     title: string,
     amount: string,
@@ -762,6 +764,7 @@ export struct ResourceRowView {
     stale: bool,
     faint: bool,
     goal: string,
+    book: string,
     time: string,
 }
 
@@ -5242,6 +5245,8 @@ component AddInstancePanel {
 // Closing it ends the program.
 // #524 509r2: an instance's resource readings, one line each: its name, how much, its goal and
 // when it was read, in columns of their own widths from the left, the rest of the line left blank.
+// Workflow #522 BOOK-B5-1: before the time, on a pool's line the book has a word on, what the
+// scheduler reads instead, in grey.
 component ResourceRows {
     in property <[ResourceRowView]> rows;
     VerticalLayout {
@@ -5271,6 +5276,13 @@ component ResourceRows {
                 color: Look.text-secondary;
                 overflow: elide;
                 vertical-alignment: center;
+            }
+            if row.book != "": Text {
+                text: row.book;
+                font-size: Scale.grey-font;
+                color: Look.text-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
             }
             Text {
                 text: row.time;
@@ -5342,6 +5354,13 @@ component ResourceTile inherits Rectangle {
                 text: row.amount;
                 font-size: Scale.body-font;
                 color: row.stale ? Severity.warning : row.faint ? Look.text-secondary : Look.text;
+                overflow: elide;
+            }
+            // Workflow #522 BOOK-B5-1: what the scheduler reads instead, under the amount.
+            if row.book != "": Text {
+                text: row.book;
+                font-size: Scale.grey-font;
+                color: Look.text-secondary;
                 overflow: elide;
             }
         }
