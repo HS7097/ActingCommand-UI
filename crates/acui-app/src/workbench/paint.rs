@@ -57,7 +57,7 @@ use acui_source::workbench::{
     SettingName, SettingSource, SettingValue, TasksRead, ValueProblem, WeighNote,
     CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL,
     INSTANCE_ADDED_PAUSE_REASON, INSTANCE_DEVICE_CHANGED_PAUSE_REASON, MODE_FULL, MODE_OBSERVE,
-    MODE_PACE, SETUP_FIRST_START,
+    MODE_PACE, SETUP_FIRST_START, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 use acui_source::{resumed_device, ClientFailure, PauseStage, ResumedDevice};
 use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -5631,6 +5631,7 @@ fn held_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
         (false, CONSOLE_PAUSE_ACCOUNT) => labels.tasks_paused_account,
         (false, INSTANCE_ADDED_PAUSE_REASON) => labels.tasks_paused_instance_added,
         (false, INSTANCE_DEVICE_CHANGED_PAUSE_REASON) => labels.tasks_paused_device_changed,
+        (false, TAKEOVER_RUNNING_OUT_PAUSE_REASON) => labels.tasks_paused_running_out,
         (false, _) => labels.tasks_paused_other,
     };
     if *everyone {
@@ -6229,10 +6230,17 @@ fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
     // A pause in full effect is its main line in short (#524), and whose it is and what lifts it
     // the first of its small print.
     let main = match &view.main {
-        Line::Paused { everyone, .. } => {
+        Line::Paused { everyone, reason, .. } => {
             notes.insert(0, line_text(ui, labels, &view.main));
-            let short =
-                if *everyone { labels.card_paused_all_short } else { labels.card_paused_short };
+            // An application under the Runtime's own pause of a realtime takeover handed over
+            // (Runtime 0.12.196) is being operated, whoever is to lift that pause.
+            let short = if *everyone {
+                labels.card_paused_all_short
+            } else if reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON {
+                labels.card_paused_running_out_short
+            } else {
+                labels.card_paused_short
+            };
             short.to_owned()
         }
         main => line_text(ui, labels, main),
@@ -6488,6 +6496,13 @@ fn line_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
                 // An instance whose device was changed, held the same way (Runtime 0.12.117 on).
                 Lifter::Window if reason.as_str() == INSTANCE_DEVICE_CHANGED_PAUSE_REASON => {
                     labels.card_paused_device_changed.to_owned()
+                }
+                // The Runtime's own pause of a realtime takeover handed over with its battle on
+                // (Runtime 0.12.196, `contracts/scheduling-pause.md:1277-1319` at 51426808): being
+                // operated until the battle is seen over or its deadline, which a `ui` connection
+                // is not told; a person's resume in the ledger window lifts it sooner.
+                Lifter::Window if reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON => {
+                    labels.card_paused_running_out.to_owned()
                 }
                 Lifter::Window => fill(labels.card_paused_other, &[reason.as_str()]),
             };

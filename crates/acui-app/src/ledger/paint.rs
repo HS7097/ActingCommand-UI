@@ -906,6 +906,7 @@ fn pause_life_short(labels: &Labels, moment: &PauseMoment) -> &'static str {
         PauseMoment::LiftedNotQuiet { .. } => labels.pause_life_lifted_not_quiet,
         PauseMoment::ResumedWithoutBackend => labels.pause_life_resumed_without_backend,
         PauseMoment::ResumedReconnectDeferred => labels.pause_life_resumed_reconnect_deferred,
+        PauseMoment::BattleLeft => labels.pause_life_battle_left,
     }
 }
 
@@ -941,6 +942,9 @@ fn pause_life_lines(labels: &Labels, moment: &PauseMoment) -> Vec<FieldLine> {
         PauseMoment::ResumedReconnectDeferred => {
             (labels.pause_life_resumed_reconnect_deferred_detail, None, None, None)
         }
+        // Always lifted handed back (`released`), as every pause of its reason stands: the stage
+        // says nothing more.
+        PauseMoment::BattleLeft => (labels.pause_life_battle_left_detail, None, None, None),
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), moment.code())];
     if let Some(stage) = stage {

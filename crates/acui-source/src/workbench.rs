@@ -191,6 +191,17 @@ pub use actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON;
 /// here. Another tool's pause in who lifts it and where; only the words for it are its own.
 pub const INSTANCE_DEVICE_CHANGED_PAUSE_REASON: &str = "instance.device_changed";
 
+/// The reason of the Runtime's own pause of an application whose realtime takeover was handed
+/// over with its battle still on (Runtime 0.12.196, `runtime-client` 44; 51426808
+/// `crates/actingcommand-contract/src/runtime/realtime.rs:64-68`,
+/// `contracts/scheduling-pause.md:1277-1319`): the takeover's holds on every application of its
+/// device are replaced by it, stage `released` and mode `stand`, until the battle is seen over or
+/// a deadline, `scheduling.realtime.run_out_within_ms` from the hand-over (20 minutes by default,
+/// `distribution/windows/actingd.defaults.json:429-433`). A person's resume lifts it. Its deadline
+/// is answered on no connection bound to `ui` (contract `runtime.rs:2677-2681`), so the console
+/// says none. Only the words for it are its own.
+pub use actingcommand_contract::TAKEOVER_RUNNING_OUT_PAUSE_REASON;
+
 /// Whether `reason` is a name the Runtime takes as a pause's reason, by the contract's own
 /// check (`SchedulingPauseReason::new`: 1 to 64 bytes of `[a-z0-9_.-]`). The console's
 /// settings name reasons it offers no resume for, and one no pause can carry names none.
@@ -1177,6 +1188,13 @@ pub enum PauseMoment {
     /// lifted while another application of the same device held it, and the reconnect follows
     /// once the device is free (runtime-host `host/policy_dispatch.rs` 6235-6243 at 04b2c8ce).
     ResumedReconnectDeferred,
+    /// `realtime_battle_left` (info, Runtime 0.12.196): the battle a realtime takeover was handed
+    /// over in is over, two looks in a row having shown a page outside it, so the Runtime lifted
+    /// its own pause [`TAKEOVER_RUNNING_OUT_PAUSE_REASON`] before its deadline, one record for each
+    /// application of the device, by the step a deadline takes (runtime-host `codes.rs:5004-5008`,
+    /// `host/pause_expiry.rs:310-313, 347-348` at 51426808; `contracts/scheduling-pause.md:896,
+    /// 1295-1303`). The application is back with the scheduler after its reconnect.
+    BattleLeft,
 }
 
 impl PauseMoment {
@@ -1190,6 +1208,7 @@ impl PauseMoment {
             Self::LiftedNotQuiet { .. } => PAUSE_LIFTED_NOT_QUIET,
             Self::ResumedWithoutBackend => RESUME_WITHOUT_BACKEND,
             Self::ResumedReconnectDeferred => RESUME_RECONNECT_DEFERRED,
+            Self::BattleLeft => BATTLE_LEFT,
         }
     }
 }
@@ -1198,10 +1217,13 @@ impl PauseMoment {
 /// spellings (runtime-host `codes.rs` 1728 and 1735 at 1067dfaf).
 const PAUSE_SETTLED: &str = "scheduling_pause_settled";
 const PAUSE_LIFTED_NOT_QUIET: &str = "scheduling_pause_lifted_not_quiet";
+/// The record of a battle handed over and seen over, the host's own spelling (runtime-host
+/// `codes.rs:5008` at 51426808).
+const BATTLE_LEFT: &str = "realtime_battle_left";
 
 /// The moment of a pause's life `event` records ([`PauseMoment`]), read as `stop_marked` reads a
 /// record's outcome: a `runtime.lifecycle_observed` record of the Runtime's family whose public
-/// projection's outcome has one of the seven codes on top. Any other record is none, another code of
+/// projection's outcome has one of the eight codes on top. Any other record is none, another code of
 /// `device_state_observed` among them (the emulator watch's `emulator_autostart_skipped`, the idle
 /// check's `instance_idle_action`), and shows as before.
 /// #524 510a: the control a `client.action` record names (`client_control_id`, which its
@@ -1284,6 +1306,7 @@ fn moment_of(outcome: &Outcome) -> Option<PauseMoment> {
         }
         RESUME_WITHOUT_BACKEND => PauseMoment::ResumedWithoutBackend,
         RESUME_RECONNECT_DEFERRED => PauseMoment::ResumedReconnectDeferred,
+        BATTLE_LEFT => PauseMoment::BattleLeft,
         _ => return None,
     })
 }
@@ -4047,6 +4070,21 @@ mod tests {
             moment_of(&record),
             Some(PauseMoment::KeptAtShutdown { stage: Some(PauseStage::Paused) })
         );
+    }
+
+    #[test]
+    fn a_battle_seen_over_is_its_pause_lifted_by_the_runtime() {
+        // As the Runtime writes it (`host/pause_expiry.rs:310-313, 347-348` at 51426808), the
+        // pause's reason and the stage it was lifted in beside the code, then as the ledger window
+        // reads it.
+        let record = Outcome::new(host("realtime_battle_left"))
+            .pause_reason("takeover.running_out")
+            .pause_stage(InstancePauseStage::Released)
+            .codes_only();
+        // The projection drops the reason, a name: the code alone says which pause it was.
+        assert!(record.value("pause_reason").is_none());
+        assert_eq!(PauseMoment::BattleLeft.code(), "realtime_battle_left");
+        assert_eq!(moment_of(&record), Some(PauseMoment::BattleLeft));
     }
 
     #[test]

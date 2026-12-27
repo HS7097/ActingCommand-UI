@@ -650,6 +650,10 @@ pub struct Labels {
     /// An instance's pause after its device was changed (`instance.device_changed`), which this
     /// window resumes as another tool's: its own words, the same values.
     pub pause_device_changed: &'static str,
+    /// The Runtime's own pause of an application whose realtime takeover was handed over with its
+    /// battle on (`takeover.running_out`, Runtime 0.12.196), which this window resumes as another
+    /// tool's: its own words, the same values; no deadline, which a `ui` connection is not told.
+    pub pause_running_out: &'static str,
     pub pause_draining: &'static str,
     pub pause_releasing: &'static str,
     pub pause_in_the_way: &'static str,
@@ -1495,6 +1499,10 @@ pub struct Labels {
     pub control_launcher_start: &'static str,
     pub control_launcher_start_running: &'static str,
     pub pause_life_resumed_reconnect_deferred_detail: &'static str,
+    /// Runtime 0.12.196 (`realtime_battle_left`): the battle a realtime takeover was handed over in
+    /// is over, and the Runtime lifted its own pause `takeover.running_out` before its deadline.
+    pub pause_life_battle_left: &'static str,
+    pub pause_life_battle_left_detail: &'static str,
     pub pause_life_unread: &'static str,
     pub pause_life_nothing_in_the_way: &'static str,
     /// The ledger window's words for the Runtime's `runtime.failed` records of an instance its
@@ -2088,6 +2096,12 @@ pub struct Labels {
     /// The pause of an instance whose device was changed (`instance.device_changed`, Runtime
     /// 0.12.117 on): held until a person resumes it, as a newly added one is.
     pub card_paused_device_changed: &'static str,
+    /// The Runtime's own pause of an application whose realtime takeover was handed over with its
+    /// battle on (`takeover.running_out`, Runtime 0.12.196): being operated until the battle is
+    /// seen over or a deadline, 20 minutes by default (`scheduling.realtime.run_out_within_ms`);
+    /// a person may resume it sooner in the ledger window. The deadline itself is not answered on
+    /// a `ui` connection, so none is said.
+    pub card_paused_running_out: &'static str,
     pub card_all_accounts: &'static str,
     /// A card's main line in short (#524, Workflow #509 section 3.3): who runs which task, a pause
     /// in full effect (its whole sentence goes to the small print), no task due; and the word at
@@ -2097,6 +2111,8 @@ pub struct Labels {
     pub card_finishing: &'static str,
     pub card_paused_short: &'static str,
     pub card_paused_all_short: &'static str,
+    /// The main line in short of an application under `takeover.running_out` (Runtime 0.12.196).
+    pub card_paused_running_out_short: &'static str,
     pub card_idle: &'static str,
     pub card_side_running: &'static str,
     pub card_side_finishing: &'static str,
@@ -2263,6 +2279,8 @@ pub struct Labels {
     /// window resumes it.
     pub tasks_paused_instance_added: &'static str,
     pub tasks_paused_device_changed: &'static str,
+    /// `takeover.running_out` (Runtime 0.12.196), below the task list.
+    pub tasks_paused_running_out: &'static str,
     pub tasks_evaluated: &'static str,
     /// The same of rows kept from before, while a read of them is out.
     pub tasks_evaluated_refreshing: &'static str,
@@ -4163,6 +4181,7 @@ pub const ZH: Labels = Labels {
     pause_console: "{}：被这个监控台暂停（理由 {}，修订 {}，自 {}）",
     pause_instance_added: "{}：新加应用的暂停（理由 {}，修订 {}，自 {}）",
     pause_device_changed: "{}：换过实例的应用的暂停（理由 {}，修订 {}，自 {}）",
+    pause_running_out: "{}：正在被操控，战斗打完或到时限会自己恢复（理由 {}，修订 {}，自 {}）",
     pause_draining: "正在等进行中的任务收尾",
     pause_releasing: "正在交还实例",
     pause_in_the_way: "；上次检查时挡着：{}",
@@ -4729,6 +4748,8 @@ pub const ZH: Labels = Labels {
     control_launcher_start: "启动 Runtime",
     control_launcher_start_running: "启动（Runtime 已在运行）",
     pause_life_resumed_reconnect_deferred_detail: "暂停已解除；当时同一台实例上的另一个应用正占着它，等它空下来就会连接，再跑这个应用的启动任务",
+    pause_life_battle_left: "战斗已结束，不再被操控",
+    pause_life_battle_left_detail: "实时接管交回时这台实例上还在打的战斗已经结束（接连两次看到战斗以外的画面），「正在被操控」的暂停在时限前解除；重新连接后这个应用回到调度",
     pause_life_unread: "这一版控制台不认识，原样见载荷",
     pause_life_nothing_in_the_way: "当时没读到挡着的东西",
     notice_probe_failed: "自动体检没通过",
@@ -5119,12 +5140,14 @@ pub const ZH: Labels = Labels {
     card_paused_account: "已用「暂停这个应用的调度」暂停，可用下面的「恢复这个应用的调度」恢复",
     card_paused_instance_added: "新加的应用，调度先暂停着；看过没问题后，可在「排障与账本」里恢复",
     card_paused_device_changed: "这个应用换过实例，调度先暂停着；看过没问题后，可在「排障与账本」里恢复",
+    card_paused_running_out: "正在被操控：实时接管交回时，这台实例上的战斗还没打完；打完或到时限（默认最多 20 分钟）会自己恢复调度，也可在「排障与账本」里恢复",
     card_all_accounts: "全部应用{}",
     card_running: "自动调度 · {}",
     card_running_direct: "手动 · {}",
     card_finishing: "自动调度 · {}",
     card_paused_short: "调度已暂停",
     card_paused_all_short: "全部应用调度已暂停",
+    card_paused_running_out_short: "正在被操控",
     card_idle: "暂无要跑的任务",
     card_side_running: "执行中",
     card_side_finishing: "收尾中",
@@ -5233,6 +5256,7 @@ pub const ZH: Labels = Labels {
     tasks_paused_other_all: "已被其他工具暂停，可用「全部开始执勤」恢复",
     tasks_paused_instance_added: "新加的应用，调度先暂停着，可在「排障与账本」里恢复",
     tasks_paused_device_changed: "这个应用换过实例，调度先暂停着，可在「排障与账本」里恢复",
+    tasks_paused_running_out: "正在被操控，战斗打完或到时限（默认最多 20 分钟）会自己恢复，也可在「排障与账本」里恢复",
     tasks_evaluated: "按 {} 那一轮评估",
     tasks_evaluated_refreshing: "按 {} 那一轮评估，正在更新…",
     tasks_names_unreadable: "任务名称读不到，下面按编号显示",
@@ -6754,6 +6778,7 @@ pub const EN: Labels = Labels {
     pause_console: "{}: Paused by This Console (Reason {}, Revision {}, Since {})",
     pause_instance_added: "{}: Pause of a Newly Added Application (Reason {}, Revision {}, Since {})",
     pause_device_changed: "{}: Pause of an Application Moved to Another Instance (Reason {}, Revision {}, Since {})",
+    pause_running_out: "{}: Being Operated, Resuming by Itself Once the Battle Is Over or at Its Deadline (Reason {}, Revision {}, Since {})",
     pause_draining: "Waiting for the Running Tasks to Finish",
     pause_releasing: "Handing the Instance Back",
     pause_in_the_way: "; in the way at the last check: {}",
@@ -7320,6 +7345,8 @@ pub const EN: Labels = Labels {
     control_launcher_start: "Start the Runtime",
     control_launcher_start_running: "Start (the Runtime Was Running)",
     pause_life_resumed_reconnect_deferred_detail: "The pause was lifted; another application on the same instance held it then, so it connects once the instance is free, before this application's startup run",
+    pause_life_battle_left: "Battle Over, No Longer Being Operated",
+    pause_life_battle_left_detail: "The battle this instance was still in when a realtime takeover was handed back is over (two looks in a row showed a screen outside it), so the Being Operated pause was lifted before its deadline; once reconnected, this application is back with the scheduler",
     pause_life_unread: "Not known to this console version; see the payload as it is",
     pause_life_nothing_in_the_way: "Nothing was read in the way then",
     notice_probe_failed: "Automatic Check Failed",
@@ -7716,12 +7743,14 @@ pub const EN: Labels = Labels {
     card_paused_account: "Paused with Pause This Application's Scheduling; Resume This Application's Scheduling below resumes it",
     card_paused_instance_added: "Newly added application: its scheduling is held until you resume it in Troubleshooting and Ledger",
     card_paused_device_changed: "This application was moved to another instance: its scheduling is held until you resume it in Troubleshooting and Ledger",
+    card_paused_running_out: "Being operated: a realtime takeover was handed back while a battle on this instance was still on; scheduling resumes by itself once the battle is over or at the deadline (at most 20 minutes by default), or it can be resumed in Troubleshooting and Ledger",
     card_all_accounts: "All applications: {}",
     card_running: "Scheduler · {}",
     card_running_direct: "Manual · {}",
     card_finishing: "Scheduler · {}",
     card_paused_short: "Scheduling Paused",
     card_paused_all_short: "Scheduling Paused for All Applications",
+    card_paused_running_out_short: "Being Operated",
     card_idle: "Nothing to Run Now",
     card_side_running: "Running",
     card_side_finishing: "Finishing Up",
@@ -7830,6 +7859,7 @@ pub const EN: Labels = Labels {
     tasks_paused_other_all: "Paused by another tool; Put All on Duty resumes it",
     tasks_paused_instance_added: "Newly added application: its scheduling is held until it is resumed in Troubleshooting and Ledger",
     tasks_paused_device_changed: "Application moved to another instance: its scheduling is held until it is resumed in Troubleshooting and Ledger",
+    tasks_paused_running_out: "Being operated: resumes by itself once the battle is over or at the deadline (at most 20 minutes by default), or it can be resumed in Troubleshooting and Ledger",
     tasks_evaluated: "As evaluated in the round of {}",
     tasks_evaluated_refreshing: "As evaluated in the round of {}; refreshing…",
     tasks_names_unreadable: "Task names cannot be read; the tasks below show their IDs",

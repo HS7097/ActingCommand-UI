@@ -74,7 +74,7 @@
 use acui_rows::format_full;
 use acui_source::workbench::{
     lab_record_started, CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL, INSTANCE_ADDED_PAUSE_REASON,
-    INSTANCE_DEVICE_CHANGED_PAUSE_REASON,
+    INSTANCE_DEVICE_CHANGED_PAUSE_REASON, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 use acui_source::{
     resume_paused, resume_taken, resumed_device, ClientFailure, PauseFact, PauseStage,
@@ -161,6 +161,15 @@ fn instance_added(pause: &PauseFact) -> bool {
 /// `instance.device_changed` (`INSTANCE_DEVICE_CHANGED_PAUSE_REASON`). Only its words are its own.
 fn device_changed(pause: &PauseFact) -> bool {
     pause.target.instance_alias().is_some() && pause.reason == INSTANCE_DEVICE_CHANGED_PAUSE_REASON
+}
+
+/// Whether `pause` is the Runtime's own of an application whose realtime takeover was handed over
+/// with its battle on: an instance's, with the reason `takeover.running_out`
+/// (`TAKEOVER_RUNNING_OUT_PAUSE_REASON`, Runtime 0.12.196). It ends by itself once the battle is
+/// seen over or at its deadline, which a `ui` connection is not told; a person's resume lifts it
+/// sooner. Only its words are its own.
+fn running_out(pause: &PauseFact) -> bool {
+    pause.target.instance_alias().is_some() && pause.reason == TAKEOVER_RUNNING_OUT_PAUSE_REASON
 }
 
 /// Who lifts a pause.
@@ -397,6 +406,7 @@ fn pause_text(labels: &Labels, fact: &PauseFact, by: Lifter) -> (String, bool) {
         // tool's.
         Lifter::Window if instance_added(fact) => fill(labels.pause_instance_added, &values),
         Lifter::Window if device_changed(fact) => fill(labels.pause_device_changed, &values),
+        Lifter::Window if running_out(fact) => fill(labels.pause_running_out, &values),
         Lifter::Window => fill(labels.pause_other_tool, &values),
     };
     // This console's own, by reason and scope, as its card's button has it: an unconfirmed
