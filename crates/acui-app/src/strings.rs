@@ -272,7 +272,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 72],
+    pub fields: [(&'static str, &'static str); 81],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -306,6 +306,14 @@ pub struct Labels {
     /// ended, as the record of its end says it (`ledger` 20). The list grows only with a new
     /// `ledger` and `runtime-client` revision; a word not here is shown as it is.
     pub live_view_ends: [(&'static str, &'static str); 8],
+    /// The ledger's background check (Runtime 0.12.196, `ledger` 21), by wire value: where it
+    /// stands (`check_phase`, contract `runtime/performance_status.rs:154-165` at de06eeaf; its
+    /// records say `rows`, `whole_file` or `waiting`, and `searching` is the status's alone), what
+    /// cut a whole-file check off (`interrupted_by`, `:171-176`) and what is missing of an overdue
+    /// round (`check_missing`, `outcome/vocabulary.rs:277-283`). A word not here is shown as it is.
+    pub ledger_check_phases: [(&'static str, &'static str); 4],
+    pub ledger_check_interruptions: [(&'static str, &'static str); 2],
+    pub ledger_check_parts: [(&'static str, &'static str); 2],
     /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
@@ -2303,6 +2311,20 @@ pub struct Labels {
     pub live_view_ended_as: &'static str,
     pub live_view_ended_detail: &'static str,
     pub live_view_page_short: &'static str,
+    /// The records the ledger writes of its own background check (Runtime 0.12.196, `ledger` 21;
+    /// Runtime de06eeaf `contracts/ledger-observer.md:1727-1805`): each of the four, short and in
+    /// detail; that the pass under way reads only what was written since (`check_tail_only`); and
+    /// what the window's pages leave out of them (`ledger_check_page_short`).
+    pub ledger_check_progress: &'static str,
+    pub ledger_check_progress_detail: &'static str,
+    pub ledger_check_round_ended: &'static str,
+    pub ledger_check_round_ended_detail: &'static str,
+    pub ledger_check_whole_file_stopped: &'static str,
+    pub ledger_check_whole_file_stopped_detail: &'static str,
+    pub ledger_check_overdue: &'static str,
+    pub ledger_check_overdue_detail: &'static str,
+    pub ledger_check_tail_only: &'static str,
+    pub ledger_check_page_short: &'static str,
     pub tasks_risky: &'static str,
     /// #524: what a task row's short phrase shows on hover: its whole sentence, then its code.
     pub tasks_said_detail: &'static str,
@@ -3705,6 +3727,15 @@ pub const ZH: Labels = Labels {
         ("frames_dropped", "丢掉的帧"),
         ("rest_here_hold", "没重新打开的原因"),
         ("adb_refusal", "拦下的原因"),
+        ("check_phase", "核到哪一步"),
+        ("check_missing", "缺的是"),
+        ("check_interrupted", "整份文件的核对上次被打断"),
+        ("check_position", "核过的最后一条（序号）"),
+        ("checked_at", "上一轮核完于"),
+        ("unchecked_since", "还没核完过一轮，从这时算起"),
+        ("rows_checked_at", "上一趟读完所有记录于"),
+        ("check_tail_only", "这一趟"),
+        ("overdue_said", "上次提醒于"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -3873,6 +3904,20 @@ pub const ZH: Labels = Labels {
         ("stream_failed", "它跟着的画面流出错了"),
         ("geometry_outgrew", "画面比共享内存装得下的大了，要另开一个"),
         ("internal_failure", "实时画面自己出错了"),
+    ],
+    ledger_check_phases: [
+        ("rows", "正在一条一条核记录"),
+        ("whole_file", "记录都读完了，正在核或接着核整份数据库文件"),
+        ("waiting", "这一趟做完了，下一趟从第一条开始"),
+        ("searching", "刚打开账本，正在找上次核到了哪里"),
+    ],
+    ledger_check_interruptions: [
+        ("log_over_limit", "写前日志超过了上限，核对让出了读快照"),
+        ("runtime_ended", "核的时候 Runtime 结束了"),
+    ],
+    ledger_check_parts: [
+        ("rows", "这段时间里没有一趟把所有记录读完，整份文件也就没机会核"),
+        ("whole_file", "记录都读完过，只是之后核整份文件那一步没做到底"),
     ],
     pause_causes: [
         ("severe_failure", "严重失败"),
@@ -5224,6 +5269,16 @@ pub const ZH: Labels = Labels {
     live_view_ended_as: "实时画面结束了（{}）",
     live_view_ended_detail: "这台设备的一次实时画面结束了，不管是怎么结束的都只记这一条。它是什么时候打开的，看同一个请求编号下「实时画面打开了」那一条，两条的时间差就是开了多久",
     live_view_page_short: "账本窗口读到的这一页只说是哪一种记录，不带画面编号、怎么结束的和帧数",
+    ledger_check_progress: "后台核对的进度",
+    ledger_check_progress_detail: "账本在后台把记录一条一条读出来核对，一趟读完再核整份数据库文件，两样都做完算一轮。这一条记下它核到了哪里：Runtime 重启以后从这里接着核，不再从头来。一趟当中至多每 10 分钟（默认）记一条，一趟读完、开始核整份文件时也各记一条。只是进度，不是发现了问题",
+    ledger_check_round_ended: "后台核对完整核完了一轮",
+    ledger_check_round_ended_detail: "账本的后台核对完整地核完了一轮：每一条记录都读过、核过，之后整份数据库文件也核过，账本完好。之前要是有「太久没核完一轮」的提醒，核完这一轮它就不再提醒了",
+    ledger_check_whole_file_stopped: "核整份文件的那一步中途停了",
+    ledger_check_whole_file_stopped_detail: "一趟记录读完以后要核整份数据库文件，这一次没核到底就停了（为什么见下面）。这不是发现了问题：写前日志超过上限时，核对让出它占着的读快照，免得日志越积越长、拖慢之后的写入；下一趟记录读完以后再核。Runtime 一直很忙时每次都会这样停，那时「太久没核完一轮」会提醒",
+    ledger_check_overdue: "太久没核完一轮",
+    ledger_check_overdue_detail: "账本的后台核对已经太久（默认 7 天）没有完整核完一轮了，缺的是哪一步见下面。之后每天提醒一次，Runtime 重启也接着算，直到核完一轮；也只有核完一轮能让它停下：在运行着的 Runtime 上，一趟快读完时把任务暂停一阵，等到有一条「后台核对完整核完了一轮」。停着的 Runtime 上做的文件检查不算数，不过只缺整份文件那一步时，它能告诉你文件是否完好",
+    ledger_check_tail_only: "重启前这一趟已经把记录读完了，现在只读那以后新写的",
+    ledger_check_page_short: "账本窗口读到的这一页只带核到哪一步、上次被什么打断和缺的是什么，不带核到的序号和各个时间",
     tasks_risky: "有风险",
     tasks_said_detail: "{}\n原始码：{}",
     tasks_running: "正在跑",
@@ -6263,6 +6318,15 @@ pub const EN: Labels = Labels {
         ("frames_dropped", "Frames Dropped"),
         ("rest_here_hold", "Why It Was Not Started Again"),
         ("adb_refusal", "Why It Was Refused"),
+        ("check_phase", "Stage"),
+        ("check_missing", "What Is Missing"),
+        ("check_interrupted", "Whole-File Check Last Cut Off"),
+        ("check_position", "Last Record Checked (Sequence)"),
+        ("checked_at", "Last Round Ended"),
+        ("unchecked_since", "No Round Ended Since"),
+        ("rows_checked_at", "Last Pass Over Every Record Ended"),
+        ("check_tail_only", "This Pass"),
+        ("overdue_said", "Last Said Overdue"),
     ],
     provenances: [
         ("physical_device", "Real Machine"),
@@ -6431,6 +6495,20 @@ pub const EN: Labels = Labels {
         ("stream_failed", "the stream it followed failed"),
         ("geometry_outgrew", "a frame grew larger than its shared memory holds, so a new view is needed"),
         ("internal_failure", "the view itself failed"),
+    ],
+    ledger_check_phases: [
+        ("rows", "reading the records one by one"),
+        ("whole_file", "every record read; the whole database file is checked now or next"),
+        ("waiting", "nothing under way; the next pass starts at the first record"),
+        ("searching", "just opened; looking for where the check stood"),
+    ],
+    ledger_check_interruptions: [
+        ("log_over_limit", "the write-ahead log passed its limit, so the check gave its snapshot back"),
+        ("runtime_ended", "the Runtime ended while it ran"),
+    ],
+    ledger_check_parts: [
+        ("rows", "no pass read every record in that time, so the whole file had no chance to be checked either"),
+        ("whole_file", "a pass read every record; only the whole-file check after it did not run to its end"),
     ],
     pause_causes: [
         ("severe_failure", "a severe failure"),
@@ -7788,6 +7866,16 @@ pub const EN: Labels = Labels {
     live_view_ended_as: "Live View Ended ({})",
     live_view_ended_detail: "A live view of this device ended; whatever ended it, this one record says so. When it opened is on the “Live View Opened” record under the same request ID; the two records' times differ by how long it was open",
     live_view_page_short: "The page this window reads says only which record this is: no view number, no end and no frame counts",
+    ledger_check_progress: "Ledger Check Progress",
+    ledger_check_progress_detail: "The ledger reads its records one by one in the background to check them, and after a pass over all of them checks the whole database file; the two together are a round. This record keeps how far the check is: after a restart the Runtime goes on from here instead of from the start. A pass records it at most every 10 minutes (by default), and once more when it has read every record and when the whole-file check starts. It is progress only, nothing found wrong",
+    ledger_check_round_ended: "Ledger Check Round Ended",
+    ledger_check_round_ended_detail: "The ledger's background check ended a round: every record was read and checked, the whole database file after them too, and the ledger is sound. If “Ledger Check Overdue” was being said, this round ends it",
+    ledger_check_whole_file_stopped: "Whole-File Check Stopped",
+    ledger_check_whole_file_stopped_detail: "After a pass has read every record the whole database file is checked; this time that check stopped before its end (why is on the lines below). It found nothing wrong: when the write-ahead log passes its limit the check gives back the snapshot it holds, so that the log does not keep growing and slow the writes after it, and it runs again after the next pass. On a Runtime that stays busy every attempt stops so, and then “Ledger Check Overdue” says so",
+    ledger_check_overdue: "Ledger Check Overdue",
+    ledger_check_overdue_detail: "The ledger's background check has not ended a round for too long (7 days by default); what is missing is on the lines below. It is said again once a day, over restarts too, until a round ends, and only a round ends it: on the running Runtime, pause the tasks for a while when a pass is near its end, until a “Ledger Check Round Ended” record comes. A check of the file on a stopped Runtime does not count, though where only the whole-file check is missing it does tell whether the file is sound",
+    ledger_check_tail_only: "It had read every record before a restart, and now reads only what was written since",
+    ledger_check_page_short: "The page this window reads carries the stage, what last cut a check off and what is missing; no record number and no times",
     tasks_risky: "Risky",
     tasks_said_detail: "{}\nCode: {}",
     tasks_running: "Running",
@@ -8607,6 +8695,22 @@ impl Labels {
     /// later revision is shown as it is, never refused.
     pub fn live_view_end<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.live_view_ends, wire).unwrap_or(wire)
+    }
+
+    /// The words of where the ledger's background check stands (`check_phase`), or the wire word
+    /// itself.
+    pub fn ledger_check_phase<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.ledger_check_phases, wire).unwrap_or(wire)
+    }
+
+    /// The words of what cut a whole-file check off (`interrupted_by`), or the wire word itself.
+    pub fn ledger_check_interruption<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.ledger_check_interruptions, wire).unwrap_or(wire)
+    }
+
+    /// The words of what is missing of an overdue round (`check_missing`), or the wire word itself.
+    pub fn ledger_check_part<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.ledger_check_parts, wire).unwrap_or(wire)
     }
 
     /// #524 509y: the words of why a task is held paused, or the wire token itself.
