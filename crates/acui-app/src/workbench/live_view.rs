@@ -11,8 +11,9 @@
 //! cannot be opened, or ends with a word that does not open it again (`LiveEnd::after`), or opens
 //! too often within a minute (`ReopenPace`), it is down, and the stored picture comes back with
 //! why. A view that lapsed, lost its connection, outgrew its surface, or whose writer stopped
-//! beating, opens again at the pace's leave. Nothing here writes: the four requests are reads the
-//! Runtime records nothing of, and the pixels never touch a file.
+//! beating, opens again at the pace's leave. Nothing here writes: the four requests are reads, of
+//! which the Runtime records only that a view opened and that it ended (Runtime live view S5,
+//! `ledger` 20), so each view opened again leaves two more records; the pixels never touch a file.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

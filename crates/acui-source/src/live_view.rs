@@ -5,12 +5,15 @@
 //! and shows the device whichever application's session took the frame.
 //!
 //! One view lives on a connection of its own (actor `ui`, source `ui`, channel `ui`): the four
-//! requests are general reads that record nothing, on the UI list, and only the connection that
-//! opened a view may renew or close it; when that connection closes, the view ends
-//! (`connection_closed`). The pixels never come through the door: the open names a shared memory
-//! surface the Runtime writes and this side maps read-only ([`LiveView`], Windows only, as the
-//! surface's crate is), the newest frame copied whole under the slot's seqlock or not at all.
-//! Nothing here writes, records, or touches a file.
+//! requests are general reads on the UI list, and only the connection that opened a view may renew
+//! or close it; when that connection closes, the view ends (`connection_closed`). Since the
+//! Runtime's live view S5 (`ledger` 20; Runtime bcd41c00 `contracts/live-view.md:325-341`) the
+//! Runtime records that a view opened and that it ended, once each and with the word of its end,
+//! however it ended; the renewals, the status reads and the frames record nothing. The ledger
+//! window reads those two records (`workbench::live_view_record`). The pixels never come through
+//! the door: the open names a shared memory surface the Runtime writes and this side maps
+//! read-only ([`LiveView`], Windows only, as the surface's crate is), the newest frame copied whole
+//! under the slot's seqlock or not at all. Nothing here writes, records, or touches a file.
 //!
 //! What follows a view is the caller's: its pace, and what it does with a frame or a status. What
 //! this file decides, as plain functions the tests pin, is what a view's words mean to the

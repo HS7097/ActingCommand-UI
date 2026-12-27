@@ -86,7 +86,8 @@
 //! as what a pause's receipt says is ([`pause_moment`], beside `pause_answer`); and so is what the
 //! Runtime's records of an unavailable instance's probes and of an instance's facts nearing their
 //! bound say (Runtime 0.12.76, #489 AVAIL-1 and #498), and of an entry-blocked instance (0.12.77,
-//! #490 ENTRY-A; [`runtime_notice`]). Both are for the ledger
+//! #490 ENTRY-A; [`runtime_notice`]), and which of a live view's two records a row is (`ledger`
+//! 20, [`live_view_record`]). All are for the ledger
 //! window, which finds such records in its own pages: no lane reads them, and nothing on the
 //! workbench shows them.
 
@@ -142,6 +143,9 @@ pub mod inventory;
 /// #524 509y: the answers of the root's Lab the console asks for task names and the watchdog.
 pub mod lab_answers;
 pub mod lift;
+/// The two records of a live view of a device (Runtime live view S5, `ledger` 20), for the ledger
+/// window.
+pub mod live_view_record;
 pub mod matrix;
 pub mod pack;
 pub mod preview;

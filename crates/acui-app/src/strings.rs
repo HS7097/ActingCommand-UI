@@ -272,7 +272,7 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 65],
+    pub fields: [(&'static str, &'static str); 70],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
@@ -295,6 +295,11 @@ pub struct Labels {
     /// `standby_problem`, by wire value (Runtime 0.12.192, Workflow #526 standby; execution-kernel
     /// `codes.rs:691-772` at 17677bc6): why a standby package was set aside, as the Runtime says it.
     pub standby_problems: [(&'static str, &'static str); 32],
+    /// The end of a live view (`LiveViewEnd`, by wire value; Runtime bcd41c00
+    /// `contracts/live-view.md:275, 299-305`, contract `runtime/live_view.rs:235-272`): how a view
+    /// ended, as the record of its end says it (`ledger` 20). The list grows only with a new
+    /// `ledger` and `runtime-client` revision; a word not here is shown as it is.
+    pub live_view_ends: [(&'static str, &'static str); 8],
     /// #524 509y: why a task is held paused (`pause_cause`, Runtime 0.12.163), and why a reading
     /// gave none (`reading_problem`, its common tokens; any other is shown as it is).
     pub pause_causes: [(&'static str, &'static str); 7],
@@ -2142,6 +2147,16 @@ pub struct Labels {
     pub notice_pause_released: &'static str,
     pub notice_pause_released_detail: &'static str,
     pub lift_reason_none: &'static str,
+    /// The two records of a live view of a device (Runtime live view S5, `ledger` 20): that a view
+    /// opened, and that it ended, short and in detail; the end with its word when the page carries
+    /// the record whole (`live_view_ended_as`, its word from `live_view_ends`). What the window's
+    /// pages leave out of both records (`live_view_page_short`).
+    pub live_view_opened: &'static str,
+    pub live_view_opened_detail: &'static str,
+    pub live_view_ended: &'static str,
+    pub live_view_ended_as: &'static str,
+    pub live_view_ended_detail: &'static str,
+    pub live_view_page_short: &'static str,
     pub tasks_risky: &'static str,
     /// #524: what a task row's short phrase shows on hover: its whole sentence, then its code.
     pub tasks_said_detail: &'static str,
@@ -3473,6 +3488,11 @@ pub const ZH: Labels = Labels {
         ("lift_reason", "放开的理由"),
         ("reading_problem", "读数的问题"),
         ("acipb_problem", "没按的原因"),
+        ("view_id", "画面编号"),
+        ("live_view_end", "怎么结束的"),
+        ("live_view_channel", "从哪条通道开的"),
+        ("frames_delivered", "送出的帧"),
+        ("frames_dropped", "丢掉的帧"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -3621,6 +3641,16 @@ pub const ZH: Labels = Labels {
         ("navigation_missing", "它可能停在的一页回主页的包不认识，游戏的标准包也没有导航表"),
         ("route_missing", "它可能停在的一页回主页的包不认识，导航表里也没有从那一页回主页的路"),
         ("run_failed", "它这一趟没跑完（那一趟自己的记录里有原因）"),
+    ],
+    live_view_ends: [
+        ("closed", "打开它的一方把它关了"),
+        ("expired", "没按时续期，到期了"),
+        ("connection_closed", "打开它的连接断了"),
+        ("instance_removed", "打开时指定的应用被移除了"),
+        ("runtime_stopping", "Runtime 在关闭"),
+        ("stream_failed", "它跟着的画面流出错了"),
+        ("geometry_outgrew", "画面比共享内存装得下的大了，要另开一个"),
+        ("internal_failure", "实时画面自己出错了"),
     ],
     pause_causes: [
         ("severe_failure", "严重失败"),
@@ -4880,6 +4910,12 @@ pub const ZH: Labels = Labels {
     notice_pause_released: "挂住的任务被放开了（{}）",
     notice_pause_released_detail: "有人检查过这个应用一个被挂住的任务，把它放开了：它下次到点会再被安排。别的都没改，连着失败的次数也照旧，所以因为同样的失败连续到了上限挂住的，再失败一次会马上再挂住。是哪个任务，看这个应用的任务列表；挂住的原因、放开的理由见下面几行",
     lift_reason_none: "没写理由",
+    live_view_opened: "实时画面打开了",
+    live_view_opened_detail: "这台设备的实时画面被打开了：只看，不操作，画面只在内存里，不进账本也不存盘。它什么时候、怎么结束的，看同一个请求编号下「实时画面结束了」那一条；Runtime 每次启动后画面编号都从 1 重新数，所以按请求编号配对。同一个请求编号下没有结束那一条时：之后 Runtime 又启动过，这个画面就是跟着上一次的 Runtime 一起结束的，什么时候、送了多少帧都不知道；没再启动过，就是还开着",
+    live_view_ended: "实时画面结束了",
+    live_view_ended_as: "实时画面结束了（{}）",
+    live_view_ended_detail: "这台设备的一次实时画面结束了，不管是怎么结束的都只记这一条。它是什么时候打开的，看同一个请求编号下「实时画面打开了」那一条，两条的时间差就是开了多久",
+    live_view_page_short: "账本窗口读到的这一页只说是哪一种记录，不带画面编号、怎么结束的和帧数",
     tasks_risky: "有风险",
     tasks_said_detail: "{}\n原始码：{}",
     tasks_running: "正在跑",
@@ -5867,6 +5903,11 @@ pub const EN: Labels = Labels {
         ("lift_reason", "Why It Was Released"),
         ("reading_problem", "Reading Problem"),
         ("acipb_problem", "Why Not Pressed"),
+        ("view_id", "View Number"),
+        ("live_view_end", "How It Ended"),
+        ("live_view_channel", "Opened Through"),
+        ("frames_delivered", "Frames Delivered"),
+        ("frames_dropped", "Frames Dropped"),
     ],
     provenances: [
         ("physical_device", "Real Machine"),
@@ -6015,6 +6056,16 @@ pub const EN: Labels = Labels {
         ("navigation_missing", "The package that goes home does not know a page it may end on, and the game's standard pack has no navigation file"),
         ("route_missing", "The package that goes home does not know a page it may end on, and no route leads home from it"),
         ("run_failed", "Its run did not complete (that run's own records say why)"),
+    ],
+    live_view_ends: [
+        ("closed", "closed by the side that opened it"),
+        ("expired", "not renewed in time"),
+        ("connection_closed", "the connection that opened it closed"),
+        ("instance_removed", "the application it was opened for was removed"),
+        ("runtime_stopping", "the Runtime was stopping"),
+        ("stream_failed", "the stream it followed failed"),
+        ("geometry_outgrew", "a frame grew larger than its shared memory holds, so a new view is needed"),
+        ("internal_failure", "the view itself failed"),
     ],
     pause_causes: [
         ("severe_failure", "a severe failure"),
@@ -7280,6 +7331,12 @@ pub const EN: Labels = Labels {
     notice_pause_released: "A Held Task Was Released ({})",
     notice_pause_released_detail: "A person checked a held task of this application and released it: it is scheduled again when next due. Nothing else changed, its failures in a row included, so one held for the same failure repeated up to its threshold is held again at once by one more such failure. Which task, this application's task list says; why it was held and why it was released are on the lines below",
     lift_reason_none: "no word given",
+    live_view_opened: "Live View Opened",
+    live_view_opened_detail: "A live view of this device was opened: it only watches and presses nothing, and its frames stay in memory, never in the ledger or on disk. When and how it ended is on the “Live View Ended” record under the same request ID; pair the two by that ID, since view numbers start at 1 again with each start of the Runtime. With no end under that ID: if the Runtime started again since, the view ended with the Runtime before, at a time and with frame counts not known; if not, it is still open",
+    live_view_ended: "Live View Ended",
+    live_view_ended_as: "Live View Ended ({})",
+    live_view_ended_detail: "A live view of this device ended; whatever ended it, this one record says so. When it opened is on the “Live View Opened” record under the same request ID; the two records' times differ by how long it was open",
+    live_view_page_short: "The page this window reads says only which record this is: no view number, no end and no frame counts",
     tasks_risky: "Risky",
     tasks_said_detail: "{}\nCode: {}",
     tasks_running: "Running",
@@ -8043,6 +8100,12 @@ impl Labels {
     /// itself.
     pub fn standby_problem<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.standby_problems, wire).unwrap_or(wire)
+    }
+
+    /// The words of how a live view ended (`LiveViewEnd`), or the wire word itself: a word of a
+    /// later revision is shown as it is, never refused.
+    pub fn live_view_end<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.live_view_ends, wire).unwrap_or(wire)
     }
 
     /// #524 509y: the words of why a task is held paused, or the wire token itself.

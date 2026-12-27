@@ -20,6 +20,7 @@ use acui_rows::{
     OriginModule, ProjectedEvent, RuntimeMaterialReadLimit, RuntimeMaterialReadState, Sensitivity,
     WriterFacts,
 };
+use acui_source::workbench::live_view_record::{live_view_record, LiveViewRecord};
 use acui_source::workbench::{
     acipb_refusal, client_control, lifecycle_phase, pause_moment, pause_released, runtime_notice,
     AcipbRefusal, LifecyclePhase, PauseMoment, PauseReleased, RuntimeNotice,
@@ -852,6 +853,8 @@ fn detail_lines(labels: &Labels, event: &ProjectedEvent) -> Vec<FieldLine> {
         lines.extend(acipb_lines(labels, &refusal));
     } else if let Some(released) = pause_released(event) {
         lines.extend(released_lines(labels, &released));
+    } else if let Some(record) = live_view_record(event) {
+        lines.extend(live_view_lines(labels, &record));
     }
     lines.extend(
         links_named(&event.links)
@@ -1022,6 +1025,58 @@ fn released_lines(labels: &Labels, released: &PauseReleased) -> Vec<FieldLine> {
     if let Some(code) = &released.failure {
         let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());
         lines.push(field(labels, "cause_code", words, code.clone()));
+    }
+    lines
+}
+
+/// One of a live view's two records (`live_view_record`; Runtime live view S5, `ledger` 20), in a
+/// few words after its row's event name: that a view of the device opened, or that one ended, and
+/// how when the page carries the record whole. Its name and level stay the Runtime's.
+fn live_view_short(labels: &Labels, record: &LiveViewRecord) -> String {
+    match record {
+        LiveViewRecord::Opened { .. } => labels.live_view_opened.to_owned(),
+        LiveViewRecord::Ended(None) => labels.live_view_ended.to_owned(),
+        LiveViewRecord::Ended(Some(end)) => {
+            fill(labels.live_view_ended_as, &[labels.live_view_end(&end.end)])
+        }
+    }
+}
+
+/// The same record's detail: what it is and how it pairs with the other, by the request ID on the
+/// lines below. When the page carries the record whole, the view's number and, of an end, how it
+/// ended, the channel its open came on and its frame counts; when it does not, as the window's
+/// pages never do, that they are not on the page. The two counts kept for the frames taken for an
+/// idle view, which no Runtime writes yet, are not shown.
+fn live_view_lines(labels: &Labels, record: &LiveViewRecord) -> Vec<FieldLine> {
+    let detail = match record {
+        LiveViewRecord::Opened { .. } => labels.live_view_opened_detail,
+        LiveViewRecord::Ended(_) => labels.live_view_ended_detail,
+    };
+    let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), "runtime.live_view")];
+    match record {
+        LiveViewRecord::Opened { view_id: Some(view_id) } => {
+            lines.push(field(labels, "view_id", view_id.to_string(), ""));
+        }
+        LiveViewRecord::Ended(Some(end)) => {
+            lines.push(field(labels, "view_id", end.view_id.to_string(), ""));
+            let words = labels.live_view_end(&end.end).to_owned();
+            lines.push(field(labels, "live_view_end", words, end.end.clone()));
+            if let Some(channel) = &end.channel {
+                let (words, raw) = match &end.via {
+                    Some(via) => (
+                        format!("{} · {}", labels.source(channel), labels.source(via)),
+                        format!("{channel} · {via}"),
+                    ),
+                    None => (labels.source(channel).to_owned(), channel.clone()),
+                };
+                lines.push(field(labels, "live_view_channel", words, raw));
+            }
+            lines.push(field(labels, "frames_delivered", end.frames_delivered.to_string(), ""));
+            lines.push(field(labels, "frames_dropped", end.frames_dropped.to_string(), ""));
+        }
+        LiveViewRecord::Opened { view_id: None } | LiveViewRecord::Ended(None) => {
+            lines.push(field(labels, "facts_detail", labels.live_view_page_short.to_owned(), ""));
+        }
     }
     lines
 }
@@ -1453,6 +1508,9 @@ fn event_item(labels: &Labels, state: &LedgerState, event: &ProjectedEvent, fold
         .or_else(|| runtime_notice(event).map(|notice| notice_short(labels, &notice).to_owned()))
         // #524 510a: a client action says which control it was.
         .or_else(|| client_control(event).map(|control| control_words(labels, control)))
+        // A live view's two records (`ledger` 20) say which they are, and an end how it ended when
+        // the page carries it.
+        .or_else(|| live_view_record(event).map(|record| live_view_short(labels, &record)))
         // #524 510b: a lifecycle record says its phase, on a page that asked for it.
         .or_else(|| lifecycle_phase(event).map(|phase| phase_words(labels, &phase)))
         // Workflow #515 ACIPB-WIRE: an input an ACIPB touch refused says that nothing was pressed.
