@@ -367,7 +367,7 @@ pub enum Told {
     /// host's and never the program's (`install-cli.md:2959-2961`).
     HostFolder { path: Option<String> },
     /// The declaration leaves the folder `name` to the caller and it may not be left out, which the
-    /// console never gives (`--dir <name>`, `required`; `lab-operations.json:4490`).
+    /// console never gives (`--dir <name>`, `required`; `lab-operations.json:4512`).
     FolderAsked { name: String },
     /// Any other, by its code.
     Other { code: String },
