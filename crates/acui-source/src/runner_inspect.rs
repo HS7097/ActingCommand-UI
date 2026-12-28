@@ -59,10 +59,10 @@ use crate::runner_change::{
 /// The row (`lab-operations.json:4483`).
 pub const INSPECT_ROW: &str = "external-runner inspect";
 
-/// The first `actingd-config` revision whose Runtime the step is offered with: 0.12.197's
-/// (`contracts/component-interfaces.md:177`). The row came with 0.12.196 (revision 75,
-/// `component-interfaces.md:176`; `install-cli.md:2817`); the coordinator's gate for the step is 76.
-pub const INSPECT_REVISION: u64 = 76;
+/// The first `actingd-config` revision whose Runtime the step is offered with: 0.12.196's
+/// (`contracts/component-interfaces.md:176`), which brought the row (`install-cli.md:2817`) and an
+/// `external-runner add` that finds the declaration itself when given only the program's folder.
+pub const INSPECT_REVISION: u64 = 75;
 
 /// The bound at which `help` is ended: it reads only the table its build embeds.
 const HELP_TIMEOUT: Duration = Duration::from_secs(120);
@@ -646,8 +646,8 @@ mod tests {
     }
 
     #[test]
-    fn the_step_is_offered_from_revision_76_and_only_with_the_row_listed() {
-        assert!(!offered(Some(75), true), "0.12.196 has the row, the gate is 76");
+    fn the_step_is_offered_from_revision_75_and_only_with_the_row_listed() {
+        assert!(!offered(Some(74), true), "0.12.195 has no inspect and wants a declaration");
         assert!(offered(Some(INSPECT_REVISION), true) && offered(Some(77), true));
         assert!(!offered(Some(77), false), "a Lab without the row");
         assert!(!offered(None, true), "a revision not read");

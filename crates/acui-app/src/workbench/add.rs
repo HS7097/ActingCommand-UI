@@ -82,7 +82,7 @@
 //! the program's own folder, and that one copy serves one application): once an add of this console
 //! ends with its application in the configuration, the same as the undo is offered for, the panel
 //! asks on a thread of its own whether the step is offered (`acui_source::runner_inspect::read_gate`:
-//! the root's Lab lists `external-runner inspect` and the Runtime declares `actingd-config` 76); below
+//! the root's Lab lists `external-runner inspect` and the Runtime declares `actingd-config` 75); below
 //! that nothing of it shows, and when that cannot be told it says why in amber. Offered, under the
 //! heading 「再挂一个外部程序（可选）」, 「选程序自己的文件夹…」 opens the folder dialog for the
 //! program's own folder, and the folder picked is looked at at once (`run_inspect`, `external-runner inspect <folder> --instance <alias>`, which writes
