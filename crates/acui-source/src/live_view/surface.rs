@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::time::Instant;
 
+use acui_rows::code;
 use actingcommand_live_view_surface::{
     EndWord, FpsCapReason, FrameRead, FrameSource, HeaderRead, PauseWord, SurfaceName,
     SurfaceReader, ViewState, ViewStatus,
@@ -13,10 +14,11 @@ use actingcommand_live_view_surface::{
 use actingcommand_runtime_client::RuntimeClient;
 
 use super::{
-    connect, request, runtime_takes_views, Beat, CapReason, HeartbeatWatch, LeaseClock, LiveEnd,
-    LiveFrameRead, LivePause, LiveSource, LiveState, LiveStatus, NotOpened, Opened, TTL_MS,
+    connect, request, runtime_takes_views, state_read, Beat, CapReason, HeartbeatWatch, LeaseClock,
+    LiveEnd, LiveFrameRead, LivePause, LiveSource, LiveState, LiveStatus, NotOpened, Opened, TTL_MS,
 };
-use crate::ClientFailure;
+use crate::reads_45::Reads45;
+use crate::{runtime_client_revision, ClientFailure};
 
 /// One view the console opened and follows: dropped, its connection closes and the Runtime ends
 /// the view (`connection_closed`); [`LiveView::close`] ends it first.
@@ -27,6 +29,9 @@ pub struct LiveView {
     lease: LeaseClock,
     heartbeat: HeartbeatWatch,
     shown: Option<u64>,
+    /// Runtime 0.12.198: the Runtime of this view's owner epoch declares `runtime-client` 45, so
+    /// the run a frame is of and the deadline of the run the view follows are read.
+    reads_45: bool,
 }
 
 /// What one beat of a view found.
@@ -41,10 +46,18 @@ pub enum Tick {
 
 impl LiveView {
     /// Opens a view of the device of the application `alias` and maps its surface. Nothing is
-    /// sent to a Runtime that does not take views (`runtime_takes_views`).
-    pub fn open(root: &Path, alias: &str, now: Instant) -> Result<Self, NotOpened> {
+    /// sent to a Runtime that does not take views (`runtime_takes_views`). Whether the values of
+    /// `runtime-client` 45 are read is judged by `reads_45`, once per owner epoch.
+    pub fn open(
+        root: &Path,
+        alias: &str,
+        now: Instant,
+        reads_45: &mut Reads45,
+    ) -> Result<Self, NotOpened> {
         runtime_takes_views()?;
         let client = connect(root)?;
+        let epoch = code(&client.runtime_info().owner_epoch());
+        let reads_45 = reads_45.asks(&epoch, runtime_client_revision);
         let opened = client
             .open_live_view(alias, request())
             .map_err(|error| NotOpened::Refused(ClientFailure::from(error)))?;
@@ -77,6 +90,7 @@ impl LiveView {
             lease: LeaseClock::new(TTL_MS, now),
             heartbeat: HeartbeatWatch::new(now),
             shown: None,
+            reads_45,
         })
     }
 
@@ -104,7 +118,9 @@ impl LiveView {
             Ok(HeaderRead::NotRead) => return Ok(Tick::NotRead),
             Err(error) => return Err(NotOpened::Surface(format!("header: {error:?}"))),
         };
-        let status = status_of(&header.status, header.frames_delivered, header.frames_dropped);
+        let mut status =
+            status_of(&header.status, header.frames_delivered, header.frames_dropped);
+        status.state = state_read(status.state, self.reads_45);
         let beat = self.heartbeat.see(header.heartbeat_unix_ms, now);
         let mut frame = None;
         if super::wants_frame(header.latest_frame_seq, self.shown) {
@@ -121,6 +137,7 @@ impl LiveView {
                         device_height: read.meta.device.height(),
                         session_alias: read.meta.session_alias.clone(),
                         from_stream: read.meta.source == FrameSource::Stream,
+                        run_id: read.meta.run_id.filter(|_| self.reads_45).map(|run| run.text()),
                         pixels: read.pixels,
                     });
                 }

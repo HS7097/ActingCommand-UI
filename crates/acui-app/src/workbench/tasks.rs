@@ -36,7 +36,7 @@
 
 use std::collections::BTreeMap;
 
-use acui_source::workbench::lift as pause_lift;
+use acui_source::workbench::lift::{self as pause_lift, HeldTasks};
 use acui_source::workbench::pack::{self, PackState, PackStates};
 use acui_source::workbench::{
     ActivityKind, DispatchStage, InstanceLive, RecordNotes, TaskRow, TasksEntry, TasksRead,
@@ -44,13 +44,16 @@ use acui_source::workbench::{
 use acui_source::ClientFailure;
 
 use super::card::{Down, Line, ReasonClass};
-use super::lift::{LiftSaid, LiftsNow};
+use super::lift::{runner_task_key, LiftSaid, LiftsNow};
 use super::switch::SwitchSaid;
 use super::tools::{NameTable, PackTable, PackUi};
 use crate::strings::Language;
 
 /// The Runtime's own task of reading an account's data (`_fact_refresh`, a reserved task id).
 const FACT_REFRESH: &str = "_fact_refresh";
+/// The reason of a task a failure holds paused, which a held task the Runtime's own list names
+/// without a candidate row of it says (the card's and the list's `Suspended`).
+const TASK_PAUSED: &str = pause_lift::TASK_PAUSED;
 /// How a read of the list is refused when its answer is larger than one frame, and when the
 /// Runtime has no such account.
 const TOO_LARGE: &str = "runtime_schedule_explanation_too_large_for_frame";
@@ -104,6 +107,18 @@ pub struct TaskList {
     /// The rows are those kept from before the list followed another account, and a read of
     /// them is out: the list says it is refreshing.
     pub refreshing: bool,
+    /// Runtime 0.12.198: what the list says above its rows of the Runtime's own list of held tasks
+    /// (`runtime-client` 45), while it read one that holds any.
+    pub paused: Option<PausedNote>,
+}
+
+/// Runtime 0.12.198: the note above the rows while the Runtime's own list of held tasks holds any:
+/// after a package changed, a held row stays until its task runs to a success or a failure once
+/// more (75bcaa34 `contracts/policy-suspension.md:1826-1830`); and, where the Runtime held back rows
+/// past its bound, how many it listed (`listed`) of how many (`total`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PausedNote {
+    pub cut: Option<(usize, u32)>,
 }
 
 /// What the list says of its switches above its rows (UI-3f2), by what their read left.
@@ -164,10 +179,16 @@ pub struct PackRow {
 /// that lifted one or found one held no more (`LiftSaid::stale_before`). It can be pressed but
 /// while a press of the account is out. What its last press came to shows either way. `count`:
 /// how many held tasks a press releases, which the button says when it is more than one.
+///
+/// Runtime 0.12.198, of a Runtime that declares `runtime-client` 45: the held tasks are those of
+/// the Runtime's own list (`TasksRead::paused`), which holds a task whatever gate stands in front
+/// of it, so a package whose candidates another gate holds shows its held tasks too; `gone`: how
+/// many of them the catalog in use no longer has, which no press releases and the row says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiftSlot {
     pub shown: bool,
     pub count: usize,
+    pub gone: usize,
     pub enabled: bool,
     pub said: Option<LiftSaid>,
 }
@@ -194,10 +215,14 @@ pub struct PackSwitch {
     pub said: Option<SwitchSaid>,
 }
 
-/// A task under the account itself: by its id, or the Runtime's reading task by words.
+/// A task under the account itself: by its id, or the Runtime's reading task by words. Runtime
+/// 0.12.198: a held task of the Runtime's own list whose package is not known (one renamed since,
+/// held under its old id, or one gone from the catalog) has its own "Release (Checked)" here, a
+/// press of it named by its key (`runner_task_key`).
 pub struct TaskLine {
     pub task: TaskName,
     pub said: TaskSaid,
+    pub lift: Option<(String, LiftSlot)>,
 }
 
 pub enum TaskName {
@@ -305,7 +330,14 @@ pub fn view(listing: Listing<'_>) -> TasksView {
     let Some(entry) = &read.entry else {
         return TasksView::NotInTable;
     };
-    let (rows, unmatched) = pack_rows(&listing, entry, evaluated_at);
+    // Runtime 0.12.198: the Runtime's own list of held tasks, by package, where it was read.
+    let held = read.paused.as_ref().map(|paused| {
+        pause_lift::held_tasks(paused, |task| package_of(listing.packs, task).map(str::to_owned))
+    });
+    let paused = read.paused.as_ref().filter(|paused| paused.total > 0).map(|paused| PausedNote {
+        cut: paused.cut().then_some((paused.rows.len(), paused.total)),
+    });
+    let (rows, unmatched) = pack_rows(&listing, entry, evaluated_at, held.as_ref());
     let switches = match listing.switches {
         SwitchesNow::Reading => SwitchesNote::Reading,
         SwitchesNow::Unsupported => SwitchesNote::Unsupported,
@@ -322,6 +354,7 @@ pub fn view(listing: Listing<'_>) -> TasksView {
         fold_open: listing.fold_open,
         switches,
         refreshing: listing.refreshing,
+        paused,
     })
 }
 
@@ -340,12 +373,15 @@ fn unreadable(failure: Option<&ClientFailure>) -> Unreadable {
 }
 
 /// The packages' rows, in the order each first comes (the package run now, the selected task's,
-/// the candidates', then those only the switches' view names), and the tasks no package was found
-/// for; each row's lift as of the evaluation at `evaluated_at`.
+/// the candidates', then those only the switches' view names, then those only a held task names),
+/// and the tasks no package was found for; each row's lift as of the evaluation at
+/// `evaluated_at`, by the Runtime's own list of held tasks where it was read (`held`), else by
+/// the candidates' reasons.
 fn pack_rows(
     listing: &Listing<'_>,
     entry: &TasksEntry,
     evaluated_at: u64,
+    held: Option<&HeldTasks>,
 ) -> (Vec<PackRow>, Vec<TaskLine>) {
     let packs = listing.packs;
     // By package, its candidate rows in the Runtime's order.
@@ -369,7 +405,7 @@ fn pack_rows(
             Some(package) => (Some(package), said),
             None => {
                 let task = task_name(&selected.task_id);
-                unmatched.push(TaskLine { task, said: said.clone() });
+                unmatched.push(TaskLine { task, said: said.clone(), lift: None });
                 (None, said)
             }
         }
@@ -385,13 +421,34 @@ fn pack_rows(
             }
             None => {
                 let task = task_name(&row.task_id);
-                unmatched.push(TaskLine { task, said: reason_said(row) });
+                unmatched.push(TaskLine { task, said: reason_said(row), lift: None });
             }
         }
     }
     if let SwitchesNow::Read { states, .. } = listing.switches {
         for state in &states.packages {
             place(&mut found, &state.package_id);
+        }
+    }
+    // Runtime 0.12.198: a package whose held tasks another gate keeps from the candidates has a
+    // row all the same; a held task whose package is not known stands under the account itself.
+    if let Some(held) = held {
+        for package in held.packages.keys() {
+            place(&mut found, package);
+        }
+        for task in &held.unplaced {
+            let lift = held_alone(listing.lifts, task, evaluated_at, listing.refreshing);
+            let line = unmatched
+                .iter_mut()
+                .find(|line| matches!(&line.task, TaskName::Id(id) if *id == task.task_id));
+            match line {
+                Some(line) => line.lift = Some(lift),
+                None => unmatched.push(TaskLine {
+                    task: task_name(&task.task_id),
+                    said: held_said(),
+                    lift: Some(lift),
+                }),
+            }
         }
     }
     let rows = found
@@ -406,15 +463,24 @@ fn pack_rows(
                 .filter(|(of, _)| *of == Some(package.as_str()))
                 .map(|(_, said)| said);
             let records = RecordNotes::of(&tasks);
+            let held_here = held.and_then(|held| held.packages.get(&package));
             let (said, also, more) = match running.or(chosen) {
                 Some(said) => (said.clone(), Vec::new(), false),
+                // Only the Runtime's own list of held tasks names it: another gate holds its
+                // candidates, and a task of it is held besides.
+                None if tasks.is_empty() && held_here.is_some_and(|of| !of.offered.is_empty()) => {
+                    (held_said(), Vec::new(), false)
+                }
                 // Only the switches' view names it.
                 None if tasks.is_empty() => (TaskSaid::NotDecided, Vec::new(), false),
                 None => reasons(&tasks),
             };
             let facts = packs.and_then(|packs| packs.pack(&package));
             let switch = switch_slot(listing.switches, &package);
-            let lift = lift_slot(listing.lifts, &package, &tasks, evaluated_at, listing.refreshing);
+            let lift = match held {
+                Some(_) => held_slot(listing.lifts, &package, held_here, evaluated_at, listing.refreshing),
+                None => lift_slot(listing.lifts, &package, &tasks, evaluated_at, listing.refreshing),
+            };
             PackRow {
                 irreversible: facts.is_some_and(|facts| facts.irreversible),
                 risky: facts.and_then(|facts| facts.ui.as_ref()).is_some_and(|ui| ui.risky),
@@ -462,7 +528,54 @@ fn lift_slot(
     let said = lifts.said.and_then(|said| said.get(package)).cloned();
     let count = tasks.iter().filter(|row| pause_lift::offered(&row.task_id, &row.why)).count();
     let stale = said.as_ref().is_some_and(|said| said.stale_before(evaluated_at));
-    LiftSlot { shown: count > 0 && !stale, count, enabled: !lifts.busy && !refreshing, said }
+    LiftSlot { shown: count > 0 && !stale, count, gone: 0, enabled: !lifts.busy && !refreshing, said }
+}
+
+/// Runtime 0.12.198: the lift of `package`'s row by the Runtime's own list of held tasks, its tasks
+/// there `held` ([`LiftSlot`]): the button for those the catalog in use still has, and how many it
+/// no longer has.
+fn held_slot(
+    lifts: LiftsNow<'_>,
+    package: &str,
+    held: Option<&pause_lift::PackageHeld>,
+    evaluated_at: u64,
+    refreshing: bool,
+) -> LiftSlot {
+    let said = lifts.said.and_then(|said| said.get(package)).cloned();
+    let (count, gone) = held.map_or((0, 0), |held| (held.offered.len(), held.gone));
+    let stale = said.as_ref().is_some_and(|said| said.stale_before(evaluated_at));
+    LiftSlot { shown: count > 0 && !stale, count, gone, enabled: !lifts.busy && !refreshing, said }
+}
+
+/// Runtime 0.12.198: the lift of a held task whose package is not known, alone, named by its key
+/// (`runner_task_key`): offered while the catalog in use has it, said to be gone from it otherwise.
+fn held_alone(
+    lifts: LiftsNow<'_>,
+    task: &pause_lift::UnplacedHeld,
+    evaluated_at: u64,
+    refreshing: bool,
+) -> (String, LiftSlot) {
+    let key = runner_task_key(&task.task_id);
+    let said = lifts.said.and_then(|said| said.get(&key)).cloned();
+    let stale = said.as_ref().is_some_and(|said| said.stale_before(evaluated_at));
+    let (count, gone) = if task.in_catalog { (1, 0) } else { (0, 1) };
+    let slot = LiftSlot {
+        shown: count > 0 && !stale,
+        count,
+        gone,
+        enabled: !lifts.busy && !refreshing,
+        said,
+    };
+    (key, slot)
+}
+
+/// What a held task with no candidate row of it says: held paused, as a candidate of it would.
+fn held_said() -> TaskSaid {
+    TaskSaid::Reason {
+        class: ReasonClass::of(TASK_PAUSED, None, None),
+        why: TASK_PAUSED.to_owned(),
+        wake: None,
+    }
 }
 
 /// Where `package` is in `found`, put at its end the first time.

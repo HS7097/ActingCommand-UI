@@ -160,7 +160,9 @@ pub enum LiveState {
     Live,
     /// Work holds the device and its backend gives no second reader: frames come only when the
     /// work takes one. `until_unix_ms`: the work's host deadline, an upper bound, never an
-    /// estimate of when it ends.
+    /// estimate of when it ends; since Runtime 0.12.198 (`runtime-client` 45) written while a run
+    /// holds the device too, and read only of a Runtime whose manifest declares 45
+    /// ([`crate::reads_45`]). The run may end a little after it: it is no hard deadline.
     FollowingWork { until_unix_ms: Option<u64> },
     /// `until_unix_ms`: for `CaptureFailed`, the next try.
     Paused { pause: LivePause, until_unix_ms: Option<u64> },
@@ -210,6 +212,32 @@ pub struct LiveFrameRead {
     /// application of the device may have.
     pub session_alias: Option<String>,
     pub from_stream: bool,
+    /// Runtime 0.12.198 (`runtime-client` 45; 75bcaa34 live-view-surface `layout.rs:178-184`): the
+    /// run that took the frame, the text of its identifier as the ledger's records spell it, read
+    /// out of the slot's bytes 404 to 439 (all zero for none: a frame no run took, a stream's, one
+    /// of a Runtime before 0.12.198). Read only of a Runtime whose manifest declares 45.
+    pub run_id: Option<String>,
+}
+
+/// Runtime 0.12.198: of a view's state as its surface says it, what the console takes of the Runtime
+/// of its owner epoch: the deadline of the run a view follows only where that Runtime declares
+/// `runtime-client` 45 (`reads_45`), as every value of that revision; every other state as it is.
+pub fn state_read(state: LiveState, reads_45: bool) -> LiveState {
+    match state {
+        LiveState::FollowingWork { until_unix_ms } => {
+            LiveState::FollowingWork { until_unix_ms: until_unix_ms.filter(|_| reads_45) }
+        }
+        other => other,
+    }
+}
+
+/// Runtime 0.12.198: when the run a view follows is due to end, by its host's deadline, where the
+/// state says one: a time to say "about", never a hard end.
+pub fn following_until(state: LiveState) -> Option<u64> {
+    match state {
+        LiveState::FollowingWork { until_unix_ms } => until_unix_ms,
+        LiveState::Live | LiveState::Paused { .. } | LiveState::Ended { .. } => None,
+    }
 }
 
 /// Why no view was opened, or why an open view stopped: the console keeps to its stored picture

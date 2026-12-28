@@ -100,12 +100,14 @@ pub enum LiveNow {
 }
 
 /// The frame of the live view shown: when it was taken, which application's session took it
-/// (any of the device's may have), and its size.
+/// (any of the device's may have), its size, and (Runtime 0.12.198, `runtime-client` 45) the run
+/// that took it, when the surface names one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveFrameSeen {
     pub captured_at_ms: u64,
     pub session_alias: Option<String>,
     pub size: (u32, u32),
+    pub run_id: Option<String>,
 }
 
 /// Why the live view is down, and the stored picture shows instead.

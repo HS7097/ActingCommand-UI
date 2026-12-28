@@ -109,7 +109,7 @@ use actingcommand_contract::{
     RuntimeErrorCode, RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot,
     RuntimeInstanceStatus, RuntimeReceipt, RuntimeReceiptState, RuntimeResult,
     RuntimeScheduleExplanation, RuntimeStartReport, ScheduleCandidateEligibility,
-    ScheduleDispatchState, ScheduleExplanationInstance, SchedulingPauseMode,
+    ScheduleDispatchState, ScheduleExplanationInstance, SchedulePausedTasks, SchedulingPauseMode,
     SchedulingPauseReason, SchedulingPauseScope, CONFIG_OVERRIDES_FACT_KEY,
     CONFIG_PARAMETERS_FACT_PREFIX,
     LEDGER_WRITER_REPLY_WAIT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
@@ -347,6 +347,11 @@ pub struct ReadLane {
     /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
     /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
     config_revision: Option<(String, u64)>,
+    /// Runtime 0.12.198: whether the task list asks for the paused tasks too
+    /// (`ScheduleExplanation.with_paused_tasks`), judged once per owner epoch: the manifest beside
+    /// the Runtime's programs declares `runtime-client` 45 or later, and the Runtime of that epoch
+    /// did not end the connection on it ([`crate::reads_45::Reads45`]).
+    paused_tasks: crate::reads_45::Reads45,
     /// The steps of the last goal read on this lane, each with how long it took in ms and how
     /// many pages it asked for, for the log ([`Self::goal_steps_line`]).
     goal_steps: Vec<(&'static str, u64, u64)>,
@@ -399,6 +404,7 @@ impl ReadLane {
             fact_prefixes: None,
             pending_move: None,
             config_revision: None,
+            paused_tasks: crate::reads_45::Reads45::default(),
             goal_steps: Vec::new(),
         }
     }
@@ -546,11 +552,26 @@ impl ReadLane {
         }
     }
 
+    /// Runtime 0.12.198: of a Runtime whose manifest declares `runtime-client` 45, the list asks for
+    /// the paused tasks of `alias` too, so a held task is listed whatever gate stands in front of
+    /// it. One that still ends the connection on the member is not asked for them again in its
+    /// owner epoch, and the list is read now without them, on a new connection.
     fn ask_tasks(&mut self, alias: &str) -> Result<TasksRead, NoConnection> {
         let client = self.connection()?;
         let epoch = code(&client.runtime_info().owner_epoch());
-        match client.schedule_explanation(Some(alias), true) {
+        let paused = self.paused_tasks.asks(&epoch, crate::runtime_client_revision);
+        let read = if paused {
+            client.schedule_explanation_with_paused_tasks(Some(alias), true)
+        } else {
+            client.schedule_explanation(Some(alias), true)
+        };
+        match read {
             Ok(explanation) => Ok(tasks_read(epoch, alias, &explanation)),
+            Err(error) if paused && pack::view_unsupported(&error).is_some() => {
+                self.settled(error);
+                self.paused_tasks.refused(&epoch);
+                self.ask_tasks(alias)
+            }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }
     }
@@ -2967,6 +2988,47 @@ pub struct TasksRead {
     pub alias: String,
     pub evaluated_at: Option<u64>,
     pub entry: Option<TasksEntry>,
+    /// Runtime 0.12.198 (`runtime-client` 45): every task a pause holds on the instance, whatever
+    /// gate the evaluation stopped at first, and before any evaluation too; none when not asked
+    /// (a Runtime whose manifest does not declare 45, [`crate::reads_45`]).
+    pub paused: Option<PausedTasks>,
+}
+
+/// Runtime 0.12.198 (`runtime-client` 45; 75bcaa34 contract `runtime/schedule_explanation.rs:
+/// 130-180`, `contracts/policy-suspension.md:1798-1830`): the tasks a pause holds on
+/// one instance, as `ScheduleExplanation{with_paused_tasks}` answers them, read from the memory the
+/// scheduler judges by. At most 256 rows, by task; `total` counts them all, so the list was cut
+/// where it is greater than the rows. A row stays while the pause holds: one a changed package will
+/// let go stays until its task runs to a success or a failure once more, and one whose task the
+/// catalog no longer has stays too (`in_catalog` false).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedTasks {
+    pub rows: Vec<PausedTask>,
+    pub total: u32,
+}
+
+impl PausedTasks {
+    /// The Runtime held back rows past its bound.
+    pub fn cut(&self) -> bool {
+        u32::try_from(self.rows.len()).map_or(true, |rows| rows < self.total)
+    }
+}
+
+/// One task a pause holds. Its dispatch's id stays here: a lift names the task alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedTask {
+    pub task_id: String,
+    /// The catalog in use still gives this application the task, under this id or under one that
+    /// continues it (a renamed task) and that this pause holds: a lift of it does something. False:
+    /// no task of the application is held by it any more, so no lift is offered.
+    pub in_catalog: bool,
+    /// Why it paused it, a word of `pause_cause`; absent when the Runtime no longer holds the
+    /// record it is read from.
+    pub cause: Option<String>,
+    /// The failure's code, absent for a spelling the catalog does not register.
+    pub failure: Option<String>,
+    /// When the settlement that paused it was, by the Runtime's clock.
+    pub since_unix_ms: Option<u64>,
 }
 
 /// The instance's entry: its earliest wake, the task selected for it, and its candidate rows in
@@ -4078,6 +4140,28 @@ fn tasks_read(epoch: String, alias: &str, explanation: &RuntimeScheduleExplanati
             .iter()
             .find(|entry| entry.instance_alias == alias)
             .map(tasks_entry),
+        paused: explanation.paused_tasks.as_ref().map(|paused| paused_tasks(alias, paused)),
+    }
+}
+
+/// Runtime 0.12.198: the answer's paused tasks of `alias`, in its order. The client has refused a
+/// list that names another instance (runtime-client `client.rs:1692-1712` at 75bcaa34); one row of
+/// another would be left out here all the same.
+fn paused_tasks(alias: &str, paused: &SchedulePausedTasks) -> PausedTasks {
+    PausedTasks {
+        rows: paused
+            .tasks
+            .iter()
+            .filter(|row| row.instance_alias == alias)
+            .map(|row| PausedTask {
+                task_id: row.task_id.clone(),
+                in_catalog: row.in_catalog,
+                cause: row.pause_cause.clone(),
+                failure: row.failure_code.as_ref().map(|code| code.as_str().to_owned()),
+                since_unix_ms: row.since_unix_ms,
+            })
+            .collect(),
+        total: paused.tasks_total,
     }
 }
 
@@ -5387,6 +5471,71 @@ mod tests {
             notice_of(&bare.codes_only()),
             Some(RuntimeNotice::CapacityGateClosed { purposes: Vec::new() })
         );
+    }
+
+    /// Runtime 0.12.198 (`runtime-client` 45): the paused tasks of the answer to a list asked with
+    /// them are read in its order, each with whether the catalog in use still has it, why and since
+    /// when it is held; a row of another instance is left out; an answer not asked for them has
+    /// none, and the evaluation's own rows stand beside them, before any evaluation too.
+    #[test]
+    fn the_paused_tasks_of_an_answer_are_read_in_its_order() {
+        let answer: super::RuntimeScheduleExplanation = serde_json::from_value(serde_json::json!({
+            "instances": [],
+            "paused_tasks": {
+                "tasks": [
+                    {
+                        "instance_alias": "inst-a",
+                        "task_id": "daily.a",
+                        "in_catalog": true,
+                        "decision_id": "decision-1",
+                        "pause_cause": "repeated_failure",
+                        "failure_code": "instance_unavailable_probe_failed",
+                        "since_unix_ms": 1_766_000_000_000_u64,
+                    },
+                    {
+                        "instance_alias": "inst-a",
+                        "task_id": "event.old",
+                        "in_catalog": false,
+                        "decision_id": "decision-2",
+                    },
+                    {
+                        "instance_alias": "inst-b",
+                        "task_id": "daily.a",
+                        "in_catalog": true,
+                        "decision_id": "decision-3",
+                    },
+                ],
+                "tasks_total": 3,
+            },
+        }))
+        .expect("an answer's form");
+        let read = super::tasks_read("epoch-a".to_owned(), "inst-a", &answer);
+        assert_eq!((read.evaluated_at, read.entry), (None, None));
+        let paused = read.paused.expect("asked with the paused tasks");
+        assert_eq!(
+            paused.rows,
+            [
+                super::PausedTask {
+                    task_id: "daily.a".to_owned(),
+                    in_catalog: true,
+                    cause: Some("repeated_failure".to_owned()),
+                    failure: Some("instance_unavailable_probe_failed".to_owned()),
+                    since_unix_ms: Some(1_766_000_000_000),
+                },
+                super::PausedTask {
+                    task_id: "event.old".to_owned(),
+                    in_catalog: false,
+                    cause: None,
+                    failure: None,
+                    since_unix_ms: None,
+                },
+            ]
+        );
+        // The other instance's row is not this list's; the total is the Runtime's.
+        assert_eq!(paused.total, 3);
+        let unasked: super::RuntimeScheduleExplanation =
+            serde_json::from_value(serde_json::json!({"instances": []})).expect("an answer's form");
+        assert_eq!(super::tasks_read("epoch-a".to_owned(), "inst-a", &unasked).paused, None);
     }
 
     /// Runtime 0.12.198 (`actingd-config` 77, 75bcaa34 `contracts/component-interfaces.md:178`):

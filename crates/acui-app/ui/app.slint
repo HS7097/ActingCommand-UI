@@ -168,7 +168,9 @@ export enum TaskTone { plain, accent, warning }
 // switch here; what its last press came to, red when that failed and amber when it asks to look
 // again. "Release (Checked)" of its held tasks (Runtime 0.12.183): whether it shows, its words
 // (how many it releases when more than one), whether it can be held, and what its last press
-// came to, coloured as a switch's.
+// came to, coloured as a switch's; and (Runtime 0.12.198) in grey that a held task of it is no
+// longer in the catalog in use (`lift-gone`). A task under the account's own line has one too when
+// it is a held task whose package is not known, its press named by its key (`package`).
 export struct TaskRowData {
     heading: string,
     name: string,
@@ -196,6 +198,7 @@ export struct TaskRowData {
     lift-said: string,
     lift-failed: bool,
     lift-warning: bool,
+    lift-gone: string,
 }
 
 // Above the list's rows, in words: what it says instead of them, red or amber when that says a
@@ -204,7 +207,9 @@ export struct TaskRowData {
 // whether the names cannot be read, and whether not every task is listed; whether the account's
 // own line of tasks without a package shows, whether it is open, and whether its note on why goes
 // with it: not when it holds only the Runtime's own reading task, which is no package's on any
-// configuration.
+// configuration. Runtime 0.12.198: while the Runtime's own list of held tasks holds any, in grey that
+// a held row stays after a package changed until its task runs to a result once more
+// (`paused-note`), and that the list was cut (`paused-cut`).
 export struct TaskListData {
     instead: string,
     instead-failed: bool,
@@ -218,6 +223,8 @@ export struct TaskListData {
     fold-shown: bool,
     fold-open: bool,
     fold-note: bool,
+    paused-note: string,
+    paused-cut: string,
 }
 
 // What one line of the Goals tab is: an entry, a group's title, or a note's words.
@@ -3568,6 +3575,15 @@ component TaskLineView {
             failed: root.line.lift-failed;
             warning: root.line.lift-warning;
         }
+        // Runtime 0.12.198: a held task the catalog in use no longer has, which no press releases.
+        if root.line.lift-gone != "": Text {
+            text: root.line.lift-gone;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
     }
 }
 
@@ -3634,6 +3650,22 @@ component TaskList {
             min-height: self.preferred-height;
             vertical-stretch: 0;
         }
+        if root.data.paused-note != "": Text {
+            text: root.data.paused-note;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
+        if root.data.paused-cut != "": Text {
+            text: root.data.paused-cut;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
         if root.data.fold-shown: HorizontalLayout {
             alignment: start;
             SkinSegment {
@@ -3654,6 +3686,9 @@ component TaskList {
         }
         for item in root.fold-lines: TaskLineView {
             line: item;
+            lift-held => {
+                root.lift-held(item.package);
+            }
         }
         for item in root.rows: TaskLineView {
             line: item;
