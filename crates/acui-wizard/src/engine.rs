@@ -22,13 +22,13 @@
 //! (`help adopt`) whether its `adopt` takes `--mcp`, laying the Tools for it first as the phone
 //! page does when they are not laid yet (and taking them as laid before the install from then
 //! on); a Lab that does not stops the install there, the entries never laid unasked. Step 2 then
-//! leaves the Tools' two MCP programs out, step 9 runs `adopt --mcp false`, and what a failure
+//! leaves the Tools' two MCP programs out, step 10 runs `adopt --mcp false`, and what a failure
 //! tells a person to do ([`cleanup`]) names no command line of the Lab. The Tools laid before
 //! the install never hold the two programs, whatever is chosen later: step 2 lays them into the
 //! same folder when the entries are chosen.
 //!
 //! A phone's instance is bound to its phone in step 7, between the configuration's candidate
-//! (step 6) and its check (step 9), which refuses a phone without a binding
+//! (step 6) and its check (step 8), which refuses a phone without a binding
 //! (`device_binding_missing`): the root's own Lab binds each by the device key the phone page
 //! listed it with, under the same run's key salt ([`Request::key_salt`]), against the candidate
 //! (`devices`). The bind writes in the state root `<root>\state`, which step 1 created empty: its
@@ -39,13 +39,23 @@
 //! binds left there, every entry of `private` read back after each whatever it answered, and a
 //! bind left running that may still write there ([`Left::bindings`]).
 //!
-//! The external runners the plan names (MAA, MaaFramework: programs the person placed, nothing
-//! downloaded) are registered into the same candidate in step 8, after the phones and before the
-//! check, by the root's own Lab ([`crate::runners`]): asked first whether its `external-runner add`
-//! takes a candidate, then for each a plan and the change carrying the plan's digest. Each change
-//! keeps the candidate as it was beside it, `actingd.config.json.part.prev-<ms>`, in the root; the
-//! check reads the candidate with every runner in it, and the first start takes them with the
-//! rest of the configuration.
+//! The external programs the plan gives its applications (MAA: programs the person placed,
+//! nothing downloaded; [`crate::runners`]) are attached in step 9, right after the check has put
+//! the configuration in place and before the root is handed over, by the root's own Lab: asked
+//! first whether its rows take what the step needs, it places the host the install set carries for
+//! each game concerned (`external-runner host place`, into `<root>\runner-hosts`), which it can do
+//! only in a root whose configuration names its state root, the reason the step comes after the
+//! check; then, against a candidate, for each application its folder looked at (`inspect`), a plan
+//! and the change carrying the plan's digest; then the candidate checked again. The candidate is
+//! the file that holds the applications: the full configuration when the first start runs without
+//! them, else a copy of the configuration in place, `actingd.config.json.part`, which then takes
+//! its place (the root's own configuration is no candidate). Each change keeps the candidate as it
+//! was beside it, `<candidate>.prev-<ms>`, in the root. A copy two applications name is refused by
+//! the checks, before anything is written (`plan::runner_problems`, and here once more as the disk
+//! resolves the folders).
+//!
+//! An application's standby package (`plan`, `config`) is written with the rest of its entry in
+//! step 6.
 //!
 //! The order departs from the design in two places:
 //!
@@ -99,7 +109,7 @@ use crate::log::{unix_ms, InstallLog};
 use crate::manifest::{ManifestFile, Program, MANIFEST_FILE};
 use crate::mumu;
 use crate::occupancy;
-use crate::plan::{lab_entries, plan_problems, Plan, PlanRunner};
+use crate::plan::{lab_entries, plan_problems, Plan};
 use crate::platform;
 use crate::root::{check_root, check_root_beside_tools, text_issues, RootIssue};
 use crate::runners;
@@ -121,9 +131,10 @@ pub enum Step {
     Config,
     /// The phones' instances bound to their phones (see the module's description).
     Phones,
-    /// The external runners registered into the candidate (see the module's description).
-    Runners,
     CheckConfig,
+    /// The hosts placed and the external programs attached to their applications (see the
+    /// module's description).
+    Runners,
     Adopt,
     ConsoleSettings,
     Shortcuts,
@@ -143,8 +154,8 @@ impl Step {
         Step::PackCheck,
         Step::Config,
         Step::Phones,
-        Step::Runners,
         Step::CheckConfig,
+        Step::Runners,
         Step::Adopt,
         Step::ConsoleSettings,
         Step::Shortcuts,
@@ -170,8 +181,8 @@ impl Step {
             Step::Config => Said::new("生成配置", "Write the configuration"),
             Step::Phones => Said::new("绑定手机", "Bind the phones"),
             Step::Runners => Said::new(
-                "登记外部程序（MAA、MaaFramework）",
-                "Register the external runners (MAA, MaaFramework)",
+                "放好外部程序的宿主，给应用接上外部程序（MAA）",
+                "Place the external programs' hosts and attach the programs to their applications (MAA)",
             ),
             Step::CheckConfig => Said::new("用 Runtime 校验配置", "Check the configuration with the Runtime"),
             Step::Adopt => Said::new("交给 Runtime 的安装器接管", "Hand the root to the Runtime's installer"),
@@ -256,8 +267,8 @@ pub struct Left {
     /// A bind past its time was left running ([`crate::child::OnTimeout::Leave`]): it may still
     /// write there.
     pub bind_left_running: bool,
-    /// An external runner's registration past its time was left running (step 8): it may still
-    /// write the configuration's candidate in the root.
+    /// A host's placement or an external program's registration past its time was left running
+    /// (step 9): it may still write in the root.
     pub runner_left_running: bool,
 }
 
@@ -404,10 +415,9 @@ pub fn cleanup(root: &Path, left: &Left, lab_entries: bool) -> Vec<Said> {
         steps.push(Said::new(zh, en));
     }
     if left.runner_left_running {
-        let candidate = format!("{root}\\{CONFIG_PART}");
         steps.push(Said::new(
-            format!("有一次登记外部程序超时后还留着在跑（向导没有终止它），它之后可能还会改写 {candidate}：等它结束，或者重启电脑以后，再删文件夹。"),
-            format!("A registration of an external runner that did not finish in time was left running (the wizard did not end it), and it may still write {candidate}: wait for it to end, or restart the computer, before deleting the folder."),
+            format!("有一次放外部程序宿主或登记外部程序超时后还留着在跑（向导没有终止它），它之后可能还会往 {root} 里写：等它结束，或者重启电脑以后，再删文件夹。"),
+            format!("A placement of an external program's host or a registration of an external program that did not finish in time was left running (the wizard did not end it), and it may still write in {root}: wait for it to end, or restart the computer, before deleting the folder."),
         ));
     }
     steps.push(if steps.is_empty() {
@@ -545,12 +555,14 @@ impl Told<'_> {
     }
 }
 
-/// What the Tools are laid before the install for: the phone page's device bridge, or the
-/// question to the set's Lab whether it can leave the Lab's entries out (`lab_entry`).
+/// What the Tools are laid before the install for: the phone page's device bridge, the question
+/// to the set's Lab whether it can leave the Lab's entries out (`lab_entry`), or the look at an
+/// application's external program's folder (`runners`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaidFor {
     Phones,
     LabEntries,
+    Runners,
 }
 
 /// Lays the Tools of the checked `set` into `<root>\tools` before the install: the one write
@@ -609,6 +621,13 @@ fn lay_tools_early(
                 "the Tools laid before the install (the install set's Lab is to be asked whether it can leave out the entries for agents and for people)",
             ),
         ),
+        LaidFor::Runners => (
+            Said::new("正在把 Lab 铺进安装位置，好让它看看选的 MAA 文件夹……", "Laying the Lab into the install folder, for it to look at the MAA folder chosen…"),
+            Said::new(
+                "开始安装之前先铺 Tools 工具（要让安装集里的 Lab 看看应用的外部程序文件夹里是什么）",
+                "the Tools laid before the install (the install set's Lab is to say what an application's external program's folder holds)",
+            ),
+        ),
     };
     told.plain(plain);
     told.say(why.with(format!("{} → {}", verified.zip.display(), dir.display())));
@@ -652,7 +671,7 @@ fn lay_tools_early(
     )));
     told.plain(match laid_for {
         LaidFor::Phones => Said::new("已铺好：设备桥（adb 和 Lab）", "Laid out: the device bridge (adb and the Lab)"),
-        LaidFor::LabEntries => Said::new("已铺好：Lab", "Laid out: the Lab"),
+        LaidFor::LabEntries | LaidFor::Runners => Said::new("已铺好：Lab", "Laid out: the Lab"),
     });
     Ok((count, done))
 }
@@ -795,10 +814,12 @@ pub struct Done {
     pub instances: usize,
     /// The phones' instances step 7 bound, by alias.
     pub phones: Vec<String>,
-    /// The external runners step 8 registered, by identifier.
-    pub runners: Vec<String>,
+    /// The external programs step 9 attached, by application.
+    pub runners: Vec<runners::Registered>,
+    /// The standby package of each application that has one, by alias, as step 6 wrote it.
+    pub standby: Vec<(String, String)>,
     /// Where each of those registrations kept the candidate as it was before it
-    /// (`actingd.config.json.part.prev-<ms>`, in the root): files the install wrote and left.
+    /// (`<candidate>.prev-<ms>`, in the root): files the install wrote and left.
     pub runner_backups: Vec<String>,
     /// What each step did, in order.
     pub summary: Vec<(Step, Said)>,
@@ -814,6 +835,7 @@ struct Bound {
     touch_backend: String,
     capture_backend: String,
     start_emulator: bool,
+    standby_package: Option<String>,
 }
 
 /// One phone's instance as the configuration will name it and step 7 bind it.
@@ -826,6 +848,14 @@ struct Handset {
     capture_backend: String,
     /// The phone's device key, as the phone page listed it.
     device_key: String,
+    standby_package: Option<String>,
+}
+
+/// An external program to attach in step 9: the application, its game, and the program's folder.
+struct Wanted {
+    alias: String,
+    game: String,
+    home: String,
 }
 
 /// What the checks found, for the steps.
@@ -834,6 +864,7 @@ struct Checked {
     mumu_root: Option<String>,
     bound: Vec<Bound>,
     handsets: Vec<Handset>,
+    runners: Vec<Wanted>,
     /// The Tools the checks laid to ask the set's Lab about its entries, when no page laid them
     /// before ([`ask_lab_entries`]): from then on as laid before the install.
     laid_now: bool,
@@ -1056,23 +1087,29 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
         // The checks refuse phones without the salt; should one get here, it fails loud.
         (false, None) => run.step(Step::Phones, |_| Err(no_key_salt()))?,
     }
-    let mut runners = Vec::new();
-    let mut runner_backups = Vec::new();
-    if plan.runners.is_empty() {
-        run.skip(Step::Runners, Said::new("没有选外部程序", "no external runner chosen"))?;
-    } else {
-        run.step(Step::Runners, |run| {
-            let registered = register_runners(run, &part, &plan.runners)?;
-            runners = registered.runners;
-            runner_backups = registered.backups;
-            Ok(registered.summary)
-        })?;
-    }
     let config_path = root.join(CONFIG_FILE);
     let full_path = staged.then(|| root.join(FULL_CONFIG));
     run.step(Step::CheckConfig, |run| {
         check_config(run, &part, &config_path, checked.mumu_root.is_some(), full_path.as_deref())
     })?;
+    let mut runners = Vec::new();
+    let mut runner_backups = Vec::new();
+    if checked.runners.is_empty() {
+        run.skip(Step::Runners, Said::new("没有给应用选外部程序", "no application was given an external program"))?;
+    } else {
+        // The file that holds the applications: the full configuration while the first start runs
+        // without them, else the configuration in place, by a copy.
+        let candidate = match &full_path {
+            Some(full) => Candidate::Full(full.clone()),
+            None => Candidate::Copy { live: config_path.clone(), part: part.clone() },
+        };
+        run.step(Step::Runners, |run| {
+            let attached = attach_runners(run, &checked.set, &checked.runners, &candidate)?;
+            runners = attached.runners;
+            runner_backups = attached.backups;
+            Ok(attached.summary)
+        })?;
+    }
     run.step(Step::Adopt, |run| adopt(run, entries))?;
     run.step(Step::ConsoleSettings, |run| {
         let developer = plan.options.developer;
@@ -1140,6 +1177,7 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
         phones: run.left.phones.clone(),
         runners,
         runner_backups,
+        standby: standby_of(&checked),
         summary: run.summary,
         root,
     })
@@ -1311,6 +1349,7 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
             touch_backend: wanted.touch_backend.clone(),
             capture_backend: wanted.capture_backend.clone(),
             start_emulator: wanted.start_emulator,
+            standby_package: wanted.standby_package.clone(),
         });
     }
     let mut handsets = Vec::new();
@@ -1330,6 +1369,7 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
             touch_backend: wanted.touch_backend.clone(),
             capture_backend: wanted.capture_backend.clone(),
             device_key: wanted.device_key.clone(),
+            standby_package: wanted.standby_package.clone(),
         });
     }
     if !handsets.is_empty() {
@@ -1341,18 +1381,7 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
                 .join(", "),
         ))?;
     }
-    // Each external runner's declaration reads before anything is written; whether it is right,
-    // and whether its folders hold what it names, is the Lab's to say in step 8.
-    for wanted in &plan.runners {
-        let declared = runners::read_declaration(Path::new(&wanted.declaration))?;
-        let folders: Vec<String> = wanted.folders.iter().map(|folder| format!("{}={}", folder.name, folder.path)).collect();
-        run.say(Said::new("外部程序（安装时登记）", "external runner (registered during the install)").with(format!(
-            "{} {} [{}]",
-            wanted.id.as_deref().or(declared.id.as_deref()).unwrap_or("?"),
-            wanted.declaration,
-            folders.join(", ")
-        )))?;
-    }
+    let runners = wanted_runners(run, &set, plan)?;
     // Last, once every read-only check passed: without the Lab's entries, whether the set's Lab
     // can leave them out.
     let laid_now = if lab_entries(&plan.options) {
@@ -1365,8 +1394,54 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
         mumu_root,
         bound,
         handsets,
+        runners,
         laid_now,
     })
+}
+
+/// The external programs of the plan, before anything is written: each application's game (the
+/// plan's rules made sure the application is the plan's, one folder each, no copy named twice by
+/// its name); each folder there and a folder, and no copy named twice as the disk resolves them
+/// (another spelling, a link: [`crate::plan::copy_taken`], the Runtime's own rule,
+/// `install-cli.md:2922-2932`); whether the set carries the host of each game, said in the log
+/// (without one, only a declaration beside the program's folder can say what it is).
+fn wanted_runners(run: &mut Run<'_>, set: &VerifiedSet, plan: &Plan) -> Result<Vec<Wanted>, Said> {
+    let mut wanted: Vec<Wanted> = Vec::new();
+    let mut resolved: Vec<(String, PathBuf)> = Vec::new();
+    for runner in &plan.runners {
+        let game = plan
+            .instances
+            .iter()
+            .find(|instance| instance.alias == runner.instance)
+            .map(|instance| instance.game.clone())
+            .or_else(|| plan.handsets.iter().find(|handset| handset.alias == runner.instance).map(|handset| handset.game.clone()))
+            .ok_or_else(|| {
+                Said::new("外部程序要接给计划里的一个应用，计划里没有这个应用", "an external program is given to an application of the plan, and the plan has no such application")
+                    .with(&runner.instance)
+            })?;
+        let home = Path::new(&runner.home);
+        let canonical = fs::canonicalize(home).map_err(|error| {
+            io_said("找不到外部程序的文件夹", "the external program's folder cannot be found", home, error).with(&runner.instance)
+        })?;
+        if !canonical.is_dir() {
+            return Err(Said::new("外部程序的文件夹不是文件夹", "the external program's folder is no folder").with(format!("{}: {}", runner.instance, runner.home)));
+        }
+        let key = strip_verbatim(&canonical.to_string_lossy());
+        if let Some((first, _)) = resolved.iter().find(|(_, other)| crate::plan::same_copy(&strip_verbatim(&other.to_string_lossy()), &key)) {
+            return Err(crate::plan::copy_taken(first, &runner.instance, &runner.home));
+        }
+        resolved.push((runner.instance.clone(), canonical));
+        let carried = match set.host(&game) {
+            Some((zip, _)) => format!("the set's host {}", zip.display()),
+            None => "no host in the set: only a declaration beside the folder can say what the program is".to_owned(),
+        };
+        run.say(Said::new("外部程序（安装时接给应用）", "external program (attached during the install)").with(format!(
+            "{} ({game}) ← {}; {carried}",
+            runner.instance, runner.home
+        )))?;
+        wanted.push(Wanted { alias: runner.instance.clone(), game, home: runner.home.clone() });
+    }
+    Ok(wanted)
 }
 
 /// The last of the checks without the Lab's entries (see the module's description): the set's
@@ -1705,6 +1780,7 @@ fn write_config(run: &mut Run<'_>, checked: &Checked) -> Result<(PathBuf, Said),
             touch_backend: bound.touch_backend.clone(),
             capture_backend: bound.capture_backend.clone(),
             start_emulator: bound.start_emulator,
+            standby_package: bound.standby_package.clone(),
         });
     }
     let mut handsets = Vec::new();
@@ -1717,7 +1793,11 @@ fn write_config(run: &mut Run<'_>, checked: &Checked) -> Result<(PathBuf, Said),
             server: handset.server.clone(),
             touch_backend: handset.touch_backend.clone(),
             capture_backend: handset.capture_backend.clone(),
+            standby_package: handset.standby_package.clone(),
         });
+    }
+    for (alias, package) in standby_of(checked) {
+        run.say(Said::new("待机包", "standby package").with(format!("{alias}: {package} (idle.action return_home)")))?;
     }
     let input = ConfigInput {
         state_root,
@@ -1836,83 +1916,213 @@ fn read_back_bindings(private: &Path, left: &mut Left) {
     }
 }
 
-/// Step 8 (see the module's description): each external runner of `wanted` registered into the
-/// candidate `part` step 6 wrote, by the root's own Lab ([`runners`]). The Lab is asked first
-/// whether its `external-runner add` takes a candidate ([`runners::ask`]); then, for each in order,
-/// the plan ([`runners::read_plan`]: the entry and its digest; one with anything a link led out of
-/// its folder stops here, since no one is there to say they read it) and the change carrying the
-/// plan's digest ([`runners::judge_add`]: that entry written, the candidate before kept beside it).
-/// A change past its time is left running and counted ([`Left::runner_left_running`]). The first
-/// that fails stops the step, the runners before it registered in the candidate. Then the candidate
-/// is read back: every runner registered in it.
-fn register_runners(run: &mut Run<'_>, part: &Path, wanted: &[PlanRunner]) -> Result<Registered, Said> {
+/// The standby package of each application that has one, by alias, emulators' first.
+fn standby_of(checked: &Checked) -> Vec<(String, String)> {
+    let emulators = checked.bound.iter().map(|bound| (&bound.alias, &bound.standby_package));
+    let phones = checked.handsets.iter().map(|handset| (&handset.alias, &handset.standby_package));
+    emulators
+        .chain(phones)
+        .filter_map(|(alias, package)| Some((alias.clone(), package.clone()?)))
+        .collect()
+}
+
+/// Where step 9 registers (see the module's description): the full configuration, a candidate
+/// beside the one in place already; or a copy of the configuration in place (`live`) at `part`,
+/// which takes its place once it is checked.
+enum Candidate {
+    Full(PathBuf),
+    Copy { live: PathBuf, part: PathBuf },
+}
+
+impl Candidate {
+    fn path(&self) -> &Path {
+        match self {
+            Candidate::Full(full) => full.as_path(),
+            Candidate::Copy { part, .. } => part.as_path(),
+        }
+    }
+}
+
+/// Step 9 (see the module's description), each part's answer judged, the first that fails ending
+/// the step: the root's Lab asked whether its rows take what the step needs ([`runners::ask`]);
+/// the host of each game concerned that the set carries placed ([`runners::judge_host_place`]),
+/// one past its time left running and counted ([`Left::runner_left_running`]); the candidate made
+/// ([`Candidate`]); for each application its folder looked at against the candidate
+/// ([`runners::read_inspect`]: a copy another runner has, or an add the Lab says it would refuse,
+/// stops here in the Lab's words), the plan ([`runners::read_plan`]: the entry the look composed,
+/// and nothing a link leads out of a folder, since no one is there to say they read it) and the
+/// change carrying the plan's digest ([`runners::judge_add`]); then the candidate checked by the
+/// Runtime, read back for every program attached to its application, and a copy put in place of
+/// the configuration it was made of, which must still be the one it was made of.
+fn attach_runners(run: &mut Run<'_>, set: &VerifiedSet, wanted: &[Wanted], candidate: &Candidate) -> Result<AttachedRunners, Said> {
     let root = run.root.clone();
-    run.plain(Said::new("正在问 Lab 能不能在安装时登记外部程序……", "Asking the Lab whether it registers external runners during the install…"));
-    let asked = runners::ask(&root)?;
-    run.answered(Said::new("help external-runner add 答复", "help external-runner add answered"), &asked.answer)?;
+    run.plain(Said::new("正在问 Lab 能不能给应用接外部程序……", "Asking the Lab whether it attaches external programs during the install…"));
+    let asked = runners::ask(&root, &runners::NEEDED)?;
+    for answer in &asked.answers {
+        run.answered(Said::new("help 答复", "help answered"), answer)?;
+    }
     if !asked.missing.is_empty() {
         return Err(Said::new(
-            "安装集里的 Lab 不能在安装时把外部程序登记进设置，它缺",
-            "the install set's Lab cannot register an external runner into the configuration during the install: it lacks",
+            "安装集里的 Lab 不能在安装时给应用接外部程序，它缺",
+            "the install set's Lab cannot attach an external program to an application during the install: it lacks",
         )
         .with(asked.missing.join(", ")));
     }
-    let mut registered: Vec<String> = Vec::new();
+    // The hosts, each game once, in the plan's order.
+    let mut games: Vec<&str> = Vec::new();
+    for wanted in wanted {
+        if !games.contains(&wanted.game.as_str()) {
+            games.push(&wanted.game);
+        }
+    }
+    let mut placed: Vec<String> = Vec::new();
+    for game in games {
+        let Some((zip, sums)) = set.host(game) else {
+            run.say(Said::new("安装集没有带这个游戏的外部程序宿主，不放", "the install set carries no host for this game's external program: none placed").with(game))?;
+            continue;
+        };
+        run.plain(Said::new("正在放外部程序的宿主……", "Placing the external program's host…"));
+        let answer = runners::host_place(&root, &zip, &sums);
+        run.left.runner_left_running |= matches!(&answer, Err(failed) if failed.left_running);
+        let answer = answer.map_err(|failed| failed.reason)?;
+        run.answered(Said::new("external-runner host place 答复", "external-runner host place answered").with(game), &answer)?;
+        let host = runners::judge_host_place(answer.code, answer.line.as_ref())
+            .map_err(|problem| Said::new("外部程序的宿主没有放好", "the external program's host was not placed").with(game).with_said(&problem))?;
+        run.say(Said::new("外部程序的宿主已放好", "the external program's host is placed").with(format!(
+            "{game}: {} {} → {}{}",
+            host.kind,
+            host.version,
+            host.folder,
+            if host.newest { "" } else { " (not the newest of its kind here)" }
+        )))?;
+        placed.push(format!("{} {}", host.kind, host.version));
+    }
+    // The candidate: a copy of the configuration in place, or the full one.
+    let made_from = match candidate {
+        Candidate::Full(_) => None,
+        Candidate::Copy { live, part } => {
+            let bytes = fs::read(live).map_err(|error| io_said("读不出就位的配置", "the configuration in place cannot be read", live, error))?;
+            let text = String::from_utf8(bytes.clone())
+                .map_err(|error| Said::new("就位的配置不是 UTF-8", "the configuration in place is not UTF-8").with(format!("{}: {error}", live.display())))?;
+            write_new(part, &text)?;
+            run.say(Said::new("给外部程序用的配置候选（就位配置的副本）", "the candidate for the external programs (a copy of the configuration in place)").with(part.display()))?;
+            Some(bytes)
+        }
+    };
+    let path = candidate.path().to_path_buf();
+    let mut attached: Vec<runners::Registered> = Vec::new();
     let mut backups: Vec<String> = Vec::new();
     for wanted in wanted {
-        let name = runners::runner_name(wanted);
-        let not_registered = |problem: Said| {
-            Said::new("外部程序没有登记", "the external runner was not registered").with(&wanted.declaration).with_said(&problem)
+        let not_attached = |problem: Said| {
+            Said::new("外部程序没有接上", "the external program was not attached")
+                .with(format!("{} ← {}", wanted.alias, wanted.home))
+                .with_said(&problem)
         };
-        run.plain(Said::new(format!("正在登记外部程序「{name}」……"), format!("Registering the external runner \"{name}\"…")));
-        let change = runners::change_of(wanted);
-        let answer = runners::plan(&root, &change, part).map_err(not_registered)?;
-        run.answered(Said::new("external-runner add --plan 答复", "external-runner add --plan answered").with(&name), &answer)?;
-        let planned = runners::read_plan(answer.code, answer.line.as_ref()).map_err(not_registered)?;
+        let home = PathBuf::from(&wanted.home);
+        run.plain(Said::new(format!("正在给「{}」接外部程序……", wanted.alias), format!("Attaching the external program of \"{}\"…", wanted.alias)));
+        let answer = runners::inspect(&root, &home, Some(wanted.alias.as_str()), None, &path).map_err(not_attached)?;
+        run.answered(Said::new("external-runner inspect 答复", "external-runner inspect answered").with(&wanted.alias), &answer)?;
+        let seen = runners::read_inspect(answer.code, answer.line.as_ref()).map_err(not_attached)?;
+        if let Some(in_use) = &seen.in_use {
+            return Err(not_attached(runners::copy_in_use(in_use.alias.as_deref()).with(format!("{} ({})", in_use.path, in_use.runner))));
+        }
+        if let Some(refusal) = &seen.add_refused {
+            return Err(not_attached(refusal.clone()));
+        }
+        let version = seen.version.as_ref().and_then(|version| version.version.clone());
+        run.say(Said::new("外部程序的文件夹里是", "the external program's folder holds").with(format!(
+            "{}: {} {}{}",
+            wanted.alias,
+            seen.kind,
+            version.as_deref().unwrap_or("(version not read)"),
+            match seen.version.as_ref().and_then(|version| version.in_range) {
+                Some(false) => " (outside the versions its host serves)",
+                _ => "",
+            }
+        )))?;
+        let attach = runners::Attach { instance: wanted.alias.clone(), home: home.clone() };
+        let answer = runners::plan(&root, &attach, &path).map_err(not_attached)?;
+        run.answered(Said::new("external-runner add --plan 答复", "external-runner add --plan answered").with(&wanted.alias), &answer)?;
+        let planned = runners::read_plan(answer.code, answer.line.as_ref()).map_err(not_attached)?;
+        if seen.entry_sha256.as_deref().is_some_and(|looked| looked != planned.entry_sha256) {
+            return Err(not_attached(Said::new(
+                "查看文件夹时看到的登记和预演的不是同一份",
+                "the entry the look at the folder composed is not the one the plan composed",
+            )
+            .with(format!("{} / {}", seen.entry_sha256.as_deref().unwrap_or("?"), planned.entry_sha256))));
+        }
         if !planned.outside.is_empty() {
-            return Err(not_registered(Said::new(
-                "有链接把它的文件引到了选的文件夹外面；向导不替人确认这件事，可以装好以后在监控台的「设置」页里看过再添加",
-                "links lead some of its files out of the folders chosen; the wizard does not take that as read for anyone, so add it after the install on the console's Settings page, where it is shown first",
+            return Err(not_attached(Said::new(
+                "有链接把它的文件引到了文件夹外面；向导不替人确认这件事，可以装好以后在监控台里看过再接",
+                "links lead some of its files out of its folders; the wizard does not take that as read for anyone, so attach it after the install in the console, where it is shown first",
             )
             .with(planned.outside.join("; "))));
         }
-        let added = runners::add(&root, &change, &planned.entry_sha256, part);
+        let added = runners::add(&root, &attach, &planned.entry_sha256, &path);
         run.left.runner_left_running |= matches!(&added, Err(failed) if failed.left_running);
-        let answer = added.map_err(|failed| not_registered(failed.reason))?;
-        run.answered(Said::new("external-runner add 答复", "external-runner add answered").with(&name), &answer)?;
-        let added = runners::judge_add(answer.code, answer.line.as_ref(), &planned.entry_sha256).map_err(not_registered)?;
-        let label = planned.label.as_ref().map_or_else(String::new, |label| format!(" ({label})"));
-        run.say(Said::new("外部程序已登记", "the external runner is registered").with(format!(
-            "{}{label} ← {}, {} files; the candidate before kept as {}",
-            added.runner, wanted.declaration, planned.files, added.backup
+        let answer = added.map_err(|failed| not_attached(failed.reason))?;
+        run.answered(Said::new("external-runner add 答复", "external-runner add answered").with(&wanted.alias), &answer)?;
+        let added = runners::judge_add(answer.code, answer.line.as_ref(), &planned.entry_sha256).map_err(not_attached)?;
+        run.say(Said::new("外部程序已接上", "the external program is attached").with(format!(
+            "{} ← {} = {} ({} files); the candidate before kept as {}",
+            wanted.alias, wanted.home, added.runner, planned.files, added.backup
         )))?;
-        registered.push(added.runner);
+        attached.push(runners::Registered {
+            alias: wanted.alias.clone(),
+            runner: added.runner,
+            home: wanted.home.clone(),
+            kind: seen.kind.clone(),
+            version,
+        });
         backups.push(added.backup);
     }
-    let text = fs::read_to_string(part).map_err(|error| io_said("读不回配置候选", "the candidate cannot be read back", part, error))?;
+    // The candidate is the caller's to check (`install-cli.md:3077`), then read back.
+    let checked = runtime::check_config(&root, &path)?;
+    run.answered(Said::new("check-config 答复（接上外部程序以后）", "check-config answered (with the external programs)"), &checked.answer)?;
+    if !checked.passed {
+        return Err(Said::new("Runtime 不接受接上外部程序以后的配置", "the Runtime refuses the configuration with the external programs").with(checked.answer.reason()));
+    }
+    let text = fs::read_to_string(&path).map_err(|error| io_said("读不回配置候选", "the candidate cannot be read back", &path, error))?;
     let document: Value =
         serde_json::from_str(&text).map_err(|error| Said::new("配置候选读不懂", "the candidate does not parse").with(error))?;
-    let missing: Vec<&str> = registered.iter().map(String::as_str).filter(|runner| !runners::registered(&document, runner)).collect();
+    let missing: Vec<String> = attached
+        .iter()
+        .filter(|runner| !runners::registered(&document, &runner.runner, &runner.alias))
+        .map(|runner| format!("{} ({})", runner.runner, runner.alias))
+        .collect();
     if !missing.is_empty() {
         return Err(Said::new(
-            "登记都答复了成功，配置候选里却没有这些外部程序",
-            "every registration answered success, yet the candidate does not register these external runners",
+            "登记都答复了成功，配置候选里却没有这些接给应用的外部程序",
+            "every registration answered success, yet the candidate does not attach these external programs",
         )
-        .with(format!("{}: {}", part.display(), missing.join(", "))));
+        .with(format!("{}: {}", path.display(), missing.join(", "))));
     }
-    let summary = Said::new("已登记", "registered").with(format!(
-        "{} → {}; the candidate before each kept as {}",
-        registered.join(", "),
-        part.display(),
+    // A copy takes the place of the configuration it was made of, which nothing may have changed.
+    if let (Candidate::Copy { live, part }, Some(before)) = (candidate, made_from) {
+        let now = fs::read(live).map_err(|error| io_said("读不出就位的配置", "the configuration in place cannot be read", live, error))?;
+        if now != before {
+            return Err(Said::new(
+                "接外部程序的时候，就位的配置被别的东西改了，向导不覆盖它",
+                "the configuration in place changed while the external programs were attached, and the wizard does not overwrite it",
+            )
+            .with(live.display()));
+        }
+        fs::rename(part, live).map_err(|error| io_said("配置改不了名", "the configuration cannot be renamed into place", live, error))?;
+        run.say(Said::new("接上外部程序的配置已就位", "the configuration with the external programs is in place").with(live.display()))?;
+    }
+    let summary = Said::new("已接上", "attached").with(format!(
+        "{}{}; the candidate before each kept as {}",
+        attached.iter().map(|runner| format!("{} ← {} = {}", runner.alias, runner.home, runner.runner)).collect::<Vec<_>>().join(", "),
+        if placed.is_empty() { String::new() } else { format!("; hosts placed: {}", placed.join(", ")) },
         backups.join(", ")
     ));
-    Ok(Registered { runners: registered, backups, summary })
+    Ok(AttachedRunners { runners: attached, backups, summary })
 }
 
-/// What step 8 did: the runners registered, by identifier; where each registration kept the
+/// What step 9 did: the programs attached, by application; where each registration kept the
 /// candidate before it; the step's summary.
-struct Registered {
-    runners: Vec<String>,
+struct AttachedRunners {
+    runners: Vec<runners::Registered>,
     backups: Vec<String>,
     summary: Said,
 }
@@ -2004,7 +2214,7 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
     Ok(summary)
 }
 
-/// Step 9: `actinglab adopt`, or `adopt --mcp false` without the Lab's entries
+/// Step 10: `actinglab adopt`, or `adopt --mcp false` without the Lab's entries
 /// ([`lab_entry::adopt_words`]), which the checks asked the Lab about first.
 fn adopt(run: &mut Run<'_>, lab_entries: bool) -> Result<Said, Said> {
     let answer = runtime::adopt(&run.root.clone(), lab_entries)?;
@@ -2241,11 +2451,14 @@ mod tests {
             assert_eq!(step.number(), at + 1);
             assert!(!step.title().zh.is_empty() && !step.title().en.is_empty());
         }
-        // The phones are bound and the external runners registered against the candidate, before
-        // its check.
+        // The phones are bound against the candidate, before its check; the external programs are
+        // attached once the configuration is in place (a host is placed only in a root the Lab can
+        // locate), before the root is handed over: steps 8, 9 and 10.
         assert_eq!(Step::Config.number() + 1, Step::Phones.number());
-        assert_eq!(Step::Phones.number() + 1, Step::Runners.number());
-        assert_eq!(Step::Runners.number() + 1, Step::CheckConfig.number());
+        assert_eq!(Step::Phones.number() + 1, Step::CheckConfig.number());
+        assert_eq!(Step::CheckConfig.number() + 1, Step::Runners.number());
+        assert_eq!(Step::Runners.number() + 1, Step::Adopt.number());
+        assert_eq!((Step::CheckConfig.number(), Step::Runners.number(), Step::Adopt.number()), (8, 9, 10));
         // The instances come after the pause, the last read after them, the watchdog last.
         assert!(Step::Pause.number() < Step::Bind.number());
         assert!(Step::Bind.number() < Step::Status.number());
@@ -2332,7 +2545,7 @@ mod tests {
         // waited for before the folder goes.
         let registering = cleanup(root, &Left { runner_left_running: true, ..Left::default() }, true);
         assert_eq!(registering.len(), 2);
-        assert!(registering[0].en.contains(r"may still write X:\Root\actingd.config.json.part"), "{}", registering[0]);
+        assert!(registering[0].en.contains(r"may still write in X:\Root:"), "{}", registering[0]);
         assert!(registering[0].zh.contains("重启电脑"), "{}", registering[0]);
         assert!(registering[1].en.starts_with("Then delete the whole"));
     }

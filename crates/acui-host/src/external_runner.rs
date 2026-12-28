@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What the console's Settings page and the setup wizard share about changing one external runner
-//! (External runners E3): which folders a runner's declaration names, and the words of the Lab's
-//! rows `external-runner add`, `update` and `remove`. Both read the rows' answers themselves: the
-//! console's reader (`acui-source` `runner_change`) is built on its list's types, the wizard's
-//! (`acui-wizard` `runners`) reads only what an install needs. The rows are since Runtime 0.12.191;
-//! External runners L1 (since 0.12.194) attaches each runner to one application ([`Attach`]). The
-//! lines named here are those of Runtime 36e96c4a: `contracts/install-cli.md:2588-2705`,
-//! "Changing one external runner"; `contracts/external-runner-declaration.md`;
-//! `contracts/lab-operations.json:4411-4540`.
+//! What the console's Settings page and the setup wizard share about external runners: which
+//! folders a runner's declaration names, and the words of the Lab's rows that look at a program's
+//! folder, place a host in the root, and change one runner. Both read the rows' answers themselves:
+//! the console's reader (`acui-source` `runner_change`) is built on its list's types, the wizard's
+//! (`acui-wizard` `runners`) reads only what an install needs. The lines named here are those of
+//! Runtime b550c845 (0.12.199): `contracts/install-cli.md:2817-2854`, "Knowing a program by its
+//! folder"; `2855-2896`, "The hosts placed in the root"; `2897-3089`, "Changing one external
+//! runner" (`--config <file>` at 3074-3089); `contracts/lab-operations.json:4497-4545` (the rows
+//! `external-runner inspect` and `add`) and `4591-4630` (`host place`, `host list`);
+//! `contracts/external-runner-declaration.md`.
 //!
 //! - **The declaration** ([`read_declaration`]): only which folders it names is read, so that a
 //!   person picks one for each (`--dir <name>=<path>`): a place is `<folder>:<relative path>`, in
@@ -18,10 +19,20 @@
 //! - **Two steps** ([`Step`]): `--plan` writes nothing, runs no program and asks the Runtime no
 //!   change, and answers what the entry would be with its digest `entry_sha256`; the change itself
 //!   carries that digest back as `--expect` (an add, and an update that changes the entry; a removal
-//!   takes none), so that what is registered is what was looked at.
-//! - **A candidate** ([`candidate_words`]): with `--config <file>` a row changes that file in place
-//!   of the root's own configuration, asks no Runtime and journals nothing, the version before kept
-//!   beside it as `<file>.prev-<ms>`: an installer registers a program before the first start.
+//!   takes none), so that what is registered is what was looked at (`install-cli.md:2982-3006`).
+//! - **Attached to an application** (External runners L1, since 0.12.194; [`Attach`]): an add names
+//!   the application (`--instance <alias>`) and the program's own folder (`--home <folder>`), the
+//!   copy that application gets; one copy serves one application (`install-cli.md:2905-2955`).
+//! - **From the program's folder alone** (External runners L2 and L3, since 0.12.196 and 0.12.198;
+//!   [`attach_words`], [`inspect_words`]): with a host placed in the root, or a declaration beside the
+//!   program, an add and an inspect need nothing but the application and the folder
+//!   (`install-cli.md:2956-2967`); [`host_place_words`] places a host from its attachment, a zip and
+//!   the `SHA256SUMS` that lists it (`install-cli.md:2855-2896`).
+//! - **A candidate**: with `--config <file>` a row reads or changes that file in place of the root's
+//!   own configuration, asks no Runtime and journals nothing, the version before kept beside it as
+//!   `<file>.prev-<ms>`: an installer registers a program before the first start
+//!   (`install-cli.md:3074-3089`). `host place` takes no `--config`: it places into the root the Lab
+//!   runs from (`lab-operations.json:4591-4610`).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -34,6 +45,10 @@ use crate::text::Said;
 pub const ADD_ROW: &str = "external-runner add";
 pub const UPDATE_ROW: &str = "external-runner update";
 pub const REMOVE_ROW: &str = "external-runner remove";
+/// External runners L2: which program is in a folder (`lab-operations.json:4497`).
+pub const INSPECT_ROW: &str = "external-runner inspect";
+/// External runners L3: one version of a host placed in the root (`lab-operations.json:4591`).
+pub const HOST_PLACE_ROW: &str = "external-runner host place";
 
 /// The name given the one folder of a declaration whose places name none: with one folder alone the
 /// name may be left out, and the Lab takes that folder whatever it is named
@@ -266,16 +281,6 @@ fn stepped(words: &mut Vec<OsString>, step: &Step, digest: bool) -> Result<(), S
 /// that cannot be a word, a folder not chosen, and a change without the digest its plan answered are
 /// refused: nothing runs.
 pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said> {
-    words_of(change, step, None)
-}
-
-/// [`change_words`] against the candidate configuration `candidate` in place of the root's own:
-/// `--config <candidate>` after the change's own words, before `--plan` or `--expect`.
-pub fn candidate_words(change: &Change, step: &Step, candidate: &Path) -> Result<Vec<OsString>, Said> {
-    words_of(change, step, Some(candidate))
-}
-
-fn words_of(change: &Change, step: &Step, candidate: Option<&Path>) -> Result<Vec<OsString>, Said> {
     let mut words: Vec<OsString> = Vec::new();
     let row = match change {
         Change::Add { .. } => ADD_ROW,
@@ -308,10 +313,55 @@ fn words_of(change: &Change, step: &Step, candidate: Option<&Path>) -> Result<Ve
             words.push(runner.into());
         }
     }
+    stepped(&mut words, step, !matches!(change, Change::Remove { .. }))?;
+    Ok(words)
+}
+
+/// External runners L2/L3: `external-runner add --instance <alias> --home <folder> [--config
+/// <candidate>]`, then `--plan` or `--expect <digest>` (`lab-operations.json:4520-4545`): the program
+/// known from its folder alone, by the host placed in the root or a declaration beside the program
+/// (`install-cli.md:2956-2967`). A value that cannot be a word, and a change without its plan's
+/// digest, run nothing.
+pub fn attach_words(attach: &Attach, step: &Step, candidate: Option<&Path>) -> Result<Vec<OsString>, Said> {
+    let mut words: Vec<OsString> = ADD_ROW.split(' ').map(OsString::from).collect();
+    placed(&mut words, Some(attach.instance.as_str()), Some(attach.home.as_path()))?;
     if let Some(candidate) = candidate {
         path_option(&mut words, "--config", candidate)?;
     }
-    stepped(&mut words, step, !matches!(change, Change::Remove { .. }))?;
+    stepped(&mut words, step, true)?;
+    Ok(words)
+}
+
+/// External runners L2: `external-runner inspect <home> [--instance <alias>] [--declaration <file>]
+/// [--config <candidate>]` (`lab-operations.json:4497-4519`): which program is in `home`, its
+/// version, who has that copy already and what an add would write; it writes nothing and runs no
+/// program. With `instance` the registration is the whole entry, its digest the one an add's
+/// `--expect` takes; with `declaration` that one alone is asked (`install-cli.md:2817-2854`).
+pub fn inspect_words(home: &Path, instance: Option<&str>, declaration: Option<&Path>, candidate: Option<&Path>) -> Result<Vec<OsString>, Said> {
+    let mut words: Vec<OsString> = INSPECT_ROW.split(' ').map(OsString::from).collect();
+    word_ok("<home>", &home.to_string_lossy())?;
+    words.push(home.as_os_str().to_owned());
+    placed(&mut words, instance, None)?;
+    if let Some(declaration) = declaration {
+        path_option(&mut words, "--declaration", declaration)?;
+    }
+    if let Some(candidate) = candidate {
+        path_option(&mut words, "--config", candidate)?;
+    }
+    Ok(words)
+}
+
+/// External runners L3: `external-runner host place <zip> --sums <file> [--plan]`
+/// (`lab-operations.json:4591-4610`): one version of a host placed at `<root>\runner-hosts\<kind>\
+/// <version>` of the root the Lab runs from; no registration changes. It takes no `--config`.
+pub fn host_place_words(zip: &Path, sums: &Path, plan: bool) -> Result<Vec<OsString>, Said> {
+    let mut words: Vec<OsString> = HOST_PLACE_ROW.split(' ').map(OsString::from).collect();
+    word_ok("<zip>", &zip.to_string_lossy())?;
+    words.push(zip.as_os_str().to_owned());
+    path_option(&mut words, "--sums", sums)?;
+    if plan {
+        words.push("--plan".into());
+    }
     Ok(words)
 }
 
@@ -469,27 +519,61 @@ mod tests {
     }
 
     #[test]
-    fn a_candidate_is_named_after_the_change_and_before_the_plan_or_the_digest() {
-        let add = Change::Add {
-            declaration: PathBuf::from("/programs/declaration.json"),
-            folders: vec![("host".to_owned(), PathBuf::from("/programs/host"))],
-            id: None,
-            attach: None,
-        };
+    fn an_add_from_the_folder_alone_names_the_application_the_folder_and_the_candidate() {
+        let attach = Attach { instance: "neutral.a".to_owned(), home: PathBuf::from("/programs/copy-a") };
         let candidate = Path::new("/root/actingd.config.json.part");
-        let words_against = |step: &Step| spelled(candidate_words(&add, step, candidate).expect("the words"));
         assert_eq!(
-            words_against(&Step::Plan),
+            spelled(attach_words(&attach, &Step::Plan, Some(candidate)).expect("the words")),
             [
-                "external-runner", "add", "--declaration", "/programs/declaration.json", "--dir", "host=/programs/host",
+                "external-runner", "add", "--instance", "neutral.a", "--home", "/programs/copy-a",
                 "--config", "/root/actingd.config.json.part", "--plan",
             ]
         );
-        assert_eq!(words_against(&Step::Confirm { expect: Some(DIGEST.to_owned()) })[6..], ["--config", "/root/actingd.config.json.part", "--expect", DIGEST]);
-        // Without the option, the words are the root's own row's, as before.
-        assert!(!words(&add, &Step::Plan).iter().any(|word| word == "--config"));
-        // A candidate the Lab would read as an option runs nothing, nor a change without its digest.
-        assert!(candidate_words(&add, &Step::Plan, Path::new("-x")).is_err());
-        assert!(candidate_words(&add, &Step::Confirm { expect: None }, candidate).is_err());
+        assert_eq!(
+            spelled(attach_words(&attach, &Step::Confirm { expect: Some(DIGEST.to_owned()) }, Some(candidate)).expect("the words"))[6..],
+            ["--config", "/root/actingd.config.json.part", "--expect", DIGEST]
+        );
+        // Without a candidate: the root's own configuration, no `--config`.
+        assert_eq!(
+            spelled(attach_words(&attach, &Step::Plan, None).expect("the words")),
+            ["external-runner", "add", "--instance", "neutral.a", "--home", "/programs/copy-a", "--plan"]
+        );
+        // Never without the plan's digest; a word the Lab would read as an option runs nothing.
+        assert!(attach_words(&attach, &Step::Confirm { expect: None }, Some(candidate)).is_err());
+        assert!(attach_words(&attach, &Step::Plan, Some(Path::new("-x"))).is_err());
+        let odd = Attach { instance: "-a".to_owned(), home: PathBuf::from("/programs/copy-a") };
+        assert!(attach_words(&odd, &Step::Plan, None).is_err());
+    }
+
+    #[test]
+    fn an_inspect_names_the_folder_first_and_a_host_is_placed_from_its_zip_and_sums() {
+        let home = Path::new("/programs/copy-a");
+        assert_eq!(spelled(inspect_words(home, None, None, None).expect("the words")), ["external-runner", "inspect", "/programs/copy-a"]);
+        assert_eq!(
+            spelled(
+                inspect_words(home, Some("neutral.a"), Some(Path::new("/scratch/external-runner.json")), Some(Path::new("/root/c.json")))
+                    .expect("the words")
+            ),
+            [
+                "external-runner", "inspect", "/programs/copy-a", "--instance", "neutral.a",
+                "--declaration", "/scratch/external-runner.json", "--config", "/root/c.json",
+            ]
+        );
+        assert!(inspect_words(Path::new("-x"), None, None, None).is_err());
+        assert!(inspect_words(Path::new(""), None, None, None).is_err());
+        assert!(inspect_words(home, Some(""), None, None).is_err());
+
+        let zip = Path::new("/set/bundles/game_a/runner-hosts/engine_a-0.2.1.zip");
+        let sums = Path::new("/set/bundles/game_a/runner-hosts/SHA256SUMS");
+        assert_eq!(
+            spelled(host_place_words(zip, sums, false).expect("the words")),
+            [
+                "external-runner", "host", "place", "/set/bundles/game_a/runner-hosts/engine_a-0.2.1.zip",
+                "--sums", "/set/bundles/game_a/runner-hosts/SHA256SUMS",
+            ]
+        );
+        assert_eq!(spelled(host_place_words(zip, sums, true).expect("the words")).last().map(String::as_str), Some("--plan"));
+        assert!(host_place_words(Path::new("-z"), sums, false).is_err());
+        assert!(host_place_words(zip, Path::new(""), false).is_err());
     }
 }

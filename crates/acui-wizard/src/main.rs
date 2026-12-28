@@ -304,11 +304,19 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
             for shortcut in &done.shortcuts {
                 println!("  已建快捷方式 / shortcut created: {}", shortcut.display());
             }
-            if !done.runners.is_empty() {
-                println!("  已登记的外部程序 / external runners registered: {}", done.runners.join(", "));
+            // Each application's external program and standby package, as the install wrote them.
+            for runner in &done.runners {
+                let version = runner.version.as_deref().unwrap_or("?");
+                println!(
+                    "  {} 的外部程序 / external program of {}: {} {version} ← {} ({})",
+                    runner.alias, runner.alias, runner.kind, runner.home, runner.runner
+                );
+            }
+            for (alias, package) in &done.standby {
+                println!("  {alias} 的待机包 / standby package of {alias}: {package}");
             }
             for backup in &done.runner_backups {
-                println!("  登记外部程序之前的设置留底 / the settings before an external runner's registration, kept: {backup}");
+                println!("  接外部程序之前的设置留底 / the settings before an external program was attached, kept: {backup}");
             }
             if request.plan.options.developer {
                 println!("  已声明是开发者：监控台会显示只给开发者用的开关 / declared a developer: the console shows the switches meant only for developers");

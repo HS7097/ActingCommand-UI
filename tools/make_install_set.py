@@ -15,7 +15,17 @@ Usage:
       [--bundle-file <game>=<path below licenses\<game>\>=<file> ...]   (each also listed in the
           bundle's required_files: a set missing one is refused by the wizard)
       [--vision-license <path below licenses\vision\>=<file> ...]   (required when a model is given)
+      [--with-hosts]   (each game's external program host from runner-hosts\ beside its bundle zip,
+          when its build has one)
+      [--host <game>=<host zip> ...]   (a game's host given by hand; its own SHA256SUMS beside it)
       [--wizard <acsetup.exe>]
+
+The host of a game's external program (External runners L3; crates/acui-wizard/src/set.rs
+`HostEntry`) is optional and only for sets walked locally: whether public sets carry it waits for
+a licence check, so without --with-hosts or --host no set carries one. A game's resource bundle
+build lays it beside its output as runner-hosts\<kind>-<host version>.zip with its own
+runner-hosts\SHA256SUMS, which lists that zip alone and is not the bundle's. Where it goes in the
+set is HOST_FOLDER below, the one place that says so.
 """
 import argparse
 import hashlib
@@ -46,6 +56,11 @@ DIRECTML_PINS = {
     "ort/licenses/directml/ThirdPartyNotices.txt": (4577, "2c95795c13ff48a58b6ed916f37901c23d964b5d9d601af422f17ad2172e7950"),
 }
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
+# External runners L3: the folder beside a game's bundle zip, in its build's output, that holds the
+# host of the game's external program and its own SHA256SUMS; and where the two go in the set,
+# below the game's folder. The one place either is said: change it here.
+HOSTS_BESIDE_BUNDLE = "runner-hosts"
+HOST_FOLDER = "runner-hosts"
 
 
 class Failure(Exception):
@@ -182,6 +197,41 @@ def bundle_entry(out, game, source):
     return {"game": game, "file": file_ref(out, target, size, sha)["file"], "size": size, "sha256": sha}
 
 
+def host_beside(bundle_zip):
+    """The host zip in runner-hosts\\ beside a bundle zip, or None when the build has no such folder.
+    A folder that holds no zip, or more than one, is refused: a bundle release carries the one host
+    registered now."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(bundle_zip)), HOSTS_BESIDE_BUNDLE)
+    if not os.path.isdir(folder):
+        return None
+    zips = sorted(name for name in os.listdir(folder) if name.lower().endswith(".zip"))
+    if len(zips) != 1:
+        raise Failure(f"{folder}: expected one host zip, found {zips}")
+    return os.path.join(folder, zips[0])
+
+
+def host_entry(out, game, source):
+    """The host's zip and its own SHA256SUMS (beside it, listing the zip by its file name), copied to
+    HOST_FOLDER below the game's folder of the set; the sums copied whole, as the Lab reads them."""
+    folder, name = os.path.split(os.path.abspath(source))
+    sums = sums_of(folder)
+    if sums is None:
+        raise Failure(f"{source}: no SHA256SUMS beside it")
+    expected = sums.get(name)
+    if expected is None:
+        raise Failure(f"{source}: not listed in its SHA256SUMS")
+    target = os.path.join(out, "bundles", game, HOST_FOLDER)
+    size, sha = checked_copy(source, os.path.join(target, name), expected_sha=expected)
+    with zipfile.ZipFile(os.path.join(target, name)) as archive:
+        if "external-runner.json" not in archive.namelist():
+            raise Failure(f"{source}: no external-runner.json at its root")
+    sums_size, sums_sha = checked_copy(os.path.join(folder, "SHA256SUMS"), os.path.join(target, "SHA256SUMS"))
+    return {
+        "zip": file_ref(out, os.path.join(target, name), size, sha),
+        "sums": file_ref(out, os.path.join(target, "SHA256SUMS"), sums_size, sums_sha),
+    }
+
+
 def vision_entry(out, pairs, licenses=()):
     files = []
     seen = set()
@@ -236,6 +286,10 @@ def main():
     parser.add_argument("--bundle-file", type=pair, action="append", default=[])
     # <path below licenses\vision\>=<file>, repeatable (the models' licence texts).
     parser.add_argument("--vision-license", type=pair, action="append", default=[])
+    # External runners L3, for sets walked locally only (module description).
+    parser.add_argument("--with-hosts", action="store_true")
+    # <game>=<host zip>, repeatable: a game's host given by hand, before one beside its bundle.
+    parser.add_argument("--host", type=pair, action="append", default=[])
     parser.add_argument("--wizard")
     args = parser.parse_args()
     out = os.path.abspath(args.out)
@@ -268,6 +322,19 @@ def main():
             bundle["required_files"] = [path for path, _ in pairs]
     if extras:
         raise Failure(f"--bundle-file names games without a bundle: {sorted(extras)}")
+    hosts = dict(args.host)
+    if len(hosts) != len(args.host):
+        raise Failure("--host names a game twice")
+    sources = dict(args.bundle)
+    for bundle in document["bundles"]:
+        game = bundle["game"]
+        source = hosts.pop(game, None)
+        if source is None and args.with_hosts:
+            source = host_beside(sources[game])
+        if source is not None:
+            bundle["host"] = host_entry(out, game, source)
+    if hosts:
+        raise Failure(f"--host names games without a bundle: {sorted(hosts)}")
     if args.wizard:
         checked_copy(args.wizard, os.path.join(out, "acsetup.exe"))
     with open(os.path.join(out, "install-set.json"), "x", encoding="utf-8", newline="\n") as handle:

@@ -10,7 +10,9 @@
 //!
 //! External runners E3: which folders a runner's declaration names and the words of the Lab's rows
 //! that change one runner ([`external_runner`]) came out of the console's Settings page
-//! (`acui-source` `runner_change`), for the wizard to register a runner during an install.
+//! (`acui-source` `runner_change`), for the wizard to register a runner during an install; the
+//! words of `external-runner inspect` and `external-runner host place` (External runners L2, L3)
+//! are there too.
 
 pub mod alias;
 pub mod apps;

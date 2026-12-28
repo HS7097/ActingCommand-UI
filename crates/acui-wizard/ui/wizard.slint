@@ -54,7 +54,10 @@ export struct PhoneRow {
 // One account: the emulator or the phone, its name, and what it plays. The first entry of
 // `games` and of `servers` is "choose…", which stands for none chosen. A phone's (`phone`) touch
 // and capture indexes are into a phone's own lists, and it has no emulator to open.
-// `maa-folder` is its external program's folder as given, or that none is (`maa-chosen` false).
+// `maa-folder` is its external program's folder as given, or that none is (`maa-chosen` false);
+// `maa-seen` what the set's Lab said of it, a problem when `maa-seen-problem`. `standby-options`
+// are its standby package's choices, the first "not enabled", `standby-index` the one chosen;
+// with no other choice `standby-note` says why.
 export struct AccountRow {
     emulator: string,
     alias: string,
@@ -69,6 +72,11 @@ export struct AccountRow {
     phone: bool,
     maa-folder: string,
     maa-chosen: bool,
+    maa-seen: string,
+    maa-seen-problem: bool,
+    standby-options: [string],
+    standby-index: int,
+    standby-note: string,
 }
 
 // The words that never change while a language is shown.
@@ -112,12 +120,12 @@ export global Strings {
     in property <string> start-emulator;
     in property <string> advanced-note;
     // An application's optional external program (MAA): the page's note, each row's head, its
-    // picker and the button that lets the folder go, and the line that discovery is not connected.
+    // picker and the button that lets the folder go; its optional standby package's head.
     in property <string> maa-note;
     in property <string> maa-head;
     in property <string> maa-pick;
     in property <string> maa-clear;
-    in property <string> maa-unlinked;
+    in property <string> standby-head;
     in property <string> opt-desktop;
     in property <string> opt-start-menu;
     in property <string> opt-watchdog;
@@ -296,6 +304,8 @@ export global Wiz {
     // The n-th application's external program: its folder to pick, or to let go of.
     callback maa-pick(int);
     callback maa-clear(int);
+    // The n-th application's standby package picked: its index among the row's choices.
+    callback standby-picked(int, int);
     callback option-toggled(int);
     callback open-console();
     callback open-folder();
@@ -1105,8 +1115,8 @@ component AccountLine inherits VerticalLayout {
         }
         Caption { text: Strings.advanced-note; }
     }
-    // Its external program, optional: MAA's own folder, as the person placed it. The folder is
-    // only kept for now; the last line says nothing looks into it yet.
+    // Its external program, optional: MAA's own folder, as the person placed it, and what the
+    // set's Lab said of it.
     HorizontalLayout {
         spacing: 8px;
         alignment: start;
@@ -1135,10 +1145,37 @@ component AccountLine inherits VerticalLayout {
         text: root.account.maa-folder;
         tint: root.account.maa-chosen ? Look.text : Look.text-secondary;
     }
-    Words {
-        text: Strings.maa-unlinked;
+    if root.account.maa-seen != "": Words {
+        text: root.account.maa-seen;
         small: true;
-        tint: Look.text-caption;
+        tint: root.account.maa-seen-problem ? Look.status-fault : Look.text-secondary;
+    }
+    // Its standby package, optional: the choices its game's package registers, or why there are
+    // none.
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        height: 32px;
+        Text {
+            text: Strings.standby-head;
+            font-size: Scale.grey-font;
+            color: Look.text-secondary;
+            vertical-alignment: center;
+        }
+        if root.account.standby-options.length > 1: SkinComboBox {
+            width: 220px;
+            model: root.account.standby-options;
+            current-index: root.account.standby-index;
+            selected(value) => {
+                Wiz.standby-picked(root.index, self.current-index);
+            }
+        }
+        if root.account.standby-note != "": Text {
+            text: root.account.standby-note;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            vertical-alignment: center;
+        }
     }
     // The boxes follow the row whenever the Rust side changes it (a game picked anew resets
     // the server), since a pick by hand ends their bindings to it.

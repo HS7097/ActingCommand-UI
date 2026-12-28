@@ -45,6 +45,12 @@
 //!   no `policy`: a control-plane configuration.
 //! - `lab_module_authoring` and `lab_module_debugging` are left out (only the installer writes
 //!   them).
+//! - Workflow #526 standby: an instance, an emulator's or a phone's, given a standby package has
+//!   `idle` `{"action": "return_home", "standby_package": <package id>}` ([`STANDBY_ACTION`]): the
+//!   package runs wherever the instance would rest at home, which `idle.action`'s default
+//!   (`close_app`) never does (Runtime b550c845 `contracts/runtime-config.md:2457-2514`, "The
+//!   standby package"; `idle.action` at 1706). One without has no `idle`: none is enabled. The
+//!   Runtime refuses a file that names one before `actingd-config` 68.
 
 use serde_json::{json, Value};
 
@@ -77,6 +83,9 @@ pub const HANDSET_CAPTURE_BACKENDS: [&str; 2] = ["adb", "scrcpy"];
 /// (`contracts/device-binding.md`); capture may be `scrcpy` instead.
 pub const HANDSET_TOUCH_DEFAULT: &str = "adb_shell_input";
 pub const HANDSET_CAPTURE_DEFAULT: &str = "adb";
+/// The idle action under which a standby package runs: a rest at home, every time
+/// (`runtime-config.md:2466-2469`; `auto` rests only in one tier of its gaps).
+pub const STANDBY_ACTION: &str = "return_home";
 /// The most bytes a phone's alias may take (Runtime `apps/actingd/src/config/device_binding.rs`,
 /// `device_config_invalid`); a game's own limit may be smaller (`alias`).
 pub const HANDSET_ALIAS_LIMIT: usize = 248;
@@ -97,6 +106,8 @@ pub struct ConfigInstance {
     pub touch_backend: String,
     pub capture_backend: String,
     pub start_emulator: bool,
+    /// The package it rests by in place of its game's return-home package ([`STANDBY_ACTION`]).
+    pub standby_package: Option<String>,
 }
 
 /// One phone's instance of the configuration (see the module's description): the phone itself
@@ -111,6 +122,8 @@ pub struct HandsetInstance {
     pub server: String,
     pub touch_backend: String,
     pub capture_backend: String,
+    /// The package it rests by in place of its game's return-home package ([`STANDBY_ACTION`]).
+    pub standby_package: Option<String>,
 }
 
 /// Everything the configuration is made of.
@@ -206,18 +219,29 @@ fn instance_entry(instance: &ConfigInstance) -> Value {
     if instance.start_emulator {
         entry["start_emulator"] = json!(true);
     }
+    with_standby(&mut entry, instance.standby_package.as_deref());
     entry
 }
 
 fn handset_entry(handset: &HandsetInstance) -> Value {
-    json!({
+    let mut entry = json!({
         "alias": handset.alias,
         "instance_id": handset.instance_id,
         "device": { "kind": HANDSET_KIND, "transport": HANDSET_TRANSPORT },
         "application_id": handset.application_id,
         "touch_backend": handset.touch_backend,
         "capture_backend": handset.capture_backend,
-    })
+    });
+    with_standby(&mut entry, handset.standby_package.as_deref());
+    entry
+}
+
+/// An instance's `idle` with its standby package: rest at home, by that package (see the module's
+/// description); nothing without one.
+fn with_standby(entry: &mut Value, package: Option<&str>) {
+    if let Some(package) = package {
+        entry["idle"] = json!({ "action": STANDBY_ACTION, "standby_package": package });
+    }
 }
 
 /// The document as the file holds it: pretty JSON, one line end at the end, no byte-order mark.
@@ -288,6 +312,7 @@ mod tests {
             touch_backend: DEFAULT_BACKEND.to_owned(),
             capture_backend: DEFAULT_BACKEND.to_owned(),
             start_emulator: index == 5,
+            standby_package: None,
         }
     }
 
@@ -413,6 +438,7 @@ mod tests {
             server: "cn".to_owned(),
             touch_backend: HANDSET_TOUCH_DEFAULT.to_owned(),
             capture_backend: HANDSET_CAPTURE_DEFAULT.to_owned(),
+            standby_package: None,
         };
         let emulators = input(vec![instance("azurlane-5", 5, "cn")], Some("C:\\MuMu"));
         let document = build_with_handsets(&emulators, std::slice::from_ref(&phone));
@@ -460,5 +486,31 @@ mod tests {
         assert_eq!(alone["instances"].as_array().map(Vec::len), Some(1));
         assert_eq!(alone["policy"]["facts"]["instances"][0]["instance_id"], "azurlane-phone");
         assert_eq!(without_instances(&alone), build(&input(Vec::new(), None)));
+    }
+
+    #[test]
+    fn a_standby_package_rests_the_instance_at_home_by_that_package() {
+        let mut resting = instance("azurlane-5", 5, "cn");
+        resting.standby_package = Some("azurlane.standby.dock".to_owned());
+        let plain = instance("azurlane-6", 6, "cn");
+        let phone = HandsetInstance {
+            alias: "azurlane-phone".to_owned(),
+            instance_id: format!("instance_{}9", "0".repeat(31)),
+            application_id: "com.example.cn".to_owned(),
+            game: "azurlane".to_owned(),
+            server: "cn".to_owned(),
+            touch_backend: HANDSET_TOUCH_DEFAULT.to_owned(),
+            capture_backend: HANDSET_CAPTURE_DEFAULT.to_owned(),
+            standby_package: Some("azurlane.standby.phone".to_owned()),
+        };
+        let document = build_with_handsets(&input(vec![resting, plain], None), std::slice::from_ref(&phone));
+        let entries = document["instances"].as_array().unwrap();
+        assert_eq!(entries[0]["idle"], json!({"action": "return_home", "standby_package": "azurlane.standby.dock"}));
+        // None chosen: no `idle` at all, the Runtime's own default.
+        assert_eq!(entries[1].get("idle"), None);
+        assert_eq!(entries[2]["idle"], json!({"action": STANDBY_ACTION, "standby_package": "azurlane.standby.phone"}));
+        // Everything else of the entry as it was.
+        assert_eq!(entries[0]["start_emulator"], true);
+        assert_eq!(entries[2]["device"], json!({"kind": "handset", "transport": "usb"}));
     }
 }
