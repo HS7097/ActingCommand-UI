@@ -510,6 +510,17 @@ impl GateMode {
     pub fn named(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|mode| mode.word() == word)
     }
+
+    /// Whether it loosens the gate, which then lets other programs' adb take this computer's adb:
+    /// `observe` lets every request through, `off` that and every other adb server. The settings
+    /// page sets those two by a long press only, as the console's other consequential presses;
+    /// `enforce` by one press.
+    pub fn loosens(self) -> bool {
+        match self {
+            Self::Enforce => false,
+            Self::Observe | Self::Off => true,
+        }
+    }
 }
 
 /// One program `adb_gate.allow` lets through: its full path, and its file's SHA-256 in 64
@@ -1044,6 +1055,13 @@ mod tests {
         assert_eq!(words, ["enforce", "observe", "off"]);
         assert_eq!(GateMode::named("observe"), Some(GateMode::Observe));
         assert_eq!(GateMode::named("refuse"), None);
+    }
+
+    /// Only "turn away" is one press: the two that loosen the gate are long presses.
+    #[test]
+    fn only_the_modes_that_loosen_the_gate_are_held() {
+        let held: Vec<_> = GateMode::ALL.iter().map(|mode| (mode.word(), mode.loosens())).collect();
+        assert_eq!(held, [("enforce", false), ("observe", true), ("off", true)]);
     }
 
     fn entry(program: &str, byte: &str) -> AllowEntry {

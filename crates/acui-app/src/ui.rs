@@ -1416,9 +1416,18 @@ fn install_workbench(window: &WorkbenchWindow) {
         }
     });
     // Runtime 0.12.197: the adb gate among the developer settings. A mode by its place among the
-    // three; an entry of the list, or a refused program's row, by its index.
+    // three; an entry of the list, or a refused program's row, by its index. A mode that loosens
+    // the gate goes only by a long press (`GateMode::loosens`): a click names "turn away" alone.
     window.on_gate_mode_picked(|index| {
         let mode = usize::try_from(index).ok().and_then(|at| GateMode::ALL.get(at).copied());
+        let mode = mode.filter(|mode| !mode.loosens());
+        if let (Some(ui), Some(mode)) = (current(), mode) {
+            workbench::actions::gate_mode_picked(&ui, mode);
+        }
+    });
+    window.on_gate_mode_held(|index| {
+        let mode = usize::try_from(index).ok().and_then(|at| GateMode::ALL.get(at).copied());
+        let mode = mode.filter(|mode| mode.loosens());
         if let (Some(ui), Some(mode)) = (current(), mode) {
             workbench::actions::gate_mode_picked(&ui, mode);
         }

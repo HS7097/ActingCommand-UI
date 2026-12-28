@@ -2679,6 +2679,10 @@ fn developer_settings(ui: &Ui, window: &WorkbenchWindow, labels: &Labels, view: 
         data.mode_enforce_label = settings::gate_mode_words(labels, GateMode::Enforce).into();
         data.mode_observe_label = settings::gate_mode_words(labels, GateMode::Observe).into();
         data.mode_off_label = settings::gate_mode_words(labels, GateMode::Off).into();
+        // The two that loosen the gate are long presses, and say what loosening does beside them.
+        data.mode_observe_hold_label = labels.gate_mode_observe_hold.into();
+        data.mode_off_hold_label = labels.gate_mode_off_hold.into();
+        data.mode_hold_note = labels.gate_mode_hold_note.into();
         data.mode_enforce = mode.now == Some(GateMode::Enforce);
         data.mode_observe = mode.now == Some(GateMode::Observe);
         data.mode_off = mode.now == Some(GateMode::Off);

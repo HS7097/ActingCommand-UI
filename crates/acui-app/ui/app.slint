@@ -405,7 +405,9 @@ export struct GateLine {
 
 // The developer settings' heading and the adb gate in words, while the developer declaration is
 // made (`shown`). The editor of its mode, while it shows: its name, the three modes' words and which
-// is in effect, whether one can be pressed, "back to the file's setting", the grey note. The editor
+// is in effect, whether one can be pressed, "back to the file's setting", the grey note; the two that
+// loosen the gate are long presses, with their own words and a grey note beside them of what
+// loosening does (`mode-hold-note`). The editor
 // of its list, while it shows: its name, what it says with no entry or when it does not read,
 // whether it can be changed, "back to the file's setting", the grey note. What the last change of
 // either came to, red when that is a failure. How the gate stands, red when something keeps it, and
@@ -421,6 +423,9 @@ export struct GateData {
     mode-enforce: bool,
     mode-observe: bool,
     mode-off: bool,
+    mode-observe-hold-label: string,
+    mode-off-hold-label: string,
+    mode-hold-note: string,
     mode-can-write: bool,
     mode-back: bool,
     mode-note: string,
@@ -6667,6 +6672,8 @@ export component WorkbenchWindow inherits Window {
     // "back to the file's setting"; a program's "remove" from the list, by its index there, and the
     // list's "back to the file's setting"; a refused program's "let it through", by its row's index.
     callback gate-mode-picked(int);
+    // A mode that loosens the gate, held: observe (1) or off (2).
+    callback gate-mode-held(int);
     callback gate-mode-back();
     callback gate-allow-remove(int);
     callback gate-allow-back();
@@ -8418,20 +8425,31 @@ export component WorkbenchWindow inherits Window {
                                                             root.gate-mode-picked(0);
                                                         }
                                                     }
-                                                    SkinSegment {
+                                                    // The two that loosen the gate are held, not
+                                                    // clicked, as the console's other consequential
+                                                    // presses; the one in effect shows as chosen.
+                                                    if root.gate.mode-observe: SkinSegment {
                                                         label: root.gate.mode-observe-label;
-                                                        selected: root.gate.mode-observe;
+                                                        selected: true;
                                                         enabled: root.gate.mode-can-write;
-                                                        clicked => {
-                                                            root.gate-mode-picked(1);
+                                                    }
+                                                    if !root.gate.mode-observe: HoldButton {
+                                                        text: root.gate.mode-observe-hold-label;
+                                                        enabled: root.gate.mode-can-write;
+                                                        held => {
+                                                            root.gate-mode-held(1);
                                                         }
                                                     }
-                                                    SkinSegment {
+                                                    if root.gate.mode-off: SkinSegment {
                                                         label: root.gate.mode-off-label;
-                                                        selected: root.gate.mode-off;
+                                                        selected: true;
                                                         enabled: root.gate.mode-can-write;
-                                                        clicked => {
-                                                            root.gate-mode-picked(2);
+                                                    }
+                                                    if !root.gate.mode-off: HoldButton {
+                                                        text: root.gate.mode-off-hold-label;
+                                                        enabled: root.gate.mode-can-write;
+                                                        held => {
+                                                            root.gate-mode-held(2);
                                                         }
                                                     }
                                                     if root.gate.mode-back: SkinButton {
@@ -8441,7 +8459,16 @@ export component WorkbenchWindow inherits Window {
                                                             root.gate-mode-back();
                                                         }
                                                     }
-                                                    Rectangle { horizontal-stretch: 1; }
+                                                    // Beside them, what loosening the gate does.
+                                                    Text {
+                                                        text: root.gate.mode-hold-note;
+                                                        font-size: Scale.grey-font;
+                                                        color: Look.text-caption;
+                                                        wrap: word-wrap;
+                                                        vertical-alignment: center;
+                                                        horizontal-stretch: 1;
+                                                        min-height: self.preferred-height;
+                                                    }
                                                 }
                                             }
                                             Notice {
