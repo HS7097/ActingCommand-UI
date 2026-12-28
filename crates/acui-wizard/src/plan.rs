@@ -126,6 +126,19 @@ pub struct PlanOptions {
     /// The first start's global pause, which the console lifts ("put all on duty").
     #[serde(default = "yes")]
     pub pause_first_start: bool,
+    /// The developer declaration (the owner's words 「我是开发者／我知道我在做什么」), off by
+    /// default, so a plan written before it reads as not declared: declared, the console's
+    /// settings file says `developer = "yes"` (`console::settings_text`) and the console shows
+    /// the switches only a developer should see. It needs no rule.
+    #[serde(default)]
+    pub developer: bool,
+    /// An agent harness is installed, to make resources and goals with it (the options page's
+    /// 「已装智能体 harness（要用它做资源和目标）」), off by default, so a plan written before it
+    /// reads as not installed: ticked, the console's settings file says `agent_harness = "yes"`
+    /// (`console::settings_text`). With [`PlanOptions::developer`] it decides whether the Lab's
+    /// entries are laid ([`lab_entries`]). It needs no rule.
+    #[serde(default)]
+    pub agent_harness: bool,
 }
 
 impl Default for PlanOptions {
@@ -136,8 +149,18 @@ impl Default for PlanOptions {
             watchdog: false,
             start_after_install: true,
             pause_first_start: true,
+            developer: false,
+            agent_harness: false,
         }
     }
+}
+
+/// Whether the install lays the Lab's entries for agents and for people who use the Lab directly
+/// (`lab_entry`): when either box of the two is ticked, the developer declaration or the agent
+/// harness. Neither ticked, it leaves the Tools' MCP programs out and hands the root over with
+/// `adopt --mcp false`, and neither the wizard nor the console shows how to use the Lab directly.
+pub fn lab_entries(options: &PlanOptions) -> bool {
+    options.developer || options.agent_harness
 }
 
 fn yes() -> bool {
@@ -389,8 +412,63 @@ mod tests {
         assert!(plan.options.desktop_shortcut && plan.options.start_menu_shortcut);
         assert!(plan.options.start_after_install && plan.options.pause_first_start);
         assert!(!plan.options.watchdog);
+        // A plan from before the developer declaration reads as not declared, and one from before
+        // the agent harness as not installed: the Lab's entries are left out.
+        assert!(!plan.options.developer);
+        assert!(!plan.options.agent_harness);
+        assert!(!lab_entries(&plan.options));
+        assert_eq!(plan.options, PlanOptions { watchdog: false, ..PlanOptions::default() });
         assert_eq!(plan.mumu_root, None);
         assert_eq!(plan.lang(), Lang::Zh);
+    }
+
+    #[test]
+    fn the_developer_declaration_is_read_and_written() {
+        for (options, declared) in [
+            ("{\"developer\": true}", true),
+            ("{\"developer\": false}", false),
+            ("{\"watchdog\": true, \"developer\": true}", true),
+        ] {
+            let text = GOOD.replace("{\"watchdog\": false}", options);
+            let read = plan(&text);
+            assert_eq!(read.options.developer, declared, "{options}");
+            // A choice, never a problem, on or off.
+            assert_eq!(plan_problems(&read, &games()), Vec::<Said>::new(), "{options}");
+            // What the window writes, the command line reads back the same.
+            let written = serde_json::to_vec(&read).expect("a plan writes");
+            assert_eq!(parse_plan(&written).expect("a plan reads back"), read, "{options}");
+        }
+        // Anything but true or false is a plan that does not parse.
+        let text = GOOD.replace("{\"watchdog\": false}", "{\"developer\": \"yes\"}");
+        let refused = parse_plan(text.as_bytes()).expect_err("a developer that is no boolean");
+        assert!(refused.en.starts_with("the plan file does not parse"), "{refused}");
+    }
+
+    #[test]
+    fn the_agent_harness_is_read_and_written_and_with_the_developer_decides_the_lab_entries() {
+        for (options, harness, developer, entries) in [
+            ("{\"agent_harness\": true}", true, false, true),
+            ("{\"agent_harness\": false}", false, false, false),
+            ("{\"developer\": true}", false, true, true),
+            ("{\"developer\": true, \"agent_harness\": true}", true, true, true),
+            ("{\"watchdog\": true}", false, false, false),
+        ] {
+            let text = GOOD.replace("{\"watchdog\": false}", options);
+            let read = plan(&text);
+            assert_eq!(read.options.agent_harness, harness, "{options}");
+            assert_eq!(read.options.developer, developer, "{options}");
+            assert_eq!(lab_entries(&read.options), entries, "{options}");
+            // A choice, never a problem, on or off.
+            assert_eq!(plan_problems(&read, &games()), Vec::<Said>::new(), "{options}");
+            // What the window writes, the command line reads back the same.
+            let written = serde_json::to_vec(&read).expect("a plan writes");
+            assert_eq!(parse_plan(&written).expect("a plan reads back"), read, "{options}");
+        }
+        let text = GOOD.replace("{\"watchdog\": false}", "{\"agent_harness\": \"yes\"}");
+        let refused = parse_plan(text.as_bytes()).expect_err("an agent harness that is no boolean");
+        assert!(refused.en.starts_with("the plan file does not parse"), "{refused}");
+        // Neither box by default.
+        assert!(!lab_entries(&PlanOptions::default()));
     }
 
     #[test]

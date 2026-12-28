@@ -86,7 +86,9 @@
 //! as what a pause's receipt says is ([`pause_moment`], beside `pause_answer`); and so is what the
 //! Runtime's records of an unavailable instance's probes and of an instance's facts nearing their
 //! bound say (Runtime 0.12.76, #489 AVAIL-1 and #498), and of an entry-blocked instance (0.12.77,
-//! #490 ENTRY-A; [`runtime_notice`]). Both are for the ledger
+//! #490 ENTRY-A; [`runtime_notice`]), which of a live view's two records a row is (`ledger`
+//! 20, [`live_view_record`]), and what the ledger records of its own background check (`ledger`
+//! 21, [`ledger_check_record`]). All are for the ledger
 //! window, which finds such records in its own pages: no lane reads them, and nothing on the
 //! workbench shows them.
 
@@ -107,13 +109,16 @@ use actingcommand_contract::{
     RuntimeErrorCode, RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot,
     RuntimeInstanceStatus, RuntimeReceipt, RuntimeReceiptState, RuntimeResult,
     RuntimeScheduleExplanation, RuntimeStartReport, ScheduleCandidateEligibility,
-    ScheduleDispatchState, ScheduleExplanationInstance, SchedulingPauseMode,
+    ScheduleDispatchState, ScheduleExplanationInstance, SchedulePausedTasks, SchedulingPauseMode,
     SchedulingPauseReason, SchedulingPauseScope, CONFIG_OVERRIDES_FACT_KEY,
     CONFIG_PARAMETERS_FACT_PREFIX,
     LEDGER_WRITER_REPLY_WAIT_MS, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
 };
 use actingcommand_runtime_client::{
     RuntimeChannel, RuntimeClient, RuntimeClientConfig, RuntimeClientError,
+};
+use actingcommand_runtime_config::adb_gate::{
+    ALLOW as GATE_ALLOW, MODE as GATE_MODE, SERVER_PORT as GATE_SERVER_PORT,
 };
 use actingcommand_runtime_config::emulator_host::NEXT_START as HOST_NEXT_START;
 use actingcommand_runtime_config::frame_retention::EVIDENCE_MAX_AGE_DAYS;
@@ -133,6 +138,9 @@ use super::{
     RESUME_WITHOUT_BACKEND, RESUME_WITHOUT_RECONNECT, RUNTIME_RESULT_UNEXPECTED,
 };
 
+/// The adb gate the Runtime keeps (Runtime 0.12.197): how it stands and whom it refused, out of the
+/// settings' fact snapshot, and the changes of its two settings an instruction takes.
+pub mod adb_gate;
 pub mod backends;
 pub mod device;
 pub mod goal_records;
@@ -141,7 +149,13 @@ pub mod groups;
 pub mod inventory;
 /// #524 509y: the answers of the root's Lab the console asks for task names and the watchdog.
 pub mod lab_answers;
+/// The records the ledger writes of its own background check (Runtime 0.12.196, `ledger` 21), for
+/// the ledger window.
+pub mod ledger_check_record;
 pub mod lift;
+/// The two records of a live view of a device (Runtime live view S5, `ledger` 20), for the ledger
+/// window.
+pub mod live_view_record;
 pub mod matrix;
 pub mod pack;
 pub mod preview;
@@ -182,6 +196,17 @@ pub use actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON;
 /// [`INSTANCE_ADDED_PAUSE_REASON`]. The Runtime keeps the name to its own crate, so it is spelt
 /// here. Another tool's pause in who lifts it and where; only the words for it are its own.
 pub const INSTANCE_DEVICE_CHANGED_PAUSE_REASON: &str = "instance.device_changed";
+
+/// The reason of the Runtime's own pause of an application whose realtime takeover was handed
+/// over with its battle still on (Runtime 0.12.196, `runtime-client` 44; 51426808
+/// `crates/actingcommand-contract/src/runtime/realtime.rs:64-68`,
+/// `contracts/scheduling-pause.md:1277-1319`): the takeover's holds on every application of its
+/// device are replaced by it, stage `released` and mode `stand`, until the battle is seen over or
+/// a deadline, `scheduling.realtime.run_out_within_ms` from the hand-over (20 minutes by default,
+/// `distribution/windows/actingd.defaults.json:429-433`). A person's resume lifts it. Its deadline
+/// is answered on no connection bound to `ui` (contract `runtime.rs:2677-2681`), so the console
+/// says none. Only the words for it are its own.
+pub use actingcommand_contract::TAKEOVER_RUNNING_OUT_PAUSE_REASON;
 
 /// Whether `reason` is a name the Runtime takes as a pause's reason, by the contract's own
 /// check (`SchedulingPauseReason::new`: 1 to 64 bytes of `[a-z0-9_.-]`). The console's
@@ -303,6 +328,14 @@ pub struct ReadLane {
     pools_unsupported: Option<String>,
     pools_asked: BTreeMap<String, std::time::Instant>,
     pools_last: Option<std::time::Instant>,
+    /// Workflow #522 BOOK-B5-1: whether the `PoolView`s ask for the book (`with_book`), judged
+    /// once per owner epoch: the manifest beside the Runtime's programs declares `runtime-client`
+    /// 39 or later, and the Runtime of that epoch did not end the connection on it
+    /// (`inventory::BOOK_REVISION`).
+    pools_book: Option<(String, bool)>,
+    /// Workflow #522 BOOK-B5-3: whether the goal page's part `needs` asks which holdings came from
+    /// the book (`with_book`), judged once per owner epoch (`goal_records::NeedsBook`).
+    needs_book: goal_records::NeedsBook,
     /// #524 510b: whether the configuration's facts are read by their keys (FACT-PREFIX), judged
     /// once per owner epoch by the manifest beside the Runtime's programs (`runtime-client` 27 or
     /// later); else the whole store, kept here.
@@ -314,6 +347,11 @@ pub struct ReadLane {
     /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
     /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
     config_revision: Option<(String, u64)>,
+    /// Runtime 0.12.198: whether the task list asks for the paused tasks too
+    /// (`ScheduleExplanation.with_paused_tasks`), judged once per owner epoch: the manifest beside
+    /// the Runtime's programs declares `runtime-client` 45 or later, and the Runtime of that epoch
+    /// did not end the connection on it ([`crate::reads_45::Reads45`]).
+    paused_tasks: crate::reads_45::Reads45,
     /// The steps of the last goal read on this lane, each with how long it took in ms and how
     /// many pages it asked for, for the log ([`Self::goal_steps_line`]).
     goal_steps: Vec<(&'static str, u64, u64)>,
@@ -361,9 +399,12 @@ impl ReadLane {
             pools_unsupported: None,
             pools_asked: BTreeMap::new(),
             pools_last: None,
+            pools_book: None,
+            needs_book: goal_records::NeedsBook::default(),
             fact_prefixes: None,
             pending_move: None,
             config_revision: None,
+            paused_tasks: crate::reads_45::Reads45::default(),
             goal_steps: Vec::new(),
         }
     }
@@ -511,11 +552,26 @@ impl ReadLane {
         }
     }
 
+    /// Runtime 0.12.198: of a Runtime whose manifest declares `runtime-client` 45, the list asks for
+    /// the paused tasks of `alias` too, so a held task is listed whatever gate stands in front of
+    /// it. One that still ends the connection on the member is not asked for them again in its
+    /// owner epoch, and the list is read now without them, on a new connection.
     fn ask_tasks(&mut self, alias: &str) -> Result<TasksRead, NoConnection> {
         let client = self.connection()?;
         let epoch = code(&client.runtime_info().owner_epoch());
-        match client.schedule_explanation(Some(alias), true) {
+        let paused = self.paused_tasks.asks(&epoch, crate::runtime_client_revision);
+        let read = if paused {
+            client.schedule_explanation_with_paused_tasks(Some(alias), true)
+        } else {
+            client.schedule_explanation(Some(alias), true)
+        };
+        match read {
             Ok(explanation) => Ok(tasks_read(epoch, alias, &explanation)),
+            Err(error) if paused && pack::view_unsupported(&error).is_some() => {
+                self.settled(error);
+                self.paused_tasks.refused(&epoch);
+                self.ask_tasks(alias)
+            }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }
     }
@@ -538,7 +594,7 @@ impl ReadLane {
     fn ask_goals(&mut self, alias: &str) -> Result<goals::GoalsRead, NoConnection> {
         self.goal_steps.clear();
         let (mut at, mut pages) = (std::time::Instant::now(), goal_records::pages_asked());
-        let client = self.connection()?;
+        let mut client = self.connection()?;
         self.goal_step("connection", &mut at, &mut pages);
         let epoch = code(&client.runtime_info().owner_epoch());
         match client.goal_view(alias) {
@@ -547,7 +603,9 @@ impl ReadLane {
                 let records = self.ask_records(&client, &epoch, alias);
                 self.goal_step("records", &mut at, &mut pages);
                 // #524 509j: the two layers of each pool's need, and how each line stands.
-                let needs = self.ask_part(&client, &epoch, alias, goal_records::read_needs);
+                // Workflow #522 BOOK-B5-3: and which holdings came from the book, of a Runtime
+                // that takes it; the parts after it on the connection it leaves.
+                let needs = self.ask_needs(&mut client, &epoch, alias);
                 self.goal_step("needs", &mut at, &mut pages);
                 let lines = self.ask_part(&client, &epoch, alias, goal_records::read_lines);
                 self.goal_step("lines", &mut at, &mut pages);
@@ -623,6 +681,41 @@ impl ReadLane {
                 }
                 goal_records::PartAnswer { dropped: None, came }
             }
+        }
+    }
+
+    /// #524 509j: the part `needs` of `alias` on `client`, of owner epoch `epoch`, as any other
+    /// part ([`Self::ask_part`]). Workflow #522 BOOK-B5-3: asked for the book too when the Runtime
+    /// of `epoch` takes it (`goal_records::NeedsBook`, `runtime-client` 41 or later by its
+    /// manifest), so each pool says whether its holding was a booked one. A Runtime whose manifest
+    /// declares the revision and that still says it has no such read (it ended the connection on
+    /// the member) is not asked for the book again in its owner epoch, and the part is asked again
+    /// at once without it, on a new connection, which `client` then is for the parts after it; a
+    /// connection that cannot be made again is this part's failure.
+    fn ask_needs(
+        &mut self,
+        client: &mut RuntimeClient,
+        epoch: &str,
+        alias: &str,
+    ) -> goal_records::PartAnswer<goal_records::NeedsLoaded> {
+        // In an epoch whose Runtime has no `GoalPageView` the part is not asked at all.
+        let skipped = self.records_unsupported.as_ref().is_some_and(|(said, _)| said == epoch);
+        let book = !skipped && self.needs_book.asks(epoch, crate::runtime_client_revision);
+        let read = if book { goal_records::read_needs_with_book } else { goal_records::read_needs };
+        let answer = self.ask_part(client, epoch, alias, read);
+        if !goal_records::needs_book_refused(book, &answer.came) {
+            return answer;
+        }
+        self.needs_book.refused(epoch);
+        match self.connection() {
+            Ok(again) => {
+                *client = again;
+                self.ask_part(client, epoch, alias, goal_records::read_needs)
+            }
+            Err(not) => goal_records::PartAnswer {
+                dropped: None,
+                came: goal_records::Came::Failed(ClientFailure::from(not)),
+            },
         }
     }
 
@@ -1122,6 +1215,26 @@ pub enum PauseMoment {
     /// lifted while another application of the same device held it, and the reconnect follows
     /// once the device is free (runtime-host `host/policy_dispatch.rs` 6235-6243 at 04b2c8ce).
     ResumedReconnectDeferred,
+    /// `realtime_battle_left` (info, Runtime 0.12.196): the battle a realtime takeover was handed
+    /// over in is over, two looks in a row having shown a page outside it, so the Runtime lifted
+    /// its own pause [`TAKEOVER_RUNNING_OUT_PAUSE_REASON`] before its deadline, one record for each
+    /// application of the device, by the step a deadline takes (runtime-host `codes.rs:5004-5008`,
+    /// `host/pause_expiry.rs:310-313, 347-348` at 51426808; `contracts/scheduling-pause.md:896,
+    /// 1295-1303`). The application is back with the scheduler after its reconnect.
+    BattleLeft,
+    /// `realtime_battle_let_go` (info, Runtime 0.12.197): this application's pause
+    /// [`TAKEOVER_RUNNING_OUT_PAUSE_REASON`] only stood beside the battle of another application of
+    /// its device, which a person resumed or paused since, so it was lifted before its deadline by
+    /// the same step (runtime-host `codes.rs:5023-5027`, `host/pause_expiry.rs:319-322, 352-357` at
+    /// 85472454). Whether the battle was over was not looked at.
+    BattleLetGo,
+    /// `realtime_hand_over_at_deadline` (info, Runtime 0.12.197): a realtime takeover reached its
+    /// deadline before anybody handed it over, its battle not seen over, so the Runtime did what a
+    /// hand-over does and put its own pause [`TAKEOVER_RUNNING_OUT_PAUSE_REASON`] in the hold's
+    /// place, one record for each application of the device (runtime-host `codes.rs:5028-5033`,
+    /// `host/realtime/at_deadline.rs:295-314` at 85472454). `cause`: the battle's own carries the
+    /// hand-over's warning, `realtime_hand_over_unresumed` or `_unwatched`, as its cause.
+    HandOverAtDeadline { cause: Option<String> },
 }
 
 impl PauseMoment {
@@ -1135,6 +1248,9 @@ impl PauseMoment {
             Self::LiftedNotQuiet { .. } => PAUSE_LIFTED_NOT_QUIET,
             Self::ResumedWithoutBackend => RESUME_WITHOUT_BACKEND,
             Self::ResumedReconnectDeferred => RESUME_RECONNECT_DEFERRED,
+            Self::BattleLeft => BATTLE_LEFT,
+            Self::BattleLetGo => BATTLE_LET_GO,
+            Self::HandOverAtDeadline { .. } => HAND_OVER_AT_DEADLINE,
         }
     }
 }
@@ -1143,10 +1259,17 @@ impl PauseMoment {
 /// spellings (runtime-host `codes.rs` 1728 and 1735 at 1067dfaf).
 const PAUSE_SETTLED: &str = "scheduling_pause_settled";
 const PAUSE_LIFTED_NOT_QUIET: &str = "scheduling_pause_lifted_not_quiet";
+/// The record of a battle handed over and seen over, the host's own spelling (runtime-host
+/// `codes.rs:5008` at 51426808).
+const BATTLE_LEFT: &str = "realtime_battle_left";
+/// Runtime 0.12.197's two more of a realtime takeover's pause (runtime-host `codes.rs:5027, 5033` at
+/// 85472454).
+const BATTLE_LET_GO: &str = "realtime_battle_let_go";
+const HAND_OVER_AT_DEADLINE: &str = "realtime_hand_over_at_deadline";
 
 /// The moment of a pause's life `event` records ([`PauseMoment`]), read as `stop_marked` reads a
 /// record's outcome: a `runtime.lifecycle_observed` record of the Runtime's family whose public
-/// projection's outcome has one of the seven codes on top. Any other record is none, another code of
+/// projection's outcome has one of the ten codes on top. Any other record is none, another code of
 /// `device_state_observed` among them (the emulator watch's `emulator_autostart_skipped`, the idle
 /// check's `instance_idle_action`), and shows as before.
 /// #524 510a: the control a `client.action` record names (`client_control_id`, which its
@@ -1229,6 +1352,9 @@ fn moment_of(outcome: &Outcome) -> Option<PauseMoment> {
         }
         RESUME_WITHOUT_BACKEND => PauseMoment::ResumedWithoutBackend,
         RESUME_RECONNECT_DEFERRED => PauseMoment::ResumedReconnectDeferred,
+        BATTLE_LEFT => PauseMoment::BattleLeft,
+        BATTLE_LET_GO => PauseMoment::BattleLetGo,
+        HAND_OVER_AT_DEADLINE => PauseMoment::HandOverAtDeadline { cause: cause() },
         _ => return None,
     })
 }
@@ -1340,6 +1466,24 @@ const SIGNAL_SLOW: &str = "perf_signal_slow";
 const SIGNAL_SLOW_UNRESOLVED: &str = "perf_signal_slow_unresolved";
 const SIGNAL_RECOVERED: &str = "perf_signal_recovered";
 const SIGNAL_KIND: &str = "signal_kind";
+/// #503 MEM-5 (Runtime 0.12.191; runtime-host `codes.rs:195-214` at 17677bc6, written at
+/// `host/emulator_autostart.rs:2615-2669`): the automatic emulator starts put off while the host's
+/// available physical memory is below what a start asks for, once per such episode for the whole
+/// host (warning); the memory back and the start going on (info); and the start going on all the
+/// same after its longest wait (warning). Each a `runtime.failed` record under the instance; the
+/// public projection drops the alias, the bytes and how long it lasted.
+const MEMORY_SHORT: &str = "emulator_autostart_memory_short";
+const MEMORY_READY: &str = "emulator_autostart_memory_ready";
+const MEMORY_WAITED_OUT: &str = "emulator_autostart_memory_waited_out";
+/// Workflow #526 standby (Runtime 0.12.192; runtime-host `codes.rs:4059-4069` at 17677bc6, written
+/// at `host/idle.rs:648-669, 2688-2706, 3493-3507`): a rest of the instance on its standby package
+/// did not leave it on that package's screen, and the package is set aside for a while; a
+/// `runtime.lifecycle_observed` record (phase `device_state_observed`, the record at info, its
+/// code a warning) under the instance, once per failure. Of its values the public projection keeps the vocabulary token
+/// `standby_problem` (contract `outcome/keys.rs:1048-1051`; its words execution-kernel
+/// `codes.rs:691-772`); the alias, the package, the count and the time it drops.
+const STANDBY_SET_ASIDE: &str = "instance_idle_standby_set_aside";
+const STANDBY_PROBLEM: &str = "standby_problem";
 /// #524 509y: the records the Runtime writes of a task a settlement holds paused (0.12.163,
 /// PAUSE-LOUD), and of a reading a successful run left unresolved or read again (0.12.161,
 /// MARK-LOUD), each a `runtime.failed` record (`contracts/outcome-codes/runtime-host.json` at
@@ -1350,6 +1494,97 @@ const PAUSE_HELD: &str = "policy_task_pause_held";
 const READING_UNRESOLVED: &str = "contained_task_resource_reading_unresolved";
 const READING_RECOVERED: &str = "contained_task_resource_reading_recovered";
 const READING_PROBLEM: &str = "reading_problem";
+/// Workflow #526 rest here (Runtime 0.12.193; runtime-host `codes.rs:4096-4126` at 36e96c4a): an
+/// idle device shared by several applications that the idle check was to move to the member it is
+/// told to rest on (`idle.rest_device_here`). The move failed (warning, `host/idle.rs:731-746`);
+/// the member a failed move had stopped is not in front again (warning, `host/idle.rs:3368-3382`);
+/// another application was in front right before a start (info, `host/idle.rs:3351-3363`). Each a
+/// `runtime.lifecycle_observed` record (phase `device_state_observed`) at info under the instance
+/// (`record_idle`, `host/idle.rs:4236-4252`). Of their values the public projection keeps
+/// `operation` and the vocabulary token `idle_hold` (contract `outcome.rs:933-939`,
+/// `outcome/keys.rs:1046`); the aliases, the counts, the time and the application it drops.
+const REST_HERE_SET_ASIDE: &str = "instance_idle_rest_here_set_aside";
+const REST_HERE_NOT_BACK: &str = "instance_idle_rest_here_not_back";
+const REST_HERE_TAKEN: &str = "instance_idle_rest_here_taken_meanwhile";
+/// The adb guard of an external step (Runtime 0.12.194; runtime-host `codes.rs:2286-2305` at
+/// 36e96c4a, written at `host/external_adb.rs:336-380`): commands of the step's program the guard
+/// refused, one record per subcommand and class (warning), and the machine's adb server another
+/// process, or none, after the step (error; the step fails, `host/external_adb.rs:270-290`). Each
+/// a `runtime.failed` record under the run (`host/external_step.rs:2497-2525`). Of their values the
+/// public projection keeps `operation` and the vocabulary token `adb_refusal` (contract
+/// `outcome/keys.rs:1119`, its words `external_adb.rs:74-93`); the runner, the subcommand, the
+/// count and the processes it drops.
+const ADB_COMMAND_REFUSED: &str = "external_adb_command_refused";
+const ADB_SERVER_CHANGED: &str = "external_adb_server_changed";
+const ADB_REFUSAL: &str = "adb_refusal";
+/// What the Runtime records of the adb gate it keeps (Runtime 0.12.197; 85472454
+/// `contracts/runtime-config.md:2768-2802`; adb-gate-link `codes.rs:7-38`, catalog
+/// `contracts/outcome-codes/adb-gate-link.json`), and only while it keeps one, its adb server on a
+/// port of its own: every ten seconds what there is, each a `runtime.lifecycle_observed` record of
+/// the phase `device_state_observed` under the system's links, whose severity is its code's
+/// (runtime-host `host/adb_gate.rs:489-516`). None of it is a failure of the Runtime's. Of their
+/// values the public projection keeps the vocabulary words `adb_gate_refusal`, `adb_request` and
+/// `adb_gate_trouble` (contract `outcome/keys.rs:1176-1181`, `outcome.rs:933-939`); who, which
+/// process, the paths, the counts and the times it drops: who a refused program was is read from
+/// the fact `provider.adb_gate` ([`adb_gate::whom`]).
+const GATE_PROGRAM_REFUSED: &str = "adb_gate_program_refused";
+const GATE_REFUSALS_COUNTED: &str = "adb_gate_refusals_counted";
+const GATE_REFUSALS_OBSERVED: &str = "adb_gate_refusals_observed";
+const GATE_SERVER_CLOSED: &str = "adb_gate_server_closed";
+const GATE_SERVER_STARTED: &str = "adb_gate_server_started";
+const GATE_SERVER_TAKEN_ON: &str = "adb_gate_server_taken_on";
+const GATE_RELIEVED: &str = "adb_gate_relieved";
+const GATE_NEWS_LOST: &str = "adb_gate_news_lost";
+const GATE_NOT_STANDING: &str = "adb_gate_not_standing";
+const GATE_SERVER_UNREADY: &str = "adb_gate_server_unready";
+const GATE_REFUSAL: &str = "adb_gate_refusal";
+const GATE_REQUEST: &str = "adb_request";
+const GATE_TROUBLE: &str = "adb_gate_trouble";
+/// Runtime 0.12.198 (75bcaa34; adb-gate-link `codes.rs:21-28, 47-49`, catalog
+/// `contracts/outcome-codes/adb-gate-link.json`): the gate ended adb servers of a program on other
+/// ports than adb's own again, counted, at most once an hour per program (info); it left what is, or
+/// may be, another program's adb server on another port (warning, `adb_gate_trouble` why); each a
+/// record of the gate's as the others (runtime-host `host/adb_gate.rs:590-618`). And it may not hold
+/// the program of an external step to the one device the step lends (warning, `adb_gate_trouble`
+/// why), a `runtime.failed` record under the run (`host/adb_gate.rs:541-546`,
+/// `host/external_step.rs:2487-2520`), once at the step's start. Of their values the projection
+/// keeps `adb_gate_trouble`; the process, the program, the port, the step and the runner it drops.
+/// Since the same release a refusal of a program an external step started names what of the lent
+/// device it asked beyond (`adb_refusal`, the adb guard's words, on `adb_gate_program_refused`,
+/// `adb_gate_refusals_counted` and `adb_gate_refusals_observed`), which the projection keeps too.
+const GATE_CLOSES_COUNTED: &str = "adb_gate_closes_counted";
+const GATE_SERVER_LEFT: &str = "adb_gate_server_left";
+const GATE_STEP_UNTOLD: &str = "adb_gate_step_untold";
+/// Runtime 0.12.198 (75bcaa34; runtime-host `codes.rs:693-696`, written at
+/// `host/performance.rs:263-295`): the disk capacity gate closed (error) and opened again (info),
+/// each a `runtime.failed` record under the system's links. While it is closed no new work is let
+/// in on any application: due tasks wait, each with `capacity_admission_refused` as its reason
+/// (`fact_refresh.rs:440-484`). Of the closing's values the projection keeps `capacity_purposes`,
+/// what the volume that closed it is used for (contract `outcome/keys.rs:1218`, a list of
+/// `capacity_purpose` words, `performance/capacity.rs:11-37`); the bytes, the count and how long it
+/// was closed it drops.
+const CAPACITY_GATE_CLOSED: &str = "capacity_gate_closed";
+const CAPACITY_GATE_OPENED: &str = "capacity_gate_opened";
+const CAPACITY_PURPOSES: &str = "capacity_purposes";
+/// Runtime 0.12.198 (75bcaa34; runtime-host `codes.rs:1933-1941`, written at
+/// `host/device_link.rs:1327-1352`): the first device list of a phone's link watch told overdue came
+/// after all (info), and a list has more lines than the one before it that name no device (warning).
+/// Each a `runtime.lifecycle_observed` record (phase `device_link_observed`) under the system's links;
+/// the projection drops the count.
+const DEVICE_WATCH_RECOVERED: &str = "device_watch_recovered";
+const DEVICE_WATCH_LINES_SKIPPED: &str = "device_watch_lines_skipped";
+/// Runtime 0.12.198 (75bcaa34; display-adapter `codes.rs:26-32`, written at runtime-host
+/// `host/display_calibration.rs:743-785`): a run's display calibration took the factor the places of
+/// its marks gave (info), or that factor did not hold and the sweep's stands (info), each a
+/// `runtime.lifecycle_observed` record (phase `device_state_observed`) under the run. Of the second's
+/// values the projection keeps `display_problem` (why it did not hold) and `unmet_target_problem`
+/// (why the target that kept the page from being recognised did, contract `outcome/keys.rs:800-802`,
+/// its fifteen words `contracts/outcome-codes/catalog.json`, vocabulary `unmet_target_problem`); the
+/// page, the target, the factors, the pixels and the score it drops.
+const CALIBRATION_REFINED: &str = "display_calibration_refined";
+const CALIBRATION_REFINEMENT_REFUSED: &str = "display_calibration_refinement_refused";
+const DISPLAY_PROBLEM: &str = "display_problem";
+const UNMET_TARGET_PROBLEM: &str = "unmet_target_problem";
 
 /// One record the Runtime writes, from 0.12.76 on, of an instance unavailable to the scheduler by
 /// its device self-check and probed again, or of an instance's own facts nearing their bound, and
@@ -1518,6 +1753,25 @@ pub enum RuntimeNotice {
     /// `perf_signal_recovered` (info): the channel judged slow stayed below its limit for its
     /// recover time; that episode ends.
     ChannelRecovered { signal: Option<String> },
+    /// `emulator_autostart_memory_short` (warning, Runtime 0.12.191, #503 MEM-5): automatic
+    /// emulator starts are put off, the host's available physical memory being below what a start
+    /// asks for (`emulator_control.start_memory_reserve_bytes`); the one first in line waits, read
+    /// again every 5 seconds, at most `emulator_control.start_memory_wait_ms`. Once per such
+    /// episode for the whole host. A start by hand, any stop and the ladder's restart never wait.
+    MemoryShort,
+    /// `emulator_autostart_memory_ready` (info): the physical memory is back at or above that, and
+    /// the start put off goes on.
+    MemoryReady,
+    /// `emulator_autostart_memory_waited_out` (warning): the start put off waited its longest time
+    /// and goes on all the same, the memory still below what it asks for.
+    MemoryWaitedOut,
+    /// `instance_idle_standby_set_aside` (warning, Runtime 0.12.192, Workflow #526 standby): a rest
+    /// on the instance's standby package (`idle.standby_package`) did not leave it on that
+    /// package's screen; the package is set aside (10 minutes, doubled for each failure in a row,
+    /// at most two hours) and the instance rests at home meanwhile. `problem`: why, the record's
+    /// `standby_problem`: `run_failed` (its run did not complete), or a rule it breaks, so it was
+    /// not run and nothing was sent.
+    StandbySetAside { problem: Option<String> },
     /// `policy_task_pause_held` (warning, Runtime 0.12.163, PAUSE-LOUD): a settlement held a task
     /// of the instance paused, so it waits for a person; once per paused dispatch, also across
     /// restarts. `cause`: why, its `pause_cause`; `failure`: the failure, its `failure_code`.
@@ -1529,6 +1783,105 @@ pub enum RuntimeNotice {
     ReadingUnresolved { problem: Option<String> },
     /// `contained_task_resource_reading_recovered` (info): a later successful run read it again.
     ReadingRecovered { problem: Option<String> },
+    /// `instance_idle_rest_here_set_aside` (warning, Runtime 0.12.193, Workflow #526 rest here):
+    /// the idle check's move of a device shared by several applications to this member, the one it
+    /// is told to rest on, failed; the switch's own failure is recorded before it. The move is set
+    /// aside for a while, and after the third failure since the device last worked, until it works
+    /// again; how long, and how many tries are left, the projection drops.
+    RestHereSetAside,
+    /// `instance_idle_rest_here_not_back` (warning): a failed move had stopped this member, the
+    /// one in front, and its one start after it did not put it back in front. `hold`: why the start
+    /// was not tried, the record's `idle_hold`; none when it was tried and failed.
+    RestHereNotBack { hold: Option<String> },
+    /// `instance_idle_rest_here_taken_meanwhile` (info): right before the idle check started this
+    /// member, another application was in front; it was started over it, which was neither stopped
+    /// nor pressed. No failure. Which application, the projection drops.
+    RestHereTakenMeanwhile,
+    /// `external_adb_command_refused` (warning, Runtime 0.12.194): the adb guard refused commands
+    /// of an external step's program; none of them reached adb, and the refusal fails nothing.
+    /// `refusal`: why, the record's `adb_refusal`. Which command and how often, the projection
+    /// drops.
+    AdbCommandRefused { refusal: Option<String> },
+    /// `external_adb_server_changed` (error, Runtime 0.12.194): after an external step the
+    /// machine's adb server was another process, or none, so every device's adb connection was
+    /// dropped; the step failed, and a scheduled task is held at this first failure.
+    AdbServerChanged,
+    /// `adb_gate_program_refused` (warning, Runtime 0.12.197): the adb gate refused a program for a
+    /// reason it had not refused it for before; once per program and reason. `refusal`: why, the
+    /// record's `adb_gate_refusal`; `request`: what it asked, its `adb_request`. Who it was, the
+    /// projection drops: the fact `provider.adb_gate` names it. For everyone, whatever the
+    /// developer declaration: this is where a person sees why another program's adb does not work.
+    /// `beyond_lent` (Runtime 0.12.198): of a program an external step started, refused for asking
+    /// something else than the one device the step lends it (`external_step`), what it asked, the
+    /// record's `adb_refusal` in the adb guard's words.
+    GateProgramRefused {
+        refusal: Option<String>,
+        request: Option<String>,
+        beyond_lent: Option<String>,
+    },
+    /// `adb_gate_refusals_counted` (info): a program refused again, counted; at most once an hour
+    /// per program and reason. `refusal` and `beyond_lent` as above, none for the programs counted
+    /// together.
+    GateRefusalsCounted { refusal: Option<String>, beyond_lent: Option<String> },
+    /// `adb_gate_refusals_observed` (info): the same of a program the gate let through though it
+    /// would have refused it, its mode being `observe`.
+    GateRefusalsObserved { refusal: Option<String>, beyond_lent: Option<String> },
+    /// `adb_gate_server_closed` (warning): the gate ended an adb server that was not the real one:
+    /// on adb's own port, to have it, or (Runtime 0.12.198) another program's on any other port, the
+    /// first of that program.
+    GateServerClosed,
+    /// `adb_gate_closes_counted` (info, Runtime 0.12.198): the gate ended a program's adb servers on
+    /// other ports again, counted; at most once an hour per program.
+    GateClosesCounted,
+    /// `adb_gate_server_left` (warning, Runtime 0.12.198): on another port than adb's own the gate
+    /// left what is, or may be, another program's adb server; two servers may take a phone on USB
+    /// from each other. `trouble`: why it left it, its `adb_gate_trouble`
+    /// (`elsewhere_close_refused`, `elsewhere_untold`). Once a day at most per program and reason.
+    GateServerLeft { trouble: Option<String> },
+    /// `adb_gate_step_untold` (warning, Runtime 0.12.198): at an external step's start the gate may
+    /// not hold the step's program to the one device it is lent; the step runs on. `trouble`: why,
+    /// its `adb_gate_trouble` (the gate's own troubles, `job_unnamed` or `job_unseen`).
+    GateStepUntold { trouble: Option<String> },
+    /// `adb_gate_server_started` (info): it had the installation's adb start the real server.
+    GateServerStarted,
+    /// `adb_gate_server_taken_on` (info): it found the real server running and went on with it.
+    GateServerTakenOn,
+    /// `adb_gate_relieved` (info): a new gate took an earlier one's place; the adb server ran on,
+    /// and other programs' connections through the earlier one were ended.
+    GateRelieved,
+    /// `adb_gate_news_lost` (warning): the gate had no room to keep some of what it did or
+    /// refused until the Runtime recorded it.
+    GateNewsLost,
+    /// `adb_gate_not_standing` (warning): for half a minute the gate has not answered, or not
+    /// had adb's own port. `trouble`: what is in the way, its `adb_gate_trouble`. While it does not
+    /// answer, nothing it refuses is recorded.
+    GateNotStanding { trouble: Option<String> },
+    /// `adb_gate_server_unready` (warning): for half a minute the real adb server has not listened
+    /// on its port. `trouble` as above.
+    GateServerUnready { trouble: Option<String> },
+    /// `capacity_gate_closed` (error, Runtime 0.12.198): a volume the Runtime writes to has less
+    /// free space than the hard line, or its free space cannot be read, and no new work is let in on
+    /// any application until it opens; due tasks wait. `purposes`: what that volume is used for,
+    /// the record's `capacity_purposes`, in its order (empty when it names none).
+    CapacityGateClosed { purposes: Vec<String> },
+    /// `capacity_gate_opened` (info): every such volume has enough free space again; the waiting
+    /// tasks go on at the next evaluation.
+    CapacityGateOpened,
+    /// `device_watch_recovered` (info, Runtime 0.12.198): the first device list of the phones'
+    /// link watch, told overdue, came after all; each phone's link is read again.
+    DeviceWatchRecovered,
+    /// `device_watch_lines_skipped` (warning): a device list of the watch has more lines naming no
+    /// device than the one before it; they are left out, and no phone's link changes for them.
+    DeviceWatchLinesSkipped,
+    /// `display_calibration_refined` (info, Runtime 0.12.198): a run's display calibration took
+    /// the factor the places of its marks gave in place of the one its sweep placed; the second
+    /// frame is still to verify it.
+    CalibrationRefined,
+    /// `display_calibration_refinement_refused` (info): that factor did not hold on the same frame,
+    /// so the sweep's stands, as if there had been none. `problem`: why, its `display_problem`;
+    /// `unmet`: where the page was not recognised under it, why the target that kept it from being
+    /// recognised did, its `unmet_target_problem`.
+    CalibrationRefinementRefused { problem: Option<String>, unmet: Option<String> },
 }
 
 impl RuntimeNotice {
@@ -1561,9 +1914,37 @@ impl RuntimeNotice {
             Self::ChannelSlow { .. } => SIGNAL_SLOW,
             Self::ChannelSlowAfterRestart { .. } => SIGNAL_SLOW_UNRESOLVED,
             Self::ChannelRecovered { .. } => SIGNAL_RECOVERED,
+            Self::MemoryShort => MEMORY_SHORT,
+            Self::MemoryReady => MEMORY_READY,
+            Self::MemoryWaitedOut => MEMORY_WAITED_OUT,
+            Self::StandbySetAside { .. } => STANDBY_SET_ASIDE,
             Self::PauseHeld { .. } => PAUSE_HELD,
             Self::ReadingUnresolved { .. } => READING_UNRESOLVED,
             Self::ReadingRecovered { .. } => READING_RECOVERED,
+            Self::RestHereSetAside => REST_HERE_SET_ASIDE,
+            Self::RestHereNotBack { .. } => REST_HERE_NOT_BACK,
+            Self::RestHereTakenMeanwhile => REST_HERE_TAKEN,
+            Self::AdbCommandRefused { .. } => ADB_COMMAND_REFUSED,
+            Self::AdbServerChanged => ADB_SERVER_CHANGED,
+            Self::GateProgramRefused { .. } => GATE_PROGRAM_REFUSED,
+            Self::GateRefusalsCounted { .. } => GATE_REFUSALS_COUNTED,
+            Self::GateRefusalsObserved { .. } => GATE_REFUSALS_OBSERVED,
+            Self::GateServerClosed => GATE_SERVER_CLOSED,
+            Self::GateServerStarted => GATE_SERVER_STARTED,
+            Self::GateServerTakenOn => GATE_SERVER_TAKEN_ON,
+            Self::GateRelieved => GATE_RELIEVED,
+            Self::GateNewsLost => GATE_NEWS_LOST,
+            Self::GateNotStanding { .. } => GATE_NOT_STANDING,
+            Self::GateServerUnready { .. } => GATE_SERVER_UNREADY,
+            Self::GateClosesCounted => GATE_CLOSES_COUNTED,
+            Self::GateServerLeft { .. } => GATE_SERVER_LEFT,
+            Self::GateStepUntold { .. } => GATE_STEP_UNTOLD,
+            Self::CapacityGateClosed { .. } => CAPACITY_GATE_CLOSED,
+            Self::CapacityGateOpened => CAPACITY_GATE_OPENED,
+            Self::DeviceWatchRecovered => DEVICE_WATCH_RECOVERED,
+            Self::DeviceWatchLinesSkipped => DEVICE_WATCH_LINES_SKIPPED,
+            Self::CalibrationRefined => CALIBRATION_REFINED,
+            Self::CalibrationRefinementRefused { .. } => CALIBRATION_REFINEMENT_REFUSED,
         }
     }
 }
@@ -1577,7 +1958,10 @@ fn carries_notice(event_type: &EventType) -> bool {
 
 /// The notice `event` records ([`RuntimeNotice`]), read as [`pause_moment`] reads a record: a
 /// `runtime.failed` or `runtime.lifecycle_observed` record ([`carries_notice`]) of the Runtime's
-/// family whose public projection's outcome has one of the twenty-nine codes on top. Any other
+/// family whose public projection's outcome has one of the fifty-seven codes on top (the ten of the
+/// adb gate's since Runtime 0.12.197, under the system's links; since 0.12.198 three more of the
+/// gate's, the disk capacity gate's two, the phones' link watch's two and the display calibration's
+/// two). Any other
 /// record is none, every other `runtime.failed` among them (the scheduler driver's
 /// `contained_task_cancelled` after a stopped run), and shows as before; a pause's life, which is
 /// a lifecycle record too, is read first ([`pause_moment`]).
@@ -1598,6 +1982,8 @@ pub fn runtime_notice(event: &ProjectedEvent) -> Option<RuntimeNotice> {
 /// `None` for any other code.
 fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
     let cause = outcome.value(FAILURE_CODE).and_then(|value| value.as_str()).map(str::to_owned);
+    let word =
+        |key: &str| outcome.value(key).and_then(|value| value.as_str()).map(str::to_owned);
     Some(match outcome.code().as_str() {
         PROBE_FAILED => RuntimeNotice::ProbeFailed { cause },
         PROBE_PASSED => RuntimeNotice::ProbePassed { cause },
@@ -1650,6 +2036,13 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
                 _ => RuntimeNotice::ChannelRecovered { signal },
             }
         }
+        MEMORY_SHORT => RuntimeNotice::MemoryShort,
+        MEMORY_READY => RuntimeNotice::MemoryReady,
+        MEMORY_WAITED_OUT => RuntimeNotice::MemoryWaitedOut,
+        STANDBY_SET_ASIDE => {
+            let problem = outcome.value(STANDBY_PROBLEM).and_then(|value| value.as_str());
+            RuntimeNotice::StandbySetAside { problem: problem.map(str::to_owned) }
+        }
         PAUSE_HELD => {
             let why = outcome.value(PAUSE_CAUSE).and_then(|value| value.as_str());
             RuntimeNotice::PauseHeld { cause: why.map(str::to_owned), failure: cause }
@@ -1663,6 +2056,57 @@ fn notice_of(outcome: &Outcome) -> Option<RuntimeNotice> {
                 RuntimeNotice::ReadingRecovered { problem }
             }
         }
+        REST_HERE_SET_ASIDE => RuntimeNotice::RestHereSetAside,
+        REST_HERE_NOT_BACK => {
+            let hold = outcome.value(IDLE_HOLD).and_then(|value| value.as_str());
+            RuntimeNotice::RestHereNotBack { hold: hold.map(str::to_owned) }
+        }
+        REST_HERE_TAKEN => RuntimeNotice::RestHereTakenMeanwhile,
+        ADB_COMMAND_REFUSED => {
+            let refusal = outcome.value(ADB_REFUSAL).and_then(|value| value.as_str());
+            RuntimeNotice::AdbCommandRefused { refusal: refusal.map(str::to_owned) }
+        }
+        ADB_SERVER_CHANGED => RuntimeNotice::AdbServerChanged,
+        GATE_PROGRAM_REFUSED => RuntimeNotice::GateProgramRefused {
+            refusal: word(GATE_REFUSAL),
+            request: word(GATE_REQUEST),
+            beyond_lent: word(ADB_REFUSAL),
+        },
+        GATE_REFUSALS_COUNTED => RuntimeNotice::GateRefusalsCounted {
+            refusal: word(GATE_REFUSAL),
+            beyond_lent: word(ADB_REFUSAL),
+        },
+        GATE_REFUSALS_OBSERVED => RuntimeNotice::GateRefusalsObserved {
+            refusal: word(GATE_REFUSAL),
+            beyond_lent: word(ADB_REFUSAL),
+        },
+        GATE_SERVER_CLOSED => RuntimeNotice::GateServerClosed,
+        GATE_SERVER_STARTED => RuntimeNotice::GateServerStarted,
+        GATE_SERVER_TAKEN_ON => RuntimeNotice::GateServerTakenOn,
+        GATE_RELIEVED => RuntimeNotice::GateRelieved,
+        GATE_NEWS_LOST => RuntimeNotice::GateNewsLost,
+        GATE_NOT_STANDING => RuntimeNotice::GateNotStanding { trouble: word(GATE_TROUBLE) },
+        GATE_SERVER_UNREADY => RuntimeNotice::GateServerUnready { trouble: word(GATE_TROUBLE) },
+        GATE_CLOSES_COUNTED => RuntimeNotice::GateClosesCounted,
+        GATE_SERVER_LEFT => RuntimeNotice::GateServerLeft { trouble: word(GATE_TROUBLE) },
+        GATE_STEP_UNTOLD => RuntimeNotice::GateStepUntold { trouble: word(GATE_TROUBLE) },
+        CAPACITY_GATE_CLOSED => RuntimeNotice::CapacityGateClosed {
+            purposes: outcome
+                .value(CAPACITY_PURPOSES)
+                .and_then(|value| value.as_array())
+                .map(|words| {
+                    words.iter().filter_map(|word| word.as_str()).map(str::to_owned).collect()
+                })
+                .unwrap_or_default(),
+        },
+        CAPACITY_GATE_OPENED => RuntimeNotice::CapacityGateOpened,
+        DEVICE_WATCH_RECOVERED => RuntimeNotice::DeviceWatchRecovered,
+        DEVICE_WATCH_LINES_SKIPPED => RuntimeNotice::DeviceWatchLinesSkipped,
+        CALIBRATION_REFINED => RuntimeNotice::CalibrationRefined,
+        CALIBRATION_REFINEMENT_REFUSED => RuntimeNotice::CalibrationRefinementRefused {
+            problem: word(DISPLAY_PROBLEM),
+            unmet: word(UNMET_TARGET_PROBLEM),
+        },
         _ => return None,
     })
 }
@@ -2114,6 +2558,11 @@ impl ConfigEdit {
         self.0
             .iter()
             .map(|change| match &change.value {
+                // The adb gate's list names programs by their paths, which have the user's folder
+                // name in them: how many, not which.
+                Some(serde_json::Value::Array(entries)) if adb_gate::names_programs(&change.key) => {
+                    format!("{} = {} programs", change.key, entries.len())
+                }
                 Some(value) => format!("{} = {value}", change.key),
                 None => format!("{} back to the file", change.key),
             })
@@ -2539,6 +2988,47 @@ pub struct TasksRead {
     pub alias: String,
     pub evaluated_at: Option<u64>,
     pub entry: Option<TasksEntry>,
+    /// Runtime 0.12.198 (`runtime-client` 45): every task a pause holds on the instance, whatever
+    /// gate the evaluation stopped at first, and before any evaluation too; none when not asked
+    /// (a Runtime whose manifest does not declare 45, [`crate::reads_45`]).
+    pub paused: Option<PausedTasks>,
+}
+
+/// Runtime 0.12.198 (`runtime-client` 45; 75bcaa34 contract `runtime/schedule_explanation.rs:
+/// 130-180`, `contracts/policy-suspension.md:1798-1830`): the tasks a pause holds on
+/// one instance, as `ScheduleExplanation{with_paused_tasks}` answers them, read from the memory the
+/// scheduler judges by. At most 256 rows, by task; `total` counts them all, so the list was cut
+/// where it is greater than the rows. A row stays while the pause holds: one a changed package will
+/// let go stays until its task runs to a success or a failure once more, and one whose task the
+/// catalog no longer has stays too (`in_catalog` false).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedTasks {
+    pub rows: Vec<PausedTask>,
+    pub total: u32,
+}
+
+impl PausedTasks {
+    /// The Runtime held back rows past its bound.
+    pub fn cut(&self) -> bool {
+        u32::try_from(self.rows.len()).map_or(true, |rows| rows < self.total)
+    }
+}
+
+/// One task a pause holds. Its dispatch's id stays here: a lift names the task alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedTask {
+    pub task_id: String,
+    /// The catalog in use still gives this application the task, under this id or under one that
+    /// continues it (a renamed task) and that this pause holds: a lift of it does something. False:
+    /// no task of the application is held by it any more, so no lift is offered.
+    pub in_catalog: bool,
+    /// Why it paused it, a word of `pause_cause`; absent when the Runtime no longer holds the
+    /// record it is read from.
+    pub cause: Option<String>,
+    /// The failure's code, absent for a spelling the catalog does not register.
+    pub failure: Option<String>,
+    /// When the settlement that paused it was, by the Runtime's clock.
+    pub since_unix_ms: Option<u64>,
 }
 
 /// The instance's entry: its earliest wake, the task selected for it, and its candidate rows in
@@ -2818,6 +3308,10 @@ pub struct ConfigRead {
     /// whether it takes [`rules::IdleChoice::RestAtHome`] ([`ConfigRead::idle_offer`]). `Err` when
     /// its build manifest does not read: why, for the log.
     pub config_revision: Result<u64, String>,
+    /// Runtime 0.12.197: how the adb gate stands and whom it refused, the runtime fact
+    /// `provider.adb_gate` ([`adb_gate::read`]). Read whatever the developer declaration: the
+    /// warning of a refused program, which names who it was from it, is for everyone.
+    pub adb_gate: adb_gate::GateRead,
 }
 
 /// What a snapshot says of the settings the console shows, by the Runtime's own tiers of
@@ -2837,6 +3331,16 @@ pub struct SettingsRead {
     /// The snapshot has a row of an instance's touch or capture backend: its Runtime is 0.12.39
     /// or later, which has those keys (HS-1), and takes a change of `start_emulator` (R-3).
     backend_rows: bool,
+    /// Runtime 0.12.197: the entries of `adb_gate.allow` in effect, as the Runtime's parser reads
+    /// them ([`adb_gate::allow_read`]); `None` while the snapshot has no row of it that reads.
+    gate_allow: Option<adb_gate::AllowRead>,
+}
+
+impl SettingsRead {
+    /// The entries of `adb_gate.allow` in effect, while its row reads.
+    pub fn gate_allow(&self) -> Option<&adb_gate::AllowRead> {
+        self.gate_allow.as_ref()
+    }
 }
 
 /// A `config.parameters` row of a setting the console shows, or naming no key, that does
@@ -3041,6 +3545,11 @@ impl SettingsRead {
             self.backend_rows = true;
             return;
         }
+        // Runtime 0.12.197: the adb gate's list is read whole as well, by the Runtime's own parser,
+        // for the settings page's editor of it; its row shows only as set or not.
+        if row.name == KeyName::Exact(GATE_ALLOW) {
+            self.gate_allow = Some(adb_gate::allow_read(&parameter.value));
+        }
         let shown = ShownParameter {
             value,
             source: setting_source(parameter.source),
@@ -3076,6 +3585,16 @@ pub enum SettingName {
     IdleAction,
     /// How long an instance has no task before it rests at home (Workflow #526).
     RestGap,
+    /// Workflow #526 standby (Runtime 0.12.192, `actingd-config` 68; a daily key, runtime-config
+    /// `ui_tier.rs:85-86` at 17677bc6): the package an instance rests by in place of its game's
+    /// return-home package, by its `package_id`; none set, it rests at home. Shown as written.
+    StandbyPackage,
+    /// Workflow #526 rest here (Runtime 0.12.193, `actingd-config` 70; a daily key, runtime-config
+    /// `ui_tier.rs:87-88` at 36e96c4a; `idle.rs:89, 309-318`): whether the idle check
+    /// rests the instance's device, shared by several applications, on this one; per instance,
+    /// settable, no default (absent is `false`), and of no effect on an instance alone on its
+    /// device. Shown as the flag it is, unset where none is written.
+    RestDeviceHere,
     /// Where the MuMu emulator is.
     MumuRoot,
     /// How many days an evidence frame nobody confirmed reading is kept.
@@ -3095,17 +3614,28 @@ pub enum SettingName {
     /// a daily key since Runtime 0.12.165): the performance panel's own row, never a row of the
     /// settings page; named for a start report that names it.
     HostNextStart,
+    /// Runtime 0.12.197, the console tier `developer` (runtime-config `ui_tier.rs:123-127` at
+    /// 85472454; `contracts/runtime-config.md:4015-4017`): the port the adb server listens on, which
+    /// only the configuration file changes, at the next start; what becomes of a program the adb
+    /// gate does not pass; and the programs it lets through, both settable.
+    AdbServerPort,
+    AdbGateMode,
+    AdbGateAllow,
     /// A key of the tiers this file has no name for: its key-table name (a per-instance
     /// one's member), for the log only. A start report's key the key table does not have is
     /// one too, by the key itself.
     Unnamed(String),
 }
 
-/// The console's two tiers that show.
+/// The console's tiers that show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingTier {
     Daily,
     Advanced,
+    /// Runtime 0.12.197 (`contracts/runtime-config.md:3988-3991`): shown only to a person who
+    /// declared to this console that they are a developer; that declaration is the console's own,
+    /// and its settings page is the gate (`Ui::developer_switches_shown`).
+    Developer,
 }
 
 /// A setting's value as the settings page has it.
@@ -3133,6 +3663,7 @@ fn shown_tier(key: &str) -> Option<SettingTier> {
     match ui_tier(key) {
         UiTier::Daily => Some(SettingTier::Daily),
         UiTier::Advanced => Some(SettingTier::Advanced),
+        UiTier::Developer => Some(SettingTier::Developer),
         UiTier::Hidden => None,
     }
 }
@@ -3144,6 +3675,8 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::PerInstance(START_EMULATOR) => SettingName::StartEmulator,
         KeyName::PerInstance(idle::ACTION) => SettingName::IdleAction,
         KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS) => SettingName::RestGap,
+        KeyName::PerInstance(idle::STANDBY_PACKAGE) => SettingName::StandbyPackage,
+        KeyName::PerInstance(idle::REST_DEVICE_HERE) => SettingName::RestDeviceHere,
         KeyName::Exact(MUMU_ROOT) => SettingName::MumuRoot,
         KeyName::Exact(EVIDENCE_MAX_AGE_DAYS) => SettingName::EvidenceMaxAgeDays,
         KeyName::Exact(PROCESS_MEMORY_PRIORITY) => SettingName::MemoryPriority,
@@ -3153,6 +3686,9 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::PerInstance(TOUCH_BACKEND) => SettingName::TouchBackend,
         KeyName::PerInstance(CAPTURE_BACKEND) => SettingName::CaptureBackend,
         KeyName::Exact(HOST_NEXT_START) => SettingName::HostNextStart,
+        KeyName::Exact(GATE_SERVER_PORT) => SettingName::AdbServerPort,
+        KeyName::Exact(GATE_MODE) => SettingName::AdbGateMode,
+        KeyName::Exact(GATE_ALLOW) => SettingName::AdbGateAllow,
         KeyName::Exact(other) | KeyName::PerInstance(other) => {
             SettingName::Unnamed(other.to_owned())
         }
@@ -3210,6 +3746,7 @@ fn settings_read(records: &[RuntimeFactRecord]) -> Option<SettingsRead> {
         unread: Vec::new(),
         quiet: BTreeMap::new(),
         backend_rows: false,
+        gate_allow: None,
     };
     for record in sections {
         let section = record.key.as_str();
@@ -3338,8 +3875,15 @@ impl PresetProblem {
 /// #524 510b: the facts the configuration's read looks at (`config_read`): every
 /// `config.parameters.*` row (the preset, the settings, the device groups, the idle action and the
 /// backends), the host's online overrides, and each instance's backend self-check facts.
-const CONFIG_FACT_PREFIXES: [&str; 3] =
-    [CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_OVERRIDES_FACT_KEY, backends::SELFCHECK_PREFIX];
+/// The facts the settings' read looks at, by their keys' prefixes: the configuration, its online
+/// values, each device's self-check, and how the adb gate stands (Runtime 0.12.197,
+/// `provider.adb_gate`).
+const CONFIG_FACT_PREFIXES: [&str; 4] = [
+    CONFIG_PARAMETERS_FACT_PREFIX,
+    CONFIG_OVERRIDES_FACT_KEY,
+    backends::SELFCHECK_PREFIX,
+    adb_gate::FACT_KEY,
+];
 
 fn config_read(
     epoch: String,
@@ -3360,6 +3904,7 @@ fn config_read(
         device_kinds: backends::drives(&snapshot.records),
         idle_rows: rest_gap::idle_rows(&snapshot.records),
         config_revision,
+        adb_gate: adb_gate::read(&snapshot.records),
     }
 }
 
@@ -3595,6 +4140,28 @@ fn tasks_read(epoch: String, alias: &str, explanation: &RuntimeScheduleExplanati
             .iter()
             .find(|entry| entry.instance_alias == alias)
             .map(tasks_entry),
+        paused: explanation.paused_tasks.as_ref().map(|paused| paused_tasks(alias, paused)),
+    }
+}
+
+/// Runtime 0.12.198: the answer's paused tasks of `alias`, in its order. The client has refused a
+/// list that names another instance (runtime-client `client.rs:1692-1712` at 75bcaa34); one row of
+/// another would be left out here all the same.
+fn paused_tasks(alias: &str, paused: &SchedulePausedTasks) -> PausedTasks {
+    PausedTasks {
+        rows: paused
+            .tasks
+            .iter()
+            .filter(|row| row.instance_alias == alias)
+            .map(|row| PausedTask {
+                task_id: row.task_id.clone(),
+                in_catalog: row.in_catalog,
+                cause: row.pause_cause.clone(),
+                failure: row.failure_code.as_ref().map(|code| code.as_str().to_owned()),
+                since_unix_ms: row.since_unix_ms,
+            })
+            .collect(),
+        total: paused.tasks_total,
     }
 }
 
@@ -3869,6 +4436,53 @@ mod tests {
         assert_eq!(
             moment_of(&record),
             Some(PauseMoment::KeptAtShutdown { stage: Some(PauseStage::Paused) })
+        );
+    }
+
+    #[test]
+    fn a_battle_seen_over_is_its_pause_lifted_by_the_runtime() {
+        // As the Runtime writes it (`host/pause_expiry.rs:310-313, 347-348` at 51426808), the
+        // pause's reason and the stage it was lifted in beside the code, then as the ledger window
+        // reads it.
+        let record = Outcome::new(host("realtime_battle_left"))
+            .pause_reason("takeover.running_out")
+            .pause_stage(InstancePauseStage::Released)
+            .codes_only();
+        // The projection drops the reason, a name: the code alone says which pause it was.
+        assert!(record.value("pause_reason").is_none());
+        assert_eq!(PauseMoment::BattleLeft.code(), "realtime_battle_left");
+        assert_eq!(moment_of(&record), Some(PauseMoment::BattleLeft));
+    }
+
+    /// Runtime 0.12.197: a pause kept beside another application's battle that a person let go,
+    /// and a takeover handed over at its deadline, the battle's own with the hand-over's warning as
+    /// its cause (runtime-host `host/pause_expiry.rs:352-357`, `host/realtime/at_deadline.rs:
+    /// 300-313` at 85472454), as the ledger window reads them.
+    #[test]
+    fn a_battle_let_go_and_a_hand_over_at_the_deadline_are_moments_of_the_pause() {
+        let let_go = Outcome::new(host("realtime_battle_let_go"))
+            .pause_reason("takeover.running_out")
+            .pause_stage(InstancePauseStage::Released)
+            .codes_only();
+        assert_eq!(PauseMoment::BattleLetGo.code(), "realtime_battle_let_go");
+        assert_eq!(moment_of(&let_go), Some(PauseMoment::BattleLetGo));
+        // As the host writes it (`host/realtime/at_deadline.rs:278-280`): the catalog asks for both.
+        let warning = Outcome::new(host("realtime_hand_over_unresumed"))
+            .alias("alpha")
+            .due_at_unix_ms(1_798_000_000_000_u64);
+        let own = Outcome::new(host("realtime_hand_over_at_deadline"))
+            .pause_reason("agent.realtime")
+            .caused_by(warning)
+            .codes_only();
+        let cause = Some("realtime_hand_over_unresumed".to_owned());
+        assert_eq!(moment_of(&own), Some(PauseMoment::HandOverAtDeadline { cause }));
+        let beside = Outcome::new(host("realtime_hand_over_at_deadline"))
+            .pause_reason("agent.realtime")
+            .codes_only();
+        assert_eq!(moment_of(&beside), Some(PauseMoment::HandOverAtDeadline { cause: None }));
+        assert_eq!(
+            PauseMoment::HandOverAtDeadline { cause: None }.code(),
+            "realtime_hand_over_at_deadline"
         );
     }
 
@@ -4390,6 +5004,62 @@ mod tests {
             assert_eq!(notice.code(), code);
             assert_eq!(notice_of(&projected), Some(notice), "{code}");
         }
+        // The automatic starts put off for physical memory, the memory back, and the start gone on
+        // after its longest wait (0.12.191, #503 MEM-5), as written and then projected: only the
+        // code chooses the words; the alias, the bytes and the time are dropped.
+        for (code, category, notice) in [
+            ("emulator_autostart_memory_short", "warning", RuntimeNotice::MemoryShort),
+            ("emulator_autostart_memory_ready", "info", RuntimeNotice::MemoryReady),
+            ("emulator_autostart_memory_waited_out", "warning", RuntimeNotice::MemoryWaitedOut),
+        ] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": {
+                    "alias": "alpha",
+                    "elapsed_ms": 65_000,
+                    "memory_available_bytes": 1_000_000_000_u64,
+                    "memory_total_bytes": 16_000_000_000_u64,
+                    "memory_reserve_bytes": 2_000_000_000_u64,
+                },
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            assert!(projected.value("alias").is_none(), "{code}");
+            assert!(projected.value("memory_available_bytes").is_none(), "{code}");
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
+        // A standby package set aside (0.12.192, Workflow #526 standby): the projection keeps
+        // `standby_problem` and drops the alias, the package, the count and the time.
+        for problem in ["run_failed", "not_registered", "end_page_unlisted"] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": "instance_idle_standby_set_aside",
+                "category": "warning",
+                "values": {
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "package_id": "neutral_standby",
+                    "standby_problem": problem,
+                    "attempts": 2,
+                    "next_eligible_unix_ms": 1_763_740_000_000_u64,
+                },
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            assert!(projected.value("alias").is_none());
+            assert!(projected.value("package_id").is_none());
+            let notice = RuntimeNotice::StandbySetAside { problem: Some(problem.to_owned()) };
+            assert_eq!(notice.code(), "instance_idle_standby_set_aside");
+            assert_eq!(notice_of(&projected), Some(notice), "{problem}");
+        }
+        let bare: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "instance_idle_standby_set_aside",
+            "category": "warning",
+            "values": {},
+        }))
+        .expect("a record outcome's form");
+        assert_eq!(notice_of(&bare), Some(RuntimeNotice::StandbySetAside { problem: None }));
         // #524 509y: a task held paused, with why and the failure; a reading left unresolved and
         // read again, with its problem; as projected, the task and the reading's id dropped.
         let held: Outcome = serde_json::from_value(serde_json::json!({
@@ -4423,9 +5093,464 @@ mod tests {
             assert_eq!(notice.code(), code);
             assert_eq!(notice_of(&reading), Some(notice), "{code}");
         }
+        // Workflow #526 rest here (0.12.193) and the adb guard of an external step (0.12.194), as
+        // written and then projected: the projection keeps `idle_hold` and `adb_refusal`, and drops
+        // the aliases, the counts, the time, the application, the runner, the subcommand and the
+        // processes.
+        for (code, category, values, notice) in [
+            (
+                "instance_idle_rest_here_set_aside",
+                "warning",
+                serde_json::json!({
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "attempts": 1,
+                    "remaining_count": 2,
+                    "next_eligible_unix_ms": 1_763_740_000_000_u64,
+                }),
+                RuntimeNotice::RestHereSetAside,
+            ),
+            (
+                "instance_idle_rest_here_not_back",
+                "warning",
+                serde_json::json!({
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "idle_hold": "handset_unready",
+                    "idle_hold_alias": "beta",
+                }),
+                RuntimeNotice::RestHereNotBack { hold: Some("handset_unready".to_owned()) },
+            ),
+            (
+                "instance_idle_rest_here_not_back",
+                "warning",
+                serde_json::json!({"operation": "run_idle_action", "alias": "alpha"}),
+                RuntimeNotice::RestHereNotBack { hold: None },
+            ),
+            (
+                "instance_idle_rest_here_taken_meanwhile",
+                "info",
+                serde_json::json!({
+                    "operation": "run_idle_action",
+                    "alias": "alpha",
+                    "application_id": "com.example.other",
+                }),
+                RuntimeNotice::RestHereTakenMeanwhile,
+            ),
+            (
+                "external_adb_command_refused",
+                "warning",
+                serde_json::json!({
+                    "pack_operation_id": "external",
+                    "external_runner": "engine_a",
+                    "subcommand": "kill-server",
+                    "adb_refusal": "command_not_allowed",
+                    "count": 2,
+                }),
+                RuntimeNotice::AdbCommandRefused { refusal: Some("command_not_allowed".to_owned()) },
+            ),
+            (
+                "external_adb_server_changed",
+                "error",
+                serde_json::json!({
+                    "pack_operation_id": "external",
+                    "external_runner": "engine_a",
+                    "replaced_pid": 4_100,
+                    "pid": 4_200,
+                }),
+                RuntimeNotice::AdbServerChanged,
+            ),
+        ] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": values,
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            for dropped in ["alias", "idle_hold_alias", "application_id", "external_runner", "subcommand", "count"] {
+                assert!(projected.value(dropped).is_none(), "{code} {dropped}");
+            }
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
         // Another `runtime.failed` record: the scheduler driver's after a stopped run.
         let stopped = Outcome::new(host("contained_task_cancelled")).codes_only();
         assert_eq!(notice_of(&stopped), None);
+    }
+
+    /// Runtime 0.12.197: the ten records of the adb gate the Runtime keeps, each with the values
+    /// the catalog gives it (`contracts/outcome-codes/adb-gate-link.json` at 85472454), as the
+    /// ledger window reads them: the projection keeps the reason, the request and what is in the
+    /// way, and drops who, where, which process, how often and when.
+    #[test]
+    fn the_adb_gates_records_say_why_and_never_who() {
+        let words = |text: &str| Some(text.to_owned());
+        for (code, category, values, notice) in [
+            (
+                "adb_gate_program_refused",
+                "warning",
+                serde_json::json!({
+                    "adb_gate_refusal": "not_listed",
+                    "adb_request": "looks_at_devices",
+                    "adb_path": "tools/platform-tools/adb.exe",
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "program": "apps/speaker.exe",
+                    "actual_sha256": format!("sha256:{}", "ab".repeat(32)),
+                }),
+                RuntimeNotice::GateProgramRefused {
+                    refusal: words("not_listed"),
+                    request: words("looks_at_devices"),
+                    beyond_lent: None,
+                },
+            ),
+            (
+                "adb_gate_refusals_counted",
+                "info",
+                serde_json::json!({
+                    "count": 4,
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "adb_gate_refusal": "other_adb",
+                    "program": "apps/speaker.exe",
+                }),
+                RuntimeNotice::GateRefusalsCounted { refusal: words("other_adb"), beyond_lent: None },
+            ),
+            (
+                "adb_gate_refusals_observed",
+                "info",
+                serde_json::json!({"count": 2, "at_unix_ms": 1_766_000_000_000_u64}),
+                RuntimeNotice::GateRefusalsObserved { refusal: None, beyond_lent: None },
+            ),
+            (
+                "adb_gate_server_closed",
+                "warning",
+                serde_json::json!({
+                    "pid": 4_100,
+                    "program": "apps/other/adb.exe",
+                    "adb_port": 5037,
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "count": 1,
+                }),
+                RuntimeNotice::GateServerClosed,
+            ),
+            (
+                "adb_gate_server_started",
+                "info",
+                serde_json::json!({"pid": 4_200, "adb_port": 5038, "at_unix_ms": 1_766_000_000_000_u64}),
+                RuntimeNotice::GateServerStarted,
+            ),
+            (
+                "adb_gate_server_taken_on",
+                "info",
+                serde_json::json!({"pid": 4_200, "adb_port": 5038, "at_unix_ms": 1_766_000_000_000_u64}),
+                RuntimeNotice::GateServerTakenOn,
+            ),
+            (
+                "adb_gate_relieved",
+                "info",
+                serde_json::json!({"pid": 4_300, "at_unix_ms": 1_766_000_000_000_u64, "replaced_pid": 4_000}),
+                RuntimeNotice::GateRelieved,
+            ),
+            (
+                "adb_gate_news_lost",
+                "warning",
+                serde_json::json!({"pid": 4_300, "count": 12}),
+                RuntimeNotice::GateNewsLost,
+            ),
+            (
+                "adb_gate_not_standing",
+                "warning",
+                serde_json::json!({"adb_gate_trouble": "port_other_program", "pid": 4_100}),
+                RuntimeNotice::GateNotStanding { trouble: words("port_other_program") },
+            ),
+            (
+                "adb_gate_server_unready",
+                "warning",
+                serde_json::json!({"adb_gate_trouble": "server_not_started"}),
+                RuntimeNotice::GateServerUnready { trouble: words("server_not_started") },
+            ),
+        ] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": values,
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            for dropped in
+                ["program", "actual_sha256", "adb_path", "pid", "count", "at_unix_ms", "adb_port"]
+            {
+                assert!(projected.value(dropped).is_none(), "{code} {dropped}");
+            }
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
+    }
+
+    /// Runtime 0.12.198: the records new in it that the ledger window words, each with the values
+    /// the catalog requires of it, as the Runtime writes them (75bcaa34
+    /// `contracts/outcome-codes/adb-gate-link.json`, `runtime-host.json`, `display-adapter.json`):
+    /// the projection keeps the words (why the gate left a server or does not know a step, what of
+    /// the lent device a step's program asked beyond, what a closing volume is used for, why a
+    /// refined factor did not hold and why its page was not recognised) and drops the processes,
+    /// the programs, the ports, the steps, the bytes, the pages, the targets and every number.
+    #[test]
+    fn the_records_new_in_0_12_198_say_why_and_drop_the_rest() {
+        let words = |text: &str| Some(text.to_owned());
+        for (code, category, values, notice) in [
+            (
+                "adb_gate_program_refused",
+                "warning",
+                serde_json::json!({
+                    "adb_gate_refusal": "external_step",
+                    "adb_request": "device_service",
+                    "adb_path": "tools/platform-tools/adb.exe",
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "adb_refusal": "device_not_lent",
+                    "program": "runners/engine/engine.exe",
+                }),
+                RuntimeNotice::GateProgramRefused {
+                    refusal: words("external_step"),
+                    request: words("device_service"),
+                    beyond_lent: words("device_not_lent"),
+                },
+            ),
+            (
+                "adb_gate_refusals_counted",
+                "info",
+                serde_json::json!({
+                    "count": 3,
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "adb_gate_refusal": "external_step",
+                    "adb_refusal": "device_not_named",
+                }),
+                RuntimeNotice::GateRefusalsCounted {
+                    refusal: words("external_step"),
+                    beyond_lent: words("device_not_named"),
+                },
+            ),
+            (
+                "adb_gate_closes_counted",
+                "info",
+                serde_json::json!({
+                    "count": 9,
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "program": "apps/emulator/adb.exe",
+                    "adb_port": 5_555,
+                }),
+                RuntimeNotice::GateClosesCounted,
+            ),
+            (
+                "adb_gate_server_left",
+                "warning",
+                serde_json::json!({
+                    "adb_gate_trouble": "elsewhere_close_refused",
+                    "at_unix_ms": 1_766_000_000_000_u64,
+                    "pid": 4_400,
+                    "program": "apps/emulator/adb.exe",
+                    "adb_port": 5_555,
+                    "os_error": 5,
+                }),
+                RuntimeNotice::GateServerLeft { trouble: words("elsewhere_close_refused") },
+            ),
+            (
+                "adb_gate_step_untold",
+                "warning",
+                serde_json::json!({
+                    "adb_gate_trouble": "job_unseen",
+                    "pack_operation_id": "step.engine",
+                    "external_runner": "engine",
+                    "os_error": 2,
+                }),
+                RuntimeNotice::GateStepUntold { trouble: words("job_unseen") },
+            ),
+            (
+                "capacity_gate_closed",
+                "error",
+                serde_json::json!({
+                    "limit_bytes": 1_073_741_824_u64,
+                    "capacity_purposes": ["state", "artifact"],
+                    "free_bytes": 1_000_u64,
+                    "count": 1,
+                }),
+                RuntimeNotice::CapacityGateClosed {
+                    purposes: vec!["state".to_owned(), "artifact".to_owned()],
+                },
+            ),
+            (
+                "capacity_gate_opened",
+                "info",
+                serde_json::json!({
+                    "elapsed_ms": 60_000,
+                    "limit_bytes": 1_073_741_824_u64,
+                }),
+                RuntimeNotice::CapacityGateOpened,
+            ),
+            (
+                "device_watch_recovered",
+                "info",
+                serde_json::json!({"device_watch_problem": "first_list_overdue"}),
+                RuntimeNotice::DeviceWatchRecovered,
+            ),
+            (
+                "device_watch_lines_skipped",
+                "warning",
+                serde_json::json!({"count": 2}),
+                RuntimeNotice::DeviceWatchLinesSkipped,
+            ),
+            (
+                "display_calibration_refined",
+                "info",
+                serde_json::json!({
+                    "page_id": "home",
+                    "factor_milli": 1_500,
+                    "misplaced_px": 9,
+                    "refined_factor_milli": 1_512,
+                    "refined_misplaced_px": 1,
+                }),
+                RuntimeNotice::CalibrationRefined,
+            ),
+            (
+                "display_calibration_refinement_refused",
+                "info",
+                serde_json::json!({
+                    "display_problem": "calibration_unverified",
+                    "page_id": "home",
+                    "factor_milli": 1_500,
+                    "misplaced_px": 9,
+                    "refined_factor_milli": 1_512,
+                    "unmet_target_id": "home.banner",
+                    "unmet_target_problem": "template_below_threshold",
+                    "unmet_target_score_milli": 712,
+                }),
+                RuntimeNotice::CalibrationRefinementRefused {
+                    problem: words("calibration_unverified"),
+                    unmet: words("template_below_threshold"),
+                },
+            ),
+        ] {
+            let written: Outcome = serde_json::from_value(serde_json::json!({
+                "code": code,
+                "category": category,
+                "values": values,
+            }))
+            .expect("a record outcome's form");
+            let projected = written.codes_only();
+            for dropped in [
+                "program",
+                "pid",
+                "adb_port",
+                "os_error",
+                "count",
+                "at_unix_ms",
+                "pack_operation_id",
+                "external_runner",
+                "limit_bytes",
+                "free_bytes",
+                "elapsed_ms",
+                "page_id",
+                "factor_milli",
+                "refined_factor_milli",
+                "misplaced_px",
+                "unmet_target_id",
+                "unmet_target_score_milli",
+            ] {
+                assert!(projected.value(dropped).is_none(), "{code} {dropped}");
+            }
+            assert_eq!(notice.code(), code);
+            assert_eq!(notice_of(&projected), Some(notice), "{code}");
+        }
+        // A closing that names no volume (a sample the ledger refused) says no use.
+        let bare: Outcome = serde_json::from_value(serde_json::json!({
+            "code": "capacity_gate_closed",
+            "category": "error",
+            "values": {"limit_bytes": 1_073_741_824_u64},
+        }))
+        .expect("a record outcome's form");
+        assert_eq!(
+            notice_of(&bare.codes_only()),
+            Some(RuntimeNotice::CapacityGateClosed { purposes: Vec::new() })
+        );
+    }
+
+    /// Runtime 0.12.198 (`runtime-client` 45): the paused tasks of the answer to a list asked with
+    /// them are read in its order, each with whether the catalog in use still has it, why and since
+    /// when it is held; a row of another instance is left out; an answer not asked for them has
+    /// none, and the evaluation's own rows stand beside them, before any evaluation too.
+    #[test]
+    fn the_paused_tasks_of_an_answer_are_read_in_its_order() {
+        let answer: super::RuntimeScheduleExplanation = serde_json::from_value(serde_json::json!({
+            "instances": [],
+            "paused_tasks": {
+                "tasks": [
+                    {
+                        "instance_alias": "inst-a",
+                        "task_id": "daily.a",
+                        "in_catalog": true,
+                        "decision_id": "decision-1",
+                        "pause_cause": "repeated_failure",
+                        "failure_code": "instance_unavailable_probe_failed",
+                        "since_unix_ms": 1_766_000_000_000_u64,
+                    },
+                    {
+                        "instance_alias": "inst-a",
+                        "task_id": "event.old",
+                        "in_catalog": false,
+                        "decision_id": "decision-2",
+                    },
+                    {
+                        "instance_alias": "inst-b",
+                        "task_id": "daily.a",
+                        "in_catalog": true,
+                        "decision_id": "decision-3",
+                    },
+                ],
+                "tasks_total": 3,
+            },
+        }))
+        .expect("an answer's form");
+        let read = super::tasks_read("epoch-a".to_owned(), "inst-a", &answer);
+        assert_eq!((read.evaluated_at, read.entry), (None, None));
+        let paused = read.paused.expect("asked with the paused tasks");
+        assert_eq!(
+            paused.rows,
+            [
+                super::PausedTask {
+                    task_id: "daily.a".to_owned(),
+                    in_catalog: true,
+                    cause: Some("repeated_failure".to_owned()),
+                    failure: Some("instance_unavailable_probe_failed".to_owned()),
+                    since_unix_ms: Some(1_766_000_000_000),
+                },
+                super::PausedTask {
+                    task_id: "event.old".to_owned(),
+                    in_catalog: false,
+                    cause: None,
+                    failure: None,
+                    since_unix_ms: None,
+                },
+            ]
+        );
+        // The other instance's row is not this list's; the total is the Runtime's.
+        assert_eq!(paused.total, 3);
+        let unasked: super::RuntimeScheduleExplanation =
+            serde_json::from_value(serde_json::json!({"instances": []})).expect("an answer's form");
+        assert_eq!(super::tasks_read("epoch-a".to_owned(), "inst-a", &unasked).paused, None);
+    }
+
+    /// Runtime 0.12.198 (`actingd-config` 77, 75bcaa34 `contracts/component-interfaces.md:178`):
+    /// the resource book's second switch, the section's and an instance's own, has the tier
+    /// `hidden`, so the settings page shows neither and the console sets neither.
+    #[test]
+    fn the_resource_books_spending_switch_stays_hidden() {
+        let spending = super::scheduling::RESOURCE_BOOK_SPENDING;
+        assert_eq!(spending, "scheduling.resource_book.spending");
+        let own = super::instance_key("instance_0123456789abcdef0123456789abcdef", spending);
+        for key in [spending.to_owned(), own] {
+            assert!(super::find_row(&key).is_some(), "{key} is in the key table");
+            assert_eq!(super::ui_tier(&key), super::UiTier::Hidden, "{key}");
+            assert_eq!(super::shown_tier(&key), None, "{key}");
+        }
     }
 
     #[test]
@@ -4787,7 +5912,52 @@ mod tests {
             device_kinds: super::backends::drives(&records),
             idle_rows: super::rest_gap::idle_rows(&records),
             config_revision: Ok(58),
+            adb_gate: super::adb_gate::read(&records),
         }
+    }
+
+    /// Runtime 0.12.197: the adb gate's three keys are of the tier `developer`, each a named row of
+    /// it, the list read whole by the Runtime's parser beside its row; every other tier keeps its
+    /// rows as before, and a hidden key stays hidden.
+    #[test]
+    fn the_adb_gates_keys_are_developer_rows() {
+        use super::{shown_tier, SettingName, SettingTier, ShownValue};
+        for key in ["adb_gate.server_port", "adb_gate.mode", "adb_gate.allow"] {
+            assert_eq!(shown_tier(key), Some(SettingTier::Developer), "{key}");
+        }
+        assert_eq!(shown_tier("mumu_root"), Some(SettingTier::Advanced));
+        assert_eq!(shown_tier("scheduling.blackout.host"), Some(SettingTier::Daily));
+        assert_eq!(shown_tier("scheduling.realtime.resume_rounds"), None);
+        let records = vec![parameters(
+            "adb_gate",
+            vec![
+                parameter("adb_gate.server_port", FactScalar::Integer(5037)),
+                parameter("adb_gate.mode", FactScalar::String("enforce".to_owned())),
+                parameter("adb_gate.allow", FactScalar::String("[]".to_owned())),
+            ],
+        )];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty(), "{:?}", settings.unread());
+        let rows = settings.rows(&[]);
+        let developer: Vec<_> = rows
+            .iter()
+            .filter(|setting| setting.tier == SettingTier::Developer)
+            .map(|setting| (setting.name.clone(), setting.value.clone()))
+            .collect();
+        assert_eq!(
+            developer,
+            [
+                (SettingName::AdbServerPort, ShownValue::Number(5037)),
+                (SettingName::AdbGateMode, ShownValue::Word("enforce".to_owned())),
+                (SettingName::AdbGateAllow, ShownValue::Unset),
+            ]
+        );
+        assert_eq!(
+            settings.gate_allow(),
+            Some(&super::adb_gate::AllowRead::Read(Vec::new()))
+        );
+        // No record of the gate: the adb server on adb's own port keeps none.
+        assert_eq!(read_of(records).adb_gate, super::adb_gate::GateRead::NoRecord);
     }
 
     #[test]
@@ -4840,6 +6010,61 @@ mod tests {
         assert_eq!(gaps.len(), 1);
         assert_eq!(gaps[0].instance.as_deref(), Some("i1"));
         assert_eq!(gaps[0].value, super::ShownValue::Duration(600_000));
+        assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
+    }
+
+    /// Workflow #526 standby: an instance's standby package is a named row of the settings page,
+    /// the package as written; one that names none is unset, and settable as the key table says.
+    #[test]
+    fn the_standby_package_is_a_named_row_as_written() {
+        let records = vec![parameters(
+            "instance",
+            vec![parameter(
+                "instance.i1.idle.standby_package",
+                FactScalar::String("neutral_standby".to_owned()),
+            )],
+        )];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty());
+        let rows = settings.rows(&["i1", "i2"]);
+        let standby: Vec<_> =
+            rows.iter().filter(|row| row.name == super::SettingName::StandbyPackage).collect();
+        let said: Vec<_> =
+            standby.iter().map(|row| (row.instance.as_deref(), &row.value, row.settable)).collect();
+        assert_eq!(
+            said,
+            [
+                (Some("i1"), &super::ShownValue::Word("neutral_standby".to_owned()), true),
+                (Some("i2"), &super::ShownValue::Unset, true),
+            ]
+        );
+        assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
+    }
+
+    /// Workflow #526 rest here (Runtime 0.12.193, a daily key): whether a shared device rests on an
+    /// instance is a named row of the settings page, the flag as written; one that names none is
+    /// unset, and settable as the key table says.
+    #[test]
+    fn the_member_a_device_rests_on_is_a_named_row() {
+        let records = vec![parameters(
+            "instance",
+            vec![parameter("instance.i1.idle.rest_device_here", FactScalar::Boolean(true))],
+        )];
+        let settings = super::settings_read(&records).expect("a section of the configuration");
+        assert!(settings.unread().is_empty());
+        let rows = settings.rows(&["i1", "i2"]);
+        let here: Vec<_> =
+            rows.iter().filter(|row| row.name == super::SettingName::RestDeviceHere).collect();
+        let said: Vec<_> =
+            here.iter().map(|row| (row.instance.as_deref(), &row.value, row.settable)).collect();
+        assert_eq!(
+            said,
+            [
+                (Some("i1"), &super::ShownValue::Flag(true), true),
+                (Some("i2"), &super::ShownValue::Unset, true),
+            ]
+        );
+        assert!(here.iter().all(|row| row.tier == super::SettingTier::Daily));
         assert!(!rows.iter().any(|row| matches!(row.name, super::SettingName::Unnamed(_))));
     }
 

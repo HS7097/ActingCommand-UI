@@ -5,12 +5,15 @@
 //! and shows the device whichever application's session took the frame.
 //!
 //! One view lives on a connection of its own (actor `ui`, source `ui`, channel `ui`): the four
-//! requests are general reads that record nothing, on the UI list, and only the connection that
-//! opened a view may renew or close it; when that connection closes, the view ends
-//! (`connection_closed`). The pixels never come through the door: the open names a shared memory
-//! surface the Runtime writes and this side maps read-only ([`LiveView`], Windows only, as the
-//! surface's crate is), the newest frame copied whole under the slot's seqlock or not at all.
-//! Nothing here writes, records, or touches a file.
+//! requests are general reads on the UI list, and only the connection that opened a view may renew
+//! or close it; when that connection closes, the view ends (`connection_closed`). Since the
+//! Runtime's live view S5 (`ledger` 20; Runtime bcd41c00 `contracts/live-view.md:325-341`) the
+//! Runtime records that a view opened and that it ended, once each and with the word of its end,
+//! however it ended; the renewals, the status reads and the frames record nothing. The ledger
+//! window reads those two records (`workbench::live_view_record`). The pixels never come through
+//! the door: the open names a shared memory surface the Runtime writes and this side maps
+//! read-only ([`LiveView`], Windows only, as the surface's crate is), the newest frame copied whole
+//! under the slot's seqlock or not at all. Nothing here writes, records, or touches a file.
 //!
 //! What follows a view is the caller's: its pace, and what it does with a frame or a status. What
 //! this file decides, as plain functions the tests pin, is what a view's words mean to the
@@ -157,7 +160,9 @@ pub enum LiveState {
     Live,
     /// Work holds the device and its backend gives no second reader: frames come only when the
     /// work takes one. `until_unix_ms`: the work's host deadline, an upper bound, never an
-    /// estimate of when it ends.
+    /// estimate of when it ends; since Runtime 0.12.198 (`runtime-client` 45) written while a run
+    /// holds the device too, and read only of a Runtime whose manifest declares 45
+    /// ([`crate::reads_45`]). The run may end a little after it: it is no hard deadline.
     FollowingWork { until_unix_ms: Option<u64> },
     /// `until_unix_ms`: for `CaptureFailed`, the next try.
     Paused { pause: LivePause, until_unix_ms: Option<u64> },
@@ -207,6 +212,32 @@ pub struct LiveFrameRead {
     /// application of the device may have.
     pub session_alias: Option<String>,
     pub from_stream: bool,
+    /// Runtime 0.12.198 (`runtime-client` 45; 75bcaa34 live-view-surface `layout.rs:178-184`): the
+    /// run that took the frame, the text of its identifier as the ledger's records spell it, read
+    /// out of the slot's bytes 404 to 439 (all zero for none: a frame no run took, a stream's, one
+    /// of a Runtime before 0.12.198). Read only of a Runtime whose manifest declares 45.
+    pub run_id: Option<String>,
+}
+
+/// Runtime 0.12.198: of a view's state as its surface says it, what the console takes of the Runtime
+/// of its owner epoch: the deadline of the run a view follows only where that Runtime declares
+/// `runtime-client` 45 (`reads_45`), as every value of that revision; every other state as it is.
+pub fn state_read(state: LiveState, reads_45: bool) -> LiveState {
+    match state {
+        LiveState::FollowingWork { until_unix_ms } => {
+            LiveState::FollowingWork { until_unix_ms: until_unix_ms.filter(|_| reads_45) }
+        }
+        other => other,
+    }
+}
+
+/// Runtime 0.12.198: when the run a view follows is due to end, by its host's deadline, where the
+/// state says one: a time to say "about", never a hard end.
+pub fn following_until(state: LiveState) -> Option<u64> {
+    match state {
+        LiveState::FollowingWork { until_unix_ms } => until_unix_ms,
+        LiveState::Live | LiveState::Paused { .. } | LiveState::Ended { .. } => None,
+    }
 }
 
 /// Why no view was opened, or why an open view stopped: the console keeps to its stored picture

@@ -139,6 +139,9 @@ use std::time::{Duration, Instant};
 
 use acui_rows::local_utc_offset_minutes;
 use acui_model::device_resume::ResumeChain;
+use acui_source::workbench::adb_gate::{
+    self, AllowEntry, AllowNotSent, AllowRead, GateMode, GateRead,
+};
 use acui_source::workbench::backends::{
     BackendChange, BackendRefusal, BackendRow, BackendTarget, BackendWhy, CaptureBackend,
     DeviceKind, FailedStep, InEffect, InstanceBackends, SwitchSeen, SwitchVersion, TouchBackend,
@@ -163,7 +166,7 @@ use acui_source::{
 
 use super::model::{DeviceBusy, Link, Page};
 use super::read::panic_message;
-use super::settings::{BackendGroup, SettingsView};
+use super::settings::{BackendGroup, GateView, SettingsView};
 use super::{failure_line, paint};
 use crate::identity;
 use crate::launcher::spawn_worker;
@@ -219,6 +222,9 @@ pub enum Field {
     Backends,
     Rules(RuleItem),
     HostQuiet,
+    /// Runtime 0.12.197: the adb gate's two settings an instruction changes, `adb_gate.mode` and
+    /// `adb_gate.allow`, among the developer settings of the settings page, on a line of their own.
+    AdbGate,
 }
 
 /// Which of an account's rules a change from its rules panel is of. The account is not part
@@ -601,6 +607,9 @@ pub enum Said {
     /// A quiet time's "delete" left a list still longer than one value of a setting may be:
     /// nothing was sent. "Add" says the same in its form (`FormProblem::TooBig`).
     QuietTooBig,
+    /// Runtime 0.12.197: the adb gate's list with a program added would be longer than one value
+    /// of a setting may be: nothing was sent.
+    GateListTooBig,
     /// "Save" of how long an account has no task before it rests at home found what it holds would
     /// not do: nothing was sent.
     GapNotSent(GapProblem),
@@ -997,7 +1006,7 @@ impl Actions {
             }
             // Any other rule's change is sent as it is pressed, from no draft, and so is one of
             // every account's quiet times.
-            Field::Rules(_) | Field::HostQuiet => None,
+            Field::Rules(_) | Field::HostQuiet | Field::AdbGate => None,
         }
     }
 
@@ -1223,7 +1232,7 @@ impl Actions {
                                 self.gap_draft = None;
                             }
                         }
-                        Field::Rules(_) | Field::HostQuiet => {}
+                        Field::Rules(_) | Field::HostQuiet | Field::AdbGate => {}
                     }
                 }
                 // Whatever came of it, no time added is out any more.
@@ -1232,9 +1241,11 @@ impl Actions {
                 }
                 let from = match field {
                     Field::Rules(_) => format!("{field:?} of instance {:?}", self.rules_target),
-                    Field::TopBar | Field::EvidenceDays | Field::Backends | Field::HostQuiet => {
-                        format!("{field:?}")
-                    }
+                    Field::TopBar
+                    | Field::EvidenceDays
+                    | Field::Backends
+                    | Field::HostQuiet
+                    | Field::AdbGate => format!("{field:?}"),
                 };
                 log_verdict(reread, &from, read.version, &said);
                 self.said.insert(SaidAt::Settings(field), said);
@@ -1546,6 +1557,9 @@ pub struct ActionsView {
     /// device's account: its alias, `None` when the newest `Status` does not list it.
     pub backends_said: Option<Said>,
     pub backends_account: Option<String>,
+    /// And of the last change of the adb gate's settings (Runtime 0.12.197), among the developer
+    /// settings.
+    pub gate_said: Option<Said>,
     /// Accounts under a pause of their own, which lifting the global one leaves, by alias (#524
     /// 509x: named, not counted), and whether any of those is one only whoever set it lifts
     /// (`Lifter::Setter`).
@@ -1602,6 +1616,7 @@ pub fn view(
         settings_said: actions.said.get(&SaidAt::Settings(Field::TopBar)).cloned(),
         evidence_said: actions.said.get(&SaidAt::Settings(Field::EvidenceDays)).cloned(),
         backends_said: actions.said.get(&SaidAt::Settings(Field::Backends)).cloned(),
+        gate_said: actions.said.get(&SaidAt::Settings(Field::AdbGate)).cloned(),
         backends_account: actions.backend_said_of.as_ref().and_then(|id| {
             instances
                 .iter()
@@ -1803,6 +1818,93 @@ pub fn evidence_view(days: Option<i64>, source: SettingSource, actions: &Actions
         can_write: actions.flow.open(),
         can_save: changes_anything(draft, days, source == SettingSource::Online),
     }
+}
+
+/// Runtime 0.12.197: the settings page's editor of `adb_gate.mode`, among the developer settings
+/// (`contracts/runtime-config.md:2586`): its three words, each pressed sends it at once, from no
+/// draft, as the idle action's choices are, and "back to the file's setting".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateModeEdit {
+    /// The mode in effect; `None` for a word this console has no name for (`word`).
+    pub now: Option<GateMode>,
+    pub word: String,
+    pub source: SettingSource,
+    /// Whether a change of settings can go out now.
+    pub can_write: bool,
+    /// The value is an online one, which going back to the file drops.
+    pub back_to_file: bool,
+}
+
+pub fn gate_mode_edit(word: &str, source: SettingSource, actions: &Actions) -> GateModeEdit {
+    GateModeEdit {
+        now: GateMode::named(word),
+        word: word.to_owned(),
+        source,
+        can_write: actions.flow.open(),
+        back_to_file: source == SettingSource::Online,
+    }
+}
+
+/// Its editor of `adb_gate.allow` (`contracts/runtime-config.md:2587`): the programs on it, each
+/// with "remove"; a program is added from the gate's own row of it, a refused one's "let it
+/// through" ([`GateOffer`]); and "back to the file's setting". A change is the whole list sent
+/// again, derived from the newest snapshot's row, so, as every account's quiet times, not while
+/// the rows are behind a change taken (`Actions::rows_behind`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateAllowEdit {
+    pub list: AllowRead,
+    pub source: SettingSource,
+    /// Whether a change can go out now: none is out or awaited, the rows are not behind, and the
+    /// list reads.
+    pub can_write: bool,
+    pub back_to_file: bool,
+}
+
+pub fn gate_allow_edit(list: &AllowRead, source: SettingSource, actions: &Actions) -> GateAllowEdit {
+    GateAllowEdit {
+        list: list.clone(),
+        source,
+        can_write: actions.flow.open()
+            && !actions.rows_behind
+            && matches!(list, AllowRead::Read(_)),
+        back_to_file: source == SettingSource::Online,
+    }
+}
+
+/// What a refused program's row of the gate offers (`adb_gate::entry_of`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateOffer {
+    /// Nothing the list can do: it is an adb, or was refused for another reason, or the gate could
+    /// not tell its path or digest.
+    Nothing,
+    /// It is on the list now, as its row writes it.
+    Listed,
+    /// "Let it through": its entry, and whether it can be pressed now.
+    Allow { entry: AllowEntry, enabled: bool },
+}
+
+/// The offer of each refused row of `gate`, in its order, by the list `allow` as it is edited.
+pub fn gate_offers(gate: &GateRead, allow: Option<&GateAllowEdit>) -> Vec<GateOffer> {
+    let GateRead::Read(fact) = gate else {
+        return Vec::new();
+    };
+    fact.refused
+        .iter()
+        .map(|row| {
+            let Some(entry) = adb_gate::entry_of(row) else {
+                return GateOffer::Nothing;
+            };
+            match allow {
+                Some(GateAllowEdit { list: AllowRead::Read(list), .. })
+                    if adb_gate::listed(list, &entry) =>
+                {
+                    GateOffer::Listed
+                }
+                Some(edit) => GateOffer::Allow { entry, enabled: edit.can_write },
+                None => GateOffer::Allow { entry, enabled: false },
+            }
+        })
+        .collect()
 }
 
 /// What the settings page's group of one device's backends offers now: each box's choices and
@@ -2258,6 +2360,15 @@ pub struct AccountRules {
     /// instance's is (`InstanceLive::emulator_controls`): none of any other, which cannot have it
     /// on.
     pub start: Option<StartRule>,
+    /// Workflow #526 standby: its Runtime declares the revision whose Lab names the package an idle
+    /// application rests by (`acui_source::standby::offered`), so the panel has that section
+    /// (`super::standby`); not while what it declares does not read.
+    pub standby: bool,
+    /// External runners L1: its Runtime declares the revision whose Lab attaches each external
+    /// runner to one application (`acui_source::runner_change::attach_offered`), so the panel has the
+    /// section of the runners attached to this one (`super::runners`); not while what it declares
+    /// does not read.
+    pub runners: bool,
 }
 
 /// Why no rule of an account can be changed now, the first that holds in this order; then each
@@ -2510,6 +2621,8 @@ pub fn rules_view(
         idle,
         gap,
         start,
+        standby: acui_source::standby::offered(read.config_revision.as_ref().ok().copied()),
+        runners: acui_source::runner_change::attach_offered(read.config_revision.as_ref().ok().copied()),
     })
 }
 
@@ -2538,9 +2651,13 @@ fn settings_hold(
             RulesHold::Switching { account }
         }
         Some(field) if own(field) => RulesHold::OwnWrite,
-        Some(Field::Rules(_) | Field::TopBar | Field::EvidenceDays | Field::HostQuiet) => {
-            RulesHold::OtherWrite
-        }
+        Some(
+            Field::Rules(_)
+            | Field::TopBar
+            | Field::EvidenceDays
+            | Field::HostQuiet
+            | Field::AdbGate,
+        ) => RulesHold::OtherWrite,
         None if actions.rows_behind => RulesHold::RowsBehind,
         None => return None,
     };
@@ -3380,6 +3497,119 @@ pub fn evidence_save(ui: &Ui) {
         }
         Typed::Whole(days) => send_config(ui, ConfigEdit::evidence_days(days), Field::EvidenceDays),
         Typed::NotWhole => not_whole(ui, Field::EvidenceDays),
+    }
+}
+
+/// The adb gate's editors among the developer settings as they stand, while the settings page
+/// shows them: the developer declaration made (`Ui::developer_switches_shown`).
+fn gate_shown(ui: &Ui) -> Option<GateView> {
+    if !ui.developer_switches_shown() {
+        return None;
+    }
+    let view = ui.model.borrow().settings_view();
+    let SettingsView::Read { gate, .. } = view else {
+        return None;
+    };
+    Some(gate)
+}
+
+/// One of `adb_gate.mode`'s words pressed, once, unless it is the one in effect.
+pub fn gate_mode_picked(ui: &Ui, mode: GateMode) {
+    let picked = gate_shown(ui)
+        .and_then(|gate| gate.mode)
+        .is_some_and(|edit| edit.can_write && edit.now != Some(mode));
+    if picked {
+        send_config(ui, ConfigEdit::adb_gate_mode(mode), Field::AdbGate);
+    } else {
+        paint::settings(ui);
+    }
+}
+
+/// The mode's "back to the file's setting", once: the file's, or the default, `enforce`.
+pub fn gate_mode_back_to_file(ui: &Ui) {
+    let offered = gate_shown(ui)
+        .and_then(|gate| gate.mode)
+        .is_some_and(|edit| edit.can_write && edit.back_to_file);
+    if offered {
+        send_config(ui, ConfigEdit::adb_gate_mode_back_to_file(), Field::AdbGate);
+    } else {
+        paint::settings(ui);
+    }
+}
+
+/// A program's "remove" from the list: the list without the one at `index`, every other as it is,
+/// sent once as a whole list. One of an entry the list has not is this program's fault, in the log.
+pub fn gate_allow_remove(ui: &Ui, index: i32) {
+    let Some(list) = gate_list(ui) else {
+        paint::settings(ui);
+        return;
+    };
+    match usize::try_from(index).ok().and_then(|index| adb_gate::without(&list, index)) {
+        Some(rest) => send_gate_list(ui, &rest),
+        None => {
+            let line = format!("adb gate: remove pressed on entry {index}, which its list has not");
+            report::log(CONFIG_THREAD, &line);
+            paint::settings(ui);
+            ui.paint_log_notes();
+        }
+    }
+}
+
+/// A refused program's "let it through": the list with its entry added, just as its row writes it,
+/// an entry of the same path with another digest giving way to it, sent once as a whole list.
+pub fn gate_allow_add(ui: &Ui, index: i32) {
+    let offer = gate_shown(ui).and_then(|gate| {
+        let at = usize::try_from(index).ok()?;
+        gate.offers.into_iter().nth(at)
+    });
+    let (Some(GateOffer::Allow { entry, enabled: true }), Some(list)) = (offer, gate_list(ui))
+    else {
+        paint::settings(ui);
+        return;
+    };
+    match adb_gate::with_added(&list, &entry) {
+        Some(added) => send_gate_list(ui, &added),
+        // On the list already: nothing to send.
+        None => paint::settings(ui),
+    }
+}
+
+/// The list's "back to the file's setting", once: the file's list, or the default, nobody.
+pub fn gate_allow_back_to_file(ui: &Ui) {
+    let offered = gate_shown(ui)
+        .and_then(|gate| gate.allow)
+        .is_some_and(|edit| edit.can_write && edit.back_to_file);
+    if offered {
+        send_config(ui, ConfigEdit::adb_gate_allow_back_to_file(), Field::AdbGate);
+    } else {
+        paint::settings(ui);
+    }
+}
+
+/// The list in effect, while a change of it can go out.
+fn gate_list(ui: &Ui) -> Option<Vec<AllowEntry>> {
+    match gate_shown(ui)?.allow? {
+        GateAllowEdit { list: AllowRead::Read(list), can_write: true, .. } => Some(list),
+        GateAllowEdit { .. } => None,
+    }
+}
+
+/// One change of the list, checked by the Runtime's parser first: one it does not take back as
+/// made is this console's fault, in the log, and one too long for a value is said on the gate's
+/// line; neither is sent.
+fn send_gate_list(ui: &Ui, list: &[AllowEntry]) {
+    match ConfigEdit::adb_gate_allow(list) {
+        Ok(edit) => send_config(ui, edit, Field::AdbGate),
+        Err(AllowNotSent::TooBig) => {
+            let at = SaidAt::Settings(Field::AdbGate);
+            ui.model.borrow_mut().actions_mut().said.insert(at, Said::GateListTooBig);
+            repaint(ui);
+        }
+        Err(AllowNotSent::NotTaken(why)) => {
+            report::log(CONFIG_THREAD, &format!("adb gate: the list was not sent: {why}"));
+            paint::settings(ui);
+            ui.paint_log_notes();
+        }
     }
 }
 

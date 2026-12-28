@@ -35,6 +35,7 @@ use super::actions::{self, AccountEntry, Actions, ActionsView, PresetView, Rules
 use super::add::AddPanel;
 use super::panel::{Panel, Readings};
 use super::runners::RunnersPanel;
+use super::standby::StandbyPanel;
 use super::card::{self, CardView, Down, RailItem, Schedule};
 use super::goals::{
     picker_view, GoalBars, GoalPressed, GoalRequest, GoalsView, OrderDraft, OtherNeed, OtherNeeds,
@@ -51,7 +52,7 @@ use super::stop::{Review, StopTarget, Stops};
 use super::lift::{Lifts, Request as LiftRequest};
 use super::switch::{Request, SwitchTarget, Switches};
 use super::tasks::{self, Listing, SwitchesNow, TasksNow, TasksView};
-use super::tools::{Displays, LastShutdown, NameTable, NamesRead, PackTable, WatchdogRead};
+use super::tools::{Displays, LabEntries, LastShutdown, NameTable, NamesRead, PackTable, WatchdogRead};
 use crate::ledger::resume::ResumeElsewhere;
 use crate::strings::{fill, Labels, Language};
 
@@ -440,6 +441,10 @@ pub struct Model {
     autostart: Autostart,
     /// How many runs of `watchdog status` were asked for.
     autostart_asks: u64,
+    /// Whether the root does without the Lab's entries for agents, as the newest `op status`
+    /// said (it runs after `alive`, as the settings page is gone to); `None` before one answered
+    /// and after one failed: not known.
+    lab_entries: Option<LabEntries>,
     /// #524 510a: who asked the Runtime to shut down, and when, as a watchdog report that came
     /// while it was not running says (`last_shutdown`); none once the link changes, so a report
     /// of an earlier stop never speaks for a later one.
@@ -467,6 +472,10 @@ pub struct Model {
     /// The Settings page's section of this machine's external runners (External runners E2): the
     /// read out, the newest that came, and the runners whose every file shows (`super::runners`).
     runners: RunnersPanel,
+    /// Workflow #526 standby: the rules panel's section of the package its application rests by:
+    /// the application it shows, the read and the change out, and what each came to
+    /// (`super::standby`).
+    standby: StandbyPanel,
     /// #524 509r2: the device whose page the right column shows, its row on the left rail picked:
     /// the picture of the instance using it (`pick_device`) and a tile for each of its instances.
     /// None: the picked instance's own page. A card picked leaves it.
@@ -633,6 +642,7 @@ impl Model {
             page: Page::Main,
             autostart: Autostart::NotAsked,
             autostart_asks: 0,
+            lab_entries: None,
             stopped_by: None,
             pictures: Pictures::default(),
             rescue: Rescue::default(),
@@ -642,6 +652,7 @@ impl Model {
             resume_elsewhere,
             add: AddPanel::default(),
             runners: RunnersPanel::default(),
+            standby: StandbyPanel::default(),
             device_page: None,
             panel: Panel::default(),
             panel_fault: None,
@@ -788,6 +799,16 @@ impl Model {
         self.stopped_by = None;
     }
 
+    /// What the newest `op status` said of the Lab's entries for agents; `None` when it failed.
+    pub fn apply_lab_entries(&mut self, entries: Option<LabEntries>) {
+        self.lab_entries = entries;
+    }
+
+    /// Whether the root does without the Lab's entries for agents; `None`: not known.
+    pub fn lab_entries(&self) -> Option<LabEntries> {
+        self.lab_entries
+    }
+
     /// Whether a run of `watchdog status` may be asked for, the settings page being gone to:
     /// not while one is out, whose answer is on its way.
     pub fn autostart_due(&self) -> bool {
@@ -867,6 +888,14 @@ impl Model {
 
     pub fn runners_panel_mut(&mut self) -> &mut RunnersPanel {
         &mut self.runners
+    }
+
+    pub fn standby_panel(&self) -> &StandbyPanel {
+        &self.standby
+    }
+
+    pub fn standby_panel_mut(&mut self) -> &mut StandbyPanel {
+        &mut self.standby
     }
 
     /// The settings' version a write is based on: of the newest snapshot, or of a write's
@@ -1459,14 +1488,36 @@ impl Model {
     }
 
     /// The tasks of `package` the newest read of `alias`'s list says a failure holds paused, in the
-    /// Runtime's order, by the names' table of the newest `packs` answer.
+    /// Runtime's order, by the names' table of the newest `packs` answer. Runtime 0.12.198: where
+    /// that read holds the Runtime's own list of held tasks (`runtime-client` 45), the tasks of it the
+    /// catalog in use still has, by the same table as the list's rows (`tasks::package_of`, none
+    /// without one); a held task whose package is not known, alone, by its key
+    /// (`lift::paused_task_of_key`).
     fn held_tasks(&self, alias: &str, package: &str) -> Vec<String> {
-        let Names::Ready { packs, .. } = &self.names else {
-            return Vec::new();
-        };
         if self.tasks.of.as_deref() != Some(alias) || self.tasks.error.is_some() {
             return Vec::new();
         }
+        let packs = match &self.names {
+            Names::Ready { packs, .. } => Some(packs),
+            Names::NotAsked | Names::Unreadable => None,
+        };
+        if let Some(paused) = self.tasks.value.as_ref().and_then(|read| read.paused.as_ref()) {
+            let held = acui_source::workbench::lift::held_tasks(paused, |task| {
+                tasks::package_of(packs, task).map(str::to_owned)
+            });
+            if let Some(task) = super::lift::paused_task_of_key(package) {
+                return held
+                    .unplaced
+                    .iter()
+                    .filter(|row| row.in_catalog && row.task_id == task)
+                    .map(|row| row.task_id.clone())
+                    .collect();
+            }
+            return held.packages.get(package).map(|of| of.offered.clone()).unwrap_or_default();
+        }
+        let Some(packs) = packs else {
+            return Vec::new();
+        };
         let Some(entry) = self.tasks.value.as_ref().and_then(|read| read.entry.as_ref()) else {
             return Vec::new();
         };
@@ -1481,6 +1532,12 @@ impl Model {
 
     pub fn lifts_mut(&mut self) -> &mut Lifts {
         &mut self.lifts
+    }
+
+    /// External runners L1: the lifts, for the tasks a finished change of a runner names
+    /// (`super::runners`).
+    pub fn lifts(&self) -> &Lifts {
+        &self.lifts
     }
 
     /// The daily task list of the account whose picture the right column names (UI-3f1), as the

@@ -21,6 +21,19 @@
 //! the log's only. Every answer goes in the log, from the thread, with its codes.
 //!
 //! `Lifts` and what it says hold no words, as the `Model` they are part of; `paint` makes them.
+//!
+//! Runtime 0.12.198 (`runtime-client` 45): of a Runtime whose manifest declares 45 the list's read
+//! asks for the Runtime's own list of held tasks too (`TasksRead::paused`), and a press lifts the
+//! tasks of that list instead of those of the candidates' reasons: a held task shows and is lifted
+//! even when another gate stands in front of it. One the catalog in use no longer has
+//! (`in_catalog` false) gets no press, and its row says so; one whose package is not known is
+//! pressed alone, under its key (`runner_task_key`). After a package changed, a held row stays until
+//! its task runs to a result once more, which the list says above its rows.
+//!
+//! External runners L1 (E4): a task a finished change of an external runner names as still paused
+//! by its own rule (`paused_tasks`) is lifted the same way, alone, from that change's panel
+//! (`runner_task_pressed`), and what it came to is kept among its account's lifts under its own key
+//! (`runner_task_key`), beside the packages', one press of the account out at a time.
 
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -376,6 +389,43 @@ pub fn pressed(ui: &Ui, package: &str) {
     }
 }
 
+/// External runners L1 (E4): the key under which a task a finished change of an external runner
+/// names as still paused by its own rule (`paused_tasks`) is pressed and said among its account's
+/// lifts, beside the daily task list's packages, whose ids have no `/`.
+pub fn runner_task_key(task: &str) -> String {
+    format!("{PAUSED_TASK_KEY}{task}")
+}
+
+/// The start of a key of one held task (`runner_task_key`).
+const PAUSED_TASK_KEY: &str = "paused_tasks/";
+
+/// Runtime 0.12.198: the task a key of one held task names (`runner_task_key`), as the daily task
+/// list presses one whose package is not known, alone; none for a package's id, which has no `/`.
+pub fn paused_task_of_key(key: &str) -> Option<&str> {
+    key.strip_prefix(PAUSED_TASK_KEY)
+}
+
+/// "Release (Checked)" of one task a finished change of an external runner names as still paused
+/// by its own rule (`super::runners`), held: the same lift as a package's, of that task alone, once;
+/// nothing while a lift of its account is out or no Runtime is online, which the panel says.
+pub fn runner_task_pressed(ui: &Ui, alias: &str, task: &str) {
+    let Ok(launcher) = &ui.launcher else {
+        return;
+    };
+    let request = {
+        let mut model = ui.model.borrow_mut();
+        match model.online_epoch().map(str::to_owned) {
+            Some(epoch) => model.lifts_mut().press(alias, &runner_task_key(task), vec![task.to_owned()], epoch),
+            None => None,
+        }
+    };
+    match request {
+        Some(request) => send(ui, launcher.state_root.clone(), alias, request),
+        None => report::log_quiet(THREAD, &format!("a paused task {task} of {alias} pressed while it cannot be: nothing sent")),
+    }
+    super::runners::paint(ui);
+}
+
 /// `request` of `alias`, once, on a thread of its own. A thread the system refuses is its answer
 /// at once, in red; a panic on it is an answer as well: with none at all the account's buttons
 /// would stay off for good.
@@ -424,6 +474,8 @@ fn landed(ui: &Ui, alias: &str, ticket: u64, landing: Landing) {
         super::wrote(ui);
     }
     paint::tasks(ui);
+    // External runners L1: a task a runner's change named says it under that change too.
+    super::runners::paint(ui);
     ui.paint_log_notes();
 }
 

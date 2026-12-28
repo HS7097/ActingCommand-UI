@@ -225,6 +225,22 @@ pub struct Labels {
     pub opt_pause: &'static str,
     pub opt_pause_note: &'static str,
     pub opt_pause_off_note: &'static str,
+    /// The developer declaration, in the owner's words, and the line under it.
+    pub opt_developer: &'static str,
+    pub opt_developer_note: &'static str,
+    /// The agent harness, and the line under it: what either of the two boxes lays.
+    pub opt_agent_harness: &'static str,
+    pub opt_agent_harness_note: &'static str,
+    /// With neither box ticked, "Next" asks the set's Lab whether it can leave the Lab's entries
+    /// out (`acui_wizard::lab_entry`): the Tools laid into `{}` for it, the question, what it
+    /// answered, and why it could not be asked.
+    pub entries_laying: &'static str,
+    pub entries_asking: &'static str,
+    pub entries_unable: &'static str,
+    pub entries_lay_failed: &'static str,
+    pub entries_lay_left: &'static str,
+    pub entries_lay_nothing: &'static str,
+    pub entries_failed: &'static str,
     /// The confirm page's line when instances are bound and the first start does not pause.
     pub key_attention: &'static str,
     pub attention_unpaused: &'static str,
@@ -244,8 +260,15 @@ pub struct Labels {
     pub key_files: &'static str,
     pub account_value: &'static str,
     pub accounts_none: &'static str,
-    pub options_short: [&'static str; 5],
+    /// The options ticked, in the options page's order, the developer declaration and the agent
+    /// harness last.
+    pub options_short: [&'static str; 7],
     pub options_none: &'static str,
+    /// Whether the Lab's entries for agents and for people are laid: the line's key and its two
+    /// values.
+    pub key_lab_entries: &'static str,
+    pub lab_entries_laid: &'static str,
+    pub lab_entries_left_out: &'static str,
     pub folders_value: &'static str,
     /// After the folders, when a game chosen comes with licence files.
     pub folder_licenses: &'static str,
@@ -284,6 +307,9 @@ pub struct Labels {
     /// With the watchdog installed: the console's settings page only reads the watchdog, so the
     /// note names the Runtime's own command that removes it.
     pub uninstall_note_watchdog: &'static str,
+    /// The same without the Lab's entries, which shows no command line of the Lab: the watchdog's
+    /// task deleted in Windows' Task Scheduler (`acui_wizard::watchdog_task_said`).
+    pub uninstall_note_watchdog_plain: &'static str,
     pub failed_at: &'static str,
     pub failed_checks_step: &'static str,
     pub failed_kept: &'static str,
@@ -511,6 +537,17 @@ pub const ZH: Labels = Labels {
     opt_pause: "第一次启动时，先让所有应用暂停",
     opt_pause_note: "建议勾选。在监控台里看过每个应用都正常后，按「全部开始执勤」，ActingCommand 才会开始操作游戏。",
     opt_pause_off_note: "要先暂停，向导得先启动一次 ActingCommand，所以不勾「装完马上启动」时这一项用不了：你第一次启动 ActingCommand 时，应用会直接开始执勤。",
+    opt_developer: "我是开发者／我知道我在做什么",
+    opt_developer_note: "勾上后，监控台会显示只给开发者用的开关；不勾，这些开关不显示，保持默认。以后可以在监控台的「设置」里改。",
+    opt_agent_harness: "已装智能体 harness（要用它做资源和目标）",
+    opt_agent_harness_note: "上面这两项勾了任意一项，就会装 Lab 给智能体和人直接用的入口（MCP 用的 actinglab-mcp.exe 和 actingcommand-mcp-entry-g2.exe），监控台也会写出怎样直接用 Lab；两项都不勾，就不装这两个程序，以后的更新也不会补上，监控台也不写这些。监控台写不写，以后可以在它的「设置」里改。",
+    entries_laying: "要先问安装文件里的 Lab 能不能不装这两个入口，向导正在把它（和设备桥一起，即 tools 文件夹）铺进 {}：这是开始安装之前写下的，安装时会逐个核对后接着用……",
+    entries_asking: "正在问安装文件里的 Lab：能不能不装给智能体和人直接用的入口……",
+    entries_unable: "这套安装文件里的 Lab 不能不装给智能体和人直接用的入口（要 Runtime 0.12.195 或更新的）。要装这一套，请勾上上面两项中的一项；想不装这两个入口，请换用更新的安装文件。向导不会不问就装上它们。",
+    entries_lay_failed: "没能把 Lab 铺进安装位置：{}。",
+    entries_lay_left: "已经写下的留在 {}，向导没有删除。要再试，请回到「安装位置」换一个空文件夹，或者删掉它以后再按「下一步」。",
+    entries_lay_nothing: "什么都没有写。可以再按「下一步」重试。",
+    entries_failed: "没能问到安装文件里的 Lab：{}。可以再按「下一步」重试。",
     key_attention: "注意",
     attention_unpaused: "第一次启动时不会先暂停：ActingCommand 一启动，应用就会开始执勤、操作游戏。",
 
@@ -532,8 +569,13 @@ pub const ZH: Labels = Labels {
         "开机后自动运行",
         "装完马上启动",
         "第一次启动先暂停所有应用",
+        "我是开发者／我知道我在做什么",
+        "已装智能体 harness",
     ],
     options_none: "都不选",
+    key_lab_entries: "Lab 入口",
+    lab_entries_laid: "装 Lab 给智能体和人直接用的入口",
+    lab_entries_left_out: "不装 Lab 给智能体和人直接用的入口（MCP）",
     folders_value: "runtime、tools、ui、packages、vision、state",
     folder_licenses: "licenses",
     files_value: "actingd.config.json（设置）、acui.toml（监控台设置）、install-wizard.log（安装记录）",
@@ -578,6 +620,7 @@ pub const ZH: Labels = Labels {
     finish_more: "以后要加实例和应用：监控台里现在还不能直接添加。可以再运行一次安装向导，装到另一个文件夹（那是另一套 ActingCommand，和这一套分开运行）；也可以等以后的新版支持。",
     uninstall_note: "卸载时，删除整个 {} 文件夹即可。",
     uninstall_note_watchdog: "卸载时，先运行 \"{}\\tools\\actinglab.exe\" watchdog uninstall 关掉开机后自动运行，再删除整个 {} 文件夹即可。",
+    uninstall_note_watchdog_plain: "卸载时，先关掉开机后自动运行：打开 Windows 的「任务计划程序」，在「任务计划程序库」最上一层删掉名字以「ActingCommand Runtime watchdog」开头、说明里写着 {} 的那一项任务；再删除整个 {} 文件夹即可。",
     failed_at: "在「{}」这一步出了问题：{}。",
     failed_checks_step: "写入前的检查",
     failed_kept: "已经写进 {} 的文件都原样留着，向导没有删除任何东西。可以把下面的错误信息和安装记录发给提供安装包的人（安装记录里写着安装位置等文件夹的路径）。要重新安装，请依次：",
@@ -779,6 +822,17 @@ pub const EN: Labels = Labels {
     opt_pause: "On the first start, keep every application paused",
     opt_pause_note: "Recommended. ActingCommand starts playing only after you check every application in the console and press \"Put All on Duty\".",
     opt_pause_off_note: "To pause first, the wizard has to start ActingCommand once, so this needs \"Start ActingCommand when setup finishes\": without it, the applications go on duty as soon as you first start ActingCommand.",
+    opt_developer: "I'm a developer / I know what I'm doing",
+    opt_developer_note: "Ticked, the console shows switches meant only for developers; unticked, they stay hidden and keep their defaults. You can change this later in the console's Settings.",
+    opt_agent_harness: "An agent harness is installed (to make resources and goals with it)",
+    opt_agent_harness_note: "Tick either of these two and the Lab's entries for agents and for people to use it directly are installed (actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe, for MCP), and the console shows how to use the Lab directly; tick neither and those two programs are not installed, nor added by later updates, and the console does not show it. Whether the console shows it can be changed later in its Settings.",
+    entries_laying: "To ask the setup package's Lab whether it can leave the two entries out, the wizard is laying it (with the device bridge: the tools folder) into {}. It is written before the install, which checks it file by file and goes on with it…",
+    entries_asking: "Asking the setup package's Lab whether it can leave out the entries for agents and for people…",
+    entries_unable: "This setup package's Lab cannot leave out the entries for agents and for people (that takes Runtime 0.12.195 or newer). To install this package, tick one of the two boxes above; to install without the two entries, use a newer setup package. The wizard never installs them unasked.",
+    entries_lay_failed: "The Lab could not be laid into the install folder: {}.",
+    entries_lay_left: "What was written stays in {}; the wizard deleted nothing. To try again, go back to the location and choose an empty folder, or delete it and press Next.",
+    entries_lay_nothing: "Nothing was written. Press Next to try again.",
+    entries_failed: "The setup package's Lab could not be asked: {}. Press Next to try again.",
     key_attention: "Note",
     attention_unpaused: "The first start does not pause: as soon as ActingCommand starts, the applications go on duty and play the games.",
 
@@ -800,8 +854,13 @@ pub const EN: Labels = Labels {
         "Run automatically after sign-in",
         "Start when setup finishes",
         "Keep every application paused on the first start",
+        "I'm a developer / I know what I'm doing",
+        "An agent harness is installed",
     ],
     options_none: "None",
+    key_lab_entries: "Lab entries",
+    lab_entries_laid: "Install the Lab's entries for agents and for people to use it directly",
+    lab_entries_left_out: "Leave out the Lab's entries for agents and for people to use it directly (MCP)",
     folders_value: "runtime, tools, ui, packages, vision, state",
     folder_licenses: "licenses",
     files_value: "actingd.config.json (settings), acui.toml (console settings), install-wizard.log (setup log)",
@@ -846,6 +905,7 @@ pub const EN: Labels = Labels {
     finish_more: "To add instances and applications later: the console cannot add them yet. Run this wizard again and install into another folder (that is a second ActingCommand, running apart from this one), or wait for a later version that can.",
     uninstall_note: "To uninstall, delete the whole {} folder.",
     uninstall_note_watchdog: "To uninstall, first run \"{}\\tools\\actinglab.exe\" watchdog uninstall to turn automatic start off, then delete the whole {} folder.",
+    uninstall_note_watchdog_plain: "To uninstall, first turn automatic start off: open Windows' Task Scheduler and, at the top of the Task Scheduler Library, delete the task whose name begins with \"ActingCommand Runtime watchdog\" and whose description names {}; then delete the whole {} folder.",
     failed_at: "Something went wrong at \"{}\": {}.",
     failed_checks_step: "the checks before writing",
     failed_kept: "Files already written to {} are left as they are; the wizard deleted nothing. You can send the error and the setup log below to whoever gave you the package (the log holds the paths of the install folder and others). To install again:",

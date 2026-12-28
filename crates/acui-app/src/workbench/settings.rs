@@ -21,9 +21,21 @@
 //! among the others. Every other row says how its value is changed: in the configuration file
 //! with a restart, by the installer, on the main page's rules panel of its account (UI-3e1-b: an
 //! account's own quiet times and idle action, how long it has no task before that rests it at home,
-//! while it does, and whether the Runtime starts and watches the emulator of one bound by
-//! discovery), or not on this page for now. Each device's backends are changed in its group, below
+//! while it does, whether the Runtime starts and watches the emulator of one bound by discovery,
+//! and, while the Runtime declares the Lab's rows, the package it rests by, Workflow #526
+//! standby), or not on this page for now. Each device's backends are changed in its group, below
 //! the rows.
+//!
+//! Since Runtime 0.12.197 (`actingd-config` 76) a third group, the tier `developer`, shows only
+//! while the developer declaration is made (`Ui::developer_switches_shown`); otherwise it is hidden
+//! and its settings keep their values. Its keys are the adb gate's: the adb server's port, which
+//! only the file changes at the next start, a line as any other; the gate's mode and its list of
+//! programs let through, which the Runtime takes while it runs, each an editor in its row's place
+//! (`GateView`, `actions::gate_mode_edit`, `actions::gate_allow_edit`), the list's entries added
+//! from the gate's own rows of the programs it turned away. Beside them, how the gate stands and
+//! whom it turned away, read from the runtime fact `provider.adb_gate`
+//! (`acui_source::workbench::adb_gate`). The warning of a program it turned away is the ledger
+//! window's, and for everyone.
 //!
 //! And what the start report of this owner epoch says of the settings changed while a Runtime
 //! ran: which this start did not restore, and which it kept over a default that changed.
@@ -50,6 +62,7 @@ use acui_source::workbench::backends::{
     switch_wait, CaptureBackend, CheckStatus, EntryCheck, InEffect, InstanceBackends, Through,
     TouchBackend, CLAIM_WAIT,
 };
+use acui_source::workbench::adb_gate::{GateMode, GateRead};
 use acui_source::workbench::groups::Place;
 use acui_source::workbench::matrix::{self, InstanceSettings, Reading};
 use acui_source::workbench::rest_gap::{gap_shown, GapShown};
@@ -59,7 +72,9 @@ use acui_source::workbench::{
     IDLE_NONE, IDLE_RETURN_HOME, IDLE_STOP_EMULATOR, PRIORITY_LOW, PRIORITY_NORMAL,
 };
 
-use super::actions::{self, Actions, BackendEdit, EvidenceView, HostQuiet};
+use super::actions::{
+    self, Actions, BackendEdit, EvidenceView, GateAllowEdit, GateModeEdit, GateOffer, HostQuiet,
+};
 use super::model::{DeviceBusy, Link};
 use super::tools::{LastShutdown, TaskState, ToolFailure, WatchdogRead};
 use crate::install::ToolIssue;
@@ -91,6 +106,12 @@ pub enum SettingsView {
         advanced: Vec<SettingLine>,
         evidence: Option<EvidenceView>,
         advanced_after: Vec<SettingLine>,
+        /// Runtime 0.12.197: the rows of the tier `developer` that are lines (the adb server's
+        /// port, and the gate's two settings where they cannot be edited here), and the adb gate's
+        /// editors and how it stands. The page shows them only with the developer declaration made
+        /// (`Ui::developer_switches_shown`); otherwise they are hidden and keep their values.
+        developer: Vec<SettingLine>,
+        gate: GateView,
         /// The table of the instances, in the order of the newest `Status`.
         table: Vec<Place<TableRow>>,
         /// The instance ids of devices whose backends the snapshot names and the newest
@@ -100,6 +121,19 @@ pub enum SettingsView {
         /// window says how many, the log which and why.
         unread: Vec<UnreadRow>,
     },
+}
+
+/// Runtime 0.12.197: the adb gate among the developer settings: the editors of its two settings an
+/// instruction changes, while their rows read and the Runtime takes a change of them; how it stands
+/// and whom it refused (`provider.adb_gate`), with the port the adb server is configured on; and
+/// what each refused program's row offers, in the fact's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateView {
+    pub mode: Option<GateModeEdit>,
+    pub allow: Option<GateAllowEdit>,
+    pub read: GateRead,
+    pub server_port: Option<i64>,
+    pub offers: Vec<GateOffer>,
 }
 
 /// One device's group of its backends: its account's alias, what the snapshot says of them,
@@ -224,6 +258,8 @@ pub fn view(
     let host_quiet = actions::host_quiet_view(settings, instances, actions);
     let (mut daily, mut advanced, mut advanced_after) = (Vec::new(), Vec::new(), Vec::new());
     let mut evidence = None;
+    let (mut developer, mut gate_mode, mut gate_allow, mut server_port) =
+        (Vec::new(), None, None, None);
     let grouped: Vec<(String, Option<String>)> = instances
         .iter()
         .map(|instance| {
@@ -274,14 +310,42 @@ pub fn view(
             evidence = Some(actions::evidence_view(days, row.source, actions));
             continue;
         }
+        // Runtime 0.12.197: the adb gate's two settings the Runtime takes a change of are its
+        // editors, in their rows' place; the port only the file changes stays a line.
+        if row.tier == SettingTier::Developer {
+            match (&row.name, &row.value) {
+                (SettingName::AdbServerPort, ShownValue::Number(port)) => server_port = Some(*port),
+                (SettingName::AdbGateMode, ShownValue::Word(word))
+                    if row.settable && gate_mode.is_none() =>
+                {
+                    gate_mode = Some(actions::gate_mode_edit(word, row.source, actions));
+                    continue;
+                }
+                (SettingName::AdbGateAllow, _) if row.settable && gate_allow.is_none() => {
+                    if let Some(list) = settings.gate_allow() {
+                        gate_allow = Some(actions::gate_allow_edit(list, row.source, actions));
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
         let tier = row.tier;
         let line = line_of(row, read, instances);
         match tier {
             SettingTier::Daily => daily.push(line),
             SettingTier::Advanced if evidence.is_some() => advanced_after.push(line),
             SettingTier::Advanced => advanced.push(line),
+            SettingTier::Developer => developer.push(line),
         }
     }
+    let gate = GateView {
+        offers: actions::gate_offers(&read.adb_gate, gate_allow.as_ref()),
+        mode: gate_mode,
+        allow: gate_allow,
+        read: read.adb_gate.clone(),
+        server_port,
+    };
     let unlisted = read.backends.keys().filter(|id| !ids.contains(&id.as_str())).cloned().collect();
     let unread = settings.unread().to_vec();
     SettingsView::Read {
@@ -290,6 +354,8 @@ pub fn view(
         advanced,
         evidence,
         advanced_after,
+        developer,
+        gate,
         table,
         unlisted,
         unread,
@@ -309,6 +375,11 @@ fn line_of(row: SettingRow, read: &ConfigRead, instances: &[InstanceLive]) -> Se
                     SettingName::QuietTimes | SettingName::IdleAction => true,
                     // Its panel has the field only while the idle action in effect uses it.
                     SettingName::RestGap => read.rest_gap(id).is_some_and(|gap| gap.changeable()),
+                    // Workflow #526 standby: its panel has the section while the Runtime declares
+                    // the Lab's rows (`super::standby`).
+                    SettingName::StandbyPackage => {
+                        acui_source::standby::offered(read.config_revision.as_ref().ok().copied())
+                    }
                     SettingName::StartEmulator => instance.emulator_controls.start,
                     _ => false,
                 }
@@ -501,6 +572,8 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::StartEmulator => labels.setting_start_emulator,
         SettingName::IdleAction => labels.setting_idle_action,
         SettingName::RestGap => labels.setting_rest_gap,
+        SettingName::StandbyPackage => labels.setting_standby_package,
+        SettingName::RestDeviceHere => labels.setting_rest_device_here,
         SettingName::MumuRoot => labels.setting_mumu_root,
         SettingName::EvidenceMaxAgeDays => labels.setting_evidence_days,
         SettingName::MemoryPriority => labels.setting_memory_priority,
@@ -510,7 +583,19 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::TouchBackend => labels.backend_touch,
         SettingName::CaptureBackend => labels.backend_capture,
         SettingName::HostNextStart => labels.setting_host_next_start,
+        SettingName::AdbServerPort => labels.setting_adb_server_port,
+        SettingName::AdbGateMode => labels.setting_adb_gate_mode,
+        SettingName::AdbGateAllow => labels.setting_adb_gate_allow,
         SettingName::Unnamed(_) => labels.setting_unnamed,
+    }
+}
+
+/// Runtime 0.12.197: a mode of the adb gate in words (`contracts/runtime-config.md:2754-2756`).
+pub fn gate_mode_words(labels: &Labels, mode: GateMode) -> &'static str {
+    match mode {
+        GateMode::Enforce => labels.gate_mode_enforce,
+        GateMode::Observe => labels.gate_mode_observe,
+        GateMode::Off => labels.gate_mode_off,
     }
 }
 
@@ -613,6 +698,9 @@ pub fn value_words(labels: &Labels, name: &SettingName, value: &ShownValue) -> S
             (SettingName::MemoryPriority | SettingName::IoPriority, PRIORITY_LOW) => {
                 labels.setting_priority_low.to_owned()
             }
+            (SettingName::AdbGateMode, word) if GateMode::named(word).is_some() => {
+                GateMode::named(word).map_or(word, |mode| gate_mode_words(labels, mode)).to_owned()
+            }
             (_, other) => other.to_owned(),
         },
     }
@@ -636,7 +724,13 @@ pub fn change_words(labels: &Labels, change: Change) -> &'static str {
 pub fn effect_words(labels: &Labels, name: &SettingName, settable: bool) -> Option<&'static str> {
     match name {
         SettingName::QuietTimesHost | SettingName::QuietTimes => Some(labels.setting_effect_round),
-        SettingName::IdleAction | SettingName::RestGap => Some(labels.setting_effect_idle),
+        // Workflow #526 standby: read at every idle check (Runtime 17677bc6
+        // `contracts/runtime-config.md:2263`); so is rest here (Runtime 36e96c4a runtime-config
+        // `effective.rs:1061-1070`: the host reads it at every idle check of a shared device).
+        SettingName::IdleAction
+        | SettingName::RestGap
+        | SettingName::StandbyPackage
+        | SettingName::RestDeviceHere => Some(labels.setting_effect_idle),
         SettingName::EvidenceMaxAgeDays => Some(labels.setting_effect_frames),
         SettingName::TouchBackend | SettingName::CaptureBackend | SettingName::HostNextStart => None,
         SettingName::StartEmulator if settable => Some(labels.setting_effect_autostart),
@@ -645,7 +739,12 @@ pub fn effect_words(labels: &Labels, name: &SettingName, settable: bool) -> Opti
         | SettingName::MemoryPriority
         | SettingName::IoPriority
         | SettingName::LabAuthoring
-        | SettingName::LabDebugging => Some(labels.setting_effect_start),
+        | SettingName::LabDebugging
+        // Runtime 0.12.197: read once, at the Runtime's start (`contracts/runtime-config.md:2585`).
+        | SettingName::AdbServerPort => Some(labels.setting_effect_start),
+        // The gate judges the next request by them, and only the file's hold across a restart
+        // (`contracts/runtime-config.md:2586-2587, 2653-2659`).
+        SettingName::AdbGateMode | SettingName::AdbGateAllow => Some(labels.setting_effect_gate),
         SettingName::Unnamed(_) => None,
     }
 }

@@ -13,10 +13,13 @@
 //! instances are bound (the Runtime is then closed, its `config replace` puts them in place, and
 //! its next start restores the pause before any instance is prepared). A phone is listed and
 //! bound by the root's own Lab (`devices`), which the wizard lays before the install for that
-//! alone (`engine::pre_lay_tools`). The external runners a plan names (MAA, MaaFramework, placed
-//! by the person) are registered into the configuration by the same Lab before its check
-//! (`runners`); nothing is downloaded. The window names none in its plan yet: it only keeps the
-//! folder a person gives an application, until the Runtime's Lab can say what that folder holds.
+//! alone (`engine::pre_lay_tools`). With neither the developer declaration nor the agent harness
+//! ticked, the Tools' two MCP programs are left out and the root is adopted with `--mcp false`,
+//! once the set's Lab, laid the same way, said it can (`lab_entry`). The external runners a plan
+//! names (MAA, MaaFramework, placed by the person) are registered into the configuration by the
+//! same Lab before its check (`runners`); nothing is downloaded. The window names none in its plan
+//! yet: it only keeps the folder a person gives an application, until the Runtime's Lab can say
+//! what that folder holds.
 //!
 //! It never writes the console's global settings file, never touches another installation,
 //! and never deletes anything: a failed step stops the install and leaves what it wrote, and
@@ -27,6 +30,7 @@ pub mod config;
 pub mod console;
 pub mod devices;
 pub mod engine;
+pub mod lab_entry;
 pub mod layout;
 pub mod log;
 pub mod manifest;
@@ -39,5 +43,8 @@ pub mod set;
 // What the console shares (Workflow #492 slice B), under the paths the wizard always named.
 pub use acui_host::{alias, apps, child, digest, key_salt, mumu, occupancy, platform, text, winpath};
 
-pub use engine::{cleanup, install, pre_lay_tools, Done, Event, Failure, Left, PreLaid, PreLayFailure, Request, Step};
+pub use engine::{
+    cleanup, install, pre_lay_tools, watchdog_task_said, Done, Event, Failure, LaidFor, Left, PreLaid, PreLayFailure, Request,
+    Step,
+};
 pub use text::{Lang, Said};

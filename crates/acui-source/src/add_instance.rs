@@ -1623,6 +1623,21 @@ fn answered_line(answer: &Answer, what: Said) -> Result<&Value, Said> {
 /// `apps/actinglab/src/cli_module.rs:264-288`). Every other answer (a crash, exit 2, an operation
 /// table that does not read, a line of another shape) is not known, with the answer's reason.
 pub(crate) fn help_row(answer: &Answer, row: &str) -> Result<Option<Vec<String>>, Said> {
+    Ok(help_params(answer, row)?.map(|params| params.into_iter().map(|param| param.name).collect()))
+}
+
+/// One parameter of a row as `help` answers it: its name, and its type as the operation table
+/// writes it (`enum:errors|run`, `run_ref`, …; Runtime a07f72e6
+/// `apps/actinglab/src/cli_help.rs:723-734`), `None` when the answer gives none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HelpParam {
+    pub name: String,
+    pub kind: Option<String>,
+}
+
+/// [`help_row`] with each parameter's type: the problem report asks whether its row's `view` takes
+/// a value (`crate::report_export::run_gate`), which the names alone do not say.
+pub(crate) fn help_params(answer: &Answer, row: &str) -> Result<Option<Vec<HelpParam>>, Said> {
     let unknown = || {
         Said::new(
             format!("问不了这个安装的 Lab 有没有 {row}"),
@@ -1639,8 +1654,13 @@ pub(crate) fn help_row(answer: &Answer, row: &str) -> Result<Option<Vec<String>>
             let params = command.get("params").and_then(Value::as_array).ok_or_else(unknown)?;
             return params
                 .iter()
-                .map(|param| param.get("name").and_then(Value::as_str).map(str::to_owned))
-                .collect::<Option<Vec<String>>>()
+                .map(|param| {
+                    Some(HelpParam {
+                        name: param.get("name").and_then(Value::as_str)?.to_owned(),
+                        kind: param.get("type").and_then(Value::as_str).map(str::to_owned),
+                    })
+                })
+                .collect::<Option<Vec<HelpParam>>>()
                 .map(Some)
                 .ok_or_else(unknown);
         }

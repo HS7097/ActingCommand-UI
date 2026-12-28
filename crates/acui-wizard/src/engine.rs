@@ -15,6 +15,18 @@
 //! it was said; and a failure counts them as written and names where they stay
 //! ([`Left::pre_laid_tools`]). Without it, nothing changes: the root must be new or empty.
 //!
+//! The Lab's entries for agents and for people who use the Lab directly (`lab_entry`) are laid
+//! when the options page ticks the developer declaration or the agent harness
+//! ([`crate::plan::lab_entries`]); then nothing here differs from before. With neither ticked:
+//! the last of the checks, before anything of the install is written, asks the set's own Lab
+//! (`help adopt`) whether its `adopt` takes `--mcp`, laying the Tools for it first as the phone
+//! page does when they are not laid yet (and taking them as laid before the install from then
+//! on); a Lab that does not stops the install there, the entries never laid unasked. Step 2 then
+//! leaves the Tools' two MCP programs out, step 9 runs `adopt --mcp false`, and what a failure
+//! tells a person to do ([`cleanup`]) names no command line of the Lab. The Tools laid before
+//! the install never hold the two programs, whatever is chosen later: step 2 lays them into the
+//! same folder when the entries are chosen.
+//!
 //! A phone's instance is bound to its phone in step 7, between the configuration's candidate
 //! (step 6) and its check (step 9), which refuses a phone without a binding
 //! (`device_binding_missing`): the root's own Lab binds each by the device key the phone page
@@ -82,11 +94,12 @@ use crate::console;
 use crate::devices;
 use crate::digest::sha256_file;
 use crate::key_salt::KeySalt;
+use crate::lab_entry;
 use crate::log::{unix_ms, InstallLog};
 use crate::manifest::{ManifestFile, Program, MANIFEST_FILE};
 use crate::mumu;
 use crate::occupancy;
-use crate::plan::{plan_problems, Plan, PlanRunner};
+use crate::plan::{lab_entries, plan_problems, Plan, PlanRunner};
 use crate::platform;
 use crate::root::{check_root, check_root_beside_tools, text_issues, RootIssue};
 use crate::runners;
@@ -249,27 +262,38 @@ pub struct Left {
 }
 
 /// What a person does about what a failed install left, in order, each with the command or the
-/// button that does it: stop the Runtime it started (the console's "Request Shutdown", or
-/// `actingctl request-shutdown`), or, when the wizard closed it itself, that there is none to
-/// stop; remove the watchdog task it registered (`actingctl watchdog uninstall`), delete the
-/// shortcuts it created; where the Tools it laid before the install stay, with what keeps their
+/// button that does it: stop the Runtime it started (the console's "Request Shutdown", or the
+/// root's Lab's `shutdown --wait 60s`), or, when the wizard closed it itself, that there is none
+/// to stop; remove the watchdog task it registered (the root's Lab's `watchdog uninstall`), delete
+/// the shortcuts it created; where the Tools it laid before the install stay, with what keeps their
 /// folder from being deleted (the adb server the phone page's adb may have left running); what
 /// the phones' binds left in the state root's `private` folder, each file as read back, which goes
 /// with the folder and may hold the phones' serials, and a bind left running that may still write
 /// there; an external runner's registration left running, which may still write in the root; then
 /// delete the folder. Only what the install did is named.
-pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
+///
+/// Without the Lab's entries (`lab_entries` false: neither the developer declaration nor the
+/// agent harness ticked) no command line of the Lab is named: the Runtime is stopped with the
+/// console's button alone, and the watchdog's task is deleted in Windows' Task Scheduler, by the
+/// name and description the Lab gives it (Runtime `contracts/runtime-watchdog.md` at 287d6987,
+/// "Task", lines 486-489 and 500), which the console has no button for.
+pub fn cleanup(root: &Path, left: &Left, lab_entries: bool) -> Vec<Said> {
     let root = strip_verbatim(&root.to_string_lossy()).trim_end_matches(['\\', '/']).to_owned();
     // #524 509y: the root's Lab, which acts on its own root with no `--root`.
     let actinglab = format!("\"{root}\\tools\\actinglab.exe\"");
     let mut steps = Vec::new();
     if left.running {
-        let zh = format!(
-            "打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actinglab} shutdown --wait 60s"
-        );
-        let en = format!(
-            "open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actinglab} shutdown --wait 60s"
-        );
+        let (zh, en) = if lab_entries {
+            (
+                format!("打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actinglab} shutdown --wait 60s"),
+                format!("open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actinglab} shutdown --wait 60s"),
+            )
+        } else {
+            (
+                format!("打开 {root}\\ui\\acui.exe 长按「请求关闭」"),
+                format!("open {root}\\ui\\acui.exe and hold \"Request Shutdown\""),
+            )
+        };
         steps.push(match left.pause {
             Pause::Held => Said::new(
                 format!("ActingCommand 已经启动过，挂着首次暂停，可能还开着。先停下它：{zh}。"),
@@ -309,10 +333,14 @@ pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
         });
     }
     if left.watchdog {
-        steps.push(Said::new(
-            format!("关掉开机自动运行（看门狗）：运行 {actinglab} watchdog uninstall。"),
-            format!("Turn the automatic start (the watchdog) off: run {actinglab} watchdog uninstall."),
-        ));
+        steps.push(if lab_entries {
+            Said::new(
+                format!("关掉开机自动运行（看门狗）：运行 {actinglab} watchdog uninstall。"),
+                format!("Turn the automatic start (the watchdog) off: run {actinglab} watchdog uninstall."),
+            )
+        } else {
+            watchdog_task_said(&root)
+        });
     }
     if !left.shortcuts.is_empty() {
         let list: Vec<String> = left.shortcuts.iter().map(|path| path.display().to_string()).collect();
@@ -394,6 +422,19 @@ pub fn cleanup(root: &Path, left: &Left) -> Vec<Said> {
         )
     });
     steps
+}
+
+/// How a person turns the watchdog of the root `root` (as written for a person, no verbatim
+/// prefix) off without the Lab's command line, which an install without the Lab's entries does
+/// not show: its task deleted in Windows' Task Scheduler, found at the top of its library by the
+/// beginning of the name the Lab gives it and by the root its description names (Runtime
+/// `contracts/runtime-watchdog.md` at 287d6987, lines 486-489 and 500). The console has no button
+/// for it: its settings page only reads the watchdog.
+pub fn watchdog_task_said(root: &str) -> Said {
+    Said::new(
+        format!("关掉开机自动运行（看门狗）：打开 Windows 的「任务计划程序」，在「任务计划程序库」最上一层删掉名字以「ActingCommand Runtime watchdog」开头、说明里写着 {root} 的那一项任务。"),
+        format!("Turn the automatic start (the watchdog) off: open Windows' Task Scheduler and, at the top of the Task Scheduler Library, delete the task whose name begins with \"ActingCommand Runtime watchdog\" and whose description names {root}."),
+    )
 }
 
 /// The name of the console's shortcut for the root folder named `folder`: attempt 1 is the plain
@@ -504,19 +545,34 @@ impl Told<'_> {
     }
 }
 
+/// What the Tools are laid before the install for: the phone page's device bridge, or the
+/// question to the set's Lab whether it can leave the Lab's entries out (`lab_entry`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaidFor {
+    Phones,
+    LabEntries,
+}
+
 /// Lays the Tools of the checked `set` into `<root>\tools` before the install: the one write
-/// before "Install", for the phone page (see the module's description). The root must be one
-/// the install could take, new or empty ([`check_root`], with room for the Tools). The Tools zip
-/// is checked once more against the set (the set's folder is not the wizard's, and its check
-/// was a while ago); then every file its manifest lists is unpacked as a new file and read back
-/// against its manifest's size and SHA-256, as step 2 lays them, and the manifest after them.
-/// `report` hears each line (kept for the log in [`PreLaid::lines`]), the same news in a
-/// person's words ([`Event::Plain`]) and the bytes laid. A failure says what it left.
-pub fn pre_lay_tools(set: &VerifiedSet, root: &Path, report: &mut dyn FnMut(Event)) -> Result<PreLaid, PreLayFailure> {
+/// before "Install", for the phone page or for the question to the set's Lab (`laid_for`; see the
+/// module's description). The root must be one the install could take, new or empty
+/// ([`check_root`], with room for the Tools). The Tools zip is checked once more against the set
+/// (the set's folder is not the wizard's, and its check was a while ago); then every file its
+/// manifest lists but the two MCP programs ([`lab_entry::MCP_PROGRAMS`], which only the install
+/// lays, and only with the Lab's entries) is unpacked as a new file and read back against its
+/// manifest's size and SHA-256, as step 2 lays them, and the manifest after them. `report` hears
+/// each line (kept for the log in [`PreLaid::lines`]), the same news in a person's words
+/// ([`Event::Plain`]) and the bytes laid. A failure says what it left.
+pub fn pre_lay_tools(
+    set: &VerifiedSet,
+    root: &Path,
+    laid_for: LaidFor,
+    report: &mut dyn FnMut(Event),
+) -> Result<PreLaid, PreLayFailure> {
     let dir = root.join(Program::Tools.dir());
     let mut told = Told { report, lines: Vec::new() };
     let mut wrote = false;
-    match lay_tools_early(set, root, &dir, &mut told, &mut wrote) {
+    match lay_tools_early(set, root, &dir, laid_for, &mut told, &mut wrote) {
         Ok((files, bytes)) => Ok(PreLaid {
             root: root.to_path_buf(),
             dir,
@@ -533,16 +589,29 @@ fn lay_tools_early(
     set: &VerifiedSet,
     root: &Path,
     dir: &Path,
+    laid_for: LaidFor,
     told: &mut Told<'_>,
     wrote: &mut bool,
 ) -> Result<(usize, u64), Said> {
     let verified = set.program(Program::Tools);
-    told.plain(Said::new("正在把设备桥（adb 和 Lab）铺进安装位置……", "Laying the device bridge (adb and the Lab) into the install folder…"));
-    told.say(Said::new(
-        "开始安装之前先铺 Tools 工具（手机页的设备桥要用）",
-        "the Tools laid before the install (the phone page's device bridge needs them)",
-    )
-    .with(format!("{} → {}", verified.zip.display(), dir.display())));
+    let (plain, why) = match laid_for {
+        LaidFor::Phones => (
+            Said::new("正在把设备桥（adb 和 Lab）铺进安装位置……", "Laying the device bridge (adb and the Lab) into the install folder…"),
+            Said::new(
+                "开始安装之前先铺 Tools 工具（手机页的设备桥要用）",
+                "the Tools laid before the install (the phone page's device bridge needs them)",
+            ),
+        ),
+        LaidFor::LabEntries => (
+            Said::new("正在把 Lab 铺进安装位置，好问它能不能不装那两个入口……", "Laying the Lab into the install folder, to ask it whether it can leave the two entries out…"),
+            Said::new(
+                "开始安装之前先铺 Tools 工具（要问安装集里的 Lab 能不能不装给智能体和人直接用的入口）",
+                "the Tools laid before the install (the install set's Lab is to be asked whether it can leave out the entries for agents and for people)",
+            ),
+        ),
+    };
+    told.plain(plain);
+    told.say(why.with(format!("{} → {}", verified.zip.display(), dir.display())));
     let issues = check_root(root, verified.bytes);
     if !issues.is_empty() {
         return Err(joined(issues.iter().map(RootIssue::said).collect()));
@@ -565,20 +634,33 @@ fn lay_tools_early(
     fs::create_dir(dir).map_err(|error| io_said("建不了文件夹", "the folder cannot be created", dir, error))?;
     *wrote = true;
     let mut archive = Archive::open(&verified.zip)?;
+    // Never the MCP programs: only the install lays them, and only with the Lab's entries.
+    let files = laid_files(Program::Tools, &verified.manifest.files, false);
+    let total: u64 = files.iter().map(|file| file.size_bytes).sum();
     let mut done = 0u64;
     let mut count = 0usize;
-    for file in &verified.manifest.files {
+    for file in files {
         done += lay_file(&mut archive, file, &under(dir, &file.path))?;
         count += 1;
-        told.bytes(done, verified.bytes);
+        told.bytes(done, total);
     }
     archive.extract(MANIFEST_FILE, &dir.join(MANIFEST_FILE))?;
     told.say(Said::new("Tools 工具已在开始安装之前铺好并逐个核对", "the Tools laid out before the install and checked").with(format!(
-        "{} ({count} files)",
-        dir.display()
+        "{} ({count} files; not before the install: {})",
+        dir.display(),
+        lab_entry::MCP_PROGRAMS.join(", ")
     )));
-    told.plain(Said::new("已铺好：设备桥（adb 和 Lab）", "Laid out: the device bridge (adb and the Lab)"));
+    told.plain(match laid_for {
+        LaidFor::Phones => Said::new("已铺好：设备桥（adb 和 Lab）", "Laid out: the device bridge (adb and the Lab)"),
+        LaidFor::LabEntries => Said::new("已铺好：Lab", "Laid out: the Lab"),
+    });
     Ok((count, done))
+}
+
+/// The files of `program` the install lays, in its manifest's order: all of them, but the
+/// Tools' two MCP programs without the Lab's entries (`lab_entries` false; [`lab_entry::lays`]).
+fn laid_files(program: Program, files: &[ManifestFile], lab_entries: bool) -> Vec<&ManifestFile> {
+    files.iter().filter(|file| lab_entry::lays(program, &file.path, lab_entries)).collect()
 }
 
 /// What one entry below a folder is ([`entries_below`]).
@@ -615,11 +697,12 @@ fn entries_below(dir: &Path) -> Result<Vec<(String, PathBuf, Found)>, Said> {
     Ok(found)
 }
 
-/// Checks that `dir` holds the Tools of `verified` exactly as step 2 lays them, the ones
-/// [`pre_lay_tools`] laid: each file the Tools lay, of its manifest's size and SHA-256, the
-/// manifest as the zip holds it, and nothing else (no other file, no folder that holds none of
-/// them, no link); names compared as Windows compares them. Returns how many files and bytes,
-/// the manifest not counted; a problem names the file.
+/// Checks that `dir` holds the Tools of `verified` exactly as [`pre_lay_tools`] laid them: each
+/// file the Tools lay before the install (every one but the two MCP programs,
+/// [`lab_entry::MCP_PROGRAMS`], whose absence is what is expected), of its manifest's size and
+/// SHA-256, the manifest as the zip holds it, and nothing else (no other file, an MCP program
+/// among them, no folder that holds none of them, no link); names compared as Windows compares
+/// them. Returns how many files and bytes, the manifest not counted; a problem names the file.
 fn laid_tools(dir: &Path, verified: &VerifiedProgram) -> Result<(usize, u64), Said> {
     match fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => {}
@@ -632,10 +715,8 @@ fn laid_tools(dir: &Path, verified: &VerifiedProgram) -> Result<(usize, u64), Sa
     }
     // Each file expected, by its name as Windows compares it: the manifest's path, and its file
     // (`None` for the manifest itself).
-    let mut expected: BTreeMap<String, (&str, Option<&ManifestFile>)> = verified
-        .manifest
-        .files
-        .iter()
+    let mut expected: BTreeMap<String, (&str, Option<&ManifestFile>)> = laid_files(Program::Tools, &verified.manifest.files, false)
+        .into_iter()
         .map(|file| (file.path.to_ascii_lowercase(), (file.path.as_str(), Some(file))))
         .collect();
     expected.insert(MANIFEST_FILE.to_ascii_lowercase(), (MANIFEST_FILE, None));
@@ -651,6 +732,14 @@ fn laid_tools(dir: &Path, verified: &VerifiedProgram) -> Result<(usize, u64), Sa
         let file = match found {
             Found::Folder if folders.contains(&key) => continue,
             Found::File if expected.contains_key(&key) && seen.insert(key.clone()) => expected[&key].1,
+            // Never laid before the install: one there is not the wizard's.
+            Found::File if lab_entry::is_mcp_program(&relative) => {
+                return Err(Said::new(
+                    "先铺的 tools 里有向导在开始安装之前从不铺的 MCP 程序",
+                    "the tools laid before the install hold an MCP program the wizard never lays before the install",
+                )
+                .with(path.display()))
+            }
             _ => {
                 return Err(Said::new(
                     "先铺的 tools 里多出了清单没有的东西",
@@ -745,6 +834,9 @@ struct Checked {
     mumu_root: Option<String>,
     bound: Vec<Bound>,
     handsets: Vec<Handset>,
+    /// The Tools the checks laid to ask the set's Lab about its entries, when no page laid them
+    /// before ([`ask_lab_entries`]): from then on as laid before the install.
+    laid_now: bool,
 }
 
 struct Run<'a> {
@@ -932,6 +1024,11 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
     let root = request.root.clone();
     let started = plan.options.start_after_install;
     let paused = started && plan.options.pause_first_start;
+    // The Lab's entries for agents and for people (`lab_entry`): with neither box ticked the
+    // checks have asked the set's Lab, which can leave them out.
+    let entries = lab_entries(&plan.options);
+    // The Tools laid before the install: by the phone page, or by the checks to ask the Lab.
+    let pre_laid = request.pre_laid.is_some() || checked.laid_now;
     // The Runtime starts without its instances, the phones' among them, which come once the
     // pause holds.
     let staged = paused && !(checked.bound.is_empty() && checked.handsets.is_empty());
@@ -943,7 +1040,7 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
         .collect();
 
     run.step(Step::Prepare, |run| prepare(run))?;
-    run.step(Step::Programs, |run| lay_programs(run, &checked.set, request.pre_laid.is_some()))?;
+    run.step(Step::Programs, |run| lay_programs(run, &checked.set, pre_laid, entries))?;
     run.step(Step::Vision, |run| place_vision(run, &checked.set))?;
     run.step(Step::Packs, |run| lay_packs(run, &checked.set, &plan.games))?;
     run.step(Step::PackCheck, |run| check_packs(run, &plan.games))?;
@@ -976,10 +1073,18 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
     run.step(Step::CheckConfig, |run| {
         check_config(run, &part, &config_path, checked.mumu_root.is_some(), full_path.as_deref())
     })?;
-    run.step(Step::Adopt, |run| adopt(run))?;
+    run.step(Step::Adopt, |run| adopt(run, entries))?;
     run.step(Step::ConsoleSettings, |run| {
-        let path = console::write_settings(&run.root, run.lang)?;
-        Ok(Said::new("已写", "written").with(path.display()))
+        let developer = plan.options.developer;
+        let harness = plan.options.agent_harness;
+        let path = console::write_settings(&run.root, run.lang, developer, harness)?;
+        Ok(match (developer, harness) {
+            (false, false) => Said::new("已写", "written"),
+            (true, false) => Said::new("已写，带开发者声明", "written, with the developer declaration"),
+            (false, true) => Said::new("已写，带智能体 harness", "written, with the agent harness"),
+            (true, true) => Said::new("已写，带开发者声明和智能体 harness", "written, with the developer declaration and the agent harness"),
+        }
+        .with(path.display()))
     })?;
     if plan.options.desktop_shortcut || plan.options.start_menu_shortcut {
         run.step(Step::Shortcuts, |run| make_shortcuts(run, plan))?;
@@ -1101,9 +1206,9 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
     let tools = set.program(Program::Tools);
     let issues = match &request.pre_laid {
         None => check_root(&request.root, needed),
-        // The Tools laid before the install are on the disk already: one copy less to find room
-        // for.
-        Some(_) => check_root_beside_tools(&request.root, needed.saturating_sub(tools.bytes)),
+        // The Tools laid before the install are on the disk already, but the MCP programs: those
+        // bytes less to find room for.
+        Some(pre_laid) => check_root_beside_tools(&request.root, needed.saturating_sub(pre_laid.bytes)),
     };
     if !issues.is_empty() {
         let pre_laid = request.pre_laid.is_some();
@@ -1248,12 +1353,67 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
             folders.join(", ")
         )))?;
     }
+    // Last, once every read-only check passed: without the Lab's entries, whether the set's Lab
+    // can leave them out.
+    let laid_now = if lab_entries(&plan.options) {
+        false
+    } else {
+        ask_lab_entries(run, &set, request)?
+    };
     Ok(Checked {
         set,
         mumu_root,
         bound,
         handsets,
+        laid_now,
     })
+}
+
+/// The last of the checks without the Lab's entries (see the module's description): the set's
+/// Lab, from the Tools laid before the install, asked `help adopt` ([`lab_entry::ask`]). Tools
+/// not laid yet are laid first as the phone page lays them ([`LaidFor::LabEntries`]), which is
+/// written before the install and counted so ([`Left::pre_laid_tools`]); whether it laid them.
+/// A Lab whose `adopt` does not take `--mcp` stops the install here
+/// ([`lab_entry::cannot_leave_out`]).
+fn ask_lab_entries(run: &mut Run<'_>, set: &VerifiedSet, request: &Request) -> Result<bool, Said> {
+    let root = &request.root;
+    let laid_now = request.pre_laid.is_none();
+    if laid_now {
+        let dir = root.join(Program::Tools.dir());
+        let mut wrote = false;
+        let (laid, lines) = {
+            let mut told = Told { report: &mut *run.report, lines: Vec::new() };
+            let laid = lay_tools_early(set, root, &dir, LaidFor::LabEntries, &mut told, &mut wrote);
+            (laid, told.lines)
+        };
+        if wrote {
+            run.wrote = true;
+            run.left.pre_laid_tools = Some(dir);
+        }
+        for (at, line) in &lines {
+            run.log
+                .earlier(*at, line)
+                .map_err(|error| Said::new("日志写不进去", "the log cannot be written").with(error))?;
+        }
+        laid?;
+    }
+    run.plain(Said::new(
+        "正在问安装集里的 Lab 能不能不装给智能体和人直接用的入口……",
+        "Asking the install set's Lab whether it can leave out the entries for agents and for people…",
+    ));
+    let asked = lab_entry::ask(root)?;
+    run.answered(Said::new("help adopt 答复", "help adopt answered"), &asked.answer)?;
+    if !asked.takes_mcp {
+        return Err(lab_entry::cannot_leave_out().with(asked.answer.reason()));
+    }
+    run.say(
+        Said::new(
+            "安装集里的 Lab 能不装给智能体和人直接用的入口（它的 adopt 认 --mcp）：这两个程序不铺，接管时用 adopt --mcp false",
+            "the install set's Lab can leave out the entries for agents and for people (its adopt takes --mcp): the two programs are not laid, and the root is adopted with adopt --mcp false",
+        )
+        .with(lab_entry::MCP_PROGRAMS.join(", ")),
+    )?;
+    Ok(laid_now)
 }
 
 fn joined(problems: Vec<Said>) -> Said {
@@ -1294,11 +1454,18 @@ fn lay_file(archive: &mut Archive, file: &ManifestFile, target: &Path) -> Result
     Ok(size)
 }
 
-/// Step 2: each program's files laid into its folder and read back. With `pre_laid`, the Tools
-/// are there already ([`pre_lay_tools`]): checked again file by file ([`laid_tools`]) and written
-/// no more; a file that differs, one too many or one missing fails the step, named.
-fn lay_programs(run: &mut Run<'_>, set: &VerifiedSet, pre_laid: bool) -> Result<Said, Said> {
-    let total: u64 = Program::ALL.iter().map(|program| set.program(*program).bytes).sum();
+/// Step 2: each program's files laid into its folder and read back, the Tools' two MCP programs
+/// left out without the Lab's entries (`lab_entries` false; [`laid_files`]). With `pre_laid`, the
+/// Tools are there already ([`pre_lay_tools`], never with the MCP programs): checked again file
+/// by file ([`laid_tools`]) and written no more; a file that differs, one too many or one missing
+/// fails the step, named. With the Lab's entries the MCP programs are then laid beside them, each
+/// read back as any other.
+fn lay_programs(run: &mut Run<'_>, set: &VerifiedSet, pre_laid: bool, lab_entries: bool) -> Result<Said, Said> {
+    let total: u64 = Program::ALL
+        .iter()
+        .flat_map(|program| laid_files(*program, &set.program(*program).manifest.files, lab_entries))
+        .map(|file| file.size_bytes)
+        .sum();
     let mut done = 0u64;
     let mut counts = Vec::new();
     for program in Program::ALL {
@@ -1315,13 +1482,37 @@ fn lay_programs(run: &mut Run<'_>, set: &VerifiedSet, pre_laid: bool) -> Result<
                 )
                 .with(format!("{} ({count} files)", dir.display())),
             )?;
-            counts.push(format!("{} {count} (laid before the install, checked)", program.dir()));
+            let mut line = format!("{} {count} (laid before the install, checked)", program.dir());
+            // Never laid before the install: laid now, when the Lab's entries are.
+            let entries: Vec<&ManifestFile> = verified
+                .manifest
+                .files
+                .iter()
+                .filter(|file| lab_entries && lab_entry::is_mcp_program(&file.path))
+                .collect();
+            if !entries.is_empty() {
+                let mut archive = Archive::open(&verified.zip)?;
+                for file in &entries {
+                    done += lay_file(&mut archive, file, &under(&dir, &file.path))?;
+                    run.bytes(done, total);
+                }
+                let names: Vec<&str> = entries.iter().map(|file| file.path.as_str()).collect();
+                run.say(
+                    Said::new(
+                        "给智能体和人直接用 Lab 的入口已铺进先铺的 Tools 并核对",
+                        "the Lab's entries for agents and for people laid beside the Tools laid before the install, and checked",
+                    )
+                    .with(format!("{}: {}", dir.display(), names.join(", "))),
+                )?;
+                line.push_str(&format!(" + {}", entries.len()));
+            }
+            counts.push(line);
             continue;
         }
         fs::create_dir(&dir).map_err(|error| io_said("建不了文件夹", "the folder cannot be created", &dir, error))?;
         let mut archive = Archive::open(&verified.zip)?;
         let mut count = 0usize;
-        for file in &verified.manifest.files {
+        for file in laid_files(program, &verified.manifest.files, lab_entries) {
             done += lay_file(&mut archive, file, &under(&dir, &file.path))?;
             count += 1;
             run.bytes(done, total);
@@ -1333,7 +1524,17 @@ fn lay_programs(run: &mut Run<'_>, set: &VerifiedSet, pre_laid: bool) -> Result<
         )?;
         counts.push(format!("{} {count}", program.dir()));
     }
-    Ok(Said::new("已铺并核对", "laid out and checked").with(counts.join(", ")))
+    let mut summary = Said::new("已铺并核对", "laid out and checked").with(counts.join(", "));
+    if !lab_entries {
+        let left_out = Said::new(
+            "没有铺给智能体和人直接用 Lab 的入口（选项页两项都没勾）",
+            "the Lab's entries for agents and for people not laid (neither box of the options page ticked)",
+        )
+        .with(lab_entry::MCP_PROGRAMS.join(", "));
+        run.say(left_out.clone())?;
+        summary = summary.with_said(&left_out);
+    }
+    Ok(summary)
 }
 
 /// The set's file `placed` copied from `source` to `target`, a new file (its folders created),
@@ -1803,13 +2004,23 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
     Ok(summary)
 }
 
-fn adopt(run: &mut Run<'_>) -> Result<Said, Said> {
-    let answer = runtime::adopt(&run.root.clone())?;
+/// Step 9: `actinglab adopt`, or `adopt --mcp false` without the Lab's entries
+/// ([`lab_entry::adopt_words`]), which the checks asked the Lab about first.
+fn adopt(run: &mut Run<'_>, lab_entries: bool) -> Result<Said, Said> {
+    let answer = runtime::adopt(&run.root.clone(), lab_entries)?;
     run.answered(Said::new("adopt 答复", "adopt answered"), &answer)?;
     if !answer.ok() {
         return Err(Said::new("Runtime 的安装器没有接管", "the Runtime's installer did not take the root").with(answer.reason()));
     }
-    Ok(Said::new("已接管", "taken").with(answer.outcome.code.clone().unwrap_or_default()))
+    let taken = if lab_entries {
+        Said::new("已接管", "taken")
+    } else {
+        Said::new(
+            "已接管，记下了不装给智能体和人直接用 Lab 的入口（adopt --mcp false）",
+            "taken, recorded as without the Lab's entries for agents and for people (adopt --mcp false)",
+        )
+    };
+    Ok(taken.with(answer.outcome.code.clone().unwrap_or_default()))
 }
 
 /// The shortcuts asked for, each under a name of its own that names the root folder
@@ -2045,29 +2256,12 @@ mod tests {
     fn a_failure_names_only_what_the_install_left() {
         let root = Path::new(r"\\?\X:\Root\");
         // Nothing but the folder.
-        let nothing = cleanup(root, &Left::default());
+        let nothing = cleanup(root, &Left::default(), true);
         assert_eq!(nothing.len(), 1);
         assert!(nothing[0].zh.contains(r"X:\Root 文件夹"), "{}", nothing[0]);
         assert!(!nothing[0].zh.contains(r"\\?\"));
         // Everything: the Runtime, its pause, the watchdog, two shortcuts, then the folder.
-        let all = cleanup(
-            root,
-            &Left {
-                running: true,
-                closed: false,
-                stopped_on_failure: false,
-                pause: Pause::Held,
-                watchdog: true,
-                shortcuts: vec![PathBuf::from(r"X:\Desk\a.lnk"), PathBuf::from(r"X:\Menu\b.lnk")],
-                pre_laid_tools: None,
-                phones: Vec::new(),
-                bindings_dir: None,
-                bindings: Vec::new(),
-                bindings_unread: None,
-                bind_left_running: false,
-                runner_left_running: false,
-            },
-        );
+        let all = cleanup(root, &everything(), true);
         assert_eq!(all.len(), 4);
         assert!(all[0].zh.contains("挂着首次暂停"));
         assert!(all[0].en.contains(r#""X:\Root\tools\actinglab.exe" shutdown --wait 60s"#), "{}", all[0]);
@@ -2078,7 +2272,7 @@ mod tests {
         assert!(all[2].en.contains(r"X:\Desk\a.lnk, X:\Menu\b.lnk"));
         assert!(all[3].en.starts_with("Then delete the whole"));
         // A start without the pause says so.
-        let running = cleanup(root, &Left { running: true, ..Left::default() });
+        let running = cleanup(root, &Left { running: true, ..Left::default() }, true);
         assert_eq!(running.len(), 2);
         assert!(running[0].zh.contains("没有暂停") && running[0].en.contains("not paused"));
         // What step 7's binds left is named, before the folder: every file read back in
@@ -2090,34 +2284,34 @@ mod tests {
             PathBuf::from(r"X:\Root\state\private\device-bindings.json"),
             PathBuf::from(r"X:\Root\state\private\device-bindings.json.tmp"),
         ];
-        let bound = cleanup(root, &Left { phones: vec!["p1".into()], bindings_dir: private.clone(), bindings: files, ..Left::default() });
+        let bound = cleanup(root, &Left { phones: vec!["p1".into()], bindings_dir: private.clone(), bindings: files, ..Left::default() }, true);
         assert_eq!(bound.len(), 2);
         assert!(bound[0].en.contains(r"X:\Root\state\private\device-bindings.json.tmp") && bound[0].en.contains("bound: p1"), "{}", bound[0]);
         assert!(bound[0].zh.contains("可能存着手机的序列号") && bound[0].zh.contains("不要发给别人"), "{}", bound[0]);
         assert!(!bound[0].en.contains("left running"), "{}", bound[0]);
-        let folder = cleanup(root, &Left { bindings_dir: private.clone(), ..Left::default() });
+        let folder = cleanup(root, &Left { bindings_dir: private.clone(), ..Left::default() }, true);
         assert!(folder[0].en.contains("with no file in it") && !folder[0].en.contains("serials"), "{}", folder[0]);
-        let unread = cleanup(root, &Left { bindings_dir: private, bindings_unread: Some("denied".into()), ..Left::default() });
+        let unread = cleanup(root, &Left { bindings_dir: private, bindings_unread: Some("denied".into()), ..Left::default() }, true);
         assert!(unread[0].en.contains("cannot be read (denied)") && unread[0].en.contains("serials"), "{}", unread[0]);
-        let bind_running = cleanup(root, &Left { bind_left_running: true, ..Left::default() });
+        let bind_running = cleanup(root, &Left { bind_left_running: true, ..Left::default() }, true);
         assert_eq!(bind_running.len(), 2);
         assert!(bind_running[0].en.contains(r"wrote nothing in X:\Root\state\private yet"), "{}", bind_running[0]);
         assert!(bind_running[0].en.contains(r"may write in X:\Root\state\private later"), "{}", bind_running[0]);
         assert!(bind_running[0].en.contains("serials") && bind_running[0].zh.contains("之后可能还会往"), "{}", bind_running[0]);
         // Step 15 closed the Runtime and failed before it started again: nothing to stop, the
         // pause kept; no command to stop it is given.
-        let closed = cleanup(root, &Left { closed: true, pause: Pause::Held, ..Left::default() });
+        let closed = cleanup(root, &Left { closed: true, pause: Pause::Held, ..Left::default() }, true);
         assert_eq!(closed.len(), 2);
         assert!(closed[0].zh.contains("不用再停") && closed[0].en.contains("nothing to stop"), "{}", closed[0]);
         assert!(closed[0].zh.contains("首次暂停记在"));
         assert!(!closed[0].en.contains("shutdown --wait"));
         assert!(closed[1].en.starts_with("Then delete the whole"));
         // Started again after the close: the start counts, the close no longer does.
-        let again = cleanup(root, &Left { running: true, closed: true, pause: Pause::Held, ..Left::default() });
+        let again = cleanup(root, &Left { running: true, closed: true, pause: Pause::Held, ..Left::default() }, true);
         assert!(again[0].en.contains("shutdown --wait") && again[0].en.contains("may still be running"), "{}", again[0]);
         // The pause not confirmed, and the Runtime not closed: it may be playing; never
         // "under the first-start pause".
-        let unconfirmed = cleanup(root, &Left { running: true, pause: Pause::Unconfirmed, ..Left::default() });
+        let unconfirmed = cleanup(root, &Left { running: true, pause: Pause::Unconfirmed, ..Left::default() }, true);
         assert!(unconfirmed[0].zh.contains("首次暂停没有确认") && unconfirmed[0].en.contains("may be playing"), "{}", unconfirmed[0]);
         assert!(!unconfirmed[0].zh.contains("挂着首次暂停"));
         assert!(unconfirmed[0].en.contains("shutdown --wait"));
@@ -2126,20 +2320,91 @@ mod tests {
         let stopped = cleanup(
             root,
             &Left { closed: true, stopped_on_failure: true, pause: Pause::Unconfirmed, ..Left::default() },
+            true,
         );
         assert!(stopped[0].zh.contains("安装没有通过") && stopped[0].en.contains("nothing to stop"), "{}", stopped[0]);
         assert!(stopped[0].zh.contains("首次暂停没有确认") && !stopped[0].en.contains("shutdown --wait"));
         // Shortcuts alone.
-        let shortcuts = cleanup(root, &Left { shortcuts: vec![PathBuf::from(r"X:\Desk\a.lnk")], ..Left::default() });
+        let shortcuts = cleanup(root, &Left { shortcuts: vec![PathBuf::from(r"X:\Desk\a.lnk")], ..Left::default() }, true);
         assert_eq!(shortcuts.len(), 2);
         assert!(!shortcuts.iter().any(|said| said.en.contains("actinglab")));
         // An external runner's registration left running may still write the candidate: it is
         // waited for before the folder goes.
-        let registering = cleanup(root, &Left { runner_left_running: true, ..Left::default() });
+        let registering = cleanup(root, &Left { runner_left_running: true, ..Left::default() }, true);
         assert_eq!(registering.len(), 2);
         assert!(registering[0].en.contains(r"may still write X:\Root\actingd.config.json.part"), "{}", registering[0]);
         assert!(registering[0].zh.contains("重启电脑"), "{}", registering[0]);
         assert!(registering[1].en.starts_with("Then delete the whole"));
+    }
+
+    /// What a failure can leave at most: the Runtime under its pause, the watchdog, two shortcuts.
+    fn everything() -> Left {
+        Left {
+            running: true,
+            closed: false,
+            stopped_on_failure: false,
+            pause: Pause::Held,
+            watchdog: true,
+            shortcuts: vec![PathBuf::from(r"X:\Desk\a.lnk"), PathBuf::from(r"X:\Menu\b.lnk")],
+            pre_laid_tools: None,
+            phones: Vec::new(),
+            bindings_dir: None,
+            bindings: Vec::new(),
+            bindings_unread: None,
+            bind_left_running: false,
+            runner_left_running: false,
+        }
+    }
+
+    #[test]
+    fn without_the_lab_entries_a_failure_names_no_command_line_of_the_lab() {
+        let root = Path::new(r"\\?\X:\Root\");
+        let all = cleanup(root, &everything(), false);
+        // The same steps, in the same order.
+        assert_eq!(all.len(), cleanup(root, &everything(), true).len());
+        assert!(!all.iter().any(|said| said.en.contains("actinglab") || said.zh.contains("actinglab")), "{all:?}");
+        // The Runtime by the console's own button alone.
+        assert!(all[0].zh.contains(r"X:\Root\ui\acui.exe 长按「请求关闭」") && all[0].zh.contains("挂着首次暂停"), "{}", all[0]);
+        assert!(all[0].en.contains(r#"open X:\Root\ui\acui.exe and hold "Request Shutdown"."#), "{}", all[0]);
+        // The watchdog's task in the Task Scheduler, by its name and the root it names.
+        assert_eq!(all[1], watchdog_task_said(r"X:\Root"));
+        assert!(all[1].en.contains("Task Scheduler") && all[1].en.contains("\"ActingCommand Runtime watchdog\""), "{}", all[1]);
+        assert!(all[1].zh.contains("任务计划程序") && all[1].zh.contains(r"说明里写着 X:\Root 的"), "{}", all[1]);
+        // Every other kind of what was left reads as before.
+        for left in [
+            Left { running: true, pause: Pause::Unconfirmed, ..Left::default() },
+            Left { running: true, ..Left::default() },
+            Left { closed: true, pause: Pause::Held, ..Left::default() },
+            Left { shortcuts: vec![PathBuf::from(r"X:\Desk\a.lnk")], ..Left::default() },
+            Left { bind_left_running: true, ..Left::default() },
+        ] {
+            let without = cleanup(root, &left, false);
+            assert_eq!(without.len(), cleanup(root, &left, true).len());
+            assert!(!without.iter().any(|said| said.en.contains("actinglab") || said.en.contains("shutdown --wait")), "{without:?}");
+        }
+    }
+
+    #[test]
+    fn the_tools_laid_before_the_install_never_hold_the_mcp_programs() {
+        let file = |path: &str| ManifestFile { path: path.to_owned(), size_bytes: 1, sha256: "0".repeat(64) };
+        let files = vec![
+            file("actinglab.exe"),
+            file("actinglab-mcp.exe"),
+            file("actingcommand-mcp-entry-g2.exe"),
+            file("actingwatch.exe"),
+            file("platform-tools/adb.exe"),
+        ];
+        fn paths(laid: Vec<&ManifestFile>) -> Vec<String> {
+            laid.into_iter().map(|file| file.path.clone()).collect()
+        }
+        // Before the install, and step 2 without the entries: the Lab and the rest, no MCP program.
+        let without = vec!["actinglab.exe", "actingwatch.exe", "platform-tools/adb.exe"];
+        assert_eq!(paths(laid_files(Program::Tools, &files, false)), without);
+        // Step 2 with the entries: every file.
+        assert_eq!(paths(laid_files(Program::Tools, &files, true)).len(), files.len());
+        // Nothing else does without them.
+        assert_eq!(paths(laid_files(Program::Runtime, &files, false)).len(), files.len());
+        assert_eq!(paths(laid_files(Program::Console, &files, false)).len(), files.len());
     }
 
     #[test]

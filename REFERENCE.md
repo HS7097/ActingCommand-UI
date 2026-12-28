@@ -1131,6 +1131,24 @@ can be changed only when the Runtime declares `actingd-config` 57 or later; else
 The settings page has it, under Everyday, as a row of each application whose idle action uses it. The section's own
 key (`idle.return_home_min_gap_ms`) is never shown nor sent.
 
+Under them, when the Runtime's `BUILD-MANIFEST.json` declares `actingd-config` 70 or later (Runtime 0.12.193,
+Workflow #526 standby), the panel has "Standby Package to Rest By" (`instance.<instance id>.idle.standby_package`):
+the package the application runs and is left on whenever it would rest at home. It is read and changed through the
+installation's own `actinglab.exe` (`standby`, `standby set`, `standby clear`, run as `Lab-救急`), on a thread of its
+own, when the panel first shows it for an application, on Read Again, and after every change; never on a clock. It
+says the package in use, or "None set: it rests at home"; whether the application ever rests under its idle action;
+and the packages its game registers that it may name, each by its title in the console's language (another's when
+it has none in it) with its id and how long one run may take. "This game's packages register no standby package
+yet" when there are none. "Also show those that may not be used" lists the registered ones it may not name, in
+grey, each with the rule it breaks (`--all`). Pick one and press Use This Standby Package, or press Stop Using It,
+Rest at Home; each sends once, with no question and no hold, and with the settings' version the read answered. When
+the idle action is "Do Nothing", "Close the Game" or "Stop the Emulator", the panel says beforehand that using a
+standby package changes it to "Rest at Home" as well. What a change did is said key by key, and the section is read
+again; settings changed since the read change nothing, and are read again and said so; a package the Runtime
+refuses is said by the rule it breaks. On the settings page the row "Standby package to rest by" of each application
+then says it is changed under that application's Auto Rules. With a Runtime that declares less, or a manifest that
+cannot be read, none of this shows.
+
 Everyday starts with the quiet times of all applications (`scheduling.blackout.host`): one line per
 time, each with Delete, then Add a Time…, Delete All (asked once) and Back to File Setting, the same
 form as an application's own under its Auto Rules on the main page; each change sends the whole list online
@@ -1812,6 +1830,24 @@ startup, and the whole run reads and writes that one only:
 On the workbench's settings page, a line under "Appearance" names the installation folder in use, if any,
 and the file the settings are saved in.
 
+Under "Appearance" too is the developer declaration, a switch in the owner's words, "I'm a developer / I
+know what I'm doing", off by default. It is a gate and nothing more: declared, the console shows the
+switches only a developer should see; not declared, they stay hidden and keep their defaults (no such
+switch is there yet). Turned on it writes `developer = "yes"`; turned off it removes every line of the key
+(a file with none is not written). The setup wizard writes the same line when its options page's box is
+ticked. The Lab does not read it.
+
+Beside it is the agent harness, "An agent harness is installed (to make resources and goals with it)", off by
+default, written as `agent_harness = "yes"` the same way. With either of the two on, the console shows a
+person the Lab's command lines it would have them run and never runs itself (the external runners' restart
+command and an interrupted change's next steps, the add panel's next steps the Lab gives, how a phone's
+application is added, how an application stopped for a person is released); with neither, those places say
+that the Lab's command shows once one of the two is ticked. It changes only what the console shows. Under
+"Runtime", a line read only says whether this installation holds the Lab's entries for agents (MCP, the
+programs `actinglab-mcp.exe` and `actingcommand-mcp-entry-g2.exe`): "Installed", "Not installed (not
+ticked at the install)", from the Lab's `op status` (its `without`), or "Not read". It is read with the
+automatic start's line as the page is gone to.
+
 ```toml
 # zh | en
 lang = "zh"
@@ -1836,6 +1872,11 @@ preview_frame_gap_seconds = 5
 # optional, one line, default none, e.g. ["a-reason", "b.reason"]: the pause reasons the console
 # offers no resume for, since only whoever set such a pause lifts it
 resume_elsewhere_reasons = []
+# optional, "yes" only: the developer declaration; no line, not declared; any other value is said
+# in amber and is not declared
+developer = "yes"
+# optional, "yes" only: an agent harness installed, read as `developer` is
+agent_harness = "yes"
 ```
 
 It is read once at startup, and a dropdown change writes its one key: the file is read again, the last
@@ -1861,7 +1902,7 @@ their reasons: a pause with one of them gets neither Put All on Duty, Resume Thi
 Scheduling…", only the words "this pause is to be lifted by whoever set it", on the top bar, on the
 application cards and in the ledger window. No box writes the key, and a save of another key keeps its line byte for byte, like any
 line; the 0.12 setup wizard never writes this global file (it writes only `<root>\acui.toml` in the root
-it installs, with the one line `lang`; see "Setup wizard acsetup"), so it never drops the line. It is one line, its key bare or in quotes, a TOML array of
+it installs, with the line `lang` and, when declared, `developer`; see "Setup wizard acsetup"), so it never drops the line. It is one line, its key bare or in quotes, a TOML array of
 strings in double or single quotes, a trailing comma allowed; `[]`, or no line at all, is the default:
 none. Each item must be a reason the Runtime itself takes for a pause (checked by the Runtime's own
 `SchedulingPauseReason`: 1–64 characters of `a-z`, `0-9`, `_`, `.` and `-`), so there is nothing to
@@ -2845,7 +2886,20 @@ but that bridge, which the question then names (closing is held off while it is 
    start: without "start when setup finishes" it is greyed out and unticked, and the page says that the
    applications then go on duty at the first start (a plan file with applications that asks for the pause without
    the start is refused). The watchdog needs no rule: it never starts a root that never started, so without
-   "start when setup finishes" the installation stays down until you start it.
+   "start when setup finishes" the installation stays down until you start it. Last, the developer
+   declaration in the owner's words, "I'm a developer / I know what I'm doing" (off): ticked, the console's
+   settings file gets `developer = "yes"` after `lang`, and the console shows the switches only a developer
+   should see; unticked, the file names no such key. The console's settings page turns it on and off later.
+   Then "An agent harness is installed (to make resources and goals with it)" (off): ticked, the settings
+   file gets `agent_harness = "yes"`. Either of these two ticked installs the Lab's entries for agents and
+   for people to use it directly, as before. With neither, the install leaves the Tools' two MCP programs
+   (`actinglab-mcp.exe`, `actingcommand-mcp-entry-g2.exe`) out and hands the folder to the Runtime's
+   installer with `adopt --mcp false`, which records it so that no update adds them back; the Lab itself
+   (`tools\actinglab.exe`) is always installed. "Next" then first asks the setup package's own Lab (`help
+   adopt`, laying the Tools into the folder as the phone page does when they are not there yet) whether it
+   can leave them out; a Lab before Runtime 0.12.195 cannot, and the page says so and goes no further:
+   tick one of the two, or use a newer package. Neither ticked, the wizard and the console show no command
+   line of the Lab.
 10. **Confirm**: the location, versions, games, the usage ("MuMu emulator", "Android phone", both, or
     with nothing ticked "only the core, no instance"), with Android phone ticked the phones (how many and
     their applications' names, or none chosen, to be added later), applications, options, the folders created
@@ -2883,7 +2937,11 @@ but that bridge, which the question then names (closing is held off while it is 
     `<root>\state\private`: every file found there after each bind, whatever it answered (the binding
     file, or the `.tmp` a write that failed leaves), which may hold the phones' serials and is not to be
     sent to anyone, and a bind that did not finish in time and was left running, which may still write
-    there; it all goes with the folder. Deleting the folder comes last.
+    there; it all goes with the folder. Deleting the folder comes last. Without the Lab's entries (neither
+    the developer declaration nor the agent harness ticked) no command line of the Lab is listed: the
+    Runtime is stopped with the console's "Request Shutdown" alone, and the watchdog's task is deleted in
+    Windows' Task Scheduler (at the top of its library, the task whose name begins with "ActingCommand
+    Runtime watchdog" and whose description names the folder).
 
 **What it lays down:**
 
@@ -2905,7 +2963,8 @@ but that bridge, which the question then names (closing is held off while it is 
                         pause only; once in place, the same as the line above)
   actingd.config.json.prev-<ms>  the configuration without the applications, kept by `config replace`
                         when step 14 puts the full one in place
-  acui.toml             this installation's console settings (the language only)
+  acui.toml             this installation's console settings (the language, and the developer
+                        declaration and the agent harness when ticked)
   install-wizard.log    the setup log
 ```
 
@@ -3006,7 +3065,8 @@ emulators it binds.
 
 **Uninstalling:** there is no uninstaller. Stop the Runtime by holding "Request Shutdown" in this installation's
 console; if automatic start is on, then run `"<root>\tools\actinglab.exe" watchdog uninstall` (the console's settings page only shows the watchdog); then delete the whole `<root>` folder and
-the shortcuts the wizard made (the finish page lists them).
+the shortcuts the wizard made (the finish page lists them). An installation without the Lab's entries is told
+to delete the watchdog's task in the Task Scheduler instead, as above.
 
 **Command line:** with a command no window opens, and the output goes to the calling console (the release
 build is a window program; its command line attaches to the parent's console).
@@ -3025,8 +3085,11 @@ as the failure page does), 2 usage. The plan file holds what the
 window gathers on pages 1 to 10, the usage and the phones aside (`actingcommand.install-wizard-plan.v1`): `language` (`zh` or `en`), `games`
 (game folder names), an optional `mumu_root`, `instances` (the applications, each with `index`, `alias`, `game`, `server`, and
 optionally `touch_backend`, `capture_backend`, `start_emulator`, `confirmed_in_use`) and `options`
-(`desktop_shortcut`, `start_menu_shortcut`, `watchdog`, `start_after_install`, `pause_first_start`, with the
-window's defaults). Its rules are the window's; a plan that breaks one stops before anything is written. A
+(`desktop_shortcut`, `start_menu_shortcut`, `watchdog`, `start_after_install`, `pause_first_start`,
+`developer`, `agent_harness`, with the window's defaults; a plan without `developer` is not declared, one
+without `agent_harness` has none). Its rules are the window's; a plan that breaks one stops before anything is written. With neither
+`developer` nor `agent_harness`, the last of the checks lays the Tools into the new folder and asks their Lab
+`help adopt`, and a Lab whose `adopt` does not take `--mcp` stops the install there, saying so. A
 plan file names no phone: one with `handsets` or an `instances` entry whose `device` is a phone's is refused, since a
 phone is named by a key made under the window's own run's salt, which no file holds; phones are installed
 from the window, which lists them and binds them in one run. So the command line skips step 7.

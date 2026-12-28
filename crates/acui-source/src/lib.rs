@@ -103,8 +103,14 @@ pub mod install_guard;
 /// a shared memory surface, never the disk.
 pub mod live_view;
 pub mod place;
+/// Runtime 0.12.198 (`runtime-client` 45): whether the reads of that revision are asked of the
+/// Runtime of an owner epoch, judged once per epoch by its manifest.
+pub mod reads_45;
 /// Workflow #467 UI-RPT-1: the ledger window's problem report, through the root's Lab's `report export`.
 pub mod report_export;
+/// Workflow #526 standby (Runtime 0.12.193): the package an idle application rests by, which it may
+/// name, and the change of it, through the root's Lab's `standby` rows.
+pub mod standby;
 pub mod workbench;
 
 /// The console's cap on one material, on either face: 8 MiB, the bound it kept

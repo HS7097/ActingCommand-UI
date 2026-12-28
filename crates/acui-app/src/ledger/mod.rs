@@ -2,7 +2,7 @@
 //! A ledger window's own side, apart from the read face: what it shows
 //! (`state`), how that is painted, with every word of it (`paint`), its frame
 //! reads (`frame`), a person's conditional resume of a scheduling pause
-//! (`resume`), the errors view's problem report (`export`, Workflow #467), and
+//! (`resume`), the problem report of the errors view or of one run (`export`, Workflow #467), and
 //! its reader (`worker`), the thread that opens the read face after the window
 //! is up and does every read of it.
 //!
@@ -99,7 +99,7 @@ pub struct LedgerHandle {
     /// The task box's list for the instance picked online, and what its items
     /// pick as painted (`tasks`, Workflow #512).
     tasks: RefCell<tasks::TaskBox>,
-    /// The errors view's problem report (`export`, Workflow #467 UI-RPT-1).
+    /// The problem report of the errors view or of one run (`export`, Workflow #467 UI-RPT-1, RPT-2).
     export: RefCell<export::Export>,
     /// Runs the follow ticks while "follow latest" is on.
     follow: Timer,
@@ -287,6 +287,7 @@ impl LedgerHandle {
         self.window.set_cursor_value(1000.0);
         self.frame.clear();
         self.resume.borrow_mut().reopened();
+        self.export.borrow_mut().reopened();
         let carry = {
             let mut state = self.lock();
             let carry = state.model.as_ref().map(|model| (model.tab, model.filters.clone()));
@@ -547,6 +548,16 @@ impl LedgerHandle {
         }
         let labels = ui.labels();
         let runtime_ready = ui.launcher_view.borrow().runtime_ready();
+        // Runtime 0.12.197: who a program the adb gate turned away was is read from the gate's fact,
+        // which the workbench reads with the settings; a paint while the workbench's model is out
+        // has none at hand, and says so.
+        let gate = paint::GateSeen {
+            read: ui.model.try_borrow().ok().and_then(|model| {
+                let gate = model.config_read()?.adb_gate.clone();
+                Some(gate)
+            }),
+            developer: ui.developer_switches_shown(),
+        };
         let (lookup, runs, busy) = {
             let mut guard = self.lock();
             let state = &mut *guard;
@@ -555,7 +566,8 @@ impl LedgerHandle {
             let lookup = wanted_frame_events(state);
             let runs = wanted_run_maps(state);
             tasks::sync(self, tasks::wanted(state));
-            paint::refresh(&self.window, self, state, labels, runtime_ready);
+            export::sync(self, ui, state);
+            paint::refresh(&self.window, self, state, labels, runtime_ready, &gate);
             tasks::paint(&self.window, self, ui, labels, state);
             export::paint(&self.window, self, labels, state);
             (lookup, runs, state.busy.is_some())
@@ -916,6 +928,17 @@ pub fn install_callbacks(handle: &Rc<LedgerHandle>) {
                 return;
             };
             export::pressed(&ledger, &ui);
+            ledger.refresh(&ui);
+        });
+    }
+    // Workflow #467 RPT-2: the problem report of the run the selected event names.
+    {
+        let weak = Rc::downgrade(handle);
+        handle.window.on_export_run(move || {
+            let (Some(ledger), Some(ui)) = (weak.upgrade(), ui::current()) else {
+                return;
+            };
+            export::run_pressed(&ledger, &ui);
             ledger.refresh(&ui);
         });
     }

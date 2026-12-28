@@ -29,6 +29,13 @@
 //! pause lifts it (`ResumeElsewhere`); none by default. A line of it that cannot be
 //! taken, or a file that cannot be read, is an error, and until it is fixed no pause
 //! but this console's own, its "pause all" and its "pause this account", offers a resume.
+//! And `developer`, the developer declaration (`acui_model::developer`): `"yes"` is
+//! declared, no line of it is not, any other value an unknown value and not declared. The
+//! settings page's switch writes `"yes"`, or removes every line of the key; it is a gate
+//! only (`Ui::developer_switches_shown`, which reads the switch as it stands now).
+//! And `agent_harness`, an agent harness installed (`acui_model::agent_harness`), read and
+//! written as `developer` is; with it the gate of how to use the Lab directly
+//! (`Ui::lab_entries_shown`).
 //!
 //! The file is kept line by line: a save reads it again, changes the last line
 //! of its one key (or appends one), keeps every other line byte for byte —
@@ -41,6 +48,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use acui_model::{agent_harness, developer};
 use acui_source::place::{root_settings, RootSettings};
 use acui_source::workbench::pause_reason_valid;
 
@@ -167,6 +175,12 @@ pub struct Settings {
     pub preview_frame_gap: Duration,
     /// The pauses no window here offers a resume for.
     pub resume_elsewhere: ResumeElsewhere,
+    /// The developer declaration (`acui_model::developer`): `developer = "yes"`; off when the
+    /// file says nothing of it.
+    pub developer: bool,
+    /// An agent harness installed (`acui_model::agent_harness`): `agent_harness = "yes"`; off
+    /// when the file says nothing of it.
+    pub agent_harness: bool,
 }
 
 impl Default for Settings {
@@ -182,6 +196,8 @@ impl Default for Settings {
             actingd_exe: None,
             preview_frame_gap: MIN_FRAME_GAP,
             resume_elsewhere: ResumeElsewhere::default(),
+            developer: false,
+            agent_harness: false,
         }
     }
 }
@@ -452,6 +468,21 @@ fn read(path: Option<PathBuf>, root_file: bool, chosen: Chosen) -> Loaded {
                     issues.push(unknown("preview_frame_gap_seconds"));
                 }
             },
+            // `yes`, or not declared and an issue: also when an earlier line of the key said
+            // `yes`, so that a value not understood never opens the gate.
+            developer::KEY => {
+                settings.developer = developer::is_declared(value);
+                if !settings.developer {
+                    issues.push(unknown(developer::KEY));
+                }
+            }
+            // The same for the agent harness.
+            agent_harness::KEY => {
+                settings.agent_harness = agent_harness::is_declared(value);
+                if !settings.agent_harness {
+                    issues.push(unknown(agent_harness::KEY));
+                }
+            }
             // Reasons the Runtime takes, or none known and an issue, which no other line of
             // the key undoes. The key in quotes is the same key in TOML, so it is this one too;
             // the value as written, before its quotes are stripped, since an array in quotes is
@@ -595,12 +626,44 @@ impl SettingsFile {
         self.save_key("backdrop_image", &format!("'{text}'"))
     }
 
-    /// Sets one key to `value` (TOML as written, quotes included). The file is
-    /// read again first, since something else may have written it since the
-    /// start; only the key's last line changes, or a line is appended. The
-    /// result goes to `acui.toml.tmp` beside it, which then replaces the file;
-    /// a failure leaves the file as it was.
+    /// Writes the developer declaration, and nothing else: declared, `developer = "yes"`;
+    /// not, every line of the key removed, so that the file says nothing of it, as the setup
+    /// wizard leaves it for a person who did not declare. A file with no such line is not
+    /// written at all.
+    pub fn save_developer(&self, declared: bool) -> Result<(), SettingsIssue> {
+        self.save_switch(developer::KEY, developer::DECLARED, declared)
+    }
+
+    /// Writes the agent harness, and nothing else, as [`Self::save_developer`] writes its key:
+    /// installed, `agent_harness = "yes"`; not, every line of the key removed.
+    pub fn save_agent_harness(&self, installed: bool) -> Result<(), SettingsIssue> {
+        self.save_switch(agent_harness::KEY, agent_harness::DECLARED, installed)
+    }
+
+    /// One switch of the settings page: on, `key = "<value>"`; off, every line of `key` removed,
+    /// and a file with no such line not written at all.
+    fn save_switch(&self, key: &str, value: &str, on: bool) -> Result<(), SettingsIssue> {
+        if on {
+            self.save_key(key, &format!("\"{value}\""))
+        } else {
+            self.rewrite(|text| {
+                let kept = without_key(text, key);
+                (kept.len() != text.len()).then_some(kept)
+            })
+        }
+    }
+
+    /// Sets one key to `value` (TOML as written, quotes included): only the key's
+    /// last line changes, or a line is appended ([`Self::rewrite`]).
     fn save_key(&self, key: &str, value: &str) -> Result<(), SettingsIssue> {
+        self.rewrite(|text| Some(with_key(text, key, value)))
+    }
+
+    /// Writes the file as `edit` makes it of its text, or leaves it when `edit` changes
+    /// nothing (`None`). The file is read again first, since something else may have
+    /// written it since the start. The result goes to `acui.toml.tmp` beside it,
+    /// which then replaces the file; a failure leaves the file as it was.
+    fn rewrite(&self, edit: impl FnOnce(&str) -> Option<String>) -> Result<(), SettingsIssue> {
         let Some(path) = &self.path else {
             return Err(SettingsIssue::NoConfigDir);
         };
@@ -614,7 +677,9 @@ impl SettingsFile {
             // Unread, it is not written over.
             Err(error) => return Err(failed(error.to_string())),
         };
-        let body = with_key(&text, key, value);
+        let Some(body) = edit(text.as_str()) else {
+            return Ok(());
+        };
         let temporary = path.with_extension("toml.tmp");
         let written = path
             .parent()
@@ -671,6 +736,13 @@ fn with_key(text: &str, key: &str, value: &str) -> String {
         }
     }
     body
+}
+
+/// `text` without any line of `key`; every other line is kept byte for byte.
+fn without_key(text: &str, key: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| !matches!(parse_line(line), Line::Entry(found, _) if found == key))
+        .collect()
 }
 
 /// The line end a line from `split_inclusive('\n')` carries, if any.

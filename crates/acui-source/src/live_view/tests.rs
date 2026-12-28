@@ -118,3 +118,22 @@ fn a_refusal_keeps_the_runtime_s_code() {
     assert_eq!(NotOpened::RuntimeTooOld(31).runtime_code(), None);
     assert_eq!(NotOpened::Platform.runtime_code(), None);
 }
+
+/// Runtime 0.12.198 (`runtime-client` 45): the deadline of the run a view follows is read of a
+/// Runtime that declares 45 only, and said as "about" that time; no other state has one.
+#[test]
+fn the_deadline_of_a_followed_run_is_read_of_45_only() {
+    let following = LiveState::FollowingWork { until_unix_ms: Some(1_766_000_600_000) };
+    assert_eq!(state_read(following, true), following);
+    assert_eq!(following_until(state_read(following, true)), Some(1_766_000_600_000));
+    assert_eq!(
+        state_read(following, false),
+        LiveState::FollowingWork { until_unix_ms: None }
+    );
+    assert_eq!(following_until(state_read(following, false)), None);
+    let paused = LiveState::Paused { pause: LivePause::CaptureFailed, until_unix_ms: Some(5) };
+    for other in [LiveState::Live, paused, LiveState::Ended { end: LiveEnd::Closed }] {
+        assert_eq!(state_read(other, false), other, "{other:?}");
+        assert_eq!(following_until(other), None, "{other:?}");
+    }
+}

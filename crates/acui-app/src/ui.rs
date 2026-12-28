@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use acui_model::{agent_harness, developer};
+use acui_source::workbench::adb_gate::GateMode;
 use acui_model::scheme::{caption_of, caption_shown, CaptionLook};
 use acui_rows::LedgerView;
 use acui_source::SourceMode;
@@ -79,6 +81,13 @@ pub struct Ui {
     pub theme: Cell<Theme>,
     /// #524 509l: light or dark in the flat skin.
     pub color_scheme: Cell<ColorScheme>,
+    /// The developer declaration as it stands now: the settings file's at the start, then the
+    /// settings page's switch ([`Ui::developer_switches_shown`] is its gate).
+    pub developer: Cell<bool>,
+    /// An agent harness installed, as it stands now: the settings file's at the start, then the
+    /// settings page's switch; with the developer declaration the gate of how to use the Lab
+    /// directly ([`Ui::lab_entries_shown`]).
+    pub agent_harness: Cell<bool>,
     /// Each window's look, by the theme.
     pub skins: Skins,
     /// The settings file the boxes save to.
@@ -156,6 +165,8 @@ impl Ui {
             text_size: Cell::new(stored.text_size),
             theme: Cell::new(stored.theme),
             color_scheme: Cell::new(stored.color_scheme),
+            developer: Cell::new(stored.developer),
+            agent_harness: Cell::new(stored.agent_harness),
             skins: Skins::detect(),
             settings,
             resume_elsewhere: stored.resume_elsewhere.clone(),
@@ -208,6 +219,8 @@ impl Ui {
     pub fn show_workbench(&self, window: WorkbenchWindow) -> Result<(), PlatformError> {
         install_workbench(&window);
         apply_appearance!(&window, self, WindowKey::Workbench);
+        window.set_developer_declared(self.developer.get());
+        window.set_agent_harness_declared(self.agent_harness.get());
         *self.workbench.borrow_mut() = Some(window.clone_strong());
         self.paint_workbench();
         self.paint_notices();
@@ -460,6 +473,85 @@ impl Ui {
             });
         }
         self.settings_saved(saved);
+    }
+
+    /// The one gate of the switches only a developer should see: shown when the developer
+    /// declaration is made, as the settings page's switch stands now (not as the file was read
+    /// at the start), else hidden, each keeping its value. Since Runtime 0.12.197 it holds the
+    /// Runtime's settings of the tier `developer` (the adb gate's three) and how the adb gate
+    /// stands, on the settings page (`workbench::paint::settings`). Never the warning of a program
+    /// the gate turned away, which is for everyone.
+    pub fn developer_switches_shown(&self) -> bool {
+        self.developer.get()
+    }
+
+    /// The developer declaration turned on or off on the settings page: saved (`"yes"`, or the
+    /// key's lines removed), and so for the rest of this run whether or not the save went
+    /// through, a failure said at the top, as the boxes' are. A gate
+    /// ([`Self::developer_switches_shown`]: the developer settings show or go at once), and with
+    /// the agent harness the gate of how to use the Lab directly ([`Self::lab_entries_shown`]),
+    /// whose words are painted again at once.
+    pub fn set_developer(&self, declared: bool) {
+        let saved = self.settings.save_developer(declared);
+        self.developer.set(declared);
+        if let Some(window) = self.workbench() {
+            window.set_developer_declared(declared);
+        }
+        // The save rewrote or removed the line a value not understood stood on.
+        if saved.is_ok() {
+            self.notices.borrow_mut().settings.retain(|issue| {
+                !matches!(issue, SettingsIssue::UnknownValue { key: developer::KEY, .. })
+            });
+        }
+        self.settings_saved(saved);
+        self.paint_lab_entries_gate();
+        workbench::paint::settings(self);
+    }
+
+    /// Whether the console shows a person how to use the Lab directly, the command lines of the
+    /// Lab it would have them run (it never runs them itself): when the developer declaration is
+    /// made or an agent harness is installed, as the settings page's switches stand now
+    /// (`acui_model::agent_harness::lab_entries_shown`). With neither, the setup wizard left the
+    /// Lab's entries for agents out, and the console's words say how to see them instead.
+    pub fn lab_entries_shown(&self) -> bool {
+        agent_harness::lab_entries_shown(self.developer.get(), self.agent_harness.get())
+    }
+
+    /// The agent harness turned on or off on the settings page, saved and said as the developer
+    /// declaration is ([`Self::set_developer`]).
+    pub fn set_agent_harness(&self, installed: bool) {
+        let saved = self.settings.save_agent_harness(installed);
+        self.agent_harness.set(installed);
+        if let Some(window) = self.workbench() {
+            window.set_agent_harness_declared(installed);
+        }
+        if saved.is_ok() {
+            self.notices.borrow_mut().settings.retain(|issue| {
+                !matches!(issue, SettingsIssue::UnknownValue { key: agent_harness::KEY, .. })
+            });
+        }
+        self.settings_saved(saved);
+        self.paint_lab_entries_gate();
+    }
+
+    /// Everything [`Self::lab_entries_shown`] gates, painted again: the note of the instances'
+    /// card, the cards' reasons, the add panel and the external runners' panel.
+    fn paint_lab_entries_gate(&self) {
+        self.paint_add_instance_note();
+        workbench::paint::cards(self);
+        workbench::add::paint(self);
+        workbench::runners::paint(self);
+    }
+
+    /// The note under "+ Add Application": how an application on a phone is added names the Lab's
+    /// command only while [`Self::lab_entries_shown`].
+    pub fn paint_add_instance_note(&self) {
+        let Some(window) = self.workbench() else {
+            return;
+        };
+        let labels = self.labels();
+        let note = if self.lab_entries_shown() { labels.add_instance_note } else { labels.add_instance_note_plain };
+        window.global::<Strings>().set_add_instance_note(note.into());
     }
 
     /// #524 509o: a look picked on the workbench's choice card, by its place there (light, dark,
@@ -831,6 +923,8 @@ impl Ui {
         workbench::paint::settings(self);
         workbench::paint::start(self);
         workbench::paint::autostart(self);
+        workbench::paint::lab_entries(self);
+        self.paint_add_instance_note();
         workbench::add::paint(self);
         workbench::runners::paint(self);
     }
@@ -1222,6 +1316,34 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::start_back_to_file(&ui);
         }
     });
+    // Workflow #526 standby: the rules panel's section of the package its application rests by:
+    // "read again", a package picked (its id), the switch that lists those it may not name too,
+    // "use this standby package" and "rest at home".
+    window.on_standby_reread(|| {
+        if let Some(ui) = current() {
+            workbench::standby::ask(&ui);
+        }
+    });
+    window.on_standby_picked(|package| {
+        if let Some(ui) = current() {
+            workbench::standby::picked(&ui, &package);
+        }
+    });
+    window.on_standby_all_toggled(|on| {
+        if let Some(ui) = current() {
+            workbench::standby::all_toggled(&ui, on);
+        }
+    });
+    window.on_standby_set_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::standby::set_pressed(&ui);
+        }
+    });
+    window.on_standby_clear_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::standby::clear_pressed(&ui);
+        }
+    });
     window.on_start_runtime(|| {
         if let Some(ui) = current() {
             launcher::start(&ui);
@@ -1291,6 +1413,43 @@ fn install_workbench(window: &WorkbenchWindow) {
     window.on_evidence_save(|| {
         if let Some(ui) = current() {
             workbench::actions::evidence_save(&ui);
+        }
+    });
+    // Runtime 0.12.197: the adb gate among the developer settings. A mode by its place among the
+    // three; an entry of the list, or a refused program's row, by its index. A mode that loosens
+    // the gate goes only by a long press (`GateMode::loosens`): a click names "turn away" alone.
+    window.on_gate_mode_picked(|index| {
+        let mode = usize::try_from(index).ok().and_then(|at| GateMode::ALL.get(at).copied());
+        let mode = mode.filter(|mode| !mode.loosens());
+        if let (Some(ui), Some(mode)) = (current(), mode) {
+            workbench::actions::gate_mode_picked(&ui, mode);
+        }
+    });
+    window.on_gate_mode_held(|index| {
+        let mode = usize::try_from(index).ok().and_then(|at| GateMode::ALL.get(at).copied());
+        let mode = mode.filter(|mode| mode.loosens());
+        if let (Some(ui), Some(mode)) = (current(), mode) {
+            workbench::actions::gate_mode_picked(&ui, mode);
+        }
+    });
+    window.on_gate_mode_back(|| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_mode_back_to_file(&ui);
+        }
+    });
+    window.on_gate_allow_remove(|index| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_allow_remove(&ui, index);
+        }
+    });
+    window.on_gate_allow_back(|| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_allow_back_to_file(&ui);
+        }
+    });
+    window.on_gate_allow_add(|index| {
+        if let Some(ui) = current() {
+            workbench::actions::gate_allow_add(&ui, index);
         }
     });
     window.on_backend_touch_picked(|instance, index| {
@@ -1490,6 +1649,45 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::runners::confirm_held(&ui);
         }
     });
+    // External runners L1: the section of an application's Auto Rules: "attach a registered one",
+    // a row's "another folder" and "take off" (its identifier); the panel's choice picked (its key),
+    // the program's folder's dialog and its text as typed; a paused task's hold (its application's
+    // alias, its task).
+    window.on_runners_attach_pressed(|| {
+        if let Some(ui) = current() {
+            workbench::runners::attach_pressed(&ui);
+        }
+    });
+    window.on_runners_home_pressed(|runner| {
+        if let Some(ui) = current() {
+            workbench::runners::home_pressed(&ui, &runner);
+        }
+    });
+    window.on_runners_detach_pressed(|runner| {
+        if let Some(ui) = current() {
+            workbench::runners::detach_pressed(&ui, &runner);
+        }
+    });
+    window.on_runners_choice_picked(|key| {
+        if let Some(ui) = current() {
+            workbench::runners::choice_picked(&ui, &key);
+        }
+    });
+    window.on_runners_home_pick(|| {
+        if let Some(ui) = current() {
+            workbench::runners::home_pick(&ui);
+        }
+    });
+    window.on_runners_home_edited(|text| {
+        if let Some(ui) = current() {
+            workbench::runners::home_edited(&ui, &text);
+        }
+    });
+    window.on_runners_paused_lift(|alias, task| {
+        if let Some(ui) = current() {
+            workbench::lift::runner_task_pressed(&ui, &alias, &task);
+        }
+    });
     window.on_text_size_changed(|index| {
         if let Some(ui) = current() {
             ui.set_text_size(TextSize::from_index(index));
@@ -1508,6 +1706,16 @@ fn install_workbench(window: &WorkbenchWindow) {
     window.on_color_scheme_changed(|index| {
         if let Some(ui) = current() {
             ui.set_color_scheme(ColorScheme::from_index(index));
+        }
+    });
+    window.on_developer_toggled(|declared| {
+        if let Some(ui) = current() {
+            ui.set_developer(declared);
+        }
+    });
+    window.on_agent_harness_toggled(|installed| {
+        if let Some(ui) = current() {
+            ui.set_agent_harness(installed);
         }
     });
     window.on_color_scheme_picked(|index| {
@@ -1613,6 +1821,7 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_export_window_day(labels.export_window_day.into());
     global.set_export_window_week(labels.export_window_week.into());
     global.set_export_open_folder(labels.export_open_folder.into());
+    global.set_export_run(labels.export_run.into());
     global.set_card_show(labels.card_show.into());
     global.set_card_hide(labels.card_hide.into());
     global.set_continue_reading(labels.continue_reading.into());
@@ -1669,7 +1878,8 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_request_shutdown_hold(labels.request_shutdown_hold.into());
     global.set_open_ledger(labels.open_ledger.into());
     global.set_add_instance(labels.add_instance.into());
-    global.set_add_instance_note(labels.add_instance_note.into());
+    // `add_instance_note` follows the gate of how to use the Lab directly: the workbench's paint
+    // sets it (`Ui::paint_add_instance_note`).
     global.set_add_title(labels.add_title.into());
     global.set_add_reread(labels.add_reread.into());
     global.set_add_close(labels.add_close.into());
@@ -1699,6 +1909,12 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_runners_redeclare(labels.runners_redeclare.into());
     global.set_runners_plan(labels.runners_plan.into());
     global.set_runners_ack(labels.runners_ack.into());
+    global.set_runners_here_hint(labels.runners_here_hint.into());
+    global.set_runners_attach(labels.runners_attach.into());
+    global.set_runners_move_home(labels.runners_move_home.into());
+    global.set_runners_detach(labels.runners_detach.into());
+    global.set_runners_home(labels.runners_home.into());
+    global.set_runners_lift(labels.tasks_lift.into());
     global.set_config_file(labels.config_file.into());
     global.set_start_log(labels.start_log.into());
     global.set_open_settings(labels.open_settings.into());
@@ -1707,6 +1923,10 @@ fn fill_strings(global: Strings<'_>, labels: &Labels) {
     global.set_settings_advanced(labels.settings_advanced.into());
     global.set_settings_runtime(labels.settings_runtime.into());
     global.set_settings_appearance(labels.settings_appearance.into());
+    global.set_developer_declaration(labels.developer_declaration.into());
+    global.set_developer_note(labels.developer_note.into());
+    global.set_agent_harness_declaration(labels.agent_harness_declaration.into());
+    global.set_agent_harness_note(labels.agent_harness_note.into());
     global.set_picture_title(labels.picture_title.into());
     global.set_picture_overlays(labels.picture_overlays.into());
     global.set_tasks_tab(labels.tasks_tab.into());

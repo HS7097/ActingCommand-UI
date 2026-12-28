@@ -19,7 +19,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::device_resume::{miss_lines, MissWords, ResumeLanded};
 use acui_source::host_desk::{HeldBy, HostDesk, HostMismatch, HostNow};
-use acui_source::live_view::{LiveEnd, LivePause, LiveState, LiveStatus, NotOpened};
+use acui_source::live_view::{following_until, LiveEnd, LivePause, LiveState, LiveStatus, NotOpened};
 use acui_rows::outcome::explain;
 use acui_rows::{format_date_minute, format_minute, format_second, local_utc_offset_minutes};
 use acui_source::workbench::backends::{
@@ -44,7 +44,11 @@ use acui_source::workbench::goals::{
     Unapplied, ValueControl, VariableLine, VariableState, WriteInvalid, WriteProblem,
     ORDER_SEARCH_FROM, VALUE_BYTES,
 };
-use acui_source::workbench::inventory::{self, Amount, ResourceRow};
+use acui_source::workbench::adb_gate::{
+    self, AllowRead, ClosedElsewhere, GateMode, GateRead, LeftServers, Place as GatePlace,
+    ProtectedElsewhere, RefusedProgram, Standing, ADB_OWN_PORT,
+};
+use acui_source::workbench::inventory::{self, Amount, Booked, PoolBookStop, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
 use acui_source::workbench::preview::Overlay;
 use acui_source::workbench::rest_gap::{gap_bounds, gap_shown, whole_minutes, GapProblem};
@@ -57,14 +61,15 @@ use acui_source::workbench::{
     SettingName, SettingSource, SettingValue, TasksRead, ValueProblem, WeighNote,
     CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL,
     INSTANCE_ADDED_PAUSE_REASON, INSTANCE_DEVICE_CHANGED_PAUSE_REASON, MODE_FULL, MODE_OBSERVE,
-    MODE_PACE, SETUP_FIRST_START,
+    MODE_PACE, SETUP_FIRST_START, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 use acui_source::{resumed_device, ClientFailure, PauseStage, ResumedDevice};
 use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use super::actions::{
     AccountEntry, AccountRules, AccountSaid, AccountWrite, ActionsView, Choice, EvidenceView,
-    Field, FormProblem, GapRule, GroupState, HostQuiet, PresetState, PresetView, QuietFormView,
+    Field, FormProblem, GapRule, GateOffer, GroupState, HostQuiet, PresetState, PresetView,
+    QuietFormView,
     QuietRule, QuietTarget, Reread, ResumeEntry, RowEdit, RuleItem, RulesHold, RulesView, Said, StartRule,
     StepperView, Write, PRESET_ADAPTIVE, PRESET_LIGHT, PRESET_STANDARD,
 };
@@ -82,14 +87,16 @@ use super::picture::{
 use super::preview;
 use super::rescue::{Button, ButtonWhy, RescueHold, RescueRows, RescueView, Rescued, Watch};
 use super::settings::{
-    self, AutostartView, BackendGroup, CheckEntry, ReportedAccount, ReportedLine, SelfCheckView,
+    self, AutostartView, BackendGroup, CheckEntry, GateView, ReportedAccount, ReportedLine,
+    SelfCheckView,
     SettingLine, SettingsView, StartView, TableRow,
 };
 use super::stop::{CloseRefusal, CloseWhy, StopLine, StopSaid, TaskClose};
+use super::tools::LabEntries;
 use super::lift::{LiftSaid, TaskLifted};
 use super::switch::SwitchSaid;
 use super::tasks::{
-    GroupTitle, PackRow, PackSwitch, SwitchSlot, SwitchesNote, TaskLine, TaskList, TaskName,
+    GroupTitle, LiftSlot, PackRow, PackSwitch, SwitchSlot, SwitchesNote, TaskLine, TaskList, TaskName,
     TaskSaid, TasksView, Unreadable,
 };
 use crate::ledger::paint::{age_text, models};
@@ -98,7 +105,7 @@ use crate::report;
 use crate::strings::{fill, outcome_informs, outcome_short, Labels};
 use crate::ui::Ui;
 use crate::{
-    AccountCard, GoalControl, GoalLaneChoice, GoalListData, GoalOffer, GoalPick,
+    AccountCard, GateData, GateLine, GoalControl, GoalLaneChoice, GoalListData, GoalOffer, GoalPick,
     GoalPickRow, GoalPickerData, GoalRowData, GoalRowKind, IdlePick, InstanceRowItem, OverlayItem,
     PresetChoice, QuietData, QuietEditor, QuietLine, RescueBar, RescueOp, ResourceRowView,
     ResourceTileView, RulesData, SettingItem,
@@ -443,12 +450,16 @@ fn live_picture(
     window.set_picture_corner_warn(warn);
     window.set_picture_dimmed(false);
     window.set_picture_banner(SharedString::new());
-    let origin = match &frame.session_alias {
+    let mut origin = match &frame.session_alias {
         Some(member) if account.as_deref() != Some(member.as_str()) => {
             fill(labels.live_origin_member, &[member])
         }
         _ => labels.live_origin.to_owned(),
     };
+    // Runtime 0.12.198: the run that took the frame, quietly, in the grey line under it.
+    if let Some(run) = &frame.run_id {
+        origin.push_str(&fill(labels.live_origin_run, &[run]));
+    }
     window.set_picture_origin(origin.into());
     picture_overlay(window, None);
     window.set_picture_overlays_offered(false);
@@ -472,7 +483,11 @@ fn live_corner(
     match status.map(|status| (status.state, status.fps_cap)) {
         None => (labels.live_corner_opening.to_owned(), false),
         Some((LiveState::Live, cap)) => (fill(labels.live_corner, &[&cap.to_string()]), false),
-        Some((LiveState::FollowingWork { .. }, _)) => (labels.live_corner_work.to_owned(), false),
+        // Runtime 0.12.198: following a run, about until its host's deadline, no hard end.
+        Some((state @ LiveState::FollowingWork { .. }, _)) => match following_until(state) {
+            Some(until) => (fill(labels.live_corner_work_until, &[&format_minute(until)]), false),
+            None => (labels.live_corner_work.to_owned(), false),
+        },
         Some((LiveState::Paused { .. }, _)) => (labels.live_corner_paused.to_owned(), true),
         Some((LiveState::Ended { .. }, _)) => (labels.live_corner_ended.to_owned(), true),
     }
@@ -911,6 +926,25 @@ pub fn rescue(ui: &Ui) {
     let rules = rules.filter(|_| bar.rules_shown);
     bar.rules_open = rules.is_some();
     rules_panel(ui, &window, labels, alias.as_deref().unwrap_or(""), rules.as_ref());
+    // Workflow #526 standby: under the rules it shows, while its Runtime declares the Lab's rows,
+    // the section of the package the application rests by, which reads on its own.
+    let standby = match (&rules, alias.as_deref()) {
+        (Some(RulesView::Read(read)), Some(alias)) if read.standby => Some(super::standby::Target {
+            instance_id: read.instance_id.clone(),
+            alias: alias.to_owned(),
+            held: read.hold.is_some(),
+        }),
+        _ => None,
+    };
+    super::standby::follow(ui, standby);
+    // External runners L1: under them, while its Runtime declares the revision whose Lab attaches
+    // each runner to one application, the section of the runners attached to it, which the read of
+    // this machine's runners (the Settings page's) feeds.
+    let runners_here = match (&rules, alias.as_deref()) {
+        (Some(RulesView::Read(read)), Some(alias)) if read.runners => Some(alias.to_owned()),
+        _ => None,
+    };
+    super::runners::follow(ui, runners_here);
     if window.get_rescue() != bar {
         window.set_rescue(bar);
     }
@@ -2600,7 +2634,309 @@ pub fn settings(ui: &Ui) {
     sync(window.get_advanced_settings_after(), after, |rows| {
         window.set_advanced_settings_after(rows);
     });
+    developer_settings(ui, &window, labels, &view);
     instance_rows(ui, &window, labels, table);
+}
+
+/// Runtime 0.12.197: the developer settings, only while the developer declaration is made
+/// (`Ui::developer_switches_shown`): the rows of that tier as lines, the adb gate's editors of its
+/// mode and its list with what the last change of them came to, how the gate stands, and whom it
+/// turned away, each with its "let it through" where the list can do it. Otherwise none of it shows,
+/// and nothing of it changes. What does not read goes to the log once.
+fn developer_settings(ui: &Ui, window: &WorkbenchWindow, labels: &Labels, view: &SettingsView) {
+    let shown = match view {
+        SettingsView::Read { developer, gate, .. } if ui.developer_switches_shown() => {
+            Some((developer, gate))
+        }
+        _ => None,
+    };
+    let Some((developer, gate)) = shown else {
+        if window.get_gate() != GateData::default() {
+            window.set_gate(GateData::default());
+        }
+        sync(window.get_developer_settings(), Vec::new(), |rows| {
+            window.set_developer_settings(rows);
+        });
+        sync(window.get_gate_allow(), Vec::new(), |rows| window.set_gate_allow(rows));
+        sync(window.get_gate_refused(), Vec::new(), |rows| window.set_gate_refused(rows));
+        return;
+    };
+    let (write_line, write_failed) =
+        settings_text(labels, &ui.model.borrow().actions_view(), Field::AdbGate);
+    let (status, status_failed) = gate_status(ui, labels, gate);
+    let mut data = GateData {
+        shown: true,
+        title: labels.settings_developer.into(),
+        write_line: write_line.into(),
+        write_failed,
+        status_title: labels.gate_title.into(),
+        status: status.into(),
+        status_failed,
+        refused_title: labels.gate_refused_title.into(),
+        ..GateData::default()
+    };
+    if let Some(mode) = &gate.mode {
+        let mut note = vec![fill(labels.setting_source_line, &[source_text(labels, mode.source)])];
+        if mode.now.is_none() {
+            note.push(fill(labels.gate_mode_now_other, &[&mode.word]));
+        }
+        note.push(labels.gate_mode_explain.to_owned());
+        note.push(labels.setting_effect_gate.to_owned());
+        data.mode_shown = true;
+        data.mode_name = labels.setting_adb_gate_mode.into();
+        data.mode_enforce_label = settings::gate_mode_words(labels, GateMode::Enforce).into();
+        data.mode_observe_label = settings::gate_mode_words(labels, GateMode::Observe).into();
+        data.mode_off_label = settings::gate_mode_words(labels, GateMode::Off).into();
+        // The two that loosen the gate are long presses, and say what loosening does beside them.
+        data.mode_observe_hold_label = labels.gate_mode_observe_hold.into();
+        data.mode_off_hold_label = labels.gate_mode_off_hold.into();
+        data.mode_hold_note = labels.gate_mode_hold_note.into();
+        data.mode_enforce = mode.now == Some(GateMode::Enforce);
+        data.mode_observe = mode.now == Some(GateMode::Observe);
+        data.mode_off = mode.now == Some(GateMode::Off);
+        data.mode_can_write = mode.can_write;
+        data.mode_back = mode.back_to_file;
+        data.mode_note = note.join(" · ").into();
+    }
+    let mut allow_lines: Vec<GateLine> = Vec::new();
+    if let Some(allow) = &gate.allow {
+        let source = fill(labels.setting_source_line, &[source_text(labels, allow.source)]);
+        data.allow_shown = true;
+        data.allow_name = labels.setting_adb_gate_allow.into();
+        data.allow_can_write = allow.can_write;
+        data.allow_back = allow.back_to_file;
+        data.allow_note = format!("{source} · {}", labels.setting_effect_gate).into();
+        match &allow.list {
+            AllowRead::Read(list) if list.is_empty() => {
+                data.allow_empty = labels.gate_allow_none.into();
+            }
+            AllowRead::Read(list) => {
+                allow_lines = list
+                    .iter()
+                    .map(|entry| GateLine {
+                        text: format!("{} · {}", entry.program, digest_words(labels, &entry.sha256))
+                            .into(),
+                        note: SharedString::new(),
+                        button: labels.gate_remove_button.into(),
+                        enabled: allow.can_write,
+                    })
+                    .collect();
+            }
+            AllowRead::Unread(why) => {
+                tell_once(ui, &format!("adb_gate.allow does not read: {why}"), true);
+                data.allow_empty = labels.gate_allow_unread.into();
+            }
+        }
+    }
+    let refused_lines: Vec<GateLine> = match &gate.read {
+        GateRead::Read(fact) => fact
+            .refused
+            .iter()
+            .zip(gate.offers.iter())
+            .map(|(row, offer)| refused_line(labels, row, offer))
+            .collect(),
+        GateRead::NoRecord | GateRead::NoneKept | GateRead::Unread(_) => Vec::new(),
+    };
+    if window.get_gate() != data {
+        window.set_gate(data);
+    }
+    sync(window.get_developer_settings(), setting_items(ui, labels, developer), |rows| {
+        window.set_developer_settings(rows);
+    });
+    sync(window.get_gate_allow(), allow_lines, |rows| window.set_gate_allow(rows));
+    sync(window.get_gate_refused(), refused_lines, |rows| window.set_gate_refused(rows));
+}
+
+/// How the adb gate stands, a line each, and whether that says something is wrong.
+fn gate_status(ui: &Ui, labels: &Labels, gate: &GateView) -> (String, bool) {
+    match adb_gate::standing(&gate.read, gate.server_port) {
+        Standing::OwnPort => (fill(labels.gate_own_port, &[&ADB_OWN_PORT.to_string()]), false),
+        Standing::NoneYet { port } => (fill(labels.gate_none_yet, &[&port.to_string()]), false),
+        Standing::NoGate => (labels.gate_none.to_owned(), false),
+        Standing::Unread => {
+            if let GateRead::Unread(why) = &gate.read {
+                tell_once(ui, &format!("provider.adb_gate does not read: {why}"), true);
+            }
+            (labels.gate_unread.to_owned(), true)
+        }
+        Standing::Silent(stands) => {
+            (fill(labels.gate_silent, &[&place_words(labels, &stands.stand, true)]), true)
+        }
+        Standing::Answers(fact) => {
+            let stands = &fact.stands;
+            let own = ADB_OWN_PORT.to_string();
+            let mut lines =
+                vec![fill(labels.gate_stand_line, &[&own, &place_words(labels, &stands.stand, true)])];
+            if let Some(server) = &stands.server {
+                let mut words = place_words(labels, server, false);
+                if matches!(server, GatePlace::Held { .. }) {
+                    match stands.server_started {
+                        Some(true) => words.push_str(labels.gate_server_started_by),
+                        Some(false) => words.push_str(labels.gate_server_found),
+                        None => {}
+                    }
+                }
+                lines.push(fill(labels.gate_server_line, &[&stands.server_port.to_string(), &words]));
+            }
+            if let Some(mode) = &stands.mode {
+                let mode = GateMode::named(mode)
+                    .map_or_else(|| mode.clone(), |named| settings::gate_mode_words(labels, named).to_owned());
+                let allowed = stands.allowed_programs.map_or_else(|| labels.none.to_owned(), |n| n.to_string());
+                lines.push(fill(labels.gate_mode_line, &[&mode, &allowed]));
+            }
+            if let Some(began) = stands.began_at_unix_ms {
+                lines.push(fill(labels.gate_began, &[&acui_rows::format_minute(began)]));
+            }
+            if let (Some(programs), Some(requests)) = (stands.refused_programs, stands.refused_requests) {
+                let mut line =
+                    fill(labels.gate_refused_counts, &[&programs.to_string(), &requests.to_string()]);
+                if let Some(last) = stands.last_refused_at_unix_ms {
+                    line.push_str(&fill(labels.gate_last_at, &[&acui_rows::format_minute(last)]));
+                }
+                if stands.counts_incomplete {
+                    line.push_str(labels.gate_counts_incomplete);
+                }
+                lines.push(line);
+            }
+            if let Some(closed) = stands.closed_servers {
+                let mut line = fill(labels.gate_closed_counts, &[&closed.to_string()]);
+                if let Some(last) = stands.last_closed_at_unix_ms {
+                    line.push_str(&fill(labels.gate_last_at, &[&acui_rows::format_minute(last)]));
+                }
+                lines.push(line);
+            }
+            // Runtime 0.12.198: what the gate did, and did not do, on other ports than adb's own.
+            if let Some(closed) = &stands.closed_elsewhere {
+                lines.push(closed_elsewhere_words(labels, closed));
+            }
+            let left = stands.left.as_ref().filter(|left| left.count > 0);
+            if let Some(left) = left {
+                lines.push(left_words(labels, left));
+            }
+            if let Some(protected) = &stands.protected_elsewhere {
+                lines.push(protected_elsewhere_words(labels, protected));
+            }
+            let trouble = matches!(stands.stand, GatePlace::Trouble { .. })
+                || matches!(stands.server, Some(GatePlace::Trouble { .. }))
+                || left.is_some();
+            (lines.join("\n"), trouble)
+        }
+    }
+}
+
+/// Runtime 0.12.198: the program whose adb server the gate ended last on another port than adb's
+/// own, by the full path of its adb (this machine's, never copied into a report), how many of its
+/// servers it ended there, on which port and when, each where the fact says it.
+fn closed_elsewhere_words(labels: &Labels, closed: &ClosedElsewhere) -> String {
+    let program = closed.program.as_deref().unwrap_or(labels.gate_program_untold);
+    let mut line = fill(labels.gate_closed_elsewhere, &[program]);
+    if let Some(servers) = closed.servers {
+        line.push_str(&fill(labels.gate_closed_elsewhere_count, &[&servers.to_string()]));
+    }
+    if let Some(port) = closed.port {
+        line.push_str(&fill(labels.gate_on_port, &[&port.to_string()]));
+    }
+    if let Some(at) = closed.at_unix_ms {
+        line.push_str(&fill(labels.gate_last_at, &[&acui_rows::format_minute(at)]));
+    }
+    line
+}
+
+/// Runtime 0.12.198: how many servers of other programs, or what may be one, the gate left on other
+/// ports, and of one of them why, which program and which port, each where the fact says it.
+fn left_words(labels: &Labels, left: &LeftServers) -> String {
+    let mut line = fill(labels.gate_left, &[&left.count.to_string()]);
+    if let Some(trouble) = &left.trouble {
+        line.push_str(&fill(labels.gate_left_why, &[labels.gate_trouble(trouble)]));
+    }
+    if let Some(program) = &left.program {
+        line.push_str(&fill(labels.gate_left_program, &[program]));
+    }
+    if let Some(port) = left.port {
+        line.push_str(&fill(labels.gate_on_port, &[&port.to_string()]));
+    }
+    line
+}
+
+/// Runtime 0.12.198: servers of the installation's own adb on other ports than the configured one,
+/// which nothing ends: how many, and the port and process of one.
+fn protected_elsewhere_words(labels: &Labels, protected: &ProtectedElsewhere) -> String {
+    let mut line = fill(labels.gate_protected_elsewhere, &[&protected.count.to_string()]);
+    if let Some(port) = protected.port {
+        line.push_str(&fill(labels.gate_on_port, &[&port.to_string()]));
+    }
+    if let Some(id) = protected.process_id {
+        line.push_str(&fill(labels.gate_process, &[&id.to_string()]));
+    }
+    line
+}
+
+/// One of the gate's places in words: who has it, with its process; `stand` for adb's own port,
+/// else the real server's.
+fn place_words(labels: &Labels, place: &GatePlace, stand: bool) -> String {
+    let process = |process_id: &Option<i64>| {
+        process_id.map_or_else(String::new, |id| fill(labels.gate_process, &[&id.to_string()]))
+    };
+    match place {
+        GatePlace::Held { process_id } => {
+            let held = if stand { labels.gate_stand_held } else { labels.gate_server_held };
+            format!("{held}{}", process(process_id))
+        }
+        GatePlace::Pending => labels.gate_place_pending.to_owned(),
+        GatePlace::Trouble { trouble, process_id } => {
+            let what = trouble.as_deref().map_or(labels.none, |word| labels.gate_trouble(word));
+            format!("{}{}", fill(labels.gate_place_trouble, &[what]), process(process_id))
+        }
+        GatePlace::Other(word) => word.clone(),
+    }
+}
+
+/// A program's file digest, short: its first 12 digits.
+fn digest_words(labels: &Labels, sha256: &str) -> String {
+    let digits = sha256.strip_prefix("sha256:").unwrap_or(sha256);
+    fill(labels.gate_digest, &[digits.get(..12).unwrap_or(digits)])
+}
+
+/// One program the gate turned away: which, why, what it wanted, how often and when; and "let it
+/// through" where the list can do it.
+fn refused_line(labels: &Labels, row: &RefusedProgram, offer: &GateOffer) -> GateLine {
+    let time = |at: Option<u64>| at.map_or_else(|| labels.none.to_owned(), acui_rows::format_minute);
+    let request = row.request.as_deref().map_or(labels.none, |word| labels.gate_request(word));
+    let mut note = fill(
+        labels.gate_refused_note,
+        &[
+            labels.gate_refusal(&row.refusal),
+            request,
+            &row.refused_requests.map_or_else(|| labels.none.to_owned(), |n| n.to_string()),
+            &time(row.first_refused_at_unix_ms),
+            &time(row.last_refused_at_unix_ms),
+        ],
+    );
+    // Runtime 0.12.198: of a program an external step started, what it asked beyond the device the
+    // step lends it.
+    if let Some(beyond) = &row.beyond_lent {
+        note.push_str(" · ");
+        note.push_str(&fill(labels.gate_beyond_lent, &[labels.adb_refusal(beyond)]));
+    }
+    if let Some(sha256) = &row.sha256 {
+        note.push_str(" · ");
+        note.push_str(&digest_words(labels, sha256));
+    }
+    let (button, enabled) = match offer {
+        GateOffer::Allow { enabled, .. } => (labels.gate_allow_button, *enabled),
+        GateOffer::Listed => {
+            note.push_str(" · ");
+            note.push_str(labels.gate_listed);
+            ("", false)
+        }
+        GateOffer::Nothing => ("", false),
+    };
+    GateLine {
+        text: row.program.as_deref().unwrap_or(labels.gate_program_untold).into(),
+        note: note.into(),
+        button: button.into(),
+        enabled,
+    }
 }
 
 /// The table of the instances (#524 509m), a line of the list the window shows at a time: a
@@ -3110,6 +3446,26 @@ pub fn autostart(ui: &Ui) {
     window.set_autostart_warning(warning);
 }
 
+/// The settings page's row under the Runtime of whether the root holds the Lab's entries for
+/// agents (MCP), as the newest `op status` says (`tools`, after `alive`): laid, left out when it
+/// was installed, or not read. Only shown: what the setup wizard laid stays as it is.
+pub fn lab_entries(ui: &Ui) {
+    let Some(window) = ui.workbench() else {
+        return;
+    };
+    let labels = ui.labels();
+    let value = match ui.model.borrow().lab_entries() {
+        Some(LabEntries::Laid) => labels.lab_entries_laid,
+        Some(LabEntries::LeftOut) => labels.lab_entries_left_out,
+        None => labels.lab_entries_unread,
+    };
+    window.set_lab_entries(SettingItem {
+        name: labels.lab_entries_setting.into(),
+        value: value.into(),
+        note: [labels.setting_view_only, labels.lab_entries_note].join(" · ").into(),
+    });
+}
+
 /// `template` with the settings `lines` names, each name once; nothing when it names none.
 fn reported_text(ui: &Ui, labels: &Labels, template: &str, lines: &[ReportedLine]) -> String {
     if lines.is_empty() {
@@ -3249,6 +3605,7 @@ fn settings_text(labels: &Labels, view: &ActionsView, field: Field) -> (String, 
         Field::TopBar => &view.settings_said,
         Field::EvidenceDays => &view.evidence_said,
         Field::Backends => &view.backends_said,
+        Field::AdbGate => &view.gate_said,
         // A rule's line is its panel's, never one of these, and that of every account's quiet
         // times is their editor's.
         Field::Rules(_) | Field::HostQuiet => return (String::new(), false),
@@ -3276,6 +3633,7 @@ fn settings_text(labels: &Labels, view: &ActionsView, field: Field) -> (String, 
             let account = view.backends_account.as_deref().unwrap_or(labels.start_account_gone);
             (fill(labels.backend_said, &[account, &text]), failed)
         }
+        Field::AdbGate => (fill(labels.gate_said, &[&text]), failed),
         Field::Rules(_) | Field::HostQuiet => (String::new(), false),
     }
 }
@@ -3386,6 +3744,8 @@ fn said_text(labels: &Labels, view: &ActionsView, said: &Said) -> (String, bool)
         Said::NotWhole => (labels.concurrency_not_whole.to_owned(), true),
         // Only the quiet times' line says it: only their "delete" comes to it.
         Said::QuietTooBig => (labels.rules_delete_too_big.to_owned(), true),
+        // Only the adb gate's line says it.
+        Said::GateListTooBig => (labels.gate_list_too_big.to_owned(), true),
         Said::GapNotSent(problem) => (gap_problem_text(labels, *problem), true),
         Said::Rereading(Reread::Switch) => (labels.backend_unconfirmed.to_owned(), true),
         Said::BackendRefused(refusal) => (backend_refusal_text(labels, refusal), true),
@@ -5067,6 +5427,7 @@ fn resource_row(labels: &Labels, line: &ResourceLine, bars: &GoalBars) -> GoalRo
     let (green, orange, blue) = bar.map_or((0.0, 0.0, 0.0), |bar| bar.shares());
     let (badge_text, badge_tone) =
         badge.map_or((String::new(), 0), |badge| badge_words(labels, badge));
+    let (booked, booked_detail) = booked_mark(labels, need);
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: line.title.clone().unwrap_or_else(|| labels.goals_untitled.to_owned()).into(),
@@ -5081,7 +5442,21 @@ fn resource_row(labels: &Labels, line: &ResourceLine, bars: &GoalBars) -> GoalRo
         bar_blue: blue,
         badge: badge_text.into(),
         badge_tone,
+        booked: booked.into(),
+        booked_detail: booked_detail.into(),
         ..GoalRowData::default()
+    }
+}
+
+/// Workflow #522 BOOK-B5-3: of a pool's `needs` row whose holding the evaluation took from the
+/// application's resource book and not from a reading ([`PoolNeed::booked`]), the short grey mark
+/// under its words and what the pointer resting on it says: the scheduler reads the booked amount
+/// for it, in the words of the pool view's mark of the book (`resource_booked`). Nothing of any
+/// other row, nor of a page not asked for the book.
+fn booked_mark(labels: &Labels, need: Option<&PoolNeed>) -> (&'static str, &'static str) {
+    match need {
+        Some(need) if need.booked => (labels.goals_booked, labels.goals_booked_detail),
+        _ => ("", ""),
     }
 }
 
@@ -5166,6 +5541,7 @@ fn other_need_row(labels: &Labels, other: &OtherNeed) -> GoalRowData {
         None => (need_alone_words(labels, need), false, None),
     };
     let (green, orange, blue) = bar.map_or((0.0, 0.0, 0.0), |bar| bar.shares());
+    let (booked, booked_detail) = booked_mark(labels, Some(need));
     GoalRowData {
         kind: GoalRowKind::Entry,
         title: other.name.clone().into(),
@@ -5175,6 +5551,8 @@ fn other_need_row(labels: &Labels, other: &OtherNeed) -> GoalRowData {
         bar_green: green,
         bar_orange: orange,
         bar_blue: blue,
+        booked: booked.into(),
+        booked_detail: booked_detail.into(),
         ..GoalRowData::default()
     }
 }
@@ -5533,6 +5911,18 @@ fn task_list(
         fold_open: list.fold_open,
         // The Runtime's own reading task is no package's on any configuration.
         fold_note: list.unmatched.iter().any(|line| matches!(line.task, TaskName::Id(_))),
+        // Runtime 0.12.198: while the Runtime's own list of held tasks holds any, that a held row
+        // stays after a package changed until its task runs to a result once more; and that the
+        // list was cut, how many of how many.
+        paused_note: list
+            .paused
+            .map_or_else(SharedString::new, |_| labels.tasks_paused_note.into()),
+        paused_cut: list
+            .paused
+            .and_then(|note| note.cut)
+            .map_or_else(SharedString::new, |(listed, total)| {
+                fill(labels.tasks_paused_cut, &[&listed.to_string(), &total.to_string()]).into()
+            }),
     };
     let mut rows = Vec::new();
     for group in &list.groups {
@@ -5573,6 +5963,7 @@ fn held_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
         (false, CONSOLE_PAUSE_ACCOUNT) => labels.tasks_paused_account,
         (false, INSTANCE_ADDED_PAUSE_REASON) => labels.tasks_paused_instance_added,
         (false, INSTANCE_DEVICE_CHANGED_PAUSE_REASON) => labels.tasks_paused_device_changed,
+        (false, TAKEOVER_RUNNING_OUT_PAUSE_REASON) => labels.tasks_paused_running_out,
         (false, _) => labels.tasks_paused_other,
     };
     if *everyone {
@@ -5605,13 +5996,6 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         Some((text, SaidTone::Failed)) => (text, true, false),
         None => (String::new(), false, false),
     };
-    let lift_said = row.lift.said.as_ref().map(|said| lift_said_text(ui, labels, said));
-    let (lift_said, lift_failed, lift_warning) = match lift_said {
-        Some((text, SaidTone::Plain)) => (text, false, false),
-        Some((text, SaidTone::Warning)) => (text, false, true),
-        Some((text, SaidTone::Failed)) => (text, true, false),
-        None => (String::new(), false, false),
-    };
     // Each other sentence without its wake, and more of them said to be more, never how many.
     let also = if row.also.is_empty() {
         String::new()
@@ -5630,7 +6014,7 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         let model = ui.model.borrow();
         model.pack_summary(&row.package_id, labels.tongue).map(str::to_owned)
     };
-    TaskRowData {
+    let mut data = TaskRowData {
         heading: SharedString::new(),
         name: package_name(ui, labels, &row.package_id).into(),
         irreversible: row.irreversible,
@@ -5650,17 +6034,39 @@ fn pack_row(ui: &Ui, labels: &Labels, row: &PackRow) -> TaskRowData {
         switch_said: switch_said.into(),
         switch_failed,
         switch_warning,
-        lift_shown: row.lift.shown,
-        lift_text: if row.lift.count > 1 {
-            fill(labels.tasks_lift_many, &[&row.lift.count.to_string()]).into()
-        } else {
-            labels.tasks_lift.into()
-        },
-        lift_enabled: row.lift.enabled,
-        lift_said: lift_said.into(),
-        lift_failed,
-        lift_warning,
-    }
+        ..TaskRowData::default()
+    };
+    lift_into(ui, labels, &row.lift, &mut data);
+    data
+}
+
+/// A line's "Release (Checked)" into its data: whether it shows, its words (how many it releases
+/// when more than one), whether it can be held, what its last press came to and its colour, and
+/// (Runtime 0.12.198) how many of its held tasks the catalog in use no longer has, which no press
+/// releases.
+fn lift_into(ui: &Ui, labels: &Labels, slot: &LiftSlot, data: &mut TaskRowData) {
+    let said = slot.said.as_ref().map(|said| lift_said_text(ui, labels, said));
+    let (said, failed, warning) = match said {
+        Some((text, SaidTone::Plain)) => (text, false, false),
+        Some((text, SaidTone::Warning)) => (text, false, true),
+        Some((text, SaidTone::Failed)) => (text, true, false),
+        None => (String::new(), false, false),
+    };
+    data.lift_shown = slot.shown;
+    data.lift_text = if slot.count > 1 {
+        fill(labels.tasks_lift_many, &[&slot.count.to_string()]).into()
+    } else {
+        labels.tasks_lift.into()
+    };
+    data.lift_enabled = slot.enabled;
+    data.lift_said = said.into();
+    data.lift_failed = failed;
+    data.lift_warning = warning;
+    data.lift_gone = match slot.gone {
+        0 => SharedString::new(),
+        1 => labels.tasks_lift_gone.into(),
+        gone => fill(labels.tasks_lift_gone_many, &[&gone.to_string()]).into(),
+    };
 }
 
 /// What the instance's goal records did to a package's candidates (Runtime 0.12.95), one sentence
@@ -5763,7 +6169,7 @@ fn pack_source_text(labels: &Labels, state: &PackState) -> String {
 
 /// The colour of what a press came to: as the grey lines are, amber while the person is the one to
 /// look again, red for a failure.
-enum SaidTone {
+pub(super) enum SaidTone {
     Plain,
     Warning,
     Failed,
@@ -5811,8 +6217,10 @@ fn switch_said_text(ui: &Ui, labels: &Labels, said: &SwitchSaid) -> (String, Sai
 
 /// What the last press of a package's "Release (Checked)" came to, in words, with when it landed:
 /// of each task sent, by its title when there were more than one, then that the rest were not
-/// sent; never a code, which the log has. Its colour is the worst of them.
-fn lift_said_text(ui: &Ui, labels: &Labels, said: &LiftSaid) -> (String, SaidTone) {
+/// sent; never a code, which the log has. Its colour is the worst of them. Also what the lift of a
+/// task an external runner's change named came to (`super::runners`). It may borrow the model
+/// mutably (`lift_words`): never call it while the model is borrowed.
+pub(super) fn lift_said_text(ui: &Ui, labels: &Labels, said: &LiftSaid) -> (String, SaidTone) {
     let at = |template: &str, at_ms: u64| fill(template, &[&format_second(at_ms)]);
     let (at_ms, tasks, not_sent) = match said {
         LiftSaid::Sending => return (labels.tasks_lift_sending.to_owned(), SaidTone::Plain),
@@ -5917,13 +6325,20 @@ fn fold_line(ui: &Ui, labels: &Labels, line: &TaskLine) -> TaskRowData {
         TaskName::FactRefresh => labels.tasks_fact_refresh.to_owned(),
     };
     let (said, tone, said_detail) = task_said_text(ui, labels, &line.said);
-    TaskRowData {
+    let mut data = TaskRowData {
         name: name.into(),
         said: said.into(),
         said_detail: said_detail.into(),
         tone,
         ..TaskRowData::default()
+    };
+    // Runtime 0.12.198: a held task whose package is not known, its own "Release (Checked)", a
+    // press named by its key.
+    if let Some((key, slot)) = &line.lift {
+        data.package = key.as_str().into();
+        lift_into(ui, labels, slot, &mut data);
     }
+    data
 }
 
 /// A row's words and their colour: the accent while its package runs or is scheduled to, amber
@@ -6020,7 +6435,8 @@ pub fn panel(ui: &Ui) {
 /// One reading's row: its name; its amount; or, in grey, that it has expired (the amount) or why
 /// the Goals page has no reading of it, in its words; or, in amber, that the newest read failed
 /// (with the last reading's time): amber is for that alone (the coordinator's ruling of 12-12).
-/// Then its goal, and when it was read.
+/// Then its goal, what the resource book makes the scheduler read instead (Workflow #522
+/// BOOK-B5-1, [`book_text`]), and when it was read.
 fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
     // #524 509v: a pool's amount over its capacity, when that reads.
     let of = |amount: i64| match row.capacity {
@@ -6047,13 +6463,48 @@ fn reading_row(labels: &Labels, row: &ResourceRow) -> ResourceRowView {
     let goal =
         row.goal.map_or_else(String::new, |goal| fill(labels.resource_goal, &[&goal.to_string()]));
     let time = at.map_or_else(String::new, |at| fill(labels.resource_read_at, &[&format_minute(at)]));
+    let book = row.book.map_or_else(String::new, |book| book_text(labels, book, &of));
     ResourceRowView {
         title: row.title.as_str().into(),
         amount: amount.into(),
         stale: tone == Tone::Failed,
         faint: tone == Tone::Faint,
         goal: goal.into(),
+        book: book.into(),
         time: time.into(),
+    }
+}
+
+/// Workflow #522 BOOK-B5-1: what the book makes the scheduler read of a pool's key, beside its
+/// reading: the booked amount (over the capacity as the reading is, `of`), marked when a gain no
+/// page has shown yet is in it; or that it waits for a reading, and why.
+fn book_text(labels: &Labels, book: Booked, of: &dyn Fn(i64) -> String) -> String {
+    match book {
+        Booked::InForce { amount, unconfirmed_gain: false } => {
+            fill(labels.resource_booked, &[&of(amount)])
+        }
+        Booked::InForce { amount, unconfirmed_gain: true } => {
+            fill(labels.resource_booked_gain, &[&of(amount)])
+        }
+        Booked::Stopped(by) => fill(labels.resource_book_stopped, &[book_stop_words(labels, by)]),
+    }
+}
+
+/// Why the book stopped, in words: the contract's closed list, each its own
+/// (Runtime 17677bc6 `contracts/runtime-interface.md:1598-1605`).
+fn book_stop_words(labels: &Labels, by: PoolBookStop) -> &'static str {
+    match by {
+        PoolBookStop::RunUnbooked => labels.resource_book_run_unbooked,
+        PoolBookStop::Underflow => labels.resource_book_underflow,
+        PoolBookStop::MaxRuns => labels.resource_book_max_runs,
+        PoolBookStop::Takeover => labels.resource_book_takeover,
+        PoolBookStop::OutsideInput => labels.resource_book_outside_input,
+        PoolBookStop::Restart => labels.resource_book_restart,
+        PoolBookStop::TurnsUncounted => labels.resource_book_turns_uncounted,
+        PoolBookStop::BookUnwritten => labels.resource_book_unwritten,
+        PoolBookStop::BookUnreadable => labels.resource_book_unreadable,
+        PoolBookStop::SwitchedOff => labels.resource_book_switched_off,
+        PoolBookStop::PastCapacity => labels.resource_book_past_capacity,
     }
 }
 
@@ -6133,10 +6584,17 @@ fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
     // A pause in full effect is its main line in short (#524), and whose it is and what lifts it
     // the first of its small print.
     let main = match &view.main {
-        Line::Paused { everyone, .. } => {
+        Line::Paused { everyone, reason, .. } => {
             notes.insert(0, line_text(ui, labels, &view.main));
-            let short =
-                if *everyone { labels.card_paused_all_short } else { labels.card_paused_short };
+            // An application under the Runtime's own pause of a realtime takeover handed over
+            // (Runtime 0.12.196) is being operated, whoever is to lift that pause.
+            let short = if *everyone {
+                labels.card_paused_all_short
+            } else if reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON {
+                labels.card_paused_running_out_short
+            } else {
+                labels.card_paused_short
+            };
             short.to_owned()
         }
         main => line_text(ui, labels, main),
@@ -6393,6 +6851,13 @@ fn line_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
                 Lifter::Window if reason.as_str() == INSTANCE_DEVICE_CHANGED_PAUSE_REASON => {
                     labels.card_paused_device_changed.to_owned()
                 }
+                // The Runtime's own pause of a realtime takeover handed over with its battle on
+                // (Runtime 0.12.196, `contracts/scheduling-pause.md:1277-1319` at 51426808): being
+                // operated until the battle is seen over or its deadline, which a `ui` connection
+                // is not told; a person's resume in the ledger window lifts it sooner.
+                Lifter::Window if reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON => {
+                    labels.card_paused_running_out.to_owned()
+                }
                 Lifter::Window => fill(labels.card_paused_other, &[reason.as_str()]),
             };
             if *everyone {
@@ -6564,10 +7029,19 @@ fn reason_words(ui: &Ui, labels: &Labels, class: ReasonClass, why: &str) -> Stri
         ReasonClass::FailureSetAside => labels.card_why_failure_set_aside,
         ReasonClass::AsleepBelowLine => labels.card_why_asleep_below_line,
         ReasonClass::RemedyValueInvalid => labels.card_why_remedy_value_invalid,
-        ReasonClass::PersonRequired => labels.card_why_person_required,
+        // How it is released names the Lab's command only while the console shows how to use
+        // the Lab directly (`Ui::lab_entries_shown`); the console has no button for it.
+        ReasonClass::PersonRequired if ui.lab_entries_shown() => labels.card_why_person_required,
+        ReasonClass::PersonRequired => labels.card_why_person_required_plain,
         ReasonClass::DeviceGroupWait => labels.card_why_device_group_wait,
         // Its end is the row's wake, which follows; its count is never shown.
         ReasonClass::Maintenance => labels.card_why_maintenance,
+        // Runtime 0.12.194 on: it waits until a runner of that kind is attached; which kind, the
+        // row does not say.
+        ReasonClass::RunnerNotAttached => labels.card_why_runner_not_attached,
+        // Runtime 0.12.198 on: no new work goes in anywhere until a volume has space again; which
+        // volume, the ledger window's record of the closing says.
+        ReasonClass::DiskFull => labels.card_why_disk_full,
         ReasonClass::ReasonMissing => {
             let line = format!("the Runtime gave a decision no reason: {why}");
             if ui.model.borrow_mut().first_told(&line) {

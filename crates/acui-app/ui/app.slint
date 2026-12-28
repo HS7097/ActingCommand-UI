@@ -168,7 +168,9 @@ export enum TaskTone { plain, accent, warning }
 // switch here; what its last press came to, red when that failed and amber when it asks to look
 // again. "Release (Checked)" of its held tasks (Runtime 0.12.183): whether it shows, its words
 // (how many it releases when more than one), whether it can be held, and what its last press
-// came to, coloured as a switch's.
+// came to, coloured as a switch's; and (Runtime 0.12.198) in grey that a held task of it is no
+// longer in the catalog in use (`lift-gone`). A task under the account's own line has one too when
+// it is a held task whose package is not known, its press named by its key (`package`).
 export struct TaskRowData {
     heading: string,
     name: string,
@@ -196,6 +198,7 @@ export struct TaskRowData {
     lift-said: string,
     lift-failed: bool,
     lift-warning: bool,
+    lift-gone: string,
 }
 
 // Above the list's rows, in words: what it says instead of them, red or amber when that says a
@@ -204,7 +207,9 @@ export struct TaskRowData {
 // whether the names cannot be read, and whether not every task is listed; whether the account's
 // own line of tasks without a package shows, whether it is open, and whether its note on why goes
 // with it: not when it holds only the Runtime's own reading task, which is no package's on any
-// configuration.
+// configuration. Runtime 0.12.198: while the Runtime's own list of held tasks holds any, in grey that
+// a held row stays after a package changed until its task runs to a result once more
+// (`paused-note`), and that the list was cut (`paused-cut`).
 export struct TaskListData {
     instead: string,
     instead-failed: bool,
@@ -218,6 +223,8 @@ export struct TaskListData {
     fold-shown: bool,
     fold-open: bool,
     fold-note: bool,
+    paused-note: string,
+    paused-cut: string,
 }
 
 // What one line of the Goals tab is: an entry, a group's title, or a note's words.
@@ -354,6 +361,11 @@ export struct GoalRowData {
     bar-blue: float,
     badge: string,
     badge-tone: int,
+    // Workflow #522 BOOK-B5-3: in grey under a need's words, that the evaluation took its holding
+    // from the application's resource book (none otherwise), and what the pointer resting on it
+    // says of that.
+    booked: string,
+    booked-detail: string,
 }
 
 // Around the Goals tab's lines, in words: whether it says what can be changed here (only on a page
@@ -385,6 +397,57 @@ export struct SettingItem {
     name: string,
     value: string,
     note: string,
+}
+
+// Runtime 0.12.197: one line of the adb gate among the developer settings, in words: a program on
+// its list, or one it turned away; in grey what more there is of it; its button's words, where it
+// has one ("remove" of the list's, "let it through" of a refused one's), and whether it can be
+// pressed.
+export struct GateLine {
+    text: string,
+    note: string,
+    button: string,
+    enabled: bool,
+}
+
+// The developer settings' heading and the adb gate in words, while the developer declaration is
+// made (`shown`). The editor of its mode, while it shows: its name, the three modes' words and which
+// is in effect, whether one can be pressed, "back to the file's setting", the grey note; the two that
+// loosen the gate are long presses, with their own words and a grey note beside them of what
+// loosening does (`mode-hold-note`). The editor
+// of its list, while it shows: its name, what it says with no entry or when it does not read,
+// whether it can be changed, "back to the file's setting", the grey note. What the last change of
+// either came to, red when that is a failure. How the gate stands, red when something keeps it, and
+// the caption over the programs it turned away.
+export struct GateData {
+    shown: bool,
+    title: string,
+    mode-shown: bool,
+    mode-name: string,
+    mode-enforce-label: string,
+    mode-observe-label: string,
+    mode-off-label: string,
+    mode-enforce: bool,
+    mode-observe: bool,
+    mode-off: bool,
+    mode-observe-hold-label: string,
+    mode-off-hold-label: string,
+    mode-hold-note: string,
+    mode-can-write: bool,
+    mode-back: bool,
+    mode-note: string,
+    allow-shown: bool,
+    allow-name: string,
+    allow-empty: string,
+    allow-can-write: bool,
+    allow-back: bool,
+    allow-note: string,
+    write-line: string,
+    write-failed: bool,
+    status-title: string,
+    status: string,
+    status-failed: bool,
+    refused-title: string,
 }
 
 // One line of the settings page's table of the instances (#524 509m), in words: a device's own
@@ -728,6 +791,95 @@ export struct RunnerEditData {
     confirm-enabled: bool,
     confirm-off: string,
     close-enabled: bool,
+    // External runners L1: whether it is of an application's Auto Rules (shown there, not on the
+    // Settings page); the caption of its choices (`runner-choices`) and why there are none; the line
+    // under the program's folder (`runner-home-field`, one row while it is asked); after a finished
+    // change, in amber the tasks still paused, and why none can be released now.
+    from-rules: bool,
+    choices-caption: string,
+    choices-note: string,
+    home-note: string,
+    paused: string,
+    paused-note: string,
+}
+
+// External runners E4: a task a finished change names as still paused by its own rule: its
+// application's alias and its task, the keys of its hold; its line; whether the hold can be held;
+// what its last lift came to, red when it failed, amber to look again.
+export struct RunnerPausedView {
+    alias: string,
+    task: string,
+    line: string,
+    enabled: bool,
+    said: string,
+    said-failed: bool,
+    said-warning: bool,
+}
+
+// External runners L1: the section 「外部程序」 of an application's Auto Rules, in words: whether it
+// shows; whether "read again" can be pressed; what the read says, red when it failed, amber when it
+// was not run; that nothing is attached; in amber what of the Runtime was not read; whether the
+// changes show and can be begun now; whether "attach a registered one" can be pressed, and why not.
+export struct RunnersHereData {
+    shown: bool,
+    reread-enabled: bool,
+    status: string,
+    status-failed: bool,
+    status-warning: bool,
+    empty: string,
+    notes: string,
+    edits: bool,
+    edit-enabled: bool,
+    attach-enabled: bool,
+    attach-off: string,
+}
+
+// Workflow #526 standby: the section of an application's rules panel that names the package it
+// rests by, in words, while the panel shows its rules and its Runtime declares the Lab's rows
+// (`actingd-config` 70). Whether it shows; its title, "read again" and whether that can be pressed;
+// what the read says, red when it failed, amber when it was not run; the package in use, and in
+// amber that it is not among those it may name; whether it ever rests under its idle action, amber
+// when it never does; why no package is listed, red when that is a failure, or that none is
+// registered; the switch that lists those it may not name too, whether it shows, is on and can be
+// turned; what of the packages did not read; in amber what "use this" would change of its idle
+// action. Its two buttons, one press each: whether they show, their words, whether each can be
+// pressed, beside each what it does, under it why it is off. While a change runs, since when; what
+// the last one came to, red when it failed, amber when nothing changed, with the Lab's own words.
+export struct StandbyData {
+    shown: bool,
+    title: string,
+    reread-label: string,
+    reread-enabled: bool,
+    status: string,
+    status-failed: bool,
+    status-warning: bool,
+    current: string,
+    current-warning: string,
+    rests: string,
+    rests-warning: bool,
+    empty: string,
+    empty-failed: bool,
+    all-shown: bool,
+    all: bool,
+    all-label: string,
+    all-enabled: bool,
+    notes: string,
+    warn: string,
+    buttons-shown: bool,
+    set-label: string,
+    set-enabled: bool,
+    set-after: string,
+    set-off: string,
+    clear-shown: bool,
+    clear-label: string,
+    clear-enabled: bool,
+    clear-after: string,
+    clear-off: string,
+    progress: string,
+    answer: string,
+    answer-failed: bool,
+    answer-warning: bool,
+    lab: string,
 }
 
 // External runners E3: one folder a declaration names: its name, and its path as picked or typed.
@@ -740,7 +892,8 @@ export struct RunnerFolderView {
 // identifier) and its label and the program's own name and version when the entry writes them;
 // its lines (in effect, program, device access, longest run, files, last run); its health by the
 // check, red when it cannot run or was not checked; whether its every file can be shown, whether
-// it is, and those lines.
+// it is, and those lines. External runners L1: the application it is attached to, its kind and its
+// folder, amber when it is attached to none; empty from a Runtime before them.
 export struct RunnerView {
     runner: string,
     title: string,
@@ -751,10 +904,14 @@ export struct RunnerView {
     files-offered: bool,
     files-open: bool,
     files: string,
+    attached: string,
+    attached-warning: bool,
 }
 
 // #524 509r2: one resource's reading under the live view: its name, how much (or why there is
-// none), its goal, and when it was read; each in the console's words.
+// none), its goal, and when it was read; each in the console's words. Workflow #522 BOOK-B5-1:
+// `book`, what the resource book makes the scheduler read instead, empty where it reads the
+// reading.
 export struct ResourceRowView {
     title: string,
     amount: string,
@@ -762,6 +919,7 @@ export struct ResourceRowView {
     stale: bool,
     faint: bool,
     goal: string,
+    book: string,
     time: string,
 }
 
@@ -863,6 +1021,8 @@ export global Strings {
     in property <string> export-window-day;
     in property <string> export-window-week;
     in property <string> export-open-folder;
+    // Workflow #467 RPT-2: the press that exports the run the selected event names.
+    in property <string> export-run;
     // Workflow #509: the ledger window's left pane, shown on a press.
     in property <string> card-show;
     in property <string> card-hide;
@@ -972,6 +1132,15 @@ export global Strings {
     in property <string> runners-redeclare;
     in property <string> runners-plan;
     in property <string> runners-ack;
+    // External runners L1: the section of an application's Auto Rules, its line under the title,
+    // "attach a registered one", a row's "another folder" and "take off", the program's folder
+    // field's caption, and a paused task's hold.
+    in property <string> runners-here-hint;
+    in property <string> runners-attach;
+    in property <string> runners-move-home;
+    in property <string> runners-detach;
+    in property <string> runners-home;
+    in property <string> runners-lift;
     in property <string> config-file;
     in property <string> start-log;
     // The top bar's way to the settings page and back; the settings page's groups.
@@ -981,6 +1150,13 @@ export global Strings {
     in property <string> settings-advanced;
     in property <string> settings-runtime;
     in property <string> settings-appearance;
+    // Under how the windows look: the developer declaration's switch, in the owner's words, and
+    // the grey line under it.
+    in property <string> developer-declaration;
+    in property <string> developer-note;
+    // Beside it: the agent harness's switch, and the grey line under it.
+    in property <string> agent-harness-declaration;
+    in property <string> agent-harness-note;
     // The title of the workbench's live view, in its right column, and the box beside it that
     // draws the recognition's boxes and the inputs' points on a task's frame.
     in property <string> picture-title;
@@ -1214,6 +1390,15 @@ export component LedgerWindow inherits Window {
     in property <string> export-line;
     in property <bool> export-failed;
     in property <bool> export-open-offered;
+    // Workflow #467 RPT-2: the problem report of the run the selected event names, in the detail
+    // pane: offered while it names one and the root's Lab exports one run; off while any export is
+    // out; the screenshots box the same as the errors view's. The line says which run it exports,
+    // how long it has waited, where the archive is, or why there is none or why the press is not
+    // offered, red when that is a failure; "Open Folder" only beside an archive written.
+    in property <bool> run-export-offered;
+    in property <string> run-export-line;
+    in property <bool> run-export-failed;
+    in property <bool> run-export-open-offered;
     // Set only while the read face is not open — opening (grey), unopened or
     // failed (red): shown where the rows would be, and every control that
     // would query the ledger is off.
@@ -1327,6 +1512,8 @@ export component LedgerWindow inherits Window {
     // that shows the archive in Explorer.
     callback export-report();
     callback open-report-folder();
+    // Workflow #467 RPT-2: the press that asks for a folder and exports the selected event's run.
+    callback export-run();
 
     // The page, and the frame the theme draws round it.
     WindowChrome {
@@ -1986,6 +2173,45 @@ export component LedgerWindow inherits Window {
                                 // turning a long id into a shorter, wrong-looking one.
                                 Text { text: line.value; font-size: Scale.body-font; color: Look.text; overflow: elide; }
                                 Text { text: line.raw; font-size: Scale.grey-font; vertical-alignment: center; color: Look.text-faint; overflow: elide; }
+                            }
+                        }
+                        // Workflow #467 RPT-2: the problem report of the run the selected event
+                        // names. The press asks for a folder first; the box is the errors view's.
+                        // Each on a line of its own: the pane is narrow.
+                        if root.run-export-offered || root.run-export-line != "": VerticalLayout {
+                            spacing: 4px;
+                            vertical-stretch: 0;
+                            if root.run-export-offered: HorizontalLayout {
+                                alignment: start;
+                                SkinButton {
+                                    text: Strings.export-run;
+                                    enabled: root.export-enabled;
+                                    clicked => {
+                                        root.export-run();
+                                    }
+                                }
+                            }
+                            if root.run-export-offered: SkinCheckBox {
+                                text: Strings.export-frames;
+                                enabled: root.export-enabled;
+                                checked <=> root.export-frames;
+                            }
+                            if root.run-export-line != "": HorizontalLayout {
+                                spacing: 6px;
+                                Notice {
+                                    text: root.run-export-line;
+                                    failed: root.run-export-failed;
+                                    font-size: Scale.grey-font;
+                                    vertical-alignment: center;
+                                    min-width: 40px * Scale.factor;
+                                    horizontal-stretch: 1;
+                                }
+                                if root.run-export-open-offered: SkinButton {
+                                    text: Strings.export-open-folder;
+                                    clicked => {
+                                        root.open-report-folder();
+                                    }
+                                }
                             }
                         }
                         // No artifacts on the selected event: the whole block collapses, no blank band.
@@ -3194,6 +3420,41 @@ component TableCell {
     }
 }
 
+// Workflow #522 BOOK-B5-3: a short mark in grey print, as wide as its words, that says what it
+// means to the pointer resting on it in Slint's own Tooltip, as a daily task's phrase does
+// (`SaidPhrase`): on the Goals tab, under a need's words, that the evaluation took the holding
+// from the resource book.
+component GreyMark {
+    in property <string> text;
+    in property <string> detail;
+    horizontal-stretch: 0;
+    min-width: label.preferred-width;
+    min-height: label.preferred-height;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.detail != "" ? root.text + "; " + root.detail : root.text;
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: Scale.grey-font;
+        color: Look.text-caption;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.detail != "": Tooltip {
+        VerticalLayout {
+            padding: 6px;
+            Text {
+                width: 360px * Scale.factor;
+                text: root.detail;
+                font-size: Scale.grey-font;
+                color: Look.text;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 // One line of the daily task list (UI-3f1): a group's title; or a package's switch where it has
 // one (UI-3f2), its name, cut short before its badges are, the badges after it in amber; under it
 // in grey where the switch's state comes from, or that it has none here, which wraps; what its last
@@ -3314,6 +3575,15 @@ component TaskLineView {
             failed: root.line.lift-failed;
             warning: root.line.lift-warning;
         }
+        // Runtime 0.12.198: a held task the catalog in use no longer has, which no press releases.
+        if root.line.lift-gone != "": Text {
+            text: root.line.lift-gone;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
     }
 }
 
@@ -3380,6 +3650,22 @@ component TaskList {
             min-height: self.preferred-height;
             vertical-stretch: 0;
         }
+        if root.data.paused-note != "": Text {
+            text: root.data.paused-note;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
+        if root.data.paused-cut != "": Text {
+            text: root.data.paused-cut;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
         if root.data.fold-shown: HorizontalLayout {
             alignment: start;
             SkinSegment {
@@ -3400,6 +3686,9 @@ component TaskList {
         }
         for item in root.fold-lines: TaskLineView {
             line: item;
+            lift-held => {
+                root.lift-held(item.package);
+            }
         }
         for item in root.rows: TaskLineView {
             line: item;
@@ -4288,6 +4577,17 @@ component GoalLineView {
                 }
             }
         }
+        // Workflow #522 BOOK-B5-3: under the need's words and their bar, the mark of a holding the
+        // evaluation took from the book; on hover, what that means. A layout of its own, packed at
+        // its start, so the mark is as wide as its words and its Tooltip shows over it alone.
+        if root.line.booked != "": HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            GreyMark {
+                text: root.line.booked;
+                detail: root.line.booked-detail;
+            }
+        }
         if root.line.badge != "": Text {
             text: root.line.badge;
             font-size: Scale.grey-font;
@@ -4917,6 +5217,525 @@ component AddHold {
     }
 }
 
+// Workflow #526 standby: the section of an application's rules panel that names the package it
+// rests by (`StandbyData`), under its other rules. Its title and "read again"; what the read says;
+// the package in use and whether the application ever rests; the packages it may name as a list to
+// pick from, a click on one picking it (`AddChoiceView`), and with the switch those it may not in
+// grey with their rule; "use this" and "rest at home", each sent at one press; what the last change
+// came to. Every press is reported to the window; nothing here changes anything by itself.
+component StandbySection {
+    in property <StandbyData> data;
+    in property <[AddChoice]> choices;
+    callback reread();
+    callback picked(string);
+    callback all-toggled(bool);
+    callback set-pressed();
+    callback clear-pressed();
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 0;
+            Text {
+                text: root.data.title;
+                font-size: Scale.body-font;
+                font-weight: 700;
+                color: Look.text;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            SkinButton {
+                text: root.data.reread-label;
+                enabled: root.data.reread-enabled;
+                clicked => {
+                    root.reread();
+                }
+            }
+        }
+        if root.data.status != "": Notice {
+            text: root.data.status;
+            failed: root.data.status-failed;
+            warning: root.data.status-warning;
+        }
+        if root.data.current != "": Notice {
+            text: root.data.current;
+        }
+        if root.data.current-warning != "": Notice {
+            text: root.data.current-warning;
+            warning: true;
+        }
+        if root.data.rests != "": Notice {
+            text: root.data.rests;
+            warning: root.data.rests-warning;
+        }
+        if root.data.empty != "": Notice {
+            text: root.data.empty;
+            failed: root.data.empty-failed;
+        }
+        for item in root.choices: AddChoiceView {
+            choice: item;
+            picked => {
+                root.picked(item.key);
+            }
+        }
+        if root.data.all-shown: HorizontalLayout {
+            alignment: start;
+            SkinCheckBox {
+                text: root.data.all-label;
+                checked: root.data.all;
+                enabled: root.data.all-enabled;
+                toggled => {
+                    root.all-toggled(self.checked);
+                }
+            }
+        }
+        if root.data.notes != "": Notice {
+            text: root.data.notes;
+            font-size: Scale.grey-font;
+        }
+        if root.data.warn != "": Notice {
+            text: root.data.warn;
+            warning: true;
+        }
+        if root.data.buttons-shown: AddPress {
+            label: root.data.set-label;
+            enabled: root.data.set-enabled;
+            after: root.data.set-after;
+            off: root.data.set-off;
+            sent => {
+                root.set-pressed();
+            }
+        }
+        if root.data.clear-shown: AddPress {
+            label: root.data.clear-label;
+            enabled: root.data.clear-enabled;
+            after: root.data.clear-after;
+            off: root.data.clear-off;
+            sent => {
+                root.clear-pressed();
+            }
+        }
+        if root.data.progress != "": Notice {
+            text: root.data.progress;
+        }
+        if root.data.answer != "": Notice {
+            text: root.data.answer;
+            failed: root.data.answer-failed;
+            warning: root.data.answer-warning;
+        }
+        if root.data.lab != "": Notice {
+            text: root.data.lab;
+            font-size: Scale.grey-font;
+        }
+    }
+}
+
+// External runners E3 and L1: the panel of a change of one runner (`RunnerEditData`), on the
+// Settings page above its rows, or in an application's Auto Rules under the section of its runners.
+// Its title and "close"; its note; the declaration and an add's identifier; an update's "new
+// folders"; L1's choices (an add's application, an attach's copy) and the program's folder; one line
+// for each folder the declaration names; "see what it would write" and its answer, in amber what
+// must be read, a restart's command and what it costs, the Lab's own words; after a finished change
+// the tasks still paused, each with its hold; the box that says the amber lines were read; the
+// confirm, held. Every press is reported to the window; nothing here changes anything by itself.
+component RunnerEditPanel {
+    in property <RunnerEditData> data;
+    in property <[RunnerFolderView]> folders;
+    in property <[string]> id-field;
+    in property <[AddChoice]> choices;
+    in property <[string]> home-field;
+    in property <[RunnerPausedView]> paused;
+    callback closed();
+    callback declaration-pick();
+    callback redeclare();
+    callback folder-pick(string);
+    callback folder-edited(string, string);
+    callback id-edited(string);
+    callback choice-picked(string);
+    callback home-pick();
+    callback home-edited(string);
+    callback plan-pressed();
+    callback ack-toggled(bool);
+    callback confirm-held();
+    callback paused-lift(string, string);
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.data.title;
+                font-size: Scale.body-font;
+                font-weight: 700;
+                color: Look.text;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            SkinButton {
+                text: Strings.runners-edit-close;
+                enabled: root.data.close-enabled;
+                clicked => {
+                    root.closed();
+                }
+            }
+        }
+        if root.data.note != "": Notice {
+            text: root.data.note;
+        }
+        if root.data.declaration-shown: HorizontalLayout {
+            spacing: 8px;
+            SkinButton {
+                text: Strings.runners-pick-declaration;
+                enabled: root.data.pick-enabled;
+                clicked => {
+                    root.declaration-pick();
+                }
+            }
+            Notice {
+                text: root.data.declaration;
+                vertical-alignment: center;
+                min-width: 40px * Scale.factor;
+                horizontal-stretch: 1;
+            }
+        }
+        if root.data.declaration-note != "": Notice {
+            text: root.data.declaration-note;
+            failed: root.data.declaration-failed;
+        }
+        // An add's identifier, beside the declaration: empty, the declaration's own; the one it
+        // will be registered by said under it. Its form is the Lab's to judge.
+        for typed in root.id-field: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: Strings.runners-id;
+                font-size: Scale.body-font;
+                color: Look.text;
+                vertical-alignment: center;
+                width: 120px * Scale.factor;
+                overflow: elide;
+            }
+            LineEdit {
+                text: typed;
+                enabled: root.data.pick-enabled;
+                accessible-label: Strings.runners-id;
+                font-size: Scale.body-font;
+                min-width: 160px * Scale.factor;
+                horizontal-stretch: 1;
+                edited(text) => {
+                    root.id-edited(text);
+                }
+            }
+        }
+        if root.data.id-note != "": Notice {
+            text: root.data.id-note;
+        }
+        if root.data.redeclare-offered: HorizontalLayout {
+            alignment: start;
+            SkinButton {
+                text: Strings.runners-redeclare;
+                enabled: root.data.pick-enabled;
+                clicked => {
+                    root.redeclare();
+                }
+            }
+        }
+        // L1: an add's application, or the copy an attach gives this application; a click picks.
+        if root.data.choices-caption != "": Text {
+            text: root.data.choices-caption;
+            font-size: Scale.body-font;
+            color: Look.text;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
+        for item in root.choices: AddChoiceView {
+            choice: item;
+            picked => {
+                root.choice-picked(item.key);
+            }
+        }
+        if root.data.choices-note != "": Notice {
+            text: root.data.choices-note;
+        }
+        // L1: the program's own folder, the copy the application gets: typed, pasted or chosen.
+        for typed in root.home-field: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: Strings.runners-home;
+                font-size: Scale.body-font;
+                color: Look.text;
+                vertical-alignment: center;
+                width: 120px * Scale.factor;
+                overflow: elide;
+            }
+            LineEdit {
+                text: typed;
+                enabled: root.data.pick-enabled;
+                accessible-label: Strings.runners-home;
+                font-size: Scale.body-font;
+                min-width: 160px * Scale.factor;
+                horizontal-stretch: 1;
+                edited(text) => {
+                    root.home-edited(text);
+                }
+            }
+            SkinButton {
+                text: Strings.runners-pick-folder;
+                enabled: root.data.pick-enabled;
+                clicked => {
+                    root.home-pick();
+                }
+            }
+        }
+        if root.data.home-note != "": Notice {
+            text: root.data.home-note;
+        }
+        // One line for each folder the declaration names: its name, its path (typed or pasted),
+        // and its dialog.
+        for folder in root.folders: HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: folder.name;
+                font-size: Scale.body-font;
+                color: Look.text;
+                vertical-alignment: center;
+                width: 120px * Scale.factor;
+                overflow: elide;
+            }
+            LineEdit {
+                text: folder.path;
+                enabled: root.data.pick-enabled;
+                accessible-label: folder.name;
+                font-size: Scale.body-font;
+                min-width: 160px * Scale.factor;
+                horizontal-stretch: 1;
+                edited(text) => {
+                    root.folder-edited(folder.name, text);
+                }
+            }
+            SkinButton {
+                text: Strings.runners-pick-folder;
+                enabled: root.data.pick-enabled;
+                clicked => {
+                    root.folder-pick(folder.name);
+                }
+            }
+        }
+        if root.data.dialog-failed != "": Notice {
+            text: root.data.dialog-failed;
+            failed: true;
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            SkinButton {
+                text: Strings.runners-plan;
+                enabled: root.data.plan-enabled;
+                clicked => {
+                    root.plan-pressed();
+                }
+            }
+            Notice {
+                text: root.data.plan-off;
+                vertical-alignment: center;
+                min-width: 40px * Scale.factor;
+                horizontal-stretch: 1;
+            }
+        }
+        if root.data.progress != "": Notice {
+            text: root.data.progress;
+        }
+        if root.data.answer != "": Notice {
+            text: root.data.answer;
+            failed: root.data.answer-failed;
+            warning: root.data.answer-warning;
+        }
+        if root.data.amber != "": Notice {
+            text: root.data.amber;
+            warning: true;
+        }
+        // Only a restart takes it: the Lab's command, which the console never runs, to copy, and
+        // what a restart costs.
+        if root.data.restart != "": LineEdit {
+            text: root.data.restart;
+            read-only: true;
+            font-size: Scale.body-font;
+            min-width: 160px * Scale.factor;
+        }
+        if root.data.restart-warning != "": Notice {
+            text: root.data.restart-warning;
+            warning: true;
+        }
+        if root.data.lab != "": Notice {
+            text: root.data.lab;
+            font-size: Scale.grey-font;
+        }
+        // External runners E4: the tasks their own rule keeps paused over a runner, each with the
+        // same "release (checked)" as the daily task list's.
+        if root.data.paused != "": Notice {
+            text: root.data.paused;
+            warning: true;
+        }
+        if root.data.paused-note != "": Notice {
+            text: root.data.paused-note;
+        }
+        for item in root.paused: VerticalLayout {
+            spacing: 4px;
+            vertical-stretch: 0;
+            AddHold {
+                label: Strings.runners-lift;
+                enabled: item.enabled;
+                after: item.line;
+                off: "";
+                held => {
+                    root.paused-lift(item.alias, item.task);
+                }
+            }
+            if item.said != "": Notice {
+                text: item.said;
+                failed: item.said-failed;
+                warning: item.said-warning;
+            }
+        }
+        if root.data.ack-shown: HorizontalLayout {
+            alignment: start;
+            SkinCheckBox {
+                text: Strings.runners-ack;
+                checked: root.data.ack;
+                enabled: root.data.close-enabled;
+                toggled => {
+                    root.ack-toggled(self.checked);
+                }
+            }
+        }
+        AddHold {
+            label: root.data.confirm-label;
+            enabled: root.data.confirm-enabled;
+            after: "";
+            off: root.data.confirm-off;
+            held => {
+                root.confirm-held();
+            }
+        }
+    }
+}
+
+// External runners L1: the section 「外部程序」 of an application's Auto Rules (`RunnersHereData`),
+// under its other rules: its title and "read again"; its line; what the read says; in amber what of
+// the Runtime was not read; each runner attached to the application with where it belongs, its
+// lines and its health, "another folder" and "take off"; that none is; "attach a registered one" and
+// why it is off. The panel of a change begun here shows under it. Every press is reported to the
+// window; nothing here changes anything by itself.
+component RunnersHereSection {
+    in property <RunnersHereData> data;
+    in property <[RunnerView]> rows;
+    callback reread();
+    callback attach-pressed();
+    callback home-pressed(string);
+    callback detach-pressed(string);
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 0;
+            Text {
+                text: Strings.runners-title;
+                font-size: Scale.body-font;
+                font-weight: 700;
+                color: Look.text;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+                horizontal-stretch: 1;
+            }
+            SkinButton {
+                text: Strings.runners-reread;
+                enabled: root.data.reread-enabled;
+                clicked => {
+                    root.reread();
+                }
+            }
+        }
+        Text {
+            text: Strings.runners-here-hint;
+            font-size: Scale.grey-font;
+            color: Look.text-caption;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            vertical-stretch: 0;
+        }
+        if root.data.status != "": Notice {
+            text: root.data.status;
+            failed: root.data.status-failed;
+            warning: root.data.status-warning;
+        }
+        if root.data.notes != "": Notice {
+            text: root.data.notes;
+            warning: true;
+        }
+        for runner in root.rows: VerticalLayout {
+            spacing: 4px;
+            vertical-stretch: 0;
+            Text {
+                text: runner.subtitle != "" ? runner.title + " · " + runner.subtitle : runner.title;
+                font-size: Scale.body-font;
+                font-weight: 700;
+                color: Look.text;
+                wrap: word-wrap;
+                min-height: self.preferred-height;
+                vertical-stretch: 0;
+            }
+            if runner.attached != "": Notice {
+                text: runner.attached;
+                warning: runner.attached-warning;
+            }
+            Notice {
+                text: runner.lines;
+            }
+            Notice {
+                text: runner.health;
+                failed: runner.health-failed;
+            }
+            if root.data.edits: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                vertical-stretch: 0;
+                SkinButton {
+                    text: Strings.runners-move-home;
+                    enabled: root.data.edit-enabled;
+                    clicked => {
+                        root.home-pressed(runner.runner);
+                    }
+                }
+                SkinButton {
+                    text: Strings.runners-detach;
+                    enabled: root.data.edit-enabled;
+                    clicked => {
+                        root.detach-pressed(runner.runner);
+                    }
+                }
+            }
+        }
+        if root.data.empty != "": Notice {
+            text: root.data.empty;
+        }
+        if root.data.edits: AddPress {
+            label: Strings.runners-attach;
+            enabled: root.data.attach-enabled;
+            after: "";
+            off: root.data.attach-off;
+            sent => {
+                root.attach-pressed();
+            }
+        }
+    }
+}
+
 // The panel "add an instance" (Workflow #492 C2, D2, E2). At its top its title, "read again" while no
 // read and no run is out, and "close"; under them what the reads say, which way an add would go,
 // and the first prerequisite not met with which operation it names and where to look. Then the
@@ -5242,6 +6061,8 @@ component AddInstancePanel {
 // Closing it ends the program.
 // #524 509r2: an instance's resource readings, one line each: its name, how much, its goal and
 // when it was read, in columns of their own widths from the left, the rest of the line left blank.
+// Workflow #522 BOOK-B5-1: before the time, on a pool's line the book has a word on, what the
+// scheduler reads instead, in grey.
 component ResourceRows {
     in property <[ResourceRowView]> rows;
     VerticalLayout {
@@ -5271,6 +6092,13 @@ component ResourceRows {
                 color: Look.text-secondary;
                 overflow: elide;
                 vertical-alignment: center;
+            }
+            if row.book != "": Text {
+                text: row.book;
+                font-size: Scale.grey-font;
+                color: Look.text-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
             }
             Text {
                 text: row.time;
@@ -5342,6 +6170,13 @@ component ResourceTile inherits Rectangle {
                 text: row.amount;
                 font-size: Scale.body-font;
                 color: row.stale ? Severity.warning : row.faint ? Look.text-secondary : Look.text;
+                overflow: elide;
+            }
+            // Workflow #522 BOOK-B5-1: what the scheduler reads instead, under the amount.
+            if row.book != "": Text {
+                text: row.book;
+                font-size: Scale.grey-font;
+                color: Look.text-secondary;
                 overflow: elide;
             }
         }
@@ -5625,6 +6460,11 @@ export component WorkbenchWindow inherits Window {
     // What the rules panel's field of how long its account has no task before it rests at home
     // holds, both ways: what is typed, else the value in effect in whole minutes.
     in-out property <string> rest-gap-text;
+    // Workflow #526 standby: under the rules panel's rules, while it shows them and the Runtime
+    // declares the Lab's rows, the section that names the package the application rests by, in
+    // words, and the packages to pick from.
+    in property <StandbyData> standby;
+    in property <[AddChoice]> standby-choices;
     // The Runtime's configuration file an instance is added to by hand,
     // selectable so it can be copied; or why there is none.
     in property <string> config-path;
@@ -5654,6 +6494,16 @@ export component WorkbenchWindow inherits Window {
     in property <[RunnerFolderView]> runner-folders;
     // An add's identifier field: one row, its text as typed; none for another change.
     in property <[string]> runner-id-field;
+    // External runners L1: the panel's choices (an add's application, an attach's copy), its
+    // program's folder field (one row while asked, its text as typed), and after a finished change
+    // the tasks still paused, each with its hold.
+    in property <[AddChoice]> runner-choices;
+    in property <[string]> runner-home-field;
+    in property <[RunnerPausedView]> runner-paused;
+    // External runners L1: under the rules panel's rules, while it shows them and the Runtime
+    // declares the revision, the section of the runners attached to its application, and its rows.
+    in property <RunnersHereData> runners-here;
+    in property <[RunnerView]> runners-here-rows;
     // Under how the windows look: the installation folder this console's paths come
     // from, if any, and the settings file the three boxes there save to, in one plain line.
     in property <string> place-note;
@@ -5695,6 +6545,13 @@ export component WorkbenchWindow inherits Window {
     in property <bool> evidence-writable;
     in property <bool> evidence-ready;
     in property <[SettingItem]> advanced-settings-after;
+    // Runtime 0.12.197: after them, only while the developer declaration is made, the developer
+    // settings: the rows of that tier, then the adb gate (`GateData`), the programs on its list and
+    // those it turned away.
+    in property <[SettingItem]> developer-settings;
+    in property <GateData> gate;
+    in property <[GateLine]> gate-allow;
+    in property <[GateLine]> gate-refused;
     // Before them all, the table of the instances (#524 509m), as the newest fact snapshot and
     // `Status` have them, with what the presses left; none while there is none.
     in property <[InstanceRowItem]> instance-rows;
@@ -5722,6 +6579,8 @@ export component WorkbenchWindow inherits Window {
     // why it may not work, amber; or, grey, that it is read again when the page is next
     // gone to.
     in property <SettingItem> autostart;
+    // Whether the root holds the Lab's entries for agents (MCP), as `op status` says; only shown.
+    in property <SettingItem> lab-entries;
     in property <string> autostart-problem;
     in property <bool> autostart-failed;
     in property <bool> autostart-warning;
@@ -5730,6 +6589,10 @@ export component WorkbenchWindow inherits Window {
     in-out property <int> language-index <=> language-box.current-index;
     in-out property <int> theme-index <=> theme-box.current-index;
     in-out property <int> scheme-index <=> scheme-box.current-index;
+    // The developer declaration's switch on the settings page, as it stands.
+    in-out property <bool> developer-declared <=> developer-box.checked;
+    // The agent harness's switch beside it, as it stands.
+    in-out property <bool> agent-harness-declared <=> harness-box.checked;
 
     callback page-picked(WorkbenchPage);
     // By the card's alias: the card picked, and its own "pause this account" and "resume this
@@ -5819,6 +6682,13 @@ export component WorkbenchWindow inherits Window {
     callback rest-gap-back-to-file();
     callback start-picked(bool);
     callback start-back-to-file();
+    // Workflow #526 standby: the section's "read again", a package picked (its id), the switch that
+    // lists those it may not name too, "use this standby package" and "rest at home".
+    callback standby-reread();
+    callback standby-picked(string);
+    callback standby-all-toggled(bool);
+    callback standby-set-pressed();
+    callback standby-clear-pressed();
     callback start-runtime();
     callback pause-all();
     callback resume-all();
@@ -5833,6 +6703,16 @@ export component WorkbenchWindow inherits Window {
     callback concurrency-back-to-file();
     callback evidence-edited(string);
     callback evidence-save();
+    // The adb gate's mode picked, by its place among the three (enforce, observe, off), and its
+    // "back to the file's setting"; a program's "remove" from the list, by its index there, and the
+    // list's "back to the file's setting"; a refused program's "let it through", by its row's index.
+    callback gate-mode-picked(int);
+    // A mode that loosens the gate, held: observe (1) or off (2).
+    callback gate-mode-held(int);
+    callback gate-mode-back();
+    callback gate-allow-remove(int);
+    callback gate-allow-back();
+    callback gate-allow-add(int);
     // A device's group, by the device it names: a box picked, at its choice's index; "apply";
     // the question's box, "apply both" and "cancel"; "use the file's value" of the touch row
     // (true) or of the capture row.
@@ -5884,10 +6764,24 @@ export component WorkbenchWindow inherits Window {
     callback runners-plan-pressed();
     callback runners-ack-toggled(bool);
     callback runners-confirm-held();
+    // External runners L1: the section's "attach a registered one", a row's "another folder" and
+    // "take off" (its identifier); a choice picked (its key); the folder field's "choose" and its
+    // text as typed; a paused task's hold (its application's alias, its task).
+    callback runners-attach-pressed();
+    callback runners-home-pressed(string);
+    callback runners-detach-pressed(string);
+    callback runners-choice-picked(string);
+    callback runners-home-pick();
+    callback runners-home-edited(string);
+    callback runners-paused-lift(string, string);
     callback text-size-changed(int);
     callback language-changed(int);
     callback theme-changed(int);
     callback color-scheme-changed(int);
+    // The developer declaration's switch turned, to on or off.
+    callback developer-toggled(bool);
+    // The agent harness's switch turned, to on or off.
+    callback agent-harness-toggled(bool);
     // #524 509o: a look picked on the top bar's choice card, by its place there.
     callback color-scheme-picked(int);
     // #524 509s: a background picture asked for on the choice card, or the gradient again; and
@@ -6789,6 +7683,94 @@ export component WorkbenchWindow inherits Window {
                                             root.start-back-to-file();
                                         }
                                     }
+                                    // Workflow #526 standby: under its rules, the package the
+                                    // application rests by, while the panel shows them and the
+                                    // Runtime declares the Lab's rows.
+                                    if root.picture-tab && root.rescue.rules-open && root.standby.shown: StandbySection {
+                                        data: root.standby;
+                                        choices: root.standby-choices;
+                                        reread => {
+                                            root.standby-reread();
+                                        }
+                                        picked(key) => {
+                                            root.standby-picked(key);
+                                        }
+                                        all-toggled(on) => {
+                                            root.standby-all-toggled(on);
+                                        }
+                                        set-pressed => {
+                                            root.standby-set-pressed();
+                                        }
+                                        clear-pressed => {
+                                            root.standby-clear-pressed();
+                                        }
+                                    }
+                                    // External runners L1: under them, the runners attached to
+                                    // the application, while the Runtime declares the revision,
+                                    // and under it the panel of a change begun there.
+                                    if root.picture-tab && root.rescue.rules-open && root.runners-here.shown: RunnersHereSection {
+                                        data: root.runners-here;
+                                        rows: root.runners-here-rows;
+                                        reread => {
+                                            root.runners-reread();
+                                        }
+                                        attach-pressed => {
+                                            root.runners-attach-pressed();
+                                        }
+                                        home-pressed(runner) => {
+                                            root.runners-home-pressed(runner);
+                                        }
+                                        detach-pressed(runner) => {
+                                            root.runners-detach-pressed(runner);
+                                        }
+                                    }
+                                    if root.picture-tab && root.rescue.rules-open && root.runners-here.shown && root.runner-edit.shown && root.runner-edit.from-rules: RunnerEditPanel {
+                                        data: root.runner-edit;
+                                        folders: root.runner-folders;
+                                        id-field: root.runner-id-field;
+                                        choices: root.runner-choices;
+                                        home-field: root.runner-home-field;
+                                        paused: root.runner-paused;
+                                        closed => {
+                                            root.runners-edit-closed();
+                                        }
+                                        declaration-pick => {
+                                            root.runners-declaration-pick();
+                                        }
+                                        redeclare => {
+                                            root.runners-redeclare();
+                                        }
+                                        folder-pick(name) => {
+                                            root.runners-folder-pick(name);
+                                        }
+                                        folder-edited(name, text) => {
+                                            root.runners-folder-edited(name, text);
+                                        }
+                                        id-edited(text) => {
+                                            root.runners-id-edited(text);
+                                        }
+                                        choice-picked(key) => {
+                                            root.runners-choice-picked(key);
+                                        }
+                                        home-pick => {
+                                            root.runners-home-pick();
+                                        }
+                                        home-edited(text) => {
+                                            root.runners-home-edited(text);
+                                        }
+                                        plan-pressed => {
+                                            root.runners-plan-pressed();
+                                        }
+                                        ack-toggled(ticked) => {
+                                            root.runners-ack-toggled(ticked);
+                                        }
+                                        confirm-held => {
+                                            root.runners-confirm-held();
+                                        }
+                                        paused-lift(alias, task) => {
+                                            root.runners-paused-lift(alias, task);
+                                        }
+                                    }
                                     if root.picture-tab && root.rescue.rules-open: Rectangle {
                                         vertical-stretch: 1;
                                     }
@@ -7439,6 +8421,205 @@ export component WorkbenchWindow inherits Window {
                                     for item in root.advanced-settings-after: SettingLine {
                                         setting: item;
                                     }
+                                    // Runtime 0.12.197: the developer settings, only while the
+                                    // developer declaration is made: the rows of that tier, the adb
+                                    // gate's mode and list laid out as SettingLines with their
+                                    // presses where the value is, what the last change came to,
+                                    // how the gate stands and whom it turned away.
+                                    if root.gate.shown: CardTitle {
+                                        text: root.gate.title;
+                                    }
+                                    if root.gate.shown: VerticalLayout {
+                                        spacing: 6px;
+                                        vertical-stretch: 0;
+                                        for item in root.developer-settings: SettingLine {
+                                            setting: item;
+                                        }
+                                        if root.gate.mode-shown: VerticalLayout {
+                                            spacing: 2px;
+                                            vertical-stretch: 0;
+                                            HorizontalLayout {
+                                                spacing: 12px;
+                                                Text {
+                                                    text: root.gate.mode-name;
+                                                    font-size: Scale.body-font;
+                                                    color: Look.text;
+                                                    wrap: word-wrap;
+                                                    vertical-alignment: center;
+                                                    width: 240px * Scale.factor;
+                                                    min-height: self.preferred-height;
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    horizontal-stretch: 1;
+                                                    SkinSegment {
+                                                        label: root.gate.mode-enforce-label;
+                                                        selected: root.gate.mode-enforce;
+                                                        enabled: root.gate.mode-can-write;
+                                                        clicked => {
+                                                            root.gate-mode-picked(0);
+                                                        }
+                                                    }
+                                                    // The two that loosen the gate are held, not
+                                                    // clicked, as the console's other consequential
+                                                    // presses; the one in effect shows as chosen.
+                                                    if root.gate.mode-observe: SkinSegment {
+                                                        label: root.gate.mode-observe-label;
+                                                        selected: true;
+                                                        enabled: root.gate.mode-can-write;
+                                                    }
+                                                    if !root.gate.mode-observe: HoldButton {
+                                                        text: root.gate.mode-observe-hold-label;
+                                                        enabled: root.gate.mode-can-write;
+                                                        held => {
+                                                            root.gate-mode-held(1);
+                                                        }
+                                                    }
+                                                    if root.gate.mode-off: SkinSegment {
+                                                        label: root.gate.mode-off-label;
+                                                        selected: true;
+                                                        enabled: root.gate.mode-can-write;
+                                                    }
+                                                    if !root.gate.mode-off: HoldButton {
+                                                        text: root.gate.mode-off-hold-label;
+                                                        enabled: root.gate.mode-can-write;
+                                                        held => {
+                                                            root.gate-mode-held(2);
+                                                        }
+                                                    }
+                                                    if root.gate.mode-back: SkinButton {
+                                                        text: Strings.back-to-file;
+                                                        enabled: root.gate.mode-can-write;
+                                                        clicked => {
+                                                            root.gate-mode-back();
+                                                        }
+                                                    }
+                                                    // Beside them, what loosening the gate does.
+                                                    Text {
+                                                        text: root.gate.mode-hold-note;
+                                                        font-size: Scale.grey-font;
+                                                        color: Look.text-caption;
+                                                        wrap: word-wrap;
+                                                        vertical-alignment: center;
+                                                        horizontal-stretch: 1;
+                                                        min-height: self.preferred-height;
+                                                    }
+                                                }
+                                            }
+                                            Notice {
+                                                text: root.gate.mode-note;
+                                                font-size: Scale.grey-font;
+                                            }
+                                        }
+                                        if root.gate.allow-shown: VerticalLayout {
+                                            spacing: 2px;
+                                            vertical-stretch: 0;
+                                            HorizontalLayout {
+                                                spacing: 12px;
+                                                Text {
+                                                    text: root.gate.allow-name;
+                                                    font-size: Scale.body-font;
+                                                    color: Look.text;
+                                                    wrap: word-wrap;
+                                                    width: 240px * Scale.factor;
+                                                    min-height: self.preferred-height;
+                                                }
+                                                VerticalLayout {
+                                                    spacing: 4px;
+                                                    horizontal-stretch: 1;
+                                                    if root.gate.allow-empty != "": Text {
+                                                        text: root.gate.allow-empty;
+                                                        font-size: Scale.body-font;
+                                                        font-weight: 700;
+                                                        color: Look.text;
+                                                        wrap: word-wrap;
+                                                        min-height: self.preferred-height;
+                                                    }
+                                                    for entry[index] in root.gate-allow: HorizontalLayout {
+                                                        spacing: 6px;
+                                                        Text {
+                                                            text: entry.text;
+                                                            font-size: Scale.body-font;
+                                                            color: Look.text;
+                                                            wrap: word-wrap;
+                                                            vertical-alignment: center;
+                                                            min-width: 40px * Scale.factor;
+                                                            min-height: self.preferred-height;
+                                                            horizontal-stretch: 1;
+                                                        }
+                                                        if entry.button != "": SkinButton {
+                                                            text: entry.button;
+                                                            enabled: entry.enabled;
+                                                            clicked => {
+                                                                root.gate-allow-remove(index);
+                                                            }
+                                                        }
+                                                    }
+                                                    if root.gate.allow-back: HorizontalLayout {
+                                                        spacing: 6px;
+                                                        SkinButton {
+                                                            text: Strings.back-to-file;
+                                                            enabled: root.gate.allow-can-write;
+                                                            clicked => {
+                                                                root.gate-allow-back();
+                                                            }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                }
+                                            }
+                                            Notice {
+                                                text: root.gate.allow-note;
+                                                font-size: Scale.grey-font;
+                                            }
+                                        }
+                                        if root.gate.write-line != "": Notice {
+                                            text: root.gate.write-line;
+                                            failed: root.gate.write-failed;
+                                        }
+                                        Text {
+                                            text: root.gate.status-title;
+                                            font-size: Scale.body-font;
+                                            font-weight: 700;
+                                            color: Look.text;
+                                            wrap: word-wrap;
+                                            min-height: self.preferred-height;
+                                        }
+                                        Notice {
+                                            text: root.gate.status;
+                                            warning: root.gate.status-failed;
+                                        }
+                                        if root.gate-refused.length > 0: Caption {
+                                            text: root.gate.refused-title;
+                                        }
+                                        for refused[index] in root.gate-refused: VerticalLayout {
+                                            spacing: 2px;
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                Text {
+                                                    text: refused.text;
+                                                    font-size: Scale.body-font;
+                                                    color: Look.text;
+                                                    wrap: word-wrap;
+                                                    vertical-alignment: center;
+                                                    min-width: 40px * Scale.factor;
+                                                    min-height: self.preferred-height;
+                                                    horizontal-stretch: 1;
+                                                }
+                                                if refused.button != "": SkinButton {
+                                                    text: refused.button;
+                                                    enabled: refused.enabled;
+                                                    clicked => {
+                                                        root.gate-allow-add(index);
+                                                    }
+                                                }
+                                            }
+                                            Notice {
+                                                text: refused.note;
+                                                font-size: Scale.grey-font;
+                                            }
+                                        }
+                                    }
                                     HorizontalLayout {
                                         spacing: 14px;
                                         Caption { text: Strings.config-file; }
@@ -7483,6 +8664,9 @@ export component WorkbenchWindow inherits Window {
                                         text: root.autostart-problem;
                                         failed: root.autostart-failed;
                                         warning: root.autostart-warning;
+                                    }
+                                    SettingLine {
+                                        setting: root.lab-entries;
                                     }
                                 }
                             }
@@ -7552,192 +8736,55 @@ export component WorkbenchWindow inherits Window {
                                         text: root.runners.edits-note;
                                         font-size: Scale.grey-font;
                                     }
-                                    // External runners E3: the panel of a change of one runner,
-                                    // above the rows: the declaration and its folders, "see what
-                                    // it would write" and its answer, what must be read in amber,
-                                    // and the confirm, held.
-                                    if root.runner-edit.shown: VerticalLayout {
-                                        spacing: 6px;
-                                        vertical-stretch: 0;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: root.runner-edit.title;
-                                                font-size: Scale.body-font;
-                                                font-weight: 700;
-                                                color: Look.text;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                                min-width: 0px;
-                                                horizontal-stretch: 1;
-                                            }
-                                            SkinButton {
-                                                text: Strings.runners-edit-close;
-                                                enabled: root.runner-edit.close-enabled;
-                                                clicked => {
-                                                    root.runners-edit-closed();
-                                                }
-                                            }
+                                    // External runners E3: the panel of a change of one runner begun here,
+                                    // above the rows: the declaration and its folders, L1's application and
+                                    // the program's folder, "see what it would write" and its answer, what
+                                    // must be read in amber, the tasks still paused, and the confirm, held.
+                                    if root.runner-edit.shown && !root.runner-edit.from-rules: RunnerEditPanel {
+                                        data: root.runner-edit;
+                                        folders: root.runner-folders;
+                                        id-field: root.runner-id-field;
+                                        choices: root.runner-choices;
+                                        home-field: root.runner-home-field;
+                                        paused: root.runner-paused;
+                                        closed => {
+                                            root.runners-edit-closed();
                                         }
-                                        if root.runner-edit.note != "": Notice {
-                                            text: root.runner-edit.note;
+                                        declaration-pick => {
+                                            root.runners-declaration-pick();
                                         }
-                                        if root.runner-edit.declaration-shown: HorizontalLayout {
-                                            spacing: 8px;
-                                            SkinButton {
-                                                text: Strings.runners-pick-declaration;
-                                                enabled: root.runner-edit.pick-enabled;
-                                                clicked => {
-                                                    root.runners-declaration-pick();
-                                                }
-                                            }
-                                            Notice {
-                                                text: root.runner-edit.declaration;
-                                                vertical-alignment: center;
-                                                min-width: 40px * Scale.factor;
-                                                horizontal-stretch: 1;
-                                            }
+                                        redeclare => {
+                                            root.runners-redeclare();
                                         }
-                                        if root.runner-edit.declaration-note != "": Notice {
-                                            text: root.runner-edit.declaration-note;
-                                            failed: root.runner-edit.declaration-failed;
+                                        folder-pick(name) => {
+                                            root.runners-folder-pick(name);
                                         }
-                                        // An add's identifier, beside the declaration: empty,
-                                        // the declaration's own; the one it will be registered by
-                                        // said under it. Its form is the Lab's to judge.
-                                        for typed in root.runner-id-field: HorizontalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: Strings.runners-id;
-                                                font-size: Scale.body-font;
-                                                color: Look.text;
-                                                vertical-alignment: center;
-                                                width: 120px * Scale.factor;
-                                                overflow: elide;
-                                            }
-                                            LineEdit {
-                                                text: typed;
-                                                enabled: root.runner-edit.pick-enabled;
-                                                accessible-label: Strings.runners-id;
-                                                font-size: Scale.body-font;
-                                                min-width: 160px * Scale.factor;
-                                                horizontal-stretch: 1;
-                                                edited(text) => {
-                                                    root.runners-id-edited(text);
-                                                }
-                                            }
+                                        folder-edited(name, text) => {
+                                            root.runners-folder-edited(name, text);
                                         }
-                                        if root.runner-edit.id-note != "": Notice {
-                                            text: root.runner-edit.id-note;
+                                        id-edited(text) => {
+                                            root.runners-id-edited(text);
                                         }
-                                        if root.runner-edit.redeclare-offered: HorizontalLayout {
-                                            alignment: start;
-                                            SkinButton {
-                                                text: Strings.runners-redeclare;
-                                                enabled: root.runner-edit.pick-enabled;
-                                                clicked => {
-                                                    root.runners-redeclare();
-                                                }
-                                            }
+                                        choice-picked(key) => {
+                                            root.runners-choice-picked(key);
                                         }
-                                        // One line for each folder the declaration names: its
-                                        // name, its path (typed or pasted), and its dialog.
-                                        for folder in root.runner-folders: HorizontalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: folder.name;
-                                                font-size: Scale.body-font;
-                                                color: Look.text;
-                                                vertical-alignment: center;
-                                                width: 120px * Scale.factor;
-                                                overflow: elide;
-                                            }
-                                            LineEdit {
-                                                text: folder.path;
-                                                enabled: root.runner-edit.pick-enabled;
-                                                accessible-label: folder.name;
-                                                font-size: Scale.body-font;
-                                                min-width: 160px * Scale.factor;
-                                                horizontal-stretch: 1;
-                                                edited(text) => {
-                                                    root.runners-folder-edited(folder.name, text);
-                                                }
-                                            }
-                                            SkinButton {
-                                                text: Strings.runners-pick-folder;
-                                                enabled: root.runner-edit.pick-enabled;
-                                                clicked => {
-                                                    root.runners-folder-pick(folder.name);
-                                                }
-                                            }
+                                        home-pick => {
+                                            root.runners-home-pick();
                                         }
-                                        if root.runner-edit.dialog-failed != "": Notice {
-                                            text: root.runner-edit.dialog-failed;
-                                            failed: true;
+                                        home-edited(text) => {
+                                            root.runners-home-edited(text);
                                         }
-                                        HorizontalLayout {
-                                            spacing: 12px;
-                                            SkinButton {
-                                                text: Strings.runners-plan;
-                                                enabled: root.runner-edit.plan-enabled;
-                                                clicked => {
-                                                    root.runners-plan-pressed();
-                                                }
-                                            }
-                                            Notice {
-                                                text: root.runner-edit.plan-off;
-                                                vertical-alignment: center;
-                                                min-width: 40px * Scale.factor;
-                                                horizontal-stretch: 1;
-                                            }
+                                        plan-pressed => {
+                                            root.runners-plan-pressed();
                                         }
-                                        if root.runner-edit.progress != "": Notice {
-                                            text: root.runner-edit.progress;
+                                        ack-toggled(ticked) => {
+                                            root.runners-ack-toggled(ticked);
                                         }
-                                        if root.runner-edit.answer != "": Notice {
-                                            text: root.runner-edit.answer;
-                                            failed: root.runner-edit.answer-failed;
-                                            warning: root.runner-edit.answer-warning;
+                                        confirm-held => {
+                                            root.runners-confirm-held();
                                         }
-                                        if root.runner-edit.amber != "": Notice {
-                                            text: root.runner-edit.amber;
-                                            warning: true;
-                                        }
-                                        // Only a restart takes it: the Lab's command, which the
-                                        // console never runs, to copy, and what a restart costs.
-                                        if root.runner-edit.restart != "": LineEdit {
-                                            text: root.runner-edit.restart;
-                                            read-only: true;
-                                            font-size: Scale.body-font;
-                                            min-width: 160px * Scale.factor;
-                                        }
-                                        if root.runner-edit.restart-warning != "": Notice {
-                                            text: root.runner-edit.restart-warning;
-                                            warning: true;
-                                        }
-                                        if root.runner-edit.lab != "": Notice {
-                                            text: root.runner-edit.lab;
-                                            font-size: Scale.grey-font;
-                                        }
-                                        if root.runner-edit.ack-shown: HorizontalLayout {
-                                            alignment: start;
-                                            SkinCheckBox {
-                                                text: Strings.runners-ack;
-                                                checked: root.runner-edit.ack;
-                                                enabled: root.runner-edit.close-enabled;
-                                                toggled => {
-                                                    root.runners-ack-toggled(self.checked);
-                                                }
-                                            }
-                                        }
-                                        AddHold {
-                                            label: root.runner-edit.confirm-label;
-                                            enabled: root.runner-edit.confirm-enabled;
-                                            after: "";
-                                            off: root.runner-edit.confirm-off;
-                                            held => {
-                                                root.runners-confirm-held();
-                                            }
+                                        paused-lift(alias, task) => {
+                                            root.runners-paused-lift(alias, task);
                                         }
                                     }
                                     for runner in root.runner-rows: VerticalLayout {
@@ -7751,6 +8798,12 @@ export component WorkbenchWindow inherits Window {
                                             wrap: word-wrap;
                                             min-height: self.preferred-height;
                                             vertical-stretch: 0;
+                                        }
+                                        // External runners L1: the application it is attached
+                                        // to, or none, in amber.
+                                        if runner.attached != "": Notice {
+                                            text: runner.attached;
+                                            warning: runner.attached-warning;
                                         }
                                         Notice {
                                             text: runner.lines;
@@ -7850,6 +8903,39 @@ export component WorkbenchWindow inherits Window {
                                                 root.color-scheme-changed(self.current-index);
                                             }
                                         }
+                                    }
+                                    // The developer declaration, in the owner's words: a gate only.
+                                    // Declared, the switches only a developer should see show
+                                    // (`Ui::developer_switches_shown`): since Runtime 0.12.197 the developer settings above.
+                                    // Never built by `if`, so the window's alias to its tick holds.
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        developer-box := SkinCheckBox {
+                                            text: Strings.developer-declaration;
+                                            toggled => {
+                                                root.developer-toggled(self.checked);
+                                            }
+                                        }
+                                    }
+                                    Notice {
+                                        text: Strings.developer-note;
+                                        font-size: Scale.grey-font;
+                                    }
+                                    // The agent harness: with the developer declaration, the gate
+                                    // of the Lab's command lines the console shows a person
+                                    // (`Ui::lab_entries_shown`). Never built by `if`, as above.
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        harness-box := SkinCheckBox {
+                                            text: Strings.agent-harness-declaration;
+                                            toggled => {
+                                                root.agent-harness-toggled(self.checked);
+                                            }
+                                        }
+                                    }
+                                    Notice {
+                                        text: Strings.agent-harness-note;
+                                        font-size: Scale.grey-font;
                                     }
                                     if root.place-note != "": Notice {
                                         text: root.place-note;

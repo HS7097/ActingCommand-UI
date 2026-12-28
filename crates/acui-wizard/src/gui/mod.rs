@@ -3,7 +3,10 @@
 //! uses too. The pages only gather choices and run read-only checks (the install set, the
 //! folder, MuMu, the other ActingCommand and the phones); nothing is written before "Install" on
 //! page 10 but the device bridge the phone page lays into the install folder to find the phones
-//! with (`acui_wizard::pre_lay_tools`, said on that page and kept by the install), and then
+//! with (`acui_wizard::pre_lay_tools`, said on that page and kept by the install), or the same
+//! Tools the options page lays there to ask the set's Lab whether it can leave the Lab's entries
+//! out when neither the developer declaration nor the agent harness is ticked
+//! (`acui_wizard::lab_entry`; a Lab that cannot keeps the confirm page shut, saying so), and then
 //! `acui_wizard::install` does it all on a worker thread, step by step. What the usage page
 //! ticks decides the pages after the games: without MuMu, the emulator page is passed by and
 //! MuMu is not looked for; without Android phones, the phone page; with neither, the instance
@@ -43,18 +46,19 @@ use acui_wizard::config::{
 };
 use acui_wizard::devices::{self, row_use, Asked, DeviceRow, RowUse};
 use acui_wizard::key_salt::KeySalt;
+use acui_wizard::lab_entry;
 use acui_wizard::log::LOG_FILE;
 use acui_wizard::manifest::Program;
 use acui_wizard::mumu::{self, Discovery, MumuInstance, MINIMUM_VERSION};
 use acui_wizard::occupancy::{self, OtherRoot};
-use acui_wizard::plan::{Plan, PlanHandset, PlanInstance, PlanOptions, PlanRunner, PLAN_SCHEMA};
+use acui_wizard::plan::{lab_entries, Plan, PlanHandset, PlanInstance, PlanOptions, PlanRunner, PLAN_SCHEMA};
 use acui_wizard::platform;
 use acui_wizard::root::{check_root, check_root_beside_tools, is_installation_root, plain_size, text_issues, RootIssue};
 use acui_wizard::runtime::Answer;
 use acui_wizard::set::{self, InstallSet, SetError, SetFault, VerifiedSet, SET_FILE};
 use acui_wizard::winpath::strip_verbatim;
 use acui_wizard::{
-    cleanup, install, pre_lay_tools, Done, Event, Failure, Lang, Left, PreLaid, PreLayFailure, Request, Said, Step,
+    cleanup, install, pre_lay_tools, Done, Event, Failure, LaidFor, Lang, Left, PreLaid, PreLayFailure, Request, Said, Step,
 };
 
 use crate::desktop;
@@ -182,6 +186,27 @@ enum Pick {
     Maa(usize),
 }
 
+/// The options page's question to the set's Lab ([`App::entries_work`]): whether it can leave out
+/// the Lab's entries for agents and for people (`acui_wizard::lab_entry`), asked on "Next" only
+/// with neither the developer declaration nor the agent harness ticked, before the confirm page.
+enum EntriesState {
+    /// Not asked yet.
+    Idle,
+    /// Laying the Tools into the install folder for the question (no page laid them there yet):
+    /// the bytes laid.
+    Laying { done: u64, total: u64 },
+    Asking,
+    /// The Lab of the Tools laid into this folder takes `adopt --mcp`: the confirm page is open
+    /// to an install into it that leaves the entries out.
+    Able(PathBuf),
+    /// It does not: this install set cannot leave the entries out, and the page says so.
+    Unable,
+    /// The Tools could not be laid; what it wrote is in `State::stray`.
+    LayFailed(PreLayFailure),
+    /// The Lab could not be asked.
+    Failed(Said),
+}
+
 /// One device the phone page lists, and whether it is ticked (only a row a phone's instance may
 /// take, `devices::row_use`).
 struct DeviceEntry {
@@ -268,6 +293,10 @@ struct State {
     /// The install folder the phone page's work was for.
     phone_root: Option<PathBuf>,
     phone_rows: Vec<DeviceEntry>,
+    /// The options page's question to the set's Lab, and the number of the newest one asked: an
+    /// answer to an older one is not shown, though what its lay wrote is kept.
+    entries: EntriesState,
+    entries_generation: u64,
     set_dir: Option<PathBuf>,
     preview: Option<Preview>,
     set: SetState,
@@ -352,9 +381,15 @@ impl State {
         dirs
     }
 
-    /// The phone page is writing: it holds the window until it is done.
+    /// The phone page, or the options page's question to the set's Lab, is writing: it holds the
+    /// window until it is done.
     fn laying(&self) -> bool {
-        matches!(self.phone, PhoneState::Laying { .. })
+        matches!(self.phone, PhoneState::Laying { .. }) || matches!(self.entries, EntriesState::Laying { .. })
+    }
+
+    /// The set's Lab said, for the folder in the box, that it can leave the Lab's entries out.
+    fn entries_able_here(&self) -> bool {
+        matches!(&self.entries, EntriesState::Able(root) if *root == self.root())
     }
 }
 
@@ -457,6 +492,8 @@ pub fn run() -> ExitCode {
         phone_generation: 0,
         phone_root: None,
         phone_rows: Vec::new(),
+        entries: EntriesState::Idle,
+        entries_generation: 0,
         set_dir,
         preview,
         set,
@@ -620,6 +657,10 @@ impl App {
         strings.set_opt_pause(l.opt_pause.into());
         strings.set_opt_pause_note(l.opt_pause_note.into());
         strings.set_opt_pause_off_note(l.opt_pause_off_note.into());
+        strings.set_opt_developer(l.opt_developer.into());
+        strings.set_opt_developer_note(l.opt_developer_note.into());
+        strings.set_opt_agent_harness(l.opt_agent_harness.into());
+        strings.set_opt_agent_harness_note(l.opt_agent_harness_note.into());
         strings.set_open_console(l.open_console.into());
         strings.set_open_folder(l.open_folder.into());
         strings.set_copy_error(l.copy_error.into());
@@ -666,8 +707,9 @@ impl App {
             })
             .collect();
         wiz.set_steps(model(steps));
-        // While the phone page lays the device bridge, it holds the window (`App::back`).
-        wiz.set_back_shown((USAGE..=CONFIRM).contains(&page) && !(page == PHONES && state.laying()));
+        // While the phone page lays the device bridge, or the options page the Lab it asks, it
+        // holds the window (`App::back`).
+        wiz.set_back_shown((USAGE..=CONFIRM).contains(&page) && !((page == PHONES || page == OPTIONS) && state.laying()));
         wiz.set_next_shown(page <= CONFIRM);
         wiz.set_next_text(if page == CONFIRM { l.install } else { l.next }.into());
         wiz.set_next_enabled(can_next(&state));
@@ -746,7 +788,20 @@ impl App {
             state.page
         };
         match page {
-            WELCOME | USAGE | FILES | LOCATION | ACCOUNTS | OPTIONS => self.go(page + 1),
+            WELCOME | USAGE | FILES | LOCATION | ACCOUNTS => self.go(page + 1),
+            // Without the Lab's entries the confirm page comes only once the set's Lab said, for
+            // this folder, that it can leave them out (`App::entries_work`).
+            OPTIONS => {
+                let ready = {
+                    let state = self.state.borrow();
+                    lab_entries(&state.options) || state.entries_able_here()
+                };
+                if ready {
+                    self.go(CONFIRM);
+                } else {
+                    self.entries_work();
+                }
+            }
             // Without MuMu the emulator page is passed by, without phones the phone page, and
             // without either the instance page: no search, no instance (the usage page let go of
             // them when its box was unticked).
@@ -799,8 +854,9 @@ impl App {
         let target = {
             let state = self.state.borrow();
             match state.page {
-                // The device bridge is being laid: the page holds until it is done.
-                PHONES if state.laying() => return,
+                // The device bridge, or the Lab to ask, is being laid: the page holds until it is
+                // done.
+                PHONES | OPTIONS if state.laying() => return,
                 PHONES if !state.use_mumu => GAMES,
                 PHONES => EMULATORS,
                 ACCOUNTS if state.use_android => PHONES,
@@ -1405,22 +1461,13 @@ impl App {
     }
 
     /// The lay's end: the device bridge laid is kept for its folder, a lay that wrote and failed
-    /// is kept among what stays (`State::stray`), whatever was asked since.
+    /// is kept among what stays (`State::stray`), whatever was asked since ([`keep_laid`]).
     fn phones_laid(&self, generation: u64, result: Result<PreLaid, PreLayFailure>) {
         {
             let mut state = self.state.borrow_mut();
-            let shown = match result {
-                Ok(laid) => {
-                    state.pre_laid.retain(|other| other.root != laid.root);
-                    state.pre_laid.push(laid);
-                    PhoneState::Asking
-                }
-                Err(failure) => {
-                    if failure.wrote && !state.stray.contains(&failure.dir) {
-                        state.stray.push(failure.dir.clone());
-                    }
-                    PhoneState::LayFailed(failure)
-                }
+            let shown = match keep_laid(&mut state, result) {
+                Ok(()) => PhoneState::Asking,
+                Err(failure) => PhoneState::LayFailed(failure),
             };
             if generation != state.phone_generation {
                 return;
@@ -1629,10 +1676,108 @@ impl App {
                     options.pause_first_start = options.start_after_install;
                 }
                 4 if options.start_after_install => options.pause_first_start = !options.pause_first_start,
+                // The developer declaration and the agent harness: each a choice of its own, which
+                // no other option touches; either lays the Lab's entries.
+                5 => options.developer = !options.developer,
+                6 => options.agent_harness = !options.agent_harness,
                 _ => {}
             }
         }
         self.paint();
+    }
+
+    /// "Next" with neither box of the Lab's entries ticked, on a worker ([`entries_worker`]): the
+    /// Tools laid into the install folder unless a page laid them there already (as the phone
+    /// page lays them, and kept as such by the install), then the set's Lab asked whether its
+    /// `adopt` takes `--mcp` (`lab_entry::ask`). A Lab that does go on to the confirm page; one
+    /// that does not keeps the page, saying this install set cannot leave the entries out. Each
+    /// run is a question of its own (`State::entries_generation`), as the phone page's are.
+    fn entries_work(&self) {
+        let job = {
+            let mut state = self.state.borrow_mut();
+            let root = state.root();
+            let set = state.verified().cloned();
+            let laid = state.pre_laid_here().is_some();
+            state.entries_generation += 1;
+            match set {
+                // The files page lets no one past a set that is not checked: should one get
+                // here, it is said, not passed over.
+                None => {
+                    state.entries = EntriesState::Failed(Said::new("安装文件还没有核对", "the setup package is not checked"));
+                    None
+                }
+                Some(set) => {
+                    state.entries = if laid { EntriesState::Asking } else { EntriesState::Laying { done: 0, total: 0 } };
+                    Some((set, root, laid, state.entries_generation))
+                }
+            }
+        };
+        if let Some((set, root, laid, generation)) = job {
+            let spawned = spawn("acsetup-lab-entries", move || entries_worker(set, root, laid, generation));
+            if let Err(error) = spawned {
+                let mut state = self.state.borrow_mut();
+                if state.entries_generation == generation {
+                    state.entries = EntriesState::Failed(Said::new(fill(ZH.worker_failed, &[&error]), fill(EN.worker_failed, &[&error])));
+                }
+            }
+        }
+        self.paint();
+    }
+
+    fn entries_progress(&self, generation: u64, done: u64, total: u64) {
+        {
+            let mut state = self.state.borrow_mut();
+            if generation != state.entries_generation {
+                return;
+            }
+            if let EntriesState::Laying { done: was_done, total: was_total } = &mut state.entries {
+                *was_done = done;
+                *was_total = total;
+            }
+        }
+        self.paint();
+    }
+
+    /// The lay's end, kept as the phone page's is ([`keep_laid`]).
+    fn entries_laid(&self, generation: u64, result: Result<PreLaid, PreLayFailure>) {
+        {
+            let mut state = self.state.borrow_mut();
+            let shown = match keep_laid(&mut state, result) {
+                Ok(()) => EntriesState::Asking,
+                Err(failure) => EntriesState::LayFailed(failure),
+            };
+            if generation != state.entries_generation {
+                return;
+            }
+            state.entries = shown;
+        }
+        self.paint();
+    }
+
+    /// What the Lab answered goes into the install log with the Tools laid into `root`; a Lab
+    /// that can leave the entries out opens the confirm page, while the options page is still the
+    /// one shown and nothing is asked over the window.
+    fn entries_asked(&self, generation: u64, root: PathBuf, asked: Result<lab_entry::Asked, Said>) {
+        let able = {
+            let mut state = self.state.borrow_mut();
+            if let Ok(asked) = &asked {
+                Self::note_answer(&mut state, &root, Said::new("help 答复", "help answered"), &asked.answer);
+            }
+            if generation != state.entries_generation {
+                return;
+            }
+            state.entries = match asked {
+                Ok(asked) if asked.takes_mcp => EntriesState::Able(root),
+                Ok(_) => EntriesState::Unable,
+                Err(problem) => EntriesState::Failed(problem),
+            };
+            state.page == OPTIONS && state.ask.is_none() && state.entries_able_here()
+        };
+        if able {
+            self.go(CONFIRM);
+        } else {
+            self.paint();
+        }
     }
 
     // ---- 10, 11 The install ----------------------------------------------------------------
@@ -1791,8 +1936,9 @@ fn can_next(state: &State) -> bool {
         // Once listed, with any phones ticked or none; never while it works or after it failed.
         PHONES => matches!(state.phone, PhoneState::Listed { .. }),
         ACCOUNTS => account_problems(state).is_empty(),
-        // The options have no rule among themselves (`acui_wizard::plan::plan_problems`).
-        OPTIONS => true,
+        // The options have no rule among themselves (`acui_wizard::plan::plan_problems`); "Next"
+        // waits only while the set's Lab is being laid or asked (`App::entries_work`).
+        OPTIONS => !matches!(state.entries, EntriesState::Laying { .. } | EntriesState::Asking),
         CONFIRM => matches!(state.install, InstallState::NotStarted),
         _ => false,
     }
@@ -2416,12 +2562,57 @@ fn account_problems(state: &State) -> Vec<String> {
 }
 
 fn paint_options(state: &State, wiz: &Wiz<'_>) {
+    let l = state.labels();
+    let lang = state.lang;
     let options = &state.options;
     wiz.set_opt_desktop(options.desktop_shortcut);
     wiz.set_opt_start_menu(options.start_menu_shortcut);
     wiz.set_opt_watchdog(options.watchdog);
     wiz.set_opt_start(options.start_after_install);
     wiz.set_opt_pause(options.pause_first_start);
+    wiz.set_opt_developer(options.developer);
+    wiz.set_opt_agent_harness(options.agent_harness);
+    // The question to the set's Lab, while it runs and what it came to; nothing of it once a box
+    // of the Lab's entries is ticked, when it is not asked.
+    let mut text = String::new();
+    let mut busy = false;
+    let mut progress = 0.0f32;
+    let mut indeterminate = true;
+    let mut problem = String::new();
+    if !lab_entries(options) {
+        match &state.entries {
+            EntriesState::Idle | EntriesState::Able(_) => {}
+            EntriesState::Laying { done, total } => {
+                let tools = strip_verbatim(&state.root().join(Program::Tools.dir()).to_string_lossy());
+                text = fill(l.entries_laying, &[&tools]);
+                busy = true;
+                if *total > 0 {
+                    progress = (*done as f64 / *total as f64) as f32;
+                    indeterminate = false;
+                }
+            }
+            EntriesState::Asking => {
+                text = l.entries_asking.to_owned();
+                busy = true;
+            }
+            EntriesState::Unable => problem = l.entries_unable.to_owned(),
+            EntriesState::LayFailed(failure) => {
+                problem = fill(l.entries_lay_failed, &[&said(&failure.reason, lang)]);
+                problem.push('\n');
+                problem.push_str(&if failure.wrote {
+                    fill(l.entries_lay_left, &[&strip_verbatim(&failure.dir.to_string_lossy())])
+                } else {
+                    l.entries_lay_nothing.to_owned()
+                });
+            }
+            EntriesState::Failed(said_problem) => problem = fill(l.entries_failed, &[&said(said_problem, lang)]),
+        }
+    }
+    wiz.set_entries_text(text.into());
+    wiz.set_entries_busy(busy);
+    wiz.set_entries_progress(progress);
+    wiz.set_entries_indeterminate(indeterminate);
+    wiz.set_entries_problem(problem.into());
 }
 
 fn plan_of(state: &State) -> Plan {
@@ -2570,6 +2761,8 @@ fn paint_confirm(state: &State, wiz: &Wiz<'_>) {
         options.watchdog,
         options.start_after_install,
         options.pause_first_start && options.start_after_install,
+        options.developer,
+        options.agent_harness,
     ]
     .iter()
     .zip(l.options_short)
@@ -2579,6 +2772,11 @@ fn paint_confirm(state: &State, wiz: &Wiz<'_>) {
     summary.push(KeyValue {
         key: l.key_options.into(),
         value: if chosen.is_empty() { l.options_none.to_owned() } else { chosen.join(l.list_separator) }.into(),
+    });
+    // What the two boxes decide: the Lab's entries for agents and for people, laid or left out.
+    summary.push(KeyValue {
+        key: l.key_lab_entries.into(),
+        value: if lab_entries(options) { l.lab_entries_laid } else { l.lab_entries_left_out }.into(),
     });
     // Said where it is decided: instances that go on duty at the first start.
     if !state.accounts.is_empty() && !(options.start_after_install && options.pause_first_start) {
@@ -2703,10 +2901,12 @@ fn paint_finish(state: &State, wiz: &Wiz<'_>) {
                 note.push_str(&fill(l.finish_runner_backups, &[&kept.join(l.list_separator)]));
                 note.push('\n');
             }
-            note.push_str(&if done.watchdog {
-                fill(l.uninstall_note_watchdog, &[&root, &root])
-            } else {
-                fill(l.uninstall_note, &[&root])
+            // Without the Lab's entries no command line of the Lab is shown: the watchdog's task
+            // by the Task Scheduler instead.
+            note.push_str(&match (done.watchdog, lab_entries(&state.options)) {
+                (true, true) => fill(l.uninstall_note_watchdog, &[&root, &root]),
+                (true, false) => fill(l.uninstall_note_watchdog_plain, &[&root, &root]),
+                (false, _) => fill(l.uninstall_note, &[&root]),
             });
             // The device bridge laid into the installed folder is its own `tools`; one laid
             // anywhere else stays there.
@@ -2733,7 +2933,7 @@ fn paint_finish(state: &State, wiz: &Wiz<'_>) {
             // points to the device bridge the phone page laid when there is one.
             let next = if failure.wrote {
                 let mut text = fill(l.failed_kept, &[&root]);
-                for (at, line) in cleanup(&state.root(), &failure.left).iter().enumerate() {
+                for (at, line) in cleanup(&state.root(), &failure.left, lab_entries(&state.options)).iter().enumerate() {
                     text.push_str(&format!("\n{}. {}", at + 1, line.in_lang(lang)));
                 }
                 text
@@ -2785,7 +2985,7 @@ fn transcript(state: &State, failure: &Failure) -> String {
 fn phones_worker(set: VerifiedSet, root: PathBuf, salt: KeySalt, laid: bool, generation: u64) {
     if !laid {
         let mut shown = u64::MAX;
-        let result = pre_lay_tools(&set, &root, &mut |event: Event| match event {
+        let result = pre_lay_tools(&set, &root, LaidFor::Phones, &mut |event: Event| match event {
             Event::Bytes { done, total } => {
                 let permille = if total == 0 { 1000 } else { done.saturating_mul(1000) / total };
                 if permille != shown {
@@ -2818,6 +3018,52 @@ fn phones_worker(set: VerifiedSet, root: PathBuf, salt: KeySalt, laid: bool, gen
     }
     let listed = devices::list(&root, &salt);
     post(move |app| app.phones_listed(generation, root, listed));
+}
+
+/// What a lay of the Tools before the install left, kept whatever was asked since: the Tools laid
+/// for their folder, which the install takes ([`State::pre_laid_here`]), or the folder a lay that
+/// wrote and failed wrote into, among what stays (`State::stray`); nothing of it is deleted.
+fn keep_laid(state: &mut State, result: Result<PreLaid, PreLayFailure>) -> Result<(), PreLayFailure> {
+    match result {
+        Ok(laid) => {
+            state.pre_laid.retain(|other| other.root != laid.root);
+            state.pre_laid.push(laid);
+            Ok(())
+        }
+        Err(failure) => {
+            if failure.wrote && !state.stray.contains(&failure.dir) {
+                state.stray.push(failure.dir.clone());
+            }
+            Err(failure)
+        }
+    }
+}
+
+// ---- The options page's question to the set's Lab, on a worker -----------------------------------
+
+/// [`App::entries_work`]'s parts, in order, each handed to the window's thread as it ends: unless
+/// `laid`, the Tools laid into `root` (`acui_wizard::pre_lay_tools`, its bytes heard as they
+/// come), then the root's Lab asked `help adopt` (`lab_entry::ask`). A lay that fails ends it.
+fn entries_worker(set: VerifiedSet, root: PathBuf, laid: bool, generation: u64) {
+    if !laid {
+        let mut shown = u64::MAX;
+        let result = pre_lay_tools(&set, &root, LaidFor::LabEntries, &mut |event: Event| {
+            if let Event::Bytes { done, total } = event {
+                let permille = if total == 0 { 1000 } else { done.saturating_mul(1000) / total };
+                if permille != shown {
+                    shown = permille;
+                    post(move |app| app.entries_progress(generation, done, total));
+                }
+            }
+        });
+        let failed = result.is_err();
+        post(move |app| app.entries_laid(generation, result));
+        if failed {
+            return;
+        }
+    }
+    let asked = lab_entry::ask(&root);
+    post(move |app| app.entries_asked(generation, root, asked));
 }
 
 // ---- The folder check, on a worker ------------------------------------------------------------
@@ -2917,6 +3163,8 @@ mod tests {
             phone_generation: 0,
             phone_root: None,
             phone_rows: Vec::new(),
+            entries: EntriesState::Idle,
+            entries_generation: 0,
             set_dir: None,
             preview: None,
             set: SetState::Missing { wrong_pick: false },

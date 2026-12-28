@@ -35,7 +35,36 @@
 //!
 //! The declaration's folders and the rows' words are the setup wizard's too, which registers a runner
 //! into the configuration's candidate during an install: they live in `acui_host::external_runner`,
-//! with their tests, and are named here by the paths the console always used.
+//! with their tests (L1's [`Attach`], [`Change::attach`] and [`Change::moved`] too), and are named
+//! here by the paths the console always used.
+//!
+//! **External runners L1** (Runtime 36e96c4a, since 0.12.194; the owner's direction of 2026-12-27:
+//! one copy of a program, one folder, serves one application, and a second application takes a copy
+//! in another folder). Runtime lines: `contracts/install-cli.md:2657-2705`, "Attached to an
+//! application"; `contracts/lab-operations.json:4470-4539`, the three rows' `instance` and `home`
+//! (4473-4474, 4520-4521) and their answers (4484, 4504, 4529).
+//!
+//! - **The gate** ([`attach_offered`]): the rows take `--instance` and `--home` from a Runtime whose
+//!   manifest declares `actingd-config` [`ATTACH_REVISION`]; one below it refuses them
+//!   (`interface_edge`, `install-cli.md:2697-2700`), so nothing of them is asked of it.
+//! - **The words**: `add` needs both ([`Attach`]); `update <runner>` gives the runner to another
+//!   application with `--instance` and follows its program to another folder with `--home`, what is
+//!   not given staying; an entry attached to none (one registered before 0.12.194) is attached by both
+//!   at once, one alone refused, the other `required` (`install-cli.md:2683-2694`), so
+//!   [`Change::attach`] names the folder whenever the entry has none or another; `remove <runner>`
+//!   takes the entry and its application together (`install-cli.md:2695-2696`).
+//! - **The refusals** ([`Refusal::place`]): `runner_home_in_use` (`path`, `external_runner`, `alias`
+//!   left out for a copy attached to none, `json_pointer` `/home` for the folder given itself, else
+//!   the `/program`, `/files/<n>` or `/args/<n>` that still names the other copy, each list counted
+//!   from 0), `runner_kind_in_use` (`alias`, `external_runner`), `runner_home_unrelated` (`path`,
+//!   `external_runner`, `json_pointer` when an argument names another folder), `runner_file_changed`
+//!   (`path`, `external_runner`, `expected_sha256`, `actual_sha256`), `runner_home_left_named`
+//!   (`path`, `external_runner`, `json_pointer`), and `instance_invalid` (`alias`)
+//!   (`install-cli.md:3880-3886`; lab-rescue `install/runner_edit.rs:711-836`).
+//! - **Tasks still paused** (External runners E4, since 0.12.192): a finished change names each task
+//!   its own rule keeps paused over a runner, `paused_tasks` `[{instance_alias, task_id,
+//!   external_runner}]`, only when there are any, which a person lifts with `task lift`
+//!   (`install-cli.md:2756-2763`; [`Changed::paused_tasks`]).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -52,7 +81,7 @@ pub use acui_host::{Lang, Said};
 // The declaration's folders and the rows' words, which the setup wizard shares
 // (`acui_host::external_runner`), under the paths the console always named.
 pub use acui_host::external_runner::{
-    change_words, declaration_of, identifier, read_declaration, Change, Declaration, Step, ADD_ROW, ONLY_FOLDER,
+    change_words, declaration_of, identifier, read_declaration, Attach, Change, Declaration, Step, ADD_ROW, ONLY_FOLDER,
     REMOVE_ROW, UPDATE_ROW,
 };
 
@@ -71,6 +100,17 @@ const INTERRUPTED: &str = "install_operation_interrupted";
 /// The problem of the Runtime's refusal of a change whose runner a registered run uses
 /// (`install-cli.md:2645-2649`).
 pub const IN_USE: &str = "external_runner_in_use";
+
+/// External runners L1: the first `actingd-config` revision whose Runtime reads a runner's `kind`,
+/// `home` and `instance`, and whose Lab's rows take `--instance` and `--home` (0.12.194,
+/// `install-cli.md:2697-2700`).
+pub const ATTACH_REVISION: u64 = 71;
+
+/// Whether a Runtime whose manifest declares `declared` at most (`None` when it does not read)
+/// attaches each runner to one application: [`ATTACH_REVISION`] or later.
+pub fn attach_offered(declared: Option<u64>) -> bool {
+    declared.is_some_and(|revision| revision >= ATTACH_REVISION)
+}
 
 /// How many files an item of the declaration matches, or takes out (`matched`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,8 +186,10 @@ pub struct Entry {
     pub args: Vec<String>,
     pub files: u64,
     pub files_sha256_written: u64,
-    /// The bytes of its files and its program.
-    pub bytes: u64,
+    /// The bytes of its files and its program; `None` where the Lab gives `null` or none, as
+    /// External runners' Lab of 0.12.194 does of a change made without a declaration (Runtime
+    /// PR 2406, whose update without one no longer reads the files).
+    pub bytes: Option<u64>,
     /// `listed` by the declaration, or `kept` as the configuration had it.
     pub file_list: String,
     pub device_access: DeviceAccess,
@@ -181,6 +223,20 @@ pub struct ChangeShown {
     pub also_takes_effect: Also,
     /// What of the Runtime could not be read, each outcome on one line.
     pub warnings: Vec<String>,
+    /// L1: the entry's kind, its program's folder and its application as the change leaves them (a
+    /// removal's as they were); `None` where the Lab writes none or `null`.
+    pub kind: Option<String>,
+    pub home: Option<String>,
+    pub instance: Option<String>,
+}
+
+/// A task its own rule keeps paused over a runner, as a finished change names it (`paused_tasks`):
+/// the application's alias, the task, and the runner it waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedTask {
+    pub instance_alias: String,
+    pub task_id: String,
+    pub external_runner: String,
 }
 
 /// `--plan`'s answer, or a change that leaves the entry as it is: whether it would (`unchanged`),
@@ -202,9 +258,15 @@ pub struct Changed {
     /// Whether a Runtime ran and whether it took the change (`false` with one running: the file
     /// alone was swapped, the Runtime had the change already).
     pub runtime_running: bool,
-    pub applied: bool,
+    /// `None` where the Lab answers `null`: whether the Runtime used the change at the time is not
+    /// known (an undo asked again, Runtime main ahead of 0.12.195).
+    pub applied: Option<bool>,
     /// The names of its steps: `check_config`, `dry_run`, `apply`, or `check_config`, `swap`.
     pub steps: Vec<String>,
+    /// The tasks their own rule keeps paused over a runner, which the Runtime did not release; none
+    /// when the answer names none, as a Runtime before `runtime-client` 40 never does; `None` where
+    /// the Lab answers `null`, which tasks are still paused not known.
+    pub paused_tasks: Option<Vec<PausedTask>>,
 }
 
 /// A refusal, by its code and the values that say where.
@@ -222,9 +284,101 @@ pub struct Refusal {
     /// For a line the Lab could not use: the word at fault and what is wrong with it.
     pub argument: Option<String>,
     pub argument_problem: Option<String>,
+    /// The Runtime's `config_value_problem` of a refusal of the configuration, its own or a link's
+    /// at any depth: since 0.12.194 (External runners R1, Runtime 36e96c4a runtime-config
+    /// `codes.rs:175-181`, `external_runners.rs:1095-1128`) `runner_home_shared`, two runners that
+    /// are one copy of a program, and `runner_kind_repeated`, two of one kind on one application.
+    pub problem: Option<String>,
+    /// L1: the application a refusal names: the one the copy in use or the kind is attached to, or
+    /// one the configuration does not have.
+    pub alias: Option<String>,
     /// Its outcome on one line, every value and link, and its `message`.
     pub outcome: String,
     pub message: Option<String>,
+}
+
+/// L1: what of an entry a refusal's `json_pointer` names (`RunnerPart::json_pointer`, runtime-config
+/// `external_runners.rs:938-961` at 36e96c4a): its folder, its program, the n-th of its `files` or
+/// of its `args`, each counted from 0 as the pointer counts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryPart {
+    Home,
+    Program,
+    File(u64),
+    Arg(u64),
+    /// A pointer of another form, as written.
+    Other(String),
+}
+
+impl EntryPart {
+    pub fn of(pointer: &str) -> Self {
+        let counted = |rest: &str| rest.parse::<u64>().ok().filter(|_| rest.bytes().all(|byte| byte.is_ascii_digit()));
+        match pointer {
+            "/home" => Self::Home,
+            "/program" => Self::Program,
+            _ => match (pointer.strip_prefix("/files/").and_then(counted), pointer.strip_prefix("/args/").and_then(counted)) {
+                (Some(n), _) => Self::File(n),
+                (_, Some(n)) => Self::Arg(n),
+                _ => Self::Other(pointer.to_owned()),
+            },
+        }
+    }
+}
+
+/// L1: a refusal of where a runner belongs or of the copy it is, by its members: which sentence says
+/// it and what fills it. Values the Lab left out are `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceRefusal {
+    /// `runner_home_in_use` at `/home`: the folder given is the copy `runner` has, attached to
+    /// `alias` (`None`: to none); another application takes a copy in another folder.
+    CopyTaken { alias: Option<String>, runner: Option<String>, path: Option<String> },
+    /// `runner_home_in_use` elsewhere: the folder given is another, and `part` of the entry still
+    /// names the copy `runner` has, attached to `alias`.
+    CopyNamed { part: EntryPart, alias: Option<String>, runner: Option<String>, path: Option<String> },
+    /// `runner_kind_in_use`: the application `alias` has `runner` of that kind already.
+    KindTaken { alias: Option<String>, runner: Option<String> },
+    /// `runner_home_unrelated`: the folder `path` is not the one the program of `runner` uses: it
+    /// does not lie there and no argument names it (`part` `None`), or it lies there and `part`, an
+    /// argument, names another folder and none this one.
+    Unrelated { part: Option<EntryPart>, runner: Option<String>, path: Option<String> },
+    /// `runner_file_changed`: the file at `path` of the new folder is not the one registered: the
+    /// first 12 characters of each digest ([`digest_head`]).
+    FileChanged { runner: Option<String>, path: Option<String>, expected: Option<String>, actual: Option<String> },
+    /// `runner_home_left_named`: after the move `part` still names the folder it had, `path`.
+    LeftNamed { part: Option<EntryPart>, runner: Option<String>, path: Option<String> },
+    /// `instance_invalid`: the configuration has no application `alias`.
+    NoApplication { alias: Option<String> },
+}
+
+/// The first 12 characters of a digest's hex, its `sha256:` taken off.
+pub fn digest_head(digest: &str) -> String {
+    digest.strip_prefix("sha256:").unwrap_or(digest).chars().take(12).collect()
+}
+
+impl Refusal {
+    /// L1: the refusal as [`PlaceRefusal`], `json_pointer` deciding the sentence; `None` for any
+    /// other code.
+    pub fn place(&self) -> Option<PlaceRefusal> {
+        let part = self.json_pointer.as_deref().map(EntryPart::of);
+        let (alias, runner, path) = (self.alias.clone(), self.runner.clone(), self.path.clone());
+        Some(match self.code.as_str() {
+            "runner_home_in_use" => match part {
+                Some(EntryPart::Home) | None => PlaceRefusal::CopyTaken { alias, runner, path },
+                Some(part) => PlaceRefusal::CopyNamed { part, alias, runner, path },
+            },
+            "runner_kind_in_use" => PlaceRefusal::KindTaken { alias, runner },
+            "runner_home_unrelated" => PlaceRefusal::Unrelated { part, runner, path },
+            "runner_file_changed" => PlaceRefusal::FileChanged {
+                runner,
+                path,
+                expected: self.expected_sha256.as_deref().map(digest_head),
+                actual: self.actual_sha256.as_deref().map(digest_head),
+            },
+            "runner_home_left_named" => PlaceRefusal::LeftNamed { part, runner, path },
+            "instance_invalid" => PlaceRefusal::NoApplication { alias },
+            _ => return None,
+        })
+    }
 }
 
 /// What a row answered ([`read_change`]).
@@ -281,6 +435,14 @@ fn count(value: &Value, member: &str) -> Result<u64, String> {
     value.get(member).and_then(Value::as_u64).ok_or_else(|| lacks(member))
 }
 
+/// A count or `null` (or absent): `None` for either.
+fn maybe_count(value: &Value, member: &str) -> Result<Option<u64>, String> {
+    match value.get(member) {
+        None | Some(Value::Null) => Ok(None),
+        Some(found) => found.as_u64().map(Some).ok_or_else(|| lacks(member)),
+    }
+}
+
 /// A text or `null` (or absent): `None` for either.
 fn maybe_text(value: &Value, member: &str) -> Result<Option<String>, String> {
     match value.get(member) {
@@ -325,7 +487,7 @@ fn entry_of(line: &Value) -> Result<Option<Entry>, String> {
         args: texts(line, "args")?,
         files: count(line, "files")?,
         files_sha256_written: count(line, "files_sha256_written")?,
-        bytes: count(line, "bytes")?,
+        bytes: maybe_count(line, "bytes")?,
         file_list: text(line, "file_list")?.to_owned(),
         device_access: DeviceAccess::of(text(line, "device_access")?),
         max_ms: count(line, "max_ms")?,
@@ -406,7 +568,35 @@ fn shown_of(line: &Value) -> Result<ChangeShown, String> {
         named_by,
         also_takes_effect,
         warnings,
+        kind: maybe_text(line, "kind")?,
+        home: maybe_text(line, "home")?,
+        instance: maybe_text(line, "instance")?,
     })
+}
+
+/// A finished change's `paused_tasks`: none when it names none, not known (`None`) when it is
+/// `null`.
+fn paused_tasks_of(line: &Value) -> Result<Option<Vec<PausedTask>>, String> {
+    if line.get("paused_tasks").is_some_and(Value::is_null) {
+        return Ok(None);
+    }
+    rows(line, "paused_tasks", |row| {
+        Ok(PausedTask {
+            instance_alias: text(row, "instance_alias")?.to_owned(),
+            task_id: text(row, "task_id")?.to_owned(),
+            external_runner: text(row, "external_runner")?.to_owned(),
+        })
+    })
+    .map(Some)
+}
+
+/// A flag or `null`: `None` for `null`; absent or of another shape, not known.
+fn flag_or_null(value: &Value, member: &str) -> Result<Option<bool>, String> {
+    match value.get(member) {
+        Some(Value::Null) => Ok(None),
+        Some(Value::Bool(flag)) => Ok(Some(*flag)),
+        _ => Err(lacks(member)),
+    }
 }
 
 fn config_of(line: &Value) -> Result<ConfigSeen, String> {
@@ -502,8 +692,9 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
                 operation_id: outcome.pointer("/values/install_operation_id").and_then(Value::as_str).map(str::to_owned),
                 backup: maybe_text(line, "backup")?,
                 runtime_running: flag(line, "runtime_running")?,
-                applied: flag(line, "applied")?,
+                applied: flag_or_null(line, "applied")?,
                 steps,
+                paused_tasks: paused_tasks_of(line)?,
                 shown,
             }))
         };
@@ -571,6 +762,8 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
         actual_sha256: value("actual_sha256"),
         argument: value("argument"),
         argument_problem: value("argument_problem"),
+        problem: any_value(outcome, "config_value_problem").and_then(Value::as_str).map(str::to_owned),
+        alias: value("alias"),
         outcome: words,
         message: line.get("message").and_then(Value::as_str).map(str::to_owned),
     })
@@ -738,6 +931,13 @@ mod tests {
     }
 
     #[test]
+    fn l1_is_offered_from_its_revision_on() {
+        // The gate: 71 on, and nothing for a revision not read. The words of the rows, and their
+        // tests, are `acui_host::external_runner`'s.
+        assert!(!attach_offered(Some(70)) && attach_offered(Some(ATTACH_REVISION)) && attach_offered(Some(72)) && !attach_offered(None));
+    }
+
+    #[test]
     fn a_plan_says_the_entry_what_each_item_matched_and_its_digest() {
         let line = planned_add();
         let ChangeAnswer::Planned(planned) = read_change(Some(0), Some(&line)) else {
@@ -748,7 +948,7 @@ mod tests {
         let shown = &planned.shown;
         assert_eq!((shown.action.as_str(), shown.runner.as_str(), shown.entry_sha256.as_deref()), ("add", ENGINE, Some(DIGEST)));
         let entry = shown.entry.as_ref().expect("the entry");
-        assert_eq!((entry.files, entry.bytes, entry.file_list.as_str(), entry.device_access.clone()), (4, 1234, "listed", DeviceAccess::Lent));
+        assert_eq!((entry.files, entry.bytes, entry.file_list.as_str(), entry.device_access.clone()), (4, Some(1234), "listed", DeviceAccess::Lent));
         assert_eq!(entry.args[3], "programs/engine");
         assert_eq!(shown.label.as_deref(), Some("Engine A"));
         assert_eq!(shown.describe.as_ref().and_then(|described| described.version.as_deref()), Some("1.2.3"));
@@ -790,11 +990,29 @@ mod tests {
         assert_eq!(planned.shown.also_takes_effect, Also::NotRead);
 
         // An add or an update without its entry, or of another shape: not known.
-        for member in ["entry_sha256", "program", "bytes", "config"] {
+        for member in ["entry_sha256", "program", "config"] {
             let mut lacking = planned_add();
             lacking.as_object_mut().expect("an answer").remove(member);
             assert!(matches!(read_change(Some(0), Some(&lacking)), ChangeAnswer::Unknown(_)), "{member}");
         }
+        // The bytes `null` or left out (the Lab of 0.12.194 without a declaration): none, the rest
+        // read; of another shape, not known.
+        for bytes in [Some(Value::Null), None] {
+            let mut without = planned_add();
+            match bytes {
+                Some(value) => without["bytes"] = value,
+                None => {
+                    without.as_object_mut().expect("an answer").remove("bytes");
+                }
+            }
+            let ChangeAnswer::Planned(planned) = read_change(Some(0), Some(&without)) else {
+                panic!("planned without the bytes");
+            };
+            assert_eq!(planned.shown.entry.as_ref().map(|entry| entry.bytes), Some(None));
+        }
+        let mut odd = planned_add();
+        odd["bytes"] = json!("many");
+        assert!(matches!(read_change(Some(0), Some(&odd)), ChangeAnswer::Unknown(_)));
     }
 
     #[test]
@@ -867,7 +1085,7 @@ mod tests {
         };
         assert_eq!(
             (changed.operation_id.as_deref(), changed.backup.as_deref(), changed.runtime_running, changed.applied),
-            (Some("op-7"), Some("actingd.config.json.prev-1"), true, true)
+            (Some("op-7"), Some("actingd.config.json.prev-1"), true, Some(true))
         );
         assert_eq!(changed.steps, ["check_config", "dry_run", "apply"]);
         // c1: with none running, the file alone, and what takes effect with it not known.
@@ -878,7 +1096,18 @@ mod tests {
         let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&line)) else {
             panic!("changed");
         };
-        assert_eq!((changed.runtime_running, changed.applied, changed.shown.also_takes_effect.clone()), (false, false, Also::NotRead));
+        assert_eq!((changed.runtime_running, changed.applied, changed.shown.also_takes_effect.clone()), (false, Some(false), Also::NotRead));
+        // Whether the Runtime used it, not known (`null`); left out, or of another shape: not known.
+        line["applied"] = Value::Null;
+        let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&line)) else {
+            panic!("changed with applied null");
+        };
+        assert_eq!(changed.applied, None);
+        line["applied"] = json!("yes");
+        assert!(matches!(read_change(Some(0), Some(&line)), ChangeAnswer::Unknown(_)));
+        line.as_object_mut().expect("an answer").remove("applied");
+        assert!(matches!(read_change(Some(0), Some(&line)), ChangeAnswer::Unknown(_)));
+        line["applied"] = json!(false);
         // Without its steps, or an exit that does not go with it: not known.
         line.as_object_mut().expect("an answer").remove("steps");
         assert!(matches!(read_change(Some(0), Some(&line)), ChangeAnswer::Unknown(_)));
@@ -956,6 +1185,26 @@ mod tests {
         let usage = read(envelope("actingctl_usage_invalid", "error", json!({"argument": "--dir data", "argument_problem": "required"})));
         assert_eq!((usage.code.as_str(), usage.argument.as_deref(), usage.argument_problem.as_deref()), ("actingctl_usage_invalid", Some("--dir data"), Some("required")));
         assert!(usage.outcome.contains("--dir data"), "{}", usage.outcome);
+        assert_eq!(usage.problem, None);
+        // External runners R1 (0.12.194): a refusal of the configuration caused by two runners
+        // that are one copy, its problem read from the link that says it.
+        let mut shared = refused("config_refused_by_target", json!({}));
+        shared["causes"] = json!([{
+            "code": "config_value_invalid",
+            "category": "error",
+            "relation": "caused_by",
+            "values": {
+                "config_key": "external_runners",
+                "config_value_problem": "runner_home_shared",
+                "external_runner": "engine_b",
+                "keys": ["external_runners.engine_a"],
+            },
+        }]);
+        let shared = read(shared);
+        assert_eq!(
+            (shared.code.as_str(), shared.problem.as_deref()),
+            ("config_refused_by_target", Some("runner_home_shared"))
+        );
     }
 
     #[test]
@@ -973,5 +1222,142 @@ mod tests {
         // h4: a check after the apply.
         let unchecked = json!({"failed_checks": ["external_runner"], "outcome": refused("post_check_failed", json!({}))});
         assert!(matches!(read_change(Some(1), Some(&unchecked)), ChangeAnswer::Unchecked { failed_checks, .. } if failed_checks == ["external_runner"]));
+    }
+
+    /// A finished add with a Runtime running (h1), as `a_finished_change_says_...` makes it.
+    fn finished_add() -> Value {
+        let mut line = planned_add();
+        for member in ["plan", "unchanged", "config"] {
+            line.as_object_mut().expect("an answer").remove(member);
+        }
+        line["backup"] = json!("actingd.config.json.prev-1");
+        line["runtime_running"] = json!(true);
+        line["applied"] = json!(true);
+        line["steps"] = json!([{"step": "check_config"}, {"step": "dry_run"}, {"step": "apply"}]);
+        line["outcome"] = done(json!({"install_operation_id": "op-7", "installation_changed": true}));
+        line
+    }
+
+    #[test]
+    fn a_change_of_l1_says_where_the_entry_belongs_and_which_tasks_stay_paused() {
+        // Runtime 36e96c4a `runner_edit.rs`: `attachment` beside the entry; the plan and the change.
+        let mut line = planned_add();
+        line["kind"] = json!("engine");
+        line["home"] = json!("programs/copy-b");
+        line["instance"] = json!("neutral.b");
+        let ChangeAnswer::Planned(planned) = read_change(Some(0), Some(&line)) else {
+            panic!("planned");
+        };
+        assert_eq!(
+            (planned.shown.kind.as_deref(), planned.shown.home.as_deref(), planned.shown.instance.as_deref()),
+            (Some("engine"), Some("programs/copy-b"), Some("neutral.b"))
+        );
+        // A Lab before L1 names none of them.
+        let ChangeAnswer::Planned(before) = read_change(Some(0), Some(&planned_add())) else {
+            panic!("planned");
+        };
+        assert_eq!((before.shown.kind, before.shown.home, before.shown.instance), (None, None, None));
+
+        // gate_external_e3.rs:1819-1850: the tasks a pause still holds, named only when there are any.
+        let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&finished_add())) else {
+            panic!("changed");
+        };
+        assert_eq!(changed.paused_tasks, Some(Vec::new()));
+        let mut paused = finished_add();
+        // `null`: which tasks are still paused, not known; told apart from none.
+        paused["paused_tasks"] = Value::Null;
+        let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&paused)) else {
+            panic!("changed with paused_tasks null");
+        };
+        assert_eq!(changed.paused_tasks, None);
+        paused["paused_tasks"] = json!([{"instance_alias": "neutral.a", "task_id": "neutral.task", "external_runner": ENGINE}]);
+        let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&paused)) else {
+            panic!("changed");
+        };
+        assert_eq!(
+            changed.paused_tasks,
+            Some(vec![PausedTask { instance_alias: "neutral.a".to_owned(), task_id: "neutral.task".to_owned(), external_runner: ENGINE.to_owned() }])
+        );
+        // Of another shape: not known.
+        paused["paused_tasks"] = json!([{"instance_alias": "neutral.a", "task_id": 7, "external_runner": ENGINE}]);
+        assert!(matches!(read_change(Some(0), Some(&paused)), ChangeAnswer::Unknown(_)));
+        paused["paused_tasks"] = json!("neutral.task");
+        assert!(matches!(read_change(Some(0), Some(&paused)), ChangeAnswer::Unknown(_)));
+    }
+
+    #[test]
+    fn a_pointer_names_the_part_of_the_entry_counted_from_zero() {
+        assert_eq!(EntryPart::of("/home"), EntryPart::Home);
+        assert_eq!(EntryPart::of("/program"), EntryPart::Program);
+        assert_eq!(EntryPart::of("/files/0"), EntryPart::File(0));
+        assert_eq!(EntryPart::of("/args/12"), EntryPart::Arg(12));
+        for other in ["", "/args/", "/args/x", "/args/+1", "/files/1/path", "/label"] {
+            assert_eq!(EntryPart::of(other), EntryPart::Other(other.to_owned()), "{other:?}");
+        }
+        assert_eq!(digest_head(DIGEST), "aaaaaaaaaaaa");
+        assert_eq!(digest_head("abc"), "abc");
+    }
+
+    #[test]
+    fn every_refusal_of_where_a_runner_belongs_is_read_by_its_members() {
+        let read = |outcome: Value| match read_change(Some(1), Some(&json!({"outcome": outcome}))) {
+            ChangeAnswer::Refused(refusal) => refusal,
+            other => panic!("refused: {other:?}"),
+        };
+        let some = |text: &str| Some(text.to_owned());
+        // The folder given is the copy another application has: the pointer `/home`.
+        let taken = read(refused(
+            "runner_home_in_use",
+            json!({"path": "programs/copy-a", "external_runner": "engine_a", "alias": "neutral.a", "json_pointer": "/home"}),
+        ));
+        assert_eq!(taken.alias.as_deref(), Some("neutral.a"));
+        assert_eq!(
+            taken.place(),
+            Some(PlaceRefusal::CopyTaken { alias: some("neutral.a"), runner: some("engine_a"), path: some("programs/copy-a") })
+        );
+        // The copy attached to none: no alias.
+        let unattached = read(refused("runner_home_in_use", json!({"path": "programs/copy-a", "external_runner": "engine_a", "json_pointer": "/home"})));
+        assert!(matches!(unattached.place(), Some(PlaceRefusal::CopyTaken { alias: None, .. })));
+        // Another folder given, and an argument or a file still names the other copy.
+        for (pointer, part) in [("/args/2", EntryPart::Arg(2)), ("/files/0", EntryPart::File(0)), ("/program", EntryPart::Program)] {
+            let named = read(refused(
+                "runner_home_in_use",
+                json!({"path": "programs/copy-a", "external_runner": "engine_a", "alias": "neutral.a", "json_pointer": pointer}),
+            ));
+            assert_eq!(
+                named.place(),
+                Some(PlaceRefusal::CopyNamed { part, alias: some("neutral.a"), runner: some("engine_a"), path: some("programs/copy-a") }),
+                "{pointer}"
+            );
+        }
+        let kind = read(refused("runner_kind_in_use", json!({"alias": "neutral.a", "external_runner": "engine_a"})));
+        assert_eq!(kind.place(), Some(PlaceRefusal::KindTaken { alias: some("neutral.a"), runner: some("engine_a") }));
+        let unrelated = read(refused("runner_home_unrelated", json!({"path": "programs/other", "external_runner": "engine_a"})));
+        assert_eq!(unrelated.place(), Some(PlaceRefusal::Unrelated { part: None, runner: some("engine_a"), path: some("programs/other") }));
+        let elsewhere =
+            read(refused("runner_home_unrelated", json!({"path": "programs/other", "external_runner": "engine_a", "json_pointer": "/args/1"})));
+        assert!(matches!(elsewhere.place(), Some(PlaceRefusal::Unrelated { part: Some(EntryPart::Arg(1)), .. })));
+        let changed = read(refused(
+            "runner_file_changed",
+            json!({"path": "programs/copy-c/runner.exe", "external_runner": "engine_a", "expected_sha256": DIGEST, "actual_sha256": OTHER_DIGEST}),
+        ));
+        assert_eq!(
+            changed.place(),
+            Some(PlaceRefusal::FileChanged {
+                runner: some("engine_a"),
+                path: some("programs/copy-c/runner.exe"),
+                expected: some("aaaaaaaaaaaa"),
+                actual: some("bbbbbbbbbbbb"),
+            })
+        );
+        let left = read(refused(
+            "runner_home_left_named",
+            json!({"path": "programs/copy-a", "external_runner": "engine_a", "json_pointer": "/args/3"}),
+        ));
+        assert_eq!(left.place(), Some(PlaceRefusal::LeftNamed { part: Some(EntryPart::Arg(3)), runner: some("engine_a"), path: some("programs/copy-a") }));
+        let none = read(refused("instance_invalid", json!({"alias": "neutral.z"})));
+        assert_eq!(none.place(), Some(PlaceRefusal::NoApplication { alias: some("neutral.z") }));
+        // Any other code is not one of them.
+        assert_eq!(read(refused("runner_exists", json!({"external_runner": ENGINE}))).place(), None);
     }
 }

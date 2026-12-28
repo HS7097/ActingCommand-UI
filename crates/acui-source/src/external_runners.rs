@@ -46,6 +46,18 @@
 //! whether the page may offer to add, update and remove a runner ([`RunnersRead::Ran`]'s `edits`;
 //! the three rows came together, `contracts/lab-operations.json:4412-4475`). Those changes are
 //! `crate::runner_change`'s.
+//!
+//! **External runners L1** (Runtime 36e96c4a, since 0.12.194, `actingd-config` 71; the owner's
+//! direction of 2026-12-27 that one copy of a program serves one application): a row also says
+//! `kind`, what a package's external step names it by, `home`, the program's own folder, and
+//! `instance`, the application it is attached to, the last two `null` for a runner attached to
+//! none, which no application may use until it is attached; and the answer has `instances`, one row
+//! `{instance, runners: [{runner, kind}]}` for each application the configuration has, in its order,
+//! `[]` for one nothing is attached to (`contracts/install-cli.md:2641-2648`;
+//! `contracts/lab-operations.json:4439, 4448`; `crates/lab-rescue/src/install/external_runner.rs:
+//! 113-128, 223-236, 391`). A Lab before L1 writes none of them: [`Listed::instances`] is `None`,
+//! and every row's three are. With `instances` written, a row that lacks one of its three is not
+//! known.
 
 use std::path::Path;
 use std::time::Duration;
@@ -242,6 +254,29 @@ pub struct RunnerListed {
     pub files: u64,
     pub files_sha256_written: u64,
     pub last_run: Option<LastRun>,
+    /// External runners L1: what a package's external step names it by; the program's own folder,
+    /// the copy its application gets; and the alias of the application it is attached to, the only
+    /// one that may use it. All three `None` from a Lab before L1; `home` and `instance` `None` for
+    /// a runner attached to none.
+    pub kind: Option<String>,
+    pub home: Option<String>,
+    pub instance: Option<String>,
+}
+
+/// External runners L1: a runner one application may use, and its kind (`instances[].runners`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindOf {
+    pub runner: String,
+    pub kind: String,
+}
+
+/// External runners L1: one application of the configuration and the runners attached to it, in
+/// identifier order, none for one nothing is attached to (`instances`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplicationRunners {
+    /// The application's alias.
+    pub instance: String,
+    pub runners: Vec<KindOf>,
 }
 
 /// How far the runs were read for `last_run` (`runs`; `runtime.rs:317-330`).
@@ -263,6 +298,35 @@ pub struct Listed {
     /// Each warning's outcome on one line, as the Lab wrote it: what of the Runtime could not be
     /// read.
     pub warnings: Vec<String>,
+    /// External runners L1: every application of the configuration, in its order, with the runners
+    /// attached to it; `None` from a Lab before L1, which does not say.
+    pub instances: Option<Vec<ApplicationRunners>>,
+}
+
+impl Listed {
+    /// The runners attached to the application `alias`, in identifier order.
+    pub fn attached_to(&self, alias: &str) -> Vec<&RunnerListed> {
+        self.runners.iter().filter(|runner| runner.instance.as_deref() == Some(alias)).collect()
+    }
+
+    /// The runners attached to no application, which one may be given without another copy; none
+    /// from a Lab before L1, which does not say where any belongs.
+    pub fn unattached(&self) -> Vec<&RunnerListed> {
+        if self.instances.is_none() {
+            return Vec::new();
+        }
+        self.runners.iter().filter(|runner| runner.instance.is_none()).collect()
+    }
+
+    /// The aliases of the configuration's applications, in its order; none from a Lab before L1.
+    pub fn applications(&self) -> Vec<&str> {
+        self.instances.iter().flatten().map(|application| application.instance.as_str()).collect()
+    }
+
+    /// The runner `runner`, when the list has it.
+    pub fn runner(&self, runner: &str) -> Option<&RunnerListed> {
+        self.runners.iter().find(|row| row.runner == runner)
+    }
 }
 
 /// A file's state now (`state`; `install-cli.md:2573-2575`).
@@ -371,8 +435,10 @@ pub enum RunnersRead {
     /// Whether the Lab has the rows cannot be told: why.
     HelpUnknown(Said),
     /// Both rows ran. `edits`: whether the Lab has `external-runner add` (E3), and with it update
-    /// and remove; why that cannot be told otherwise.
-    Ran { list: RowRun<Listed>, check: RowRun<Checked>, edits: Result<bool, Said> },
+    /// and remove; why that cannot be told otherwise. `attach` (L1): whether the Runtime declares
+    /// `actingd-config` [`crate::runner_change::ATTACH_REVISION`], whose Lab attaches each runner to
+    /// one application (`crate::actingd_config_revision`); why that cannot be told otherwise.
+    Ran { list: RowRun<Listed>, check: RowRun<Checked>, edits: Result<bool, Said>, attach: Result<bool, String> },
 }
 
 /// What is lacking or not of the shape the contract gives, for [`NotAnswered::Unknown`].
@@ -455,8 +521,35 @@ fn last_run_of(row: &Value, what: &str) -> Result<Option<LastRun>, String> {
     }))
 }
 
-fn listed_of(row: &Value, at: usize) -> Result<RunnerListed, String> {
+/// A member that must be there, a text or `null`: `None` for `null`.
+fn text_or_null(value: &Value, member: &str, what: &str) -> Result<Option<String>, String> {
+    match value.get(member) {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        _ => Err(lacks(&format!("{what}{member}"))),
+    }
+}
+
+/// A row's `kind`, `home` and `instance`.
+type Attachment = (Option<String>, Option<String>, Option<String>);
+
+/// A row's `kind`, `home` and `instance`: with the answer's `instances` written (`attached`), each
+/// must be there, `kind` a text; without, each is read where written.
+fn attachment_of(row: &Value, what: &str, attached: bool) -> Result<Attachment, String> {
+    if attached {
+        Ok((
+            Some(text(row, "kind", what)?.to_owned()),
+            text_or_null(row, "home", what)?,
+            text_or_null(row, "instance", what)?,
+        ))
+    } else {
+        Ok((maybe_text(row, "kind", what)?, maybe_text(row, "home", what)?, maybe_text(row, "instance", what)?))
+    }
+}
+
+fn listed_of(row: &Value, at: usize, attached: bool) -> Result<RunnerListed, String> {
     let what = format!("runners[{at}].");
+    let (kind, home, instance) = attachment_of(row, &what, attached)?;
     Ok(RunnerListed {
         runner: text(row, "runner", &what)?.to_owned(),
         label: maybe_text(row, "label", &what)?,
@@ -469,7 +562,36 @@ fn listed_of(row: &Value, at: usize) -> Result<RunnerListed, String> {
         files: count(row, "files", &what)?,
         files_sha256_written: count(row, "files_sha256_written", &what)?,
         last_run: last_run_of(row, &what)?,
+        kind,
+        home,
+        instance,
     })
+}
+
+/// The answer's `instances` (L1): `None` when it has none, as a Lab before L1 writes it.
+fn instances_of(line: &Value) -> Result<Option<Vec<ApplicationRunners>>, String> {
+    let rows = match line.get("instances") {
+        None => return Ok(None),
+        Some(Value::Array(rows)) => rows,
+        Some(_) => return Err(lacks("instances")),
+    };
+    rows.iter()
+        .enumerate()
+        .map(|(at, row)| {
+            let what = format!("instances[{at}].");
+            let runners = row.get("runners").and_then(Value::as_array).ok_or_else(|| lacks(&format!("{what}runners")))?;
+            let runners = runners
+                .iter()
+                .enumerate()
+                .map(|(place, runner)| {
+                    let what = format!("{what}runners[{place}].");
+                    Ok(KindOf { runner: text(runner, "runner", &what)?.to_owned(), kind: text(runner, "kind", &what)?.to_owned() })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(ApplicationRunners { instance: text(row, "instance", &what)?.to_owned(), runners })
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(Some)
 }
 
 fn runs_of(line: &Value) -> Result<Option<RunsLooked>, String> {
@@ -548,11 +670,18 @@ pub fn read_list(code: Option<i32>, line: Option<&Value>) -> Result<Listed, NotA
         return Err(NotAnswered::Unknown(format!("exit 0 with {}", outcome_text(&line["outcome"]))));
     }
     let read = || -> Result<Listed, String> {
+        let instances = instances_of(line)?;
+        let attached = instances.is_some();
         Ok(Listed {
             config: config_of(line)?,
-            runners: rows(line)?.iter().enumerate().map(|(at, row)| listed_of(row, at)).collect::<Result<Vec<_>, String>>()?,
+            runners: rows(line)?
+                .iter()
+                .enumerate()
+                .map(|(at, row)| listed_of(row, at, attached))
+                .collect::<Result<Vec<_>, String>>()?,
             runs: runs_of(line)?,
             warnings: warnings_of(line)?,
+            instances,
         })
     };
     read().map_err(NotAnswered::Unknown)
@@ -689,9 +818,16 @@ pub fn read_runners(root: &Path, state_root: &Path, log: &mut dyn FnMut(Said)) -
     if let Err(why) = &edits {
         log(why.clone());
     }
+    // L1: whether the Lab attaches each runner to one application, by the revision the Runtime
+    // declares, as the standby package's rows are offered (`crate::standby::offered`).
+    let attach = crate::actingd_config_revision().map(|revision| crate::runner_change::attach_offered(Some(revision)));
+    if let Err(why) = &attach {
+        log(Said::new("读不出 Runtime 声明的 actingd-config 版本", "the actingd-config revision the Runtime declares cannot be read")
+            .with(why));
+    }
     let list = run_row(&program, root, LIST_ROW, LIST_TIMEOUT, read_list, log);
     let check = run_row(&program, root, CHECK_ROW, CHECK_TIMEOUT, read_check, log);
-    RunnersRead::Ran { list, check, edits }
+    RunnersRead::Ran { list, check, edits, attach }
 }
 
 #[cfg(test)]
@@ -800,8 +936,14 @@ mod tests {
                     terminal_unix_ms: Some(3_000),
                     failure_code: None,
                 }),
+                kind: None,
+                home: None,
+                instance: None,
             }
         );
+        // A Lab before L1: no application named, none of the three.
+        assert_eq!(listed.instances, None);
+        assert!(listed.unattached().is_empty() && listed.applications().is_empty());
         assert_eq!(listed.runners[1].device_access, DeviceAccess::Lent);
         assert_eq!(listed.runners[1].last_run, None);
         assert_eq!(listed.runs, Some(RunsLooked { since_unix_ms: 1_000, examined: 500, complete: false }));
@@ -1011,5 +1153,86 @@ mod tests {
         // Of another shape: not known.
         line["runners"][0]["describe"] = json!("about.json");
         assert!(matches!(read_list(Some(0), Some(&line)), Err(NotAnswered::Unknown(_))));
+    }
+
+    /// External runners L1 (Runtime 36e96c4a `external_runner.rs:113-128, 223-236, 391`): the first
+    /// runner attached to one application, the second registered before 0.12.194 and attached to
+    /// none; two applications, the second with nothing attached.
+    fn attached_line() -> Value {
+        let mut line = listed_line("yes");
+        line["runners"][0]["kind"] = json!("engine");
+        line["runners"][0]["home"] = json!("programs/engine-a");
+        line["runners"][0]["instance"] = json!("neutral.a");
+        line["runners"][1]["kind"] = json!("engine");
+        line["runners"][1]["home"] = Value::Null;
+        line["runners"][1]["instance"] = Value::Null;
+        line["instances"] = json!([
+            {"instance": "neutral.a", "runners": [{"runner": SOUND, "kind": "engine"}]},
+            {"instance": "neutral.b", "runners": []}
+        ]);
+        line
+    }
+
+    #[test]
+    fn each_runner_says_the_application_it_is_attached_to_and_the_list_names_every_application() {
+        let listed = read_list(Some(0), Some(&attached_line())).expect("listed");
+        let sound = &listed.runners[0];
+        assert_eq!(
+            (sound.kind.as_deref(), sound.home.as_deref(), sound.instance.as_deref()),
+            (Some("engine"), Some("programs/engine-a"), Some("neutral.a"))
+        );
+        let broken = &listed.runners[1];
+        assert_eq!((broken.kind.as_deref(), broken.home.as_deref(), broken.instance.as_deref()), (Some("engine"), None, None));
+        assert_eq!(
+            listed.instances,
+            Some(vec![
+                ApplicationRunners {
+                    instance: "neutral.a".to_owned(),
+                    runners: vec![KindOf { runner: SOUND.to_owned(), kind: "engine".to_owned() }],
+                },
+                ApplicationRunners { instance: "neutral.b".to_owned(), runners: Vec::new() },
+            ])
+        );
+        assert_eq!(listed.applications(), ["neutral.a", "neutral.b"]);
+        assert_eq!(listed.attached_to("neutral.a").iter().map(|runner| runner.runner.as_str()).collect::<Vec<_>>(), [SOUND]);
+        assert!(listed.attached_to("neutral.b").is_empty());
+        assert_eq!(listed.unattached().iter().map(|runner| runner.runner.as_str()).collect::<Vec<_>>(), [BROKEN]);
+        assert_eq!(listed.runner(BROKEN).map(|runner| runner.runner.as_str()), Some(BROKEN));
+        assert!(listed.runner("engine_z").is_none());
+    }
+
+    #[test]
+    fn with_the_applications_written_a_row_that_lacks_where_it_belongs_is_not_known() {
+        // Each of the three left out, or of another shape; `null` is only for home and instance.
+        for (pointer, value) in [("/runners/0/kind", Value::Null), ("/runners/0/home", json!(7)), ("/runners/1/instance", json!(["neutral.a"]))] {
+            let mut line = attached_line();
+            *line.pointer_mut(pointer).expect(pointer) = value;
+            match read_list(Some(0), Some(&line)) {
+                Err(NotAnswered::Unknown(why)) => assert!(why.contains("lacks"), "{pointer}: {why}"),
+                other => panic!("{pointer}: {other:?}"),
+            }
+        }
+        for member in ["kind", "home", "instance"] {
+            let mut line = attached_line();
+            line["runners"][1].as_object_mut().expect("a row").remove(member);
+            match read_list(Some(0), Some(&line)) {
+                Err(NotAnswered::Unknown(why)) => assert!(why.contains(&format!("runners[1].{member}")), "{member}: {why}"),
+                other => panic!("{member}: {other:?}"),
+            }
+        }
+        // The applications themselves: of another shape, or a runner without its kind.
+        for (pointer, value) in [("/instances", json!({})), ("/instances/1/runners", Value::Null), ("/instances/0/runners/0/kind", Value::Null)] {
+            let mut line = attached_line();
+            *line.pointer_mut(pointer).expect(pointer) = value;
+            assert!(matches!(read_list(Some(0), Some(&line)), Err(NotAnswered::Unknown(_))), "{pointer}");
+        }
+        // Without `instances`, the three are read where written: a Lab between the two.
+        let mut between = attached_line();
+        between.as_object_mut().expect("an answer").remove("instances");
+        between["runners"][1].as_object_mut().expect("a row").remove("home");
+        let listed = read_list(Some(0), Some(&between)).expect("listed");
+        assert_eq!(listed.runners[0].instance.as_deref(), Some("neutral.a"));
+        assert_eq!(listed.runners[1].home, None);
+        assert!(listed.unattached().is_empty(), "nothing said of where each belongs");
     }
 }

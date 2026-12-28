@@ -229,8 +229,15 @@ pub(super) fn pages_asked() -> u64 {
 
 /// A part read page after page.
 enum Paged {
-    /// Its first page, without its rows; every row, in order; the last page's version.
-    Rows { first: Box<GoalPageView>, rows: Vec<GoalPageRow>, version: u64 },
+    /// Its first page, without its rows; every row, in order; the last page's version; and, for
+    /// each row, the evaluation the page it came on was answered from (the page member
+    /// `evaluated_at_unix_ms`, of `needs`, `items` and `lines` alone).
+    Rows {
+        first: Box<GoalPageView>,
+        rows: Vec<GoalPageRow>,
+        version: u64,
+        evaluated: Vec<Option<u64>>,
+    },
     NotInMemory,
     Moved,
 }
@@ -242,22 +249,34 @@ fn paged(
     alias: &str,
     part: &GoalPagePart,
 ) -> Result<(Paged, Option<String>), PartFailure> {
+    paged_asking(client, alias, part, false)
+}
+
+/// [`paged`], each page asked for the book too when `book` (Workflow #522 BOOK-B5-3,
+/// `GoalPageView.with_book`), which only the part `needs` is asked with.
+fn paged_asking(
+    client: &RuntimeClient,
+    alias: &str,
+    part: &GoalPagePart,
+    book: bool,
+) -> Result<(Paged, Option<String>), PartFailure> {
     let mut dropped: Option<String> = None;
     let mut restarted = false;
     'part: loop {
         let mut first: Option<GoalPageView> = None;
         let mut rows: Vec<GoalPageRow> = Vec::new();
+        let mut evaluated: Vec<Option<u64>> = Vec::new();
         let mut cursor: Option<GoalPageCursor> = None;
         // The last page's version.
         let version = loop {
             let sent = cursor.take();
             PAGES_ASKED.fetch_add(1, Ordering::Relaxed);
-            let answer = client.goal_page_view(
-                alias,
-                part.clone(),
-                sent.clone(),
-                Some(MAX_GOAL_PAGE_VIEW_LIMIT),
-            );
+            let limit = Some(MAX_GOAL_PAGE_VIEW_LIMIT);
+            let answer = if book {
+                client.goal_page_view_with_book(alias, part.clone(), sent.clone(), limit)
+            } else {
+                client.goal_page_view(alias, part.clone(), sent.clone(), limit)
+            };
             let mut page = match answer {
                 Ok(page) => page,
                 Err(error) => {
@@ -288,6 +307,7 @@ fn paged(
             let version = page.version;
             let next = page.next.take();
             let got = page.rows.len();
+            evaluated.extend(std::iter::repeat(page.evaluated_at_unix_ms).take(got));
             rows.append(&mut page.rows);
             let total = match &first {
                 Some(first) => first.rows_total,
@@ -309,7 +329,8 @@ fn paged(
         let Some(first) = first else {
             return Err(PartFailure::Stuck);
         };
-        return Ok((Paged::Rows { first: Box::new(first), rows, version }, dropped));
+        let first = Box::new(first);
+        return Ok((Paged::Rows { first, rows, version, evaluated }, dropped));
     }
 }
 
@@ -372,7 +393,9 @@ fn answer_of<T>(
     match read {
         Ok((paged, dropped)) => {
             let came = match paged {
-                Paged::Rows { first, rows, version } => Came::Read(make(&*first, rows, version)),
+                Paged::Rows { first, rows, version, .. } => {
+                    Came::Read(make(&*first, rows, version))
+                }
                 Paged::NotInMemory => Came::NotInMemory,
                 Paged::Moved => Came::Moved,
             };
@@ -391,7 +414,7 @@ pub(super) fn read_records(
 ) -> Result<PartAnswer<RecordsLoaded>, PartFailure> {
     let (paged, dropped) = paged(client, alias, &GoalPagePart::Records)?;
     let came = match paged {
-        Paged::Rows { first, rows, version } => Came::Read(RecordsLoaded {
+        Paged::Rows { first, rows, version, .. } => Came::Read(RecordsLoaded {
             version,
             tables: accepted_sha(&first.tables),
             state: first.records_state,
@@ -435,6 +458,12 @@ pub struct PoolNeed {
     pub kind: NeedKind,
     pub need: u64,
     pub goal: Option<NeedNumbers>,
+    /// Workflow #522 BOOK-B5-3: the evaluation took this pool's holding from the application's
+    /// resource book, not from a reading: its goal's `held` (with what follows from it), or the
+    /// holding behind its `need`, `made` or `kind` (Runtime 36e96c4a
+    /// `contracts/runtime-interface.md:1042-1061`). False when the page was not asked for the book
+    /// ([`NEEDS_BOOK_REVISION`]).
+    pub booked: bool,
 }
 
 /// How a pool's need was reached (the contract's `GoalNeedKind`): the pool of an item without a
@@ -470,26 +499,110 @@ pub enum NeedPending {
     Unresolved,
 }
 
+/// Workflow #522 BOOK-B5-3: the first `runtime-client` revision whose `GoalPageView` takes
+/// `with_book`, to which the part `needs` answers which holdings of its numbers the evaluation
+/// took from the application's resource book (`booked_pools` of its row `set`). A Runtime that
+/// declares less cannot decode such a request and ends the connection, which the client reports as
+/// `runtime_operation_unsupported` (Runtime 36e96c4a `contracts/runtime-interface.md:755`,
+/// `1042-1061`; `crates/runtime-client/src/client.rs:2033-2048`).
+pub const NEEDS_BOOK_REVISION: u64 = 41;
+
+/// Workflow #522 BOOK-B5-3: whether the part `needs` is asked for the book, judged once per owner
+/// epoch, as the `PoolView`'s is (`inventory::BOOK_REVISION`): by the `runtime-client` revision
+/// the manifest beside the Runtime's programs declares, [`NEEDS_BOOK_REVISION`] or later (a
+/// manifest that does not read is no), and no more in an epoch whose Runtime still said it has no
+/// such read ([`Self::refused`]). A Runtime started again, perhaps another build, is judged anew.
+#[derive(Debug, Default)]
+pub(super) struct NeedsBook {
+    judged: Option<(String, bool)>,
+}
+
+impl NeedsBook {
+    /// Whether the Runtime of `epoch` is asked for the book: as judged for that epoch, else judged
+    /// now by `revision` (the manifest's revision, read only then) and kept for it.
+    pub fn asks(&mut self, epoch: &str, revision: impl FnOnce() -> Result<u64, String>) -> bool {
+        if let Some((judged, asks)) = &self.judged {
+            if judged == epoch {
+                return *asks;
+            }
+        }
+        let asks = revision().is_ok_and(|revision| revision >= NEEDS_BOOK_REVISION);
+        self.judged = Some((epoch.to_owned(), asks));
+        asks
+    }
+
+    /// The Runtime of `epoch`, its manifest declaring the revision, still said it has no such read
+    /// on a page asked for the book: not asked for it again in that epoch.
+    pub fn refused(&mut self, epoch: &str) {
+        self.judged = Some((epoch.to_owned(), false));
+    }
+}
+
+/// Workflow #522 BOOK-B5-3: whether a read of `needs` that came to `came` falls back to the page
+/// without the book: it was asked for the book (`book`) and the Runtime said it has no such read
+/// (`runtime_operation_unsupported` once it ended the connection on the member, or a refusal
+/// `not_implemented`, as [`came_of`] tells it). Any other answer stands as it came.
+pub(super) fn needs_book_refused<T>(book: bool, came: &Came<T>) -> bool {
+    book && matches!(came, Came::Unsupported(_))
+}
+
 /// The part `needs` of `alias`, read whole ([`paged`]).
 pub(super) fn read_needs(
     client: &RuntimeClient,
     alias: &str,
 ) -> Result<PartAnswer<NeedsLoaded>, PartFailure> {
-    let (paged, dropped) = paged(client, alias, &GoalPagePart::Needs)?;
+    read_needs_asking(client, alias, false)
+}
+
+/// Workflow #522 BOOK-B5-3: [`read_needs`], each page asked for the book too, so that each pool
+/// says whether its holding was a booked one ([`PoolNeed::booked`]). Only for a Runtime whose
+/// manifest declares [`NEEDS_BOOK_REVISION`] or later ([`NeedsBook`]).
+pub(super) fn read_needs_with_book(
+    client: &RuntimeClient,
+    alias: &str,
+) -> Result<PartAnswer<NeedsLoaded>, PartFailure> {
+    read_needs_asking(client, alias, true)
+}
+
+fn read_needs_asking(
+    client: &RuntimeClient,
+    alias: &str,
+    book: bool,
+) -> Result<PartAnswer<NeedsLoaded>, PartFailure> {
+    let (paged, dropped) = paged_asking(client, alias, &GoalPagePart::Needs, book)?;
     let came = match paged {
-        Paged::Rows { first, rows, .. } => Came::Read(needs_of(first.kept_state, &rows)),
+        Paged::Rows { first, rows, evaluated, .. } => {
+            Came::Read(needs_of(first.kept_state, &rows, &evaluated))
+        }
         Paged::NotInMemory => Came::NotInMemory,
         Paged::Moved => Came::Moved,
     };
     Ok(PartAnswer { dropped, came })
 }
 
-/// The set and the pool rows of a `needs` read, by pool id, and whether it was evaluated at all.
-fn needs_of(kept: Option<GoalPageKept>, rows: &[GoalPageRow]) -> NeedsLoaded {
+/// The set and the pool rows of a `needs` read, by pool id, and whether it was evaluated at all;
+/// `evaluated` the evaluation the page of each row, by its place, was answered from.
+///
+/// Workflow #522 BOOK-B5-3: a pool's holding was a booked one when the row `set` names it in
+/// `booked_pools` and its row came on a page answered from that set's own evaluation: the list
+/// says nothing of the rows of a later page answered from another (Runtime 36e96c4a
+/// `contracts/runtime-interface.md:1055-1056`). A `set` of a page not asked for the book names
+/// none.
+fn needs_of(
+    kept: Option<GoalPageKept>,
+    rows: &[GoalPageRow],
+    evaluated: &[Option<u64>],
+) -> NeedsLoaded {
+    let book = rows.iter().find_map(|row| match row {
+        GoalPageRow::Set { evaluated_at_unix_ms, booked_pools: Some(named), .. } => {
+            Some((*evaluated_at_unix_ms, named))
+        }
+        _ => None,
+    });
     let mut set = None;
     let mut pools = BTreeMap::new();
     let mut order = Vec::new();
-    for row in rows {
+    for (at, row) in rows.iter().enumerate() {
         match row {
             GoalPageRow::Set { evaluated_at_unix_ms, current, .. } => {
                 set = Some(NeedsSet { evaluated_at_ms: *evaluated_at_unix_ms, current: *current });
@@ -504,7 +617,11 @@ fn needs_of(kept: Option<GoalPageKept>, rows: &[GoalPageRow]) -> NeedsLoaded {
                     pending: goal.pending.map(need_pending),
                 });
                 let kind = need_kind(*kind);
-                let pool = PoolNeed { item: item.clone(), kind, need: *need, goal };
+                let page = evaluated.get(at).copied().flatten();
+                let booked = book.is_some_and(|(of, named)| {
+                    page == Some(of) && named.iter().any(|id| id == pool_id)
+                });
+                let pool = PoolNeed { item: item.clone(), kind, need: *need, goal, booked };
                 if pools.insert(pool_id.clone(), pool).is_none() {
                     order.push(pool_id.clone());
                 }
@@ -2573,6 +2690,9 @@ mod tests {
             records_set_at_unix_ms: 1_699_999_000_000,
             fresh_until_unix_ms: None,
             current: false,
+            // Runtime 36e96c4a (`runtime-client` 41, contract `runtime/goals.rs:995-996`): only a
+            // page asked `with_book` carries it; this one was not.
+            booked_pools: None,
         };
         let pool = |pool_id: &str, kind: GoalNeedKind, goal: Option<GoalNeedGoal>| {
             GoalPageRow::Pool {
@@ -2600,7 +2720,7 @@ mod tests {
             pool("gold", GoalNeedKind::Unsplit, None),
             pool("gems", GoalNeedKind::Lands, Some(waiting)),
         ];
-        let read = needs_of(None, &rows);
+        let read = needs_of(None, &rows, &[Some(1_700_000_000_000); 3]);
         let evaluated = Some(NeedsSet { evaluated_at_ms: 1_700_000_000_000, current: false });
         assert_eq!(read.set, evaluated);
         assert!(!read.not_evaluated);
@@ -2610,6 +2730,121 @@ mod tests {
         assert_eq!(gems.pending, Some(NeedPending::Unresolved));
         // #524 509k: in the order the part gives them, not by id.
         assert_eq!(read.order, vec!["gold".to_owned(), "gems".to_owned()]);
+        // A page not asked for the book names no booked holding.
+        assert!(read.pools.values().all(|pool| !pool.booked));
+    }
+
+    /// Workflow #522 BOOK-B5-3: a page of `needs`, its rows as the wire carries them: the `set` row,
+    /// with `booked_pools` when given (a page asked for the book), then three pool rows, two with
+    /// a goal and its holding and one without.
+    fn booked_rows(booked: Option<Value>) -> Vec<GoalPageRow> {
+        let mut set = json!({
+            "row": "set",
+            "evaluated_at_unix_ms": 1_700_000_000_000_u64,
+            "identity": "set",
+            "records_set_at_unix_ms": 1_699_999_000_000_u64,
+            "current": true,
+        });
+        if let Some(booked) = booked {
+            set["booked_pools"] = booked;
+        }
+        let goal = json!({"needed": 30, "stock": 200, "held": 90, "to_characters": 30, "gap": 140});
+        let pool = |pool_id: &str, goal: Option<&Value>| {
+            let mut value = json!({
+                "row": "pool",
+                "pool_id": pool_id,
+                "kind": "lands",
+                "need": 30,
+                "lifted": [],
+                "lifted_total": 0,
+            });
+            if let Some(goal) = goal {
+                value["goal"] = goal.clone();
+            }
+            row(value)
+        };
+        vec![
+            row(set),
+            pool("pool.coin", Some(&goal)),
+            pool("pool.gem", Some(&goal)),
+            // A pool only its recipe reads: named for the holding behind its need, no goal on it.
+            pool("pool.dust", None),
+        ]
+    }
+
+    /// Workflow #522 BOOK-B5-3: the pools the `set` row names in `booked_pools` are booked, a goal
+    /// on them or not; any other pool is not, and a list that names none books none.
+    #[test]
+    fn a_needs_page_asked_for_the_book_says_which_holdings_were_booked() {
+        use super::needs_of;
+        let at = Some(1_700_000_000_000_u64);
+        let rows = booked_rows(Some(json!(["pool.coin", "pool.dust"])));
+        let read = needs_of(None, &rows, &[at; 4]);
+        let booked = |id: &str| read.pools[id].booked;
+        assert!(booked("pool.coin"));
+        assert!(!booked("pool.gem"));
+        assert!(booked("pool.dust"));
+        assert_eq!(read.pools["pool.coin"].goal.and_then(|goal| goal.held), Some(90));
+        // An empty list: the evaluation took no holding from the book.
+        let none = needs_of(None, &booked_rows(Some(json!([]))), &[at; 4]);
+        assert!(none.pools.values().all(|pool| !pool.booked));
+        // No list (a page not asked for it): nothing booked, the numbers as they are.
+        let unasked = needs_of(None, &booked_rows(None), &[at; 4]);
+        assert!(unasked.pools.values().all(|pool| !pool.booked));
+        assert_eq!(unasked.pools, needs_of(None, &booked_rows(Some(json!([]))), &[at; 4]).pools);
+    }
+
+    /// Workflow #522 BOOK-B5-3: the list is the `set` row's own evaluation's, so a pool row of a
+    /// later page answered from another evaluation is not booked by it, named or not (Runtime
+    /// 36e96c4a `contracts/runtime-interface.md:1055-1056`).
+    #[test]
+    fn a_booked_list_says_nothing_of_a_page_of_another_evaluation() {
+        use super::needs_of;
+        let (first, later) = (Some(1_700_000_000_000_u64), Some(1_700_000_060_000_u64));
+        let rows = booked_rows(Some(json!(["pool.coin", "pool.gem", "pool.dust"])));
+        let read = needs_of(None, &rows, &[first, first, later, None]);
+        assert!(read.pools["pool.coin"].booked);
+        assert!(!read.pools["pool.gem"].booked);
+        assert!(!read.pools["pool.dust"].booked);
+    }
+
+    /// Workflow #522 BOOK-B5-3: the book is asked of a Runtime whose manifest declares
+    /// `runtime-client` 41 or later, not of one of 40 or of a manifest that does not read; judged
+    /// once per owner epoch, the manifest read only then, and anew in another epoch.
+    #[test]
+    fn the_needs_ask_for_the_book_from_revision_41_once_per_epoch() {
+        use super::{NeedsBook, NEEDS_BOOK_REVISION};
+        assert_eq!(NEEDS_BOOK_REVISION, 41);
+        let mut gate = NeedsBook::default();
+        assert!(!gate.asks("epoch-a", || Ok(40)));
+        // Kept for the epoch: the manifest is not read again.
+        assert!(!gate.asks("epoch-a", || panic!("judged already")));
+        assert!(gate.asks("epoch-b", || Ok(41)));
+        assert!(gate.asks("epoch-b", || panic!("judged already")));
+        assert!(gate.asks("epoch-c", || Ok(42)));
+        assert!(!gate.asks("epoch-d", || Err("manifest unreadable".to_owned())));
+    }
+
+    /// Workflow #522 BOOK-B5-3: a Runtime that declares 41 and still says it has no such read on a
+    /// page asked for the book falls back to the page without it, and is not asked again in its
+    /// owner epoch; one started again is judged anew. A Runtime without the part, asked without the
+    /// book, and any other answer stand as they came.
+    #[test]
+    fn a_needs_page_refused_for_the_book_falls_back_for_the_epoch() {
+        use super::{needs_book_refused, Came, NeedsBook};
+        let unsupported: Came<()> = Came::Unsupported("runtime_operation_unsupported");
+        assert!(needs_book_refused(true, &unsupported));
+        assert!(needs_book_refused(true, &Came::<()>::Unsupported("not_implemented")));
+        assert!(!needs_book_refused(false, &unsupported));
+        assert!(!needs_book_refused(true, &Came::Read(())));
+        assert!(!needs_book_refused(true, &Came::<()>::NotInMemory));
+        let failed = Came::<()>::Failed(super::stuck());
+        assert!(!needs_book_refused(true, &failed));
+        let mut gate = NeedsBook::default();
+        assert!(gate.asks("epoch-a", || Ok(41)));
+        gate.refused("epoch-a");
+        assert!(!gate.asks("epoch-a", || panic!("judged already")));
+        assert!(gate.asks("epoch-b", || Ok(41)));
     }
 
     /// #524 509k: a pool of `needs` is named by the item its row names, else by an item whose pool

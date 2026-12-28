@@ -11,8 +11,9 @@
 //! cannot be opened, or ends with a word that does not open it again (`LiveEnd::after`), or opens
 //! too often within a minute (`ReopenPace`), it is down, and the stored picture comes back with
 //! why. A view that lapsed, lost its connection, outgrew its surface, or whose writer stopped
-//! beating, opens again at the pace's leave. Nothing here writes: the four requests are reads the
-//! Runtime records nothing of, and the pixels never touch a file.
+//! beating, opens again at the pace's leave. Nothing here writes: the four requests are reads, of
+//! which the Runtime records only that a view opened and that it ended (Runtime live view S5,
+//! `ledger` 20), so each view opened again leaves two more records; the pixels never touch a file.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -24,6 +25,7 @@ use acui_source::live_view::{
     AfterEnd, Beat, LiveFrameRead, LiveState, LiveStatus, LiveView, NotOpened, Opened, Reopen,
     ReopenPace, Tick, REOPEN_WINDOW,
 };
+use acui_source::reads_45::Reads45;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 use super::paint;
@@ -82,6 +84,9 @@ struct Following {
 fn run(root: &Path, orders: &Receiver<Order>) {
     let waiting: Waiting = Arc::new(Mutex::new(None));
     let mut following: Option<Following> = None;
+    // Runtime 0.12.198: whether the views of an owner epoch's Runtime read the values of
+    // `runtime-client` 45, judged once per epoch for every device this thread follows.
+    let mut reads_45 = Reads45::default();
     loop {
         let wait = match &following {
             Some(Following { view: Some(_), status, .. }) => match status.as_ref().map(|s| s.state) {
@@ -121,7 +126,7 @@ fn run(root: &Path, orders: &Receiver<Order>) {
             }
         }
         if let Some(following) = following.as_mut() {
-            beat(root, following, &waiting);
+            beat(root, following, &waiting, &mut reads_45);
         }
     }
 }
@@ -146,13 +151,13 @@ fn close(following: Following) {
 }
 
 /// One beat of the device followed: an open when one is due, else the view's lease and header.
-fn beat(root: &Path, following: &mut Following, waiting: &Waiting) {
+fn beat(root: &Path, following: &mut Following, waiting: &Waiting, reads_45: &mut Reads45) {
     let now = Instant::now();
     let Some(view) = following.view.as_mut() else {
         if following.given_up || now < following.open_at {
             return;
         }
-        open(root, following, now);
+        open(root, following, now, reads_45);
         return;
     };
     if let Err(failure) = view.renew_if_due(now) {
@@ -205,7 +210,7 @@ fn beat(root: &Path, following: &mut Following, waiting: &Waiting) {
 }
 
 /// Opens a view of the device followed, at the pace's leave.
-fn open(root: &Path, following: &mut Following, now: Instant) {
+fn open(root: &Path, following: &mut Following, now: Instant, reads_45: &mut Reads45) {
     match following.pace.allows(now) {
         Reopen::Now => {}
         Reopen::After(wait) => {
@@ -218,7 +223,7 @@ fn open(root: &Path, following: &mut Following, now: Instant) {
         }
     }
     following.pace.opened(now);
-    match LiveView::open(root, &following.alias, now) {
+    match LiveView::open(root, &following.alias, now, reads_45) {
         Ok(view) => {
             let opened = view.opened().clone();
             let line = format!(
@@ -303,6 +308,7 @@ fn hand_frame(following: &Following, frame: LiveFrameRead, waiting: &Waiting) {
         captured_at_ms: frame.captured_at_unix_ms,
         session_alias: frame.session_alias,
         size: (frame.width, frame.height),
+        run_id: frame.run_id,
     };
     let first = waiting
         .lock()

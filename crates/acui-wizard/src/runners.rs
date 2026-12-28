@@ -87,6 +87,7 @@ pub fn change_of(runner: &PlanRunner) -> Change {
         declaration: PathBuf::from(&runner.declaration),
         folders: runner.folders.iter().map(|folder| (folder.name.clone(), PathBuf::from(&folder.path))).collect(),
         id: runner.id.clone(),
+        attach: None,
     }
 }
 
@@ -317,6 +318,7 @@ mod tests {
                 declaration: PathBuf::from(r"X:\Programs\runner.json"),
                 folders: vec![("host".to_owned(), PathBuf::from(r"X:\Programs\host"))],
                 id: None,
+                attach: None,
             }
         );
         assert_eq!(runner_name(&runner), "runner.json");

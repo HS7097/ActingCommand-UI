@@ -19,19 +19,31 @@
 //! folder (opened from none, and its settings naming no installation's Runtime) has no root's Lab:
 //! the press says so.
 //!
+//! Workflow #467 RPT-2 (Runtime 0.12.195): "Export the Problem Report of This Run", in the detail
+//! pane of an event that names a run (its `run_id`, else its `request_id`), exports that run alone
+//! (`report export --view run --id <id>`), whatever it ended with: the same press, the same folder
+//! dialog, the same Lab run with the same size bound (the row's default) and the same "With
+//! Screenshots" box, shown beside it too. Its line is in the detail pane: the run it exports, then
+//! as the window's report's line, the run named; a run the ledger does not hold (`run_unknown`) in
+//! words. It is offered only while the root's Lab says its `report export` takes the view `run`
+//! (`acui_source::report_export::read_run_gate`, `help report export`): asked on `THREAD` once a
+//! selected event first names a run, and asked again after a reopen; whether it does when that
+//! cannot be told is said on the detail pane, red, with why. Each part either report could not
+//! read (`report_part_missing`) is said in words on the line of the archive written.
+//!
 //! Every press, the folder, the Lab's command line and whole answer, and what it came to are in the
 //! technical log; what did not export marks the log for the windows to show. An export that lands
-//! after its window closed goes to the log alone. One export at a time per window.
+//! after its window closed goes to the log alone. One export at a time per window, of either kind.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use acui_rows::{code, LedgerView};
+use acui_rows::{code, short_id, LedgerView};
 use acui_source::install_guard::InstallState;
 use acui_source::report_export::{
-    run_export, show_in_explorer, ExportAnswer, ExportRequest, ExportRun, Exported, Lang, OutputRoot,
-    Said, Window,
+    read_run_gate, run_export, show_in_explorer, ExportAnswer, ExportOf, ExportRequest, ExportRun, Exported, Lang,
+    OutputRoot, RunGate, Said, Window, RUN_UNKNOWN,
 };
 use slint::{ComponentHandle, Timer, TimerMode};
 
@@ -52,13 +64,17 @@ pub const THREAD: &str = "acui-report-export";
 const CLOCK: Duration = Duration::from_secs(1);
 
 /// One window's problem report: how many presses it had, where the last one is, the clock of the
-/// one out, and why Explorer did not start for the archive shown.
+/// one out, why Explorer did not start for the archive shown, and whether the root's Lab exports
+/// one run.
 #[derive(Default)]
 pub struct Export {
     pressed: u64,
     stage: Stage,
     clock: Timer,
     open_failed: Option<String>,
+    /// How many times this window asked the Lab whether it exports one run.
+    asked: u64,
+    gate: Gate,
 }
 
 impl Export {
@@ -67,9 +83,28 @@ impl Export {
         matches!(self.stage, Stage::Picking { .. } | Stage::Running { .. })
     }
 
+    /// What the last press asked, while the window shows what it came to.
+    fn last(&self) -> Option<&Ask> {
+        match &self.stage {
+            Stage::Idle => None,
+            Stage::Picking { ask, .. } | Stage::Running { ask, .. } | Stage::Came { ask, .. } => Some(ask),
+        }
+    }
+
+    /// Whether the last press was of one run: its line is in the detail pane.
+    fn last_of_run(&self) -> bool {
+        self.last().is_some_and(|ask| matches!(ask.what, What::Run { .. }))
+    }
+
     /// The window closed: the clock stops. An export out lands in the log alone.
     pub fn closed(&self) {
         self.clock.stop();
+    }
+
+    /// A new session of the window: the Lab is asked again whether it exports one run, as it may
+    /// have been replaced meanwhile. An answer still out is let go when it lands.
+    pub fn reopened(&mut self) {
+        self.gate = Gate::Unasked;
     }
 }
 
@@ -82,16 +117,41 @@ enum Stage {
     Picking { seq: u64, ask: Ask },
     /// Press `seq`'s Lab is at work, since `since`.
     Running { seq: u64, ask: Ask, since: Instant },
-    /// What the last press came to.
-    Came(Came),
+    /// What the last press, which asked `ask`, came to.
+    Came { ask: Ask, came: Came },
 }
 
 /// What a press exports, as the window stood at it.
 #[derive(Clone)]
 struct Ask {
-    scope: Scope,
+    what: What,
     frames: bool,
-    window: Window,
+}
+
+/// The view a press exports.
+#[derive(Clone)]
+enum What {
+    /// The errors view: the applications the box picks, and how far back.
+    Window { scope: Scope, window: Window },
+    /// RPT-2: the run the selected event named, as the ledger spells its id.
+    Run { id: String },
+}
+
+impl What {
+    fn of(&self) -> ExportOf {
+        match self {
+            Self::Window { scope, window } => ExportOf::Errors { instance: scope.word(), window: *window },
+            Self::Run { id } => ExportOf::Run { id: id.clone() },
+        }
+    }
+
+    /// For the technical log.
+    fn log(&self) -> String {
+        match self {
+            Self::Window { scope, window } => format!("{}, since {}", scope.log(), window.word()),
+            Self::Run { id } => format!("the run {id}"),
+        }
+    }
 }
 
 /// The applications the application box picks.
@@ -146,6 +206,22 @@ impl Scope {
     }
 }
 
+/// RPT-2: whether the root's Lab exports one run, as this window asked it.
+#[derive(Default)]
+enum Gate {
+    /// Not asked yet: no selected event has named a run since the window's session began.
+    #[default]
+    Unasked,
+    /// Ask `seq` is out.
+    Reading { seq: u64 },
+    /// What the Lab said, or why that cannot be told.
+    Read(RunGate),
+    /// Not asked: this console's paths lead to no installation folder (the log says which check).
+    NoRoot,
+    /// No thread to ask on: the system's words.
+    NoThread(String),
+}
+
 /// Why there is no root's Lab to export with: which check failed (the coordinator's rule of
 /// 12-18: say which, never guess).
 enum NoRoot {
@@ -173,18 +249,19 @@ enum Came {
 /// workbench's tools find it (`Launcher::tool_paths`, which checks the configuration is
 /// `<root>\actingd.config.json` and the program is under `<root>\runtime\`): a console opened
 /// from an installation folder, or one whose settings name an installation's Runtime and
-/// configuration (the owner's console, 12-18 walk). Else which check failed, and the log says it
-/// whole.
-fn install_root(ui: &Ui) -> Result<PathBuf, NoRoot> {
+/// configuration (the owner's console, 12-18 walk). Else which check failed, and `log` says it
+/// whole: `report::log` for a press, `report::log_quiet` for the question whether the Lab exports
+/// one run, which the detail pane says.
+fn install_root(ui: &Ui, log: fn(&str, &str)) -> Result<PathBuf, NoRoot> {
     let launcher = match ui.launcher.as_ref() {
         Ok(launcher) => launcher,
         Err(issue) => {
-            report::log(THREAD, &format!("export: the console's settings cannot be read: {}", issue.text(&ui.labels())));
+            log(THREAD, &format!("export: the console's settings cannot be read: {}", issue.text(&ui.labels())));
             return Err(NoRoot::Settings);
         }
     };
     launcher.tool_paths().map(|paths| paths.root).map_err(|issue| {
-        report::log(THREAD, &format!("export: the settings lead to no installation folder: {issue}"));
+        log(THREAD, &format!("export: the settings lead to no installation folder: {issue}"));
         NoRoot::Tools(issue)
     })
 }
@@ -222,22 +299,61 @@ fn frames_text(labels: &Labels, frames: bool) -> &'static str {
     }
 }
 
+fn lang(labels: &Labels) -> Lang {
+    match labels.tongue {
+        Language::Zh => Lang::Zh,
+        Language::En => Lang::En,
+    }
+}
+
+/// The run the selected event names, as the ledger spells it: its `run_id`, else its `request_id`
+/// (a run admitted and not yet started names only its request; an event of another request names
+/// one too, and the Lab answers `run_unknown` for it); `None` when it names neither, or no event
+/// is selected.
+fn selected_run(state: &LedgerState) -> Option<String> {
+    let links = &state.live()?.selected()?.links;
+    links.run_id().map(code).or_else(|| links.request_id().map(code))
+}
+
 /// "Export Problem Report…", pressed: what it exports is taken now, then the folder dialog opens.
 /// A press while one is out asks nothing.
 pub fn pressed(ledger: &LedgerHandle, ui: &Ui) {
     if ledger.is_closed() {
         return;
     }
+    let what = What::Window {
+        scope: Scope::of(&ledger.lock()),
+        window: Window::at(ledger.window.get_export_window()),
+    };
+    ask(ledger, ui, Ask { what, frames: ledger.window.get_export_frames() });
+}
+
+/// RPT-2: "Export the Problem Report of This Run", pressed: the run the selected event names is
+/// taken now, then the folder dialog opens, as for the window's report. Offered only while the
+/// root's Lab exports one run: a press that finds it not, or no run selected, asks nothing.
+pub fn run_pressed(ledger: &LedgerHandle, ui: &Ui) {
+    if ledger.is_closed() {
+        return;
+    }
+    let id = ledger.id;
+    if !matches!(ledger.export.borrow().gate, Gate::Read(RunGate::Offered)) {
+        report::log_quiet(THREAD, &format!("ledger window {id}: one run's export pressed while not offered: nothing asked"));
+        return;
+    }
+    let Some(run) = selected_run(&ledger.lock()) else {
+        report::log_quiet(THREAD, &format!("ledger window {id}: one run's export pressed with no run selected: nothing asked"));
+        return;
+    };
+    ask(ledger, ui, Ask { what: What::Run { id: run }, frames: ledger.window.get_export_frames() });
+}
+
+/// A press that asks `ask`: the folder dialog opens. A press while one is out asks nothing.
+fn ask(ledger: &LedgerHandle, ui: &Ui, ask: Ask) {
     let id = ledger.id;
     if ledger.export.borrow().out() {
         report::log_quiet(THREAD, &format!("ledger window {id}: export pressed while one is out: nothing asked"));
         return;
     }
-    let ask = Ask {
-        scope: Scope::of(&ledger.lock()),
-        frames: ledger.window.get_export_frames(),
-        window: Window::at(ledger.window.get_export_window()),
-    };
     let seq = {
         let mut export = ledger.export.borrow_mut();
         export.pressed += 1;
@@ -245,14 +361,13 @@ pub fn pressed(ledger: &LedgerHandle, ui: &Ui) {
         export.pressed
     };
     let frames = if ask.frames { "with frames" } else { "without frames (--no-frames)" };
-    let since = ask.window.word();
-    report::log_quiet(THREAD, &format!("ledger window {id}: export {seq} pressed: {}, since {since}, {frames}", ask.scope.log()));
-    if let Err(why) = install_root(ui) {
+    report::log_quiet(THREAD, &format!("ledger window {id}: export {seq} pressed: {}, {frames}", ask.what.log()));
+    if let Err(why) = install_root(ui, report::log) {
         report::log(
             THREAD,
             &format!("ledger window {id}: export {seq} not asked: this console's paths lead to no installation folder, so it has no root's Lab"),
         );
-        ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot(why));
+        ledger.export.borrow_mut().stage = Stage::Came { ask, came: Came::NoRoot(why) };
         return;
     }
     let handle = ledger.window.window().window_handle();
@@ -263,7 +378,7 @@ pub fn pressed(ledger: &LedgerHandle, ui: &Ui) {
         Ok(()) => Stage::Picking { seq, ask },
         Err(error) => {
             report::log(THREAD, &format!("ledger window {id}: export {seq}: the folder dialog was not shown: {error}"));
-            Stage::Came(Came::Picker(error))
+            Stage::Came { ask, came: Came::Picker(error) }
         }
     };
     ledger.export.borrow_mut().stage = stage;
@@ -291,7 +406,7 @@ fn folder_picked(id: u64, seq: u64, picked: Result<Option<PathBuf>, String>) {
         }
         Err(error) => {
             report::log(THREAD, &format!("ledger window {id}: export {seq}: the folder dialog failed: {error}"));
-            ledger.export.borrow_mut().stage = Stage::Came(Came::Picker(error));
+            ledger.export.borrow_mut().stage = Stage::Came { ask, came: Came::Picker(error) };
         }
         Ok(Some(folder)) => start(&ledger, &ui, seq, ask, folder),
     }
@@ -301,21 +416,20 @@ fn folder_picked(id: u64, seq: u64, picked: Result<Option<PathBuf>, String>) {
 /// The export of press `seq` into `folder`, on its own thread; the line's clock runs meanwhile.
 fn start(ledger: &LedgerHandle, ui: &Ui, seq: u64, ask: Ask, folder: PathBuf) {
     let id = ledger.id;
-    let root = match install_root(ui) {
+    let root = match install_root(ui, report::log) {
         Ok(root) => root,
         Err(why) => {
             report::log(THREAD, &format!("ledger window {id}: export {seq} not run: this console's paths lead to no installation folder"));
-            ledger.export.borrow_mut().stage = Stage::Came(Came::NoRoot(why));
+            ledger.export.borrow_mut().stage = Stage::Came { ask, came: Came::NoRoot(why) };
             return;
         }
     };
     let request = ExportRequest {
         root,
         state_root: ledger.open.state_root.clone(),
-        instance: ask.scope.word(),
+        of: ask.what.of(),
         folder,
         frames: ask.frames,
-        window: ask.window,
     };
     report::log_quiet(
         THREAD,
@@ -345,12 +459,12 @@ fn start(ledger: &LedgerHandle, ui: &Ui, seq: u64, ask: Ask, folder: PathBuf) {
         }
         Err(error) => {
             report::log(THREAD, &format!("ledger window {id}: export {seq} not run: no thread: {error}"));
-            export.stage = Stage::Came(Came::NoThread(error.to_string()));
+            export.stage = Stage::Came { ask, came: Came::NoThread(error.to_string()) };
         }
     }
 }
 
-/// The line's clock: only the export's row painted again.
+/// The line's clock: only the export's rows painted again.
 fn ticked(id: u64) {
     let (Some(ledger), Some(ui)) = (find(id), ui::current()) else {
         return;
@@ -383,16 +497,19 @@ fn landed(id: u64, seq: u64, run: Result<ExportRun, String>, took: Duration) {
     }
     {
         let mut export = ledger.export.borrow_mut();
-        let out = matches!(&export.stage, Stage::Running { seq: running, .. } if *running == seq);
-        if !out {
-            report::log_quiet(THREAD, &format!("ledger window {id}: export {seq} came when it was not out: let go"));
-            return;
-        }
+        let ask = match &export.stage {
+            Stage::Running { seq: running, ask, .. } if *running == seq => ask.clone(),
+            _ => {
+                report::log_quiet(THREAD, &format!("ledger window {id}: export {seq} came when it was not out: let go"));
+                return;
+            }
+        };
         export.clock.stop();
-        export.stage = Stage::Came(match run {
+        let came = match run {
             Ok(run) => Came::Run(run),
             Err(why) => Came::Panicked(why),
-        });
+        };
+        export.stage = Stage::Came { ask, came };
     }
     ledger.refresh(&ui);
 }
@@ -401,7 +518,7 @@ fn landed(id: u64, seq: u64, run: Result<ExportRun, String>, took: Duration) {
 /// on the line until the next press, and in the log.
 pub fn open_folder(ledger: &LedgerHandle) {
     let path = match &ledger.export.borrow().stage {
-        Stage::Came(Came::Run(ExportRun::Ran { answer: ExportAnswer::Exported(exported), .. })) => {
+        Stage::Came { came: Came::Run(ExportRun::Ran { answer: ExportAnswer::Exported(exported), .. }), .. } => {
             PathBuf::from(&exported.path)
         }
         _ => return,
@@ -414,6 +531,87 @@ pub fn open_folder(ledger: &LedgerHandle) {
             ledger.export.borrow_mut().open_failed = Some(error.to_string());
         }
     }
+}
+
+/// RPT-2: asks the root's Lab whether it exports one run, once a selected event names a run and
+/// this window's session has not asked; on `THREAD`, off the event loop. The answer lands in
+/// [`gate_settled`].
+pub fn sync(ledger: &LedgerHandle, ui: &Ui, state: &LedgerState) {
+    if ledger.is_closed()
+        || !matches!(ledger.export.borrow().gate, Gate::Unasked)
+        || selected_run(state).is_none()
+    {
+        return;
+    }
+    let id = ledger.id;
+    let root = match install_root(ui, report::log_quiet) {
+        Ok(root) => root,
+        Err(_) => {
+            report::log_quiet(
+                THREAD,
+                &format!("ledger window {id}: whether the Lab exports one run not asked: this console's paths lead to no installation folder"),
+            );
+            ledger.export.borrow_mut().gate = Gate::NoRoot;
+            return;
+        }
+    };
+    let seq = {
+        let mut export = ledger.export.borrow_mut();
+        export.asked += 1;
+        export.asked
+    };
+    let spawned = spawn_worker(THREAD, move || {
+        let gate = catch_unwind(AssertUnwindSafe(|| {
+            read_run_gate(&root, &mut |said: Said| {
+                report::log_quiet(THREAD, &format!("ledger window {id}: one run's export, ask {seq}: {said}"));
+            })
+        }))
+        .unwrap_or_else(|panic| {
+            RunGate::Unknown(
+                Said::new("问 Lab 的线程出错停了", "the thread that asked the Lab stopped on an error")
+                    .with(panic_message(&*panic)),
+            )
+        });
+        report::post(THREAD, move || gate_settled(id, seq, gate));
+    });
+    ledger.export.borrow_mut().gate = match spawned {
+        Ok(()) => Gate::Reading { seq },
+        Err(error) => {
+            report::log(THREAD, &format!("ledger window {id}: whether the Lab exports one run not asked: no thread: {error}"));
+            Gate::NoThread(error.to_string())
+        }
+    };
+}
+
+/// The Lab's answer whether it exports one run, on the event loop: in the log first, a failure to
+/// tell marking it; kept, and the window painted again, while the window still waits for that ask.
+fn gate_settled(id: u64, seq: u64, gate: RunGate) {
+    match &gate {
+        RunGate::Offered => report::log_quiet(THREAD, &format!("ledger window {id}: ask {seq}: the Lab exports one run")),
+        RunGate::Lacking => report::log_quiet(
+            THREAD,
+            &format!("ledger window {id}: ask {seq}: the Lab's report export takes no view run: one run's export not offered"),
+        ),
+        RunGate::Unknown(why) => report::log(
+            THREAD,
+            &format!("ledger window {id}: ask {seq}: whether the Lab exports one run cannot be told: {why}"),
+        ),
+    }
+    let (Some(ledger), Some(ui)) = (find(id), ui::current()) else {
+        return;
+    };
+    if ledger.is_closed() {
+        return;
+    }
+    {
+        let mut export = ledger.export.borrow_mut();
+        if !matches!(export.gate, Gate::Reading { seq: asked } if asked == seq) {
+            report::log_quiet(THREAD, &format!("ledger window {id}: ask {seq} came when it was not out: let go"));
+            return;
+        }
+        export.gate = Gate::Read(gate);
+    }
+    ledger.refresh(&ui);
 }
 
 /// What `run_export` came to, for the technical log.
@@ -433,13 +631,15 @@ fn run_line(run: &ExportRun) -> String {
         ExportRun::NoAnswer { command, why } => format!("no answer: {why}; ran {command}"),
         ExportRun::Ran { command, answer } => match answer {
             ExportAnswer::Exported(exported) => format!(
-                "written: {} ({} bytes, {}, {} runs, frames {:?}, {} parts left out, within its bound {:?}, {} warnings); ran {command}",
+                "written: {} ({} bytes, {}, view {}, {} runs, {} frames, {} parts left out, {} parts missing, within its bound {:?}, {} warnings); ran {command}",
                 exported.path,
                 exported.size.map_or_else(|| "?".to_owned(), |size| size.to_string()),
                 exported.sha256.as_deref().unwrap_or("no sha256"),
-                exported.runs,
-                exported.frames,
+                exported.view.as_deref().unwrap_or("?"),
+                exported.runs.len(),
+                exported.frames.map_or_else(|| "?".to_owned(), |frames| frames.to_string()),
                 exported.left_out,
+                exported.missing.len(),
                 exported.within_bound,
                 exported.warnings.len(),
             ),
@@ -452,20 +652,32 @@ fn run_line(run: &ExportRun) -> String {
     }
 }
 
-/// The export's row as it stands, in the words of `labels`: offered on the errors view, and while
-/// an export is out whatever the view; off while one is out.
+/// The export's two places as they stand, in the words of `labels`. The window's row: offered on
+/// the errors view, and while a window's export is out whatever the view. The detail pane's: the
+/// press offered while the selected event names a run and the root's Lab exports one; its line the
+/// last press of one run, else the run the press would export, or why whether it may cannot be
+/// told. Both presses off while either export is out; the last press's line where it was pressed.
 pub fn paint(window: &LedgerWindow, ledger: &LedgerHandle, labels: &Labels, state: &LedgerState) {
     let export = ledger.export.borrow();
     let errors_view = state.live().is_some_and(|model| model.tab == LedgerView::Errors);
-    window.set_export_offered(errors_view || export.out());
+    let of_run = export.last_of_run();
+    window.set_export_offered(errors_view || (export.out() && !of_run));
     window.set_export_enabled(!export.out());
-    let shown = shown(&export, labels, state);
-    window.set_export_line(shown.text.into());
-    window.set_export_failed(shown.failed);
-    window.set_export_open_offered(shown.open);
+    let row = if of_run { idle(labels, state) } else { shown(&export, labels, state) };
+    window.set_export_line(row.text.into());
+    window.set_export_failed(row.failed);
+    window.set_export_open_offered(row.open);
+
+    let run = selected_run(state);
+    window.set_run_export_offered(run.is_some() && matches!(export.gate, Gate::Read(RunGate::Offered)));
+    let pane = if of_run { Some(shown(&export, labels, state)) } else { gate_shown(&export.gate, run.as_deref(), labels) };
+    let pane = pane.unwrap_or_else(|| Shown::said(String::new()));
+    window.set_run_export_line(pane.text.into());
+    window.set_run_export_failed(pane.failed);
+    window.set_run_export_open_offered(pane.open);
 }
 
-/// The line beside the press, whether it says a failure, and whether "Open Folder" is beside it.
+/// The line beside a press, whether it says a failure, and whether "Open Folder" is beside it.
 struct Shown {
     text: String,
     failed: bool,
@@ -482,20 +694,50 @@ impl Shown {
     }
 }
 
+/// The window's row before a press: what it exports.
+fn idle(labels: &Labels, state: &LedgerState) -> Shown {
+    Shown::said(fill(labels.export_note, &[Scope::of(state).text(labels).as_str()]))
+}
+
+/// The detail pane's line while its last press is not of one run: the run the press would export,
+/// or why it is not offered when that is a failure; nothing while no event names a run, while the
+/// Lab is asked, and when the Lab takes no view `run`.
+fn gate_shown(gate: &Gate, run: Option<&str>, labels: &Labels) -> Option<Shown> {
+    let run = run?;
+    match gate {
+        Gate::Unasked | Gate::Reading { .. } | Gate::Read(RunGate::Lacking) => None,
+        Gate::Read(RunGate::Offered) => Some(Shown::said(fill(labels.export_run_note, &[short_id(run).as_str()]))),
+        Gate::Read(RunGate::Unknown(why)) => {
+            Some(Shown::failed(fill(labels.export_run_gate_unknown, &[why.in_lang(lang(labels))])))
+        }
+        Gate::NoRoot => Some(Shown::failed(labels.export_run_no_root.to_owned())),
+        Gate::NoThread(error) => Some(Shown::failed(fill(labels.export_run_gate_no_thread, &[error.as_str()]))),
+    }
+}
+
 fn shown(export: &Export, labels: &Labels, state: &LedgerState) -> Shown {
     let mut shown = match &export.stage {
-        Stage::Idle => Shown::said(fill(labels.export_note, &[Scope::of(state).text(labels).as_str()])),
+        Stage::Idle => idle(labels, state),
         Stage::Picking { .. } => Shown::said(labels.export_picking.to_owned()),
-        Stage::Running { ask, since, .. } => Shown::said(fill(
-            labels.export_running,
-            &[
-                ask.scope.text(labels).as_str(),
-                window_text(labels, ask.window),
-                frames_text(labels, ask.frames),
-                since.elapsed().as_secs().to_string().as_str(),
-            ],
-        )),
-        Stage::Came(came) => came_shown(came, labels),
+        Stage::Running { ask, since, .. } => {
+            let waited = since.elapsed().as_secs().to_string();
+            Shown::said(match &ask.what {
+                What::Window { scope, window } => fill(
+                    labels.export_running,
+                    &[
+                        scope.text(labels).as_str(),
+                        window_text(labels, *window),
+                        frames_text(labels, ask.frames),
+                        waited.as_str(),
+                    ],
+                ),
+                What::Run { id } => fill(
+                    labels.export_run_running,
+                    &[short_id(id).as_str(), frames_text(labels, ask.frames), waited.as_str()],
+                ),
+            })
+        }
+        Stage::Came { ask, came } => came_shown(came, &ask.what, labels),
     };
     if let Some(error) = &export.open_failed {
         let failed = fill(labels.export_open_failed, &[error.as_str()]);
@@ -505,11 +747,8 @@ fn shown(export: &Export, labels: &Labels, state: &LedgerState) -> Shown {
     shown
 }
 
-fn came_shown(came: &Came, labels: &Labels) -> Shown {
-    let lang = match labels.tongue {
-        Language::Zh => Lang::Zh,
-        Language::En => Lang::En,
-    };
+fn came_shown(came: &Came, what: &What, labels: &Labels) -> Shown {
+    let lang = lang(labels);
     let run = match came {
         Came::NoRoot(why) => return Shown::failed(no_root_text(why, labels)),
         Came::Picker(error) => return Shown::failed(fill(labels.export_picker_failed, &[error.as_str()])),
@@ -536,25 +775,36 @@ fn came_shown(came: &Came, labels: &Labels) -> Shown {
         ExportRun::NoLab(None) => Shown::failed(labels.export_no_lab.to_owned()),
         ExportRun::NoLab(Some(why)) => Shown::failed(fill(labels.export_lab_unknown, &[why.in_lang(lang)])),
         ExportRun::NoAnswer { why, .. } => Shown::failed(fill(labels.export_no_answer, &[why.in_lang(lang)])),
-        ExportRun::Ran { answer, .. } => match answer {
-            ExportAnswer::Exported(exported) => Shown { text: done_text(exported, labels), failed: false, open: true },
-            ExportAnswer::Refused { outcome, message, .. } => {
+        ExportRun::Ran { answer, .. } => match (answer, what) {
+            (ExportAnswer::Exported(exported), _) => {
+                Shown { text: done_text(exported, what, labels), failed: false, open: true }
+            }
+            // RPT-2: the ledger holds no such run; the Lab's own words are in the log.
+            (ExportAnswer::Refused { code: Some(code), .. }, What::Run { id }) if code == RUN_UNKNOWN => {
+                Shown::failed(fill(labels.export_run_unknown, &[short_id(id).as_str()]))
+            }
+            (ExportAnswer::Refused { outcome, message, .. }, _) => {
                 let words = match message {
                     Some(message) => format!("{outcome} · {message}"),
                     None => outcome.clone(),
                 };
                 Shown::failed(fill(labels.export_refused, &[words.as_str()]))
             }
-            ExportAnswer::Unknown { why } => Shown::failed(fill(labels.export_unknown, &[why.as_str()])),
+            (ExportAnswer::Unknown { why }, _) => Shown::failed(fill(labels.export_unknown, &[why.as_str()])),
         },
     }
 }
 
-/// The archive's path, and what the answer says is in it.
-fn done_text(exported: &Exported, labels: &Labels) -> String {
-    let mut parts = vec![fill(labels.export_done_runs, &[exported.runs.to_string().as_str()])];
+/// The archive's path, and what the answer says is in it: the window's runs, the screenshots, the
+/// parts left out, whether it is over its bound, each part missing and why in words, and how many
+/// other warnings the log has.
+fn done_text(exported: &Exported, what: &What, labels: &Labels) -> String {
+    let mut parts = Vec::new();
+    if let What::Window { .. } = what {
+        parts.push(fill(labels.export_done_runs, &[exported.runs.len().to_string().as_str()]));
+    }
     if let Some(frames) = exported.frames {
-        parts.push(frames_text(labels, frames).to_owned());
+        parts.push(fill(labels.export_done_frames, &[frames.to_string().as_str()]));
     }
     if exported.left_out > 0 {
         parts.push(fill(labels.export_done_left_out, &[exported.left_out.to_string().as_str()]));
@@ -562,8 +812,27 @@ fn done_text(exported: &Exported, labels: &Labels) -> String {
     if exported.within_bound == Some(false) {
         parts.push(labels.export_done_over.to_owned());
     }
-    if !exported.warnings.is_empty() {
-        parts.push(fill(labels.export_done_warnings, &[exported.warnings.len().to_string().as_str()]));
+    let missing: Vec<String> = exported
+        .missing_grouped()
+        .into_iter()
+        .map(|(part, reason, count)| {
+            let (part, reason) = (labels.report_part(part), labels.report_part_reason(reason));
+            if count > 1 {
+                fill(labels.export_missing_items, &[part, count.to_string().as_str(), reason])
+            } else {
+                fill(labels.export_missing_item, &[part, reason])
+            }
+        })
+        .collect();
+    if !missing.is_empty() {
+        parts.push(fill(labels.export_missing, &[missing.join(labels.export_join).as_str()]));
     }
-    fill(labels.export_done, &[exported.path.as_str(), parts.join(labels.export_join).as_str()])
+    if exported.other_warnings() > 0 {
+        parts.push(fill(labels.export_done_warnings, &[exported.other_warnings().to_string().as_str()]));
+    }
+    let parts = if parts.is_empty() { labels.export_done_unsaid.to_owned() } else { parts.join(labels.export_join) };
+    match what {
+        What::Window { .. } => fill(labels.export_done, &[exported.path.as_str(), parts.as_str()]),
+        What::Run { id } => fill(labels.export_run_done, &[short_id(id).as_str(), exported.path.as_str(), parts.as_str()]),
+    }
 }

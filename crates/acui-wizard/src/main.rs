@@ -22,10 +22,11 @@ use std::process::ExitCode;
 use acui_wizard::manifest::Program;
 use acui_wizard::mumu::{self, Discovery};
 use acui_wizard::occupancy::{self, OtherRoot};
-use acui_wizard::plan::parse_plan;
+use acui_wizard::plan::{lab_entries, parse_plan};
 use acui_wizard::root::size_text;
 use acui_wizard::set::{verify_set, VerifiedSet};
-use acui_wizard::{cleanup, install, Event, Request, Said, Step};
+use acui_wizard::winpath::strip_verbatim;
+use acui_wizard::{cleanup, install, watchdog_task_said, Event, Request, Said, Step};
 
 const USAGE: &str = "\
 acsetup — ActingCommand 安装向导 / setup wizard (0.12)
@@ -284,11 +285,15 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
         set_dir: set_dir.to_path_buf(),
         root: root.to_path_buf(),
         plan,
-        // The command line lays nothing before the install: it has no phone page.
+        // The command line lays nothing before the install: it has no phone page. Without the
+        // Lab's entries the install's own checks lay the Tools to ask their Lab (`lab_entry`).
         pre_laid: None,
         // Nor a phone: a plan file holds none (`parse_plan`), so no key salt is needed.
         key_salt: None,
     };
+    // Whether the Lab's entries for agents and for people are laid, and so whether a command
+    // line of the Lab is shown.
+    let entries = lab_entries(&request.plan.options);
     let mut print = printer();
     match install(&request, &mut print) {
         Ok(done) => {
@@ -305,17 +310,32 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
             for backup in &done.runner_backups {
                 println!("  登记外部程序之前的设置留底 / the settings before an external runner's registration, kept: {backup}");
             }
+            if request.plan.options.developer {
+                println!("  已声明是开发者：监控台会显示只给开发者用的开关 / declared a developer: the console shows the switches meant only for developers");
+            }
+            if request.plan.options.agent_harness {
+                println!("  已装智能体 harness：监控台会显示怎样直接用 Lab / an agent harness is installed: the console shows how to use the Lab directly");
+            }
+            if entries {
+                println!("  已装 Lab 给智能体和人直接用的入口 / the Lab's entries for agents and for people are laid");
+            } else {
+                println!("  没装 Lab 给智能体和人直接用的入口（MCP） / the Lab's entries for agents and for people (MCP) are left out");
+            }
             if done.paused {
                 println!("  所有应用已暂停：在监控台确认无误后点「全部开始执勤」 / every application is paused: after a look in the console, press \"put all on duty\"");
             } else if done.instances > 0 {
                 println!("  没有先暂停：ActingCommand 一启动，应用就开始执勤 / no first-start pause: the applications go on duty as soon as ActingCommand runs");
             }
-            if done.watchdog {
+            if done.watchdog && entries {
                 let actinglab = done.root.join("tools").join("actinglab.exe");
                 println!(
                     "  看门狗已装；删除这个文件夹前先运行 / the watchdog is installed; before deleting this folder, run: \"{}\" watchdog uninstall",
                     actinglab.display()
                 );
+            } else if done.watchdog {
+                // No command line of the Lab without its entries: the task in the Task Scheduler.
+                let root = strip_verbatim(&done.root.to_string_lossy()).trim_end_matches(['\\', '/']).to_owned();
+                println!("  看门狗已装；删除这个文件夹前先 / the watchdog is installed; before deleting this folder: {}", watchdog_task_said(&root));
             }
             ExitCode::SUCCESS
         }
@@ -326,7 +346,7 @@ fn run_install(set_dir: &Path, root: &Path, plan_path: &Path) -> ExitCode {
             }
             if failure.wrote {
                 eprintln!("已写的东西原样留着，向导不删除任何东西；要重来，请照下面做 / what was written stays as it is, the wizard deletes nothing; to start again:");
-                for (at, step) in cleanup(root, &failure.left).iter().enumerate() {
+                for (at, step) in cleanup(root, &failure.left, entries).iter().enumerate() {
                     eprintln!("  {}. {step}", at + 1);
                 }
             }
