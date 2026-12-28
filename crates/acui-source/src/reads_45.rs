@@ -81,4 +81,18 @@ mod tests {
         assert_eq!(manifest_reads.get(), 5, "a refusal is not judged again in its epoch");
         assert!(judged.asks("epoch-f", counted(&manifest_reads, Ok(45))));
     }
+
+    /// The console's own declaration (`component-interfaces.json` at the repository root) speaks
+    /// `runtime-client` up to the revision of these reads, and still from 12: of a Runtime below
+    /// 45 every read of it falls back to the one before, and nothing else moved.
+    #[test]
+    fn the_declaration_speaks_runtime_client_up_to_45() {
+        let declared: serde_json::Value =
+            serde_json::from_str(include_str!("../../../component-interfaces.json"))
+                .expect("the declaration parses");
+        assert_eq!(
+            declared["speaks"]["runtime-client"],
+            serde_json::json!([12, READS_45_REVISION])
+        );
+    }
 }
