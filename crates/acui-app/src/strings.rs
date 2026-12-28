@@ -793,17 +793,14 @@ pub struct Labels {
     pub usage_title: &'static str,
     pub close: &'static str,
     pub window_failed: &'static str,
-    /// Where the paths come from: error; requested root, selected root; root. Then
-    /// no state root named at all, in plain words: the usage goes to the log only.
-    pub install_selection_failed: &'static str,
-    pub state_root_differs: &'static str,
+    /// Where the paths come from: acui.toml's state root (root). Then no state root
+    /// named at all, in plain words: the usage goes to the log only.
     pub state_root_not_absolute: &'static str,
     pub no_state_root: &'static str,
     /// A single-location root (`install::place`): the folder and what it lacks, the parts
     /// joined by the separator; each part (error; error; the value as written).
     /// `--state-root` against it: folder, given, configured. `--root` that names no
-    /// root: given. `--root` that names another folder: given, the folder. Then, after a
-    /// selection that failed, an installation folder named like a slot.
+    /// root: given. `--root` that names another folder: given, the folder.
     pub root_incomplete: &'static str,
     pub root_no_manifest: &'static str,
     pub root_no_actingd: &'static str,
@@ -817,7 +814,6 @@ pub struct Labels {
     pub root_state_root_differs: &'static str,
     pub root_arg_not_root: &'static str,
     pub root_differs: &'static str,
-    pub root_named_slot: &'static str,
     /// The read face refused to open at the start: error.
     pub ledger_open_failed: &'static str,
     /// The workbench's red bar when this run has no state root: why, as
@@ -4570,8 +4566,6 @@ pub const ZH: Labels = Labels {
     usage_title: "用法",
     close: "关闭",
     window_failed: "窗口建不出来：{}",
-    install_selection_failed: "读取本安装的选择失败：{}",
-    state_root_differs: "--state-root 与本安装选定的配置不一致：给的是 {}，安装选定的是 {}",
     state_root_not_absolute: "acui.toml 的 state_root 不是绝对路径：{}",
     no_state_root: "没有指定状态根，请按安装说明配置，或用设置文件指定，或从安装文件夹里的 ui\\acui.exe 启动",
     root_incomplete: "这个监控台装在安装文件夹 {} 里，只认这个文件夹，但它不完整：{}。请重新运行安装向导修复这个文件夹；别处的设置（%APPDATA%\\ActingCommand\\acui.toml）不会拿来顶替。",
@@ -4585,9 +4579,8 @@ pub const ZH: Labels = Labels {
     root_state_root_not_absolute: "actingd.config.json 的 state_root 不是绝对路径：{}",
     root_problem_separator: "；",
     root_state_root_differs: "--state-root 与安装文件夹 {} 的配置不一致：给的是 {}，配置写的是 {}。不给 --state-root 就用配置写的那个",
-    root_arg_not_root: "--root 给的 {} 不是单一位置的安装文件夹：要给安装文件夹的完整路径，文件夹里应有 runtime\\BUILD-MANIFEST.json，而且它和上一层都不能有安装选择 install\\active.json（有的是 A/B 安装，请从它自己的入口打开监控台）",
+    root_arg_not_root: "--root 给的 {} 不是单一位置的安装文件夹：要给安装文件夹的完整路径，文件夹里应有 runtime\\BUILD-MANIFEST.json，而且它和上一层都不能有安装选择 install\\active.json（有的是旧的 A/B 安装，监控台已不再使用它：请重新安装到单一位置的安装文件夹）",
     root_differs: "--root 给的 {} 不是这个监控台所在的安装文件夹 {}：去掉 --root，或者给这个文件夹",
-    root_named_slot: "安装文件夹不能直接叫 A 或 B：请给这个文件夹改个名字，或重新安装到别的文件夹",
     ledger_open_failed: "账本读面打不开：{}",
     install_issue: "这次运行没有可用的状态根：「启动」「请求关闭」和「排障与账本」暂时不能用，语言、字号和主题仍可在「设置」里修改。\n原因：{}",
     open_ledger: "排障与账本",
@@ -7410,8 +7403,6 @@ pub const EN: Labels = Labels {
     usage_title: "Usage",
     close: "Close",
     window_failed: "A window could not be created: {}",
-    install_selection_failed: "Reading this installation's selection failed: {}",
-    state_root_differs: "--state-root differs from this installation's selected configuration: given {}, selected {}",
     state_root_not_absolute: "state_root in acui.toml is not an absolute path: {}",
     no_state_root: "No state root is named; set one up as the installation guide says, or name it in the settings file, or start ui\\acui.exe inside the installation folder",
     root_incomplete: "This console belongs to the installation folder {} and uses only it, but the folder is incomplete: {}. Run the installer again to repair it; settings from elsewhere (%APPDATA%\\ActingCommand\\acui.toml) are not used instead.",
@@ -7425,9 +7416,8 @@ pub const EN: Labels = Labels {
     root_state_root_not_absolute: "the state_root in actingd.config.json is not an absolute path: {}",
     root_problem_separator: "; ",
     root_state_root_differs: "--state-root differs from the configuration of the installation folder {}: given {}, the configuration names {}. Leave --state-root out to use the configuration's",
-    root_arg_not_root: "--root names {}, which is not a single-location installation folder: give the installation folder's full path, a folder that holds runtime\\BUILD-MANIFEST.json and has no installation selection install\\active.json in it or in the folder above (one that has is an A/B installation: open the console through its own entry)",
+    root_arg_not_root: "--root names {}, which is not a single-location installation folder: give the installation folder's full path, a folder that holds runtime\\BUILD-MANIFEST.json and has no installation selection install\\active.json in it or in the folder above (one that has is an old A/B installation, which the console no longer uses: install again into a single-location installation folder)",
     root_differs: "--root names {}, which is not the installation folder this console belongs to, {}: leave --root out, or name that folder",
-    root_named_slot: "An installation folder must not be named A or B: rename the folder, or install again into another folder",
     ledger_open_failed: "The ledger's read face could not be opened: {}",
     install_issue: "This run has no state root to use: Start, Request Shutdown and Troubleshooting and Ledger are off for now, and the language, the text size and the theme can still be changed under Settings.\nWhy: {}",
     open_ledger: "Troubleshooting and Ledger",

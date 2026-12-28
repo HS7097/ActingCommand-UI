@@ -419,6 +419,8 @@ mod tests {
         fails(with(console, "runtime-client", json!([1, 2])), runtime(), "runtime-client");
         fails(console(), with(runtime, "actingd-config", json!([30, 31])), "actingd-config");
         assert!(console_problems(Some(&with(console, "runtime-client", json!([8, 9]))), Some(&runtime())).is_empty());
+        // install-selection: no edge, so the console's [0, 0] (it reads no selection) meets any.
+        assert!(console_problems(Some(&with(console, "install-selection", json!([0, 0]))), Some(&runtime())).is_empty());
         // ledger: the Runtime's highest revision in the console's range, not a mere overlap.
         fails(console(), with(runtime, "ledger", json!([3, 9])), "ledger");
         assert!(console_problems(Some(&with(console, "ledger", json!([8, 8]))), Some(&runtime())).is_empty());
