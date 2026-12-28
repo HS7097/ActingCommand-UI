@@ -320,7 +320,7 @@ impl Edit {
 
 /// Whether a plan lists what a person must say they read before the confirm: what a link led out of
 /// its folder, and the other runners that take effect with it.
-fn ack_needed(shown: &ChangeShown) -> bool {
+pub(super) fn ack_needed(shown: &ChangeShown) -> bool {
     !shown.outside.is_empty() || matches!(&shown.also_takes_effect, Also::Rows(rows) if !rows.is_empty())
 }
 
@@ -1482,14 +1482,14 @@ fn row_view(
 /// What the panel shows of an answer: its lines, red or amber; in amber what must be read; a
 /// restart's command and its warning; the Lab's own words.
 #[derive(Default)]
-struct AnswerView {
-    text: Vec<String>,
-    failed: bool,
-    warning: bool,
-    amber: Vec<String>,
-    restart: String,
-    restart_warning: bool,
-    lab: Vec<String>,
+pub(super) struct AnswerView {
+    pub(super) text: Vec<String>,
+    pub(super) failed: bool,
+    pub(super) warning: bool,
+    pub(super) amber: Vec<String>,
+    pub(super) restart: String,
+    pub(super) restart_warning: bool,
+    pub(super) lab: Vec<String>,
 }
 
 /// The program's own name and version, or that they were not both read.
@@ -1624,7 +1624,7 @@ fn amber_lines(shown: &ChangeShown, done: bool, labels: &Labels) -> Vec<String> 
 }
 
 /// L1: a part of an entry a refusal names, in words, counted from 1 for a person.
-fn part_said(part: &EntryPart, labels: &Labels) -> String {
+pub(super) fn part_said(part: &EntryPart, labels: &Labels) -> String {
     match part {
         EntryPart::Home => labels.runners_part_home.to_owned(),
         EntryPart::Program => labels.runners_part_program.to_owned(),
@@ -1821,7 +1821,7 @@ fn planned_view(planned: &Planned, labels: &Labels) -> AnswerView {
 }
 
 /// What a plan or a change came to, as the panel shows it.
-fn came_view(run: &Result<ChangeRun, String>, labels: &Labels, lang: Lang, entries: bool) -> AnswerView {
+pub(super) fn came_view(run: &Result<ChangeRun, String>, labels: &Labels, lang: Lang, entries: bool) -> AnswerView {
     let failed = |text: String| AnswerView { text: vec![text], failed: true, ..AnswerView::default() };
     let warning = |text: String| AnswerView { text: vec![text], warning: true, ..AnswerView::default() };
     match run {
