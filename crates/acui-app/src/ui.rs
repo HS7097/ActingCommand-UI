@@ -1573,6 +1573,44 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::add::undo_held(&ui);
         }
     });
+    // External runners L2: the panel's optional step, one external runner attached to the
+    // application just added: its first button (the folder dialog), "another folder", "look again",
+    // "skip it", "see what it would write", the box that says the amber lines were read, the confirm.
+    window.on_add_runner_offered(|| {
+        if let Some(ui) = current() {
+            workbench::add::runner_offered(&ui);
+        }
+    });
+    window.on_add_runner_pick(|| {
+        if let Some(ui) = current() {
+            workbench::add::runner_pick(&ui);
+        }
+    });
+    window.on_add_runner_reinspect(|| {
+        if let Some(ui) = current() {
+            workbench::add::runner_reinspect(&ui);
+        }
+    });
+    window.on_add_runner_skip(|| {
+        if let Some(ui) = current() {
+            workbench::add::runner_skip(&ui);
+        }
+    });
+    window.on_add_runner_plan(|| {
+        if let Some(ui) = current() {
+            workbench::add::runner_plan(&ui);
+        }
+    });
+    window.on_add_runner_ack_toggled(|read| {
+        if let Some(ui) = current() {
+            workbench::add::runner_ack_toggled(&ui, read);
+        }
+    });
+    window.on_add_runner_confirm_held(|| {
+        if let Some(ui) = current() {
+            workbench::add::runner_confirm_held(&ui);
+        }
+    });
     // External runners E2: the Settings page's section of the external runners, "read again", and
     // a runner's every file shown or hidden (by its identifier).
     window.on_runners_reread(|| {

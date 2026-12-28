@@ -267,7 +267,6 @@ name = "acui-app"
 version = "0.1.0"
 dependencies = [
  "acui-glass",
- "acui-installation",
  "acui-model",
  "acui-rows",
  "acui-source",
@@ -299,15 +298,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "windows",
-]
-
-[[package]]
-name = "acui-installation"
-version = "0.1.0"
-dependencies = [
- "actingcommand-contract",
- "serde_json",
- "sha2",
 ]
 
 [[package]]

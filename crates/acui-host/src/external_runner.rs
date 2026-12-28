@@ -165,6 +165,11 @@ pub enum Change {
     /// `external-runner remove <runner>`: L1, the entry and the application it is attached to go
     /// together.
     Remove { runner: String },
+    /// External runners L2 (since 0.12.196): `external-runner add --instance <alias> --home
+    /// <folder>`, the program's own folder alone, as the console's add panel asks it. The
+    /// declaration is the Lab's to find, as `external-runner inspect` of the same words found it
+    /// (`install-cli.md:2956-2963`); the same words as [`attach_words`] without a candidate.
+    AddFromHome { attach: Attach },
 }
 
 impl Change {
@@ -207,7 +212,7 @@ pub enum Step {
 }
 
 /// Refuses a word that cannot be one of the Lab's line: empty, or begun with `-`.
-fn word_ok(name: &str, value: &str) -> Result<(), Said> {
+pub fn word_ok(name: &str, value: &str) -> Result<(), Said> {
     if value.is_empty() || value.starts_with('-') {
         return Err(Said::new(
             format!("{name} 的值「{value}」不能作为 Lab 命令里的一个词（空的，或以 - 开头）"),
@@ -283,7 +288,7 @@ fn stepped(words: &mut Vec<OsString>, step: &Step, digest: bool) -> Result<(), S
 pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said> {
     let mut words: Vec<OsString> = Vec::new();
     let row = match change {
-        Change::Add { .. } => ADD_ROW,
+        Change::Add { .. } | Change::AddFromHome { .. } => ADD_ROW,
         Change::Update { .. } => UPDATE_ROW,
         Change::Remove { .. } => REMOVE_ROW,
     };
@@ -311,6 +316,9 @@ pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said>
         Change::Remove { runner } => {
             word_ok("<runner>", runner)?;
             words.push(runner.into());
+        }
+        Change::AddFromHome { attach: Attach { instance, home } } => {
+            placed(&mut words, Some(instance.as_str()), Some(home.as_path()))?;
         }
     }
     stepped(&mut words, step, !matches!(change, Change::Remove { .. }))?;
