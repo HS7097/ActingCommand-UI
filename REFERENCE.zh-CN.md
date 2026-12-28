@@ -974,9 +974,8 @@ Runtime 重启为止；每个回答都记进技术日志，线程名 `acui-act-g
 
 `--state-root` 只对这一次运行有效，覆盖设置文件里的 `state_root`；两处都没有，工作台照开，顶部红条用人话
 写明没有可用的状态根、该怎么办（用法和键名只进技术日志），「启动」「请求关闭」「排障与账本」停用，不猜
-默认值。经 A/B 安装的固定入口
-`<安装根>\ui\acui.exe` 启动时，状态根、配置与 Runtime 程序改取自安装的选择，`--state-root` 与之不同就拒绝
-（同样写在红条里）。
+默认值。A/B 安装已经废除，监控台不再读安装选择：从旧的 A/B 安装里启动时，和不在任何安装文件夹里的监控台一样，
+按 `--state-root` 与设置文件走。
 
 **安装文件夹（根模式）**：直接从单一位置安装文件夹里的 `<安装文件夹>\ui\acui.exe` 启动时（文件夹里有
 `runtime\BUILD-MANIFEST.json`、没有 `install\active.json`，与 Runtime 自己认根的规则相同；`ui` 不分大小写），
@@ -984,17 +983,15 @@ Runtime 重启为止；每个回答都记进技术日志，线程名 `acui-act-g
 1 MiB），状态根是其中 `state_root` 写的绝对路径（照写的用，不假定就是 `<安装文件夹>\state`；目录还不存在不算错，
 只记进技术日志），Runtime 程序是 `<安装文件夹>\runtime\actingcommand-actingd.exe`。设置文件里的三个路径键这时一律
 不用，`--state-root` 与配置写的不同就拒绝。不在安装文件夹里的监控台可以用 `--root <安装文件夹>` 指定一个（绝对
-路径，同样要有 `runtime\BUILD-MANIFEST.json`，而且它和上一层都不能有 `install\active.json`：有的是 A/B 安装或它的槽）；
-本身就在安装文件夹里的监控台，`--root` 只能重复这个文件夹，A/B
-安装下 `--root` 也只能重复安装的根，否则红条写明。这个文件夹缺东西——缺 Runtime 程序、缺配置、配置读不出或不是
+路径，同样要有 `runtime\BUILD-MANIFEST.json`，而且它和上一层都不能有 `install\active.json`：有的是旧的 A/B 安装或它的槽）；
+本身就在安装文件夹里的监控台，`--root` 只能重复这个文件夹，否则红条写明。这个文件夹缺东西——缺 Runtime 程序、缺配置、配置读不出或不是
 JSON、没写 `state_root` 或不是绝对路径，或者只有 `actingd.config.json` / `runtime\` 而没有 manifest 的半成品——
 红条逐项写明缺什么、请重新运行安装向导修复，**不会**退回去用别处的设置文件、悄悄连到别的安装；技术日志里每一项
-带路径与系统报错原文。四档的先后：A/B 安装的选择 → `--root` → 程序所在的安装文件夹 → `--state-root` 与设置
-文件。不在任何安装文件夹里的监控台（例如装在 `%LOCALAPPDATA%\Programs` 下的那种）照旧走最后一档，读写与以前一样。
-安装文件夹不能直接叫 `A` 或 `B`：读安装选择的规则会把它当成 A/B 的槽而报错，这时红条多一句说明。安装选择读不出时
-（文件夹叫 `A`/`B`，或者继承了别处留下的 `ACTINGCOMMAND_INSTALL_ROOT` / `ACTINGCOMMAND_INSTALL_SELECTION`），这次
-没有路径可用，但设置照旧用这个安装文件夹自己的（见「设置文件」），不退回全局设置文件；A/B 安装的槽（上一层有
-`install\active.json`）不算安装文件夹，照旧用全局设置文件。工作台设置页
+带路径与系统报错原文。三档的先后：`--root` → 程序所在的安装文件夹 → `--state-root` 与设置文件。不在任何安装
+文件夹里的监控台（例如装在 `%LOCALAPPDATA%\Programs` 下的那种）照旧走最后一档，读写与以前一样。安装选择一概
+不读，`install\active.json` 和 `ACTINGCOMMAND_INSTALL_ROOT` / `ACTINGCOMMAND_INSTALL_SELECTION` 都不读：只看
+`install\active.json` 在不在，所以旧的 A/B 安装的根、或者它的槽（上一层有 `install\active.json`）都不算安装文件夹，
+照旧用全局设置文件。工作台设置页
 「外观」下面一行写这个监控台用的安装文件夹和设置保存在哪个文件里。
 
 只认 `<安装文件夹>\ui\acui.exe` 这一个位置：监控台放在安装文件夹里别的地方（例如直接放在根下，或放进 `tools\`），
@@ -1013,7 +1010,7 @@ JSON、没写 `state_root` 或不是绝对路径，或者只有 `actingd.config.
 （设置页写读不到 Runtime 会不会被自动拉起，技术日志写明原因）。这时按的按钮，下面写「没有发出去：在运行的 Runtime
 不是这个安装文件夹的，见上方红字」，不带码；码 `console_runtime_not_this_root` 只在技术日志里，每按一次记一行。核对结果按进程号和 owner epoch 记住，
 Runtime 换了才重查，每个新结果在技术日志里记一次。`runtime-info.json` 写的进程已经不在了（Runtime 退出时没删掉它）的，
-那里没有在运行的 Runtime：同样一条连接也不建，状态灯写 Runtime 没有运行，可以按「启动」。不在根模式（A/B 安装、设置文件的路径）
+那里没有在运行的 Runtime：同样一条连接也不建，状态灯写 Runtime 没有运行，可以按「启动」。不在根模式（设置文件的路径）
 不做这项核对。
 
 有两种情况这项核对管不到。`unlock-owner` 跑的是本安装文件夹自己的 actingd、用本安装文件夹自己的配置，不连 Runtime，没有
@@ -1118,7 +1115,7 @@ Runtime 宿主，留下一个小的 v0.12 状态根（带端口的应用绑定�
 
 语言、字号与主题存在设置文件 `acui.toml` 里。用哪一个，开台时定一次，之后整次运行只读写这一个：
 
-- **不在任何安装文件夹里的监控台**，以及 A/B 安装：按用户区分的配置目录下的那个（下称全局设置文件），与以前一样：
+- **不在任何安装文件夹里的监控台**，旧的 A/B 安装里的也算：按用户区分的配置目录下的那个（下称全局设置文件），与以前一样：
 
   ```
   Windows:  %APPDATA%\ActingCommand\acui.toml
@@ -1228,10 +1225,9 @@ PID 与 owner epoch（或客户端错误码），下面是上一次请求的技�
   绝对路径，都写明是哪个键，什么也不拉。stdout / stderr 都进监控台**自己**目录下的日志：
   `%LOCALAPPDATA%\ActingCommand\logs\actingd-<unix_ms>.log`（Linux：`$XDG_STATE_HOME` 或
   `$HOME/.local/state` 下同名路径），目录由监控台建，**永不在状态根里**。Windows 下用
-  `DETACHED_PROCESS` 拉起：守护进程不继承监控台的控制台，收不到它的 Ctrl+C。没有安装选择时（根模式，或设置
-  文件的路径），拉起 actingd 和跑 `unlock-owner`（见下）之前都先清掉 `ACTINGCOMMAND_INSTALL_ROOT` 与
-  `ACTINGCOMMAND_INSTALL_SELECTION` 两个环境变量，照 Runtime 契约 install-cli 的启动规则；A/B 安装照旧把自己的
-  安装选择交给本槽的程序。
+  `DETACHED_PROCESS` 拉起：守护进程不继承监控台的控制台，收不到它的 Ctrl+C。拉起 actingd 和跑
+  `unlock-owner`（见下）之前都先清掉 `ACTINGCOMMAND_INSTALL_ROOT` 与 `ACTINGCOMMAND_INSTALL_SELECTION` 两个环境
+  变量，照 Runtime 契约 install-cli 的启动规则：监控台不读安装选择，也不往下传。
 - **就绪判定**：最多 60 次、每次 500 ms。每次先 `try_wait()`：子进程已退出就停下，写退出码、
   该日志里 actingd 的终态结果——最后一行带 `actingcommand.outcome.v1` 信封且有码的 `OUTCOME actingd:`
   行（runtime-outcomes 1），显示与它同次写入、紧挨在前的开发者行的**原文**，没有就显示这行结果行
@@ -2050,7 +2046,7 @@ Runtime 的旧命令行 `actingctl`、它的 `mcp-serve` 和入口的第一代�
 另有三个 crate 在这四层之外。`acui-glass` 是 Win7 Aero 外框的原生一半，`acui-app` 经它不认识 Slint 的安全接口
 使用；监控台窗口的 Win32、WinRT 代码及其 unsafe 都在这里，Windows 以外只回答做不到。`acui-wizard`（二进制
 `acsetup`）是 0.12 安装向导：一个后端库，加上共用它的窗口和命令行，不依赖上面任何一层，依赖见「安装向导 acsetup」
-一节。`acui-installation` 为监控台提供共享的安装选择消费者。
+一节。`acui-host` 放向导和监控台共用的、关于这台机器的那些东西。
 
 ## 图标
 

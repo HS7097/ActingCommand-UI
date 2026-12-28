@@ -144,8 +144,8 @@ fn parse_args() -> Result<Args> {
 
 /// Every way out of a start goes through `report`: the usage, a command line
 /// it cannot read, and whatever stops `run`, each with its exit code. Where the
-/// paths come from is placed first, by the installation selection, `--root` and
-/// where this program is, since the settings file goes by the same place; a command
+/// paths come from is placed first, by `--root` and where this program is, since
+/// the settings file goes by the same place; a command
 /// line that cannot be read places by where this program is alone.
 fn main() -> ExitCode {
     report::begin();

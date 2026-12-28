@@ -58,7 +58,6 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use acui_installation::{Snapshot, INSTALL_ROOT_ENV, INSTALL_SELECTION_ENV};
 use acui_source::{
     probe_runtime, record_start, request_shutdown, ClientFailure, RuntimeFacts, SHUTDOWN_ATTEMPTS,
 };
@@ -109,6 +108,12 @@ const UNLOCK_COMPLETED: &str = "unlock_owner_completed";
 const UNLOCK_TIMEOUT: Duration = Duration::from_secs(180);
 const UNLOCK_POLL: Duration = Duration::from_millis(100);
 
+/// The two variables an old A/B installation handed its selection on in (Runtime
+/// `actingcommand-contract` `installation::INSTALL_ROOT_ENV` and `INSTALL_SELECTION_ENV`):
+/// cleared from every child's environment (`clear_selection`).
+const INSTALL_ROOT_ENV: &str = "ACTINGCOMMAND_INSTALL_ROOT";
+const INSTALL_SELECTION_ENV: &str = "ACTINGCOMMAND_INSTALL_SELECTION";
+
 /// The state root and the two launcher paths, as this run resolved them, and
 /// the requests in flight.
 pub struct Launcher {
@@ -116,13 +121,11 @@ pub struct Launcher {
     /// on the settings page.
     pub root: Option<PathBuf>,
     /// In root mode, that folder again: the one whose Runtime alone this console asks
-    /// anything (`identity`). `None` with an installation selection, or acui.toml's paths.
+    /// anything (`identity`). `None` with acui.toml's paths.
     pub checked_root: Option<PathBuf>,
     pub state_root: PathBuf,
     pub actingd_config: Option<PathBuf>,
     pub actingd_exe: Option<PathBuf>,
-    /// The installation inputs of this process, retained across all UI actions.
-    installation: Option<Snapshot>,
     /// One start in flight at a time: set from the press until its thread's
     /// last word is painted.
     starting: Arc<AtomicBool>,
@@ -135,11 +138,10 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(paths: InstallPaths) -> Self {
-        let InstallPaths { installation, root, state_root, actingd_config, actingd_exe, origin } =
-            paths;
+        let InstallPaths { root, state_root, actingd_config, actingd_exe, origin } = paths;
         let checked_root = match origin {
             Origin::Root(_) => root.clone(),
-            Origin::Selected | Origin::Legacy { .. } => None,
+            Origin::Legacy { .. } => None,
         };
         Self {
             root,
@@ -147,7 +149,6 @@ impl Launcher {
             state_root,
             actingd_config,
             actingd_exe,
-            installation,
             starting: Arc::new(AtomicBool::new(false)),
             unlocking: Arc::new(AtomicBool::new(false)),
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -156,11 +157,7 @@ impl Launcher {
 
     /// How to run the root's Lab for this run.
     pub fn tool_paths(&self) -> Result<ToolPaths, ToolIssue> {
-        install::tool_paths(
-            self.installation.as_ref(),
-            self.actingd_config.as_deref(),
-            self.actingd_exe.as_deref(),
-        )
+        install::tool_paths(self.actingd_config.as_deref(), self.actingd_exe.as_deref())
     }
 
     /// Whether unlock-owner runs now.
@@ -584,7 +581,6 @@ pub fn start(ui: &Ui) {
         state_root: launcher.state_root.clone(),
         actingd_exe: launcher.actingd_exe.clone(),
         actingd_config: launcher.actingd_config.clone(),
-        installation: launcher.installation.clone(),
         checked_root: launcher.checked_root.clone(),
         starting: Arc::clone(&launcher.starting),
         probe_seq: seq,
@@ -609,7 +605,6 @@ struct StartJob {
     state_root: PathBuf,
     actingd_exe: Option<PathBuf>,
     actingd_config: Option<PathBuf>,
-    installation: Option<Snapshot>,
     /// In root mode, the installation folder a Runtime found up must be the one of.
     checked_root: Option<PathBuf>,
     starting: Arc<AtomicBool>,
@@ -628,7 +623,6 @@ fn run_start(job: StartJob) {
         state_root,
         actingd_exe,
         actingd_config,
-        installation,
         checked_root,
         starting,
         probe_seq,
@@ -683,7 +677,7 @@ fn run_start(job: StartJob) {
             return;
         }
     };
-    let mut child = match spawn(exe, config, &log, installation.as_ref()) {
+    let mut child = match spawn(exe, config, &log) {
         Ok(child) => child,
         Err(error) => {
             let (exe, error) = (exe.display().to_string(), error.to_string());
@@ -878,15 +872,12 @@ fn log_path() -> Result<PathBuf, Phrase> {
 /// Exactly `actingcommand-actingd --config <actingd_config>`, detached, with
 /// both output streams in the log file. Nothing is inherited from the console
 /// but the environment, and of that not the two installation selection variables
-/// without a selection (`clear_selection`).
-fn spawn(exe: &Path, config: &Path, log: &Path, installation: Option<&Snapshot>) -> std::io::Result<Child> {
+/// (`clear_selection`).
+fn spawn(exe: &Path, config: &Path, log: &Path) -> std::io::Result<Child> {
     let stdout = File::create(log)?;
     let stderr = stdout.try_clone()?;
     let mut command = Command::new(exe);
-    match installation {
-        Some(snapshot) => snapshot.apply_to(&mut command).map_err(std::io::Error::other)?,
-        None => clear_selection(&mut command),
-    }
+    clear_selection(&mut command);
     command
         .arg("--config")
         .arg(config)
@@ -901,13 +892,11 @@ fn spawn(exe: &Path, config: &Path, log: &Path, installation: Option<&Snapshot>)
     command.spawn()
 }
 
-/// A run without an installation selection (a single-location root, or the paths of
-/// acui.toml) passes none on: the Runtime's start rules (contracts/install-cli.md,
-/// "Clear the selection variables") have whoever starts a Runtime, or runs
-/// `actingd unlock-owner` through the fixed entry, clear
-/// `ACTINGCOMMAND_INSTALL_ROOT` and `ACTINGCOMMAND_INSTALL_SELECTION` first. Only a
-/// process that fixed its own selection hands it to a program of its own slot
-/// (`Snapshot::apply_to`).
+/// The console reads no installation selection (A/B installations are retired) and passes
+/// none on, not even one another process left in its environment: the Runtime's start rules
+/// (contracts/install-cli.md, "Clear the selection variables") have whoever starts a Runtime,
+/// or runs `actingd unlock-owner` through the fixed entry, clear `ACTINGCOMMAND_INSTALL_ROOT`
+/// and `ACTINGCOMMAND_INSTALL_SELECTION` first.
 fn clear_selection(command: &mut Command) {
     command.env_remove(INSTALL_ROOT_ENV).env_remove(INSTALL_SELECTION_ENV);
 }
@@ -937,9 +926,8 @@ pub fn unlock(ui: &Ui) {
         view.unlock_line = Some(Line::said(running));
     }
     let unlocking = Arc::clone(&launcher.unlocking);
-    let installation = launcher.installation.clone();
     let ran = spawn_worker("acui-unlock", move || {
-        let (text, unlocked) = unlock_outcome(&exe, &config, installation.as_ref());
+        let (text, unlocked) = unlock_outcome(&exe, &config);
         report::post("acui-unlock", move || {
             unlocking.store(false, Ordering::SeqCst);
             let Some(ui) = crate::ui::current() else {
@@ -978,8 +966,8 @@ pub fn unlock(ui: &Ui) {
 
 /// The words unlock-owner's answer comes to, and whether it unlocked: only an
 /// `unlock_owner_completed` report with exit code 0 did.
-fn unlock_outcome(exe: &Path, config: &Path, installation: Option<&Snapshot>) -> (Phrase, bool) {
-    let (status, stdout, stderr) = match run_unlock(exe, config, installation) {
+fn unlock_outcome(exe: &Path, config: &Path) -> (Phrase, bool) {
+    let (status, stdout, stderr) = match run_unlock(exe, config) {
         Ok(output) => output,
         Err(text) => return (text, false),
     };
@@ -1071,16 +1059,9 @@ fn unlock_report(
 /// Exactly `<actingd_exe> unlock-owner --config <actingd_config> --actor acui
 /// --confirm-resources-released`: its exit status and both output streams, or
 /// the words for why there are none.
-fn run_unlock(
-    exe: &Path,
-    config: &Path,
-    installation: Option<&Snapshot>,
-) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), Phrase> {
+fn run_unlock(exe: &Path, config: &Path) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), Phrase> {
     let mut command = Command::new(exe);
-    match installation {
-        Some(snapshot) => snapshot.apply_to(&mut command).map_err(verbatim)?,
-        None => clear_selection(&mut command),
-    }
+    clear_selection(&mut command);
     command
         .arg("unlock-owner")
         .arg("--config")

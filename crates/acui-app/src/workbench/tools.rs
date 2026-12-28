@@ -461,15 +461,11 @@ fn read_names(paths: &Result<ToolPaths, ToolIssue>) -> NamesRead {
 
 /// #524 509y: the root's Lab, `actinglab --json`, as `Lab-救急` (Runtime
 /// `contracts/lab-two-entries.md` §4.2: a Lab process the UI starts outside its workbench, the
-/// settings page among them), in the root it acts on with no `--root`; an installed run hands the
-/// child its own selection.
-fn lab_command(paths: &ToolPaths) -> Result<Command, ToolFailure> {
+/// settings page among them), in the root it acts on with no `--root`.
+fn lab_command(paths: &ToolPaths) -> Command {
     let mut command = Command::new(&paths.actinglab);
-    if let Some(snapshot) = &paths.installation {
-        snapshot.apply_to(&mut command).map_err(ToolFailure::NotPrepared)?;
-    }
     command.arg("--json").env(INITIATOR_VARIABLE, RESCUE_INITIATOR).current_dir(&paths.root);
-    Ok(command)
+    command
 }
 
 /// `packs`' stdout: the packages the selected configuration binds, read from disk without the
@@ -477,7 +473,7 @@ fn lab_command(paths: &ToolPaths) -> Result<Command, ToolFailure> {
 /// `contracts/lab-operations.json`, `packs`, at 5a14adc3; its answer is read past the members it
 /// adds, `outcome` and `source` among them).
 fn packs_answer(paths: &ToolPaths) -> Result<Vec<u8>, ToolFailure> {
-    let mut command = lab_command(paths)?;
+    let mut command = lab_command(paths);
     command.arg("packs");
     run_tool(command, &paths.actinglab)
 }
@@ -498,7 +494,7 @@ fn read_watchdog(paths: &Result<ToolPaths, ToolIssue>) -> WatchdogRead {
 /// operation's (`watchdog_alive` while the Runtime is). A report is taken at any exit; a child
 /// that exits with a failure and no report refused.
 fn watchdog_answer(paths: &ToolPaths) -> Result<WatchdogReport, ToolFailure> {
-    let mut command = lab_command(paths)?;
+    let mut command = lab_command(paths);
     command.arg("alive");
     let ran = run_child(command, &paths.actinglab)?;
     match parse_watchdog(&ran.stdout) {
@@ -524,7 +520,7 @@ fn read_entries(paths: &Result<ToolPaths, ToolIssue>) -> EntriesRead {
 /// (`parse_lab_entries`). It exits 0 with its answer; a refusal (an unreadable state among them)
 /// is a failure, and the page says it was not read.
 fn entries_answer(paths: &ToolPaths) -> Result<LabEntries, ToolFailure> {
-    let mut command = lab_command(paths)?;
+    let mut command = lab_command(paths);
     command.args(["op", "status"]);
     let stdout = run_tool(command, &paths.actinglab)?;
     parse_lab_entries(&stdout).map_err(ToolFailure::Malformed)

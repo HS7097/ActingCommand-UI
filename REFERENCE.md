@@ -1583,10 +1583,9 @@ the technical log under `acui-act-goal`.
 `--state-root` applies to this run only and overrides `state_root` in the settings file; if neither is
 present the workbench still opens, with a red bar at its top that says in plain words that there is no
 state root to use and what to do (the usage and the key names go to the technical log only), and Start,
-Request Shutdown and "Troubleshooting and Ledger" are off; no default is guessed. Started through an A/B installation's fixed
-entry `<install root>\ui\acui.exe`, the console takes the state root, the configuration and the Runtime
-program from the installation's selection instead, and refuses a `--state-root` that differs from it (in
-the same red bar).
+Request Shutdown and "Troubleshooting and Ledger" are off; no default is guessed. A/B installations are
+retired, and the console reads no installation selection: started from an old A/B installation, it goes by
+`--state-root` and the settings file, as a console outside any installation folder does.
 
 **Installation folder (root mode)**: started directly as `<install folder>\ui\acui.exe` of a
 single-location installation folder (one with `runtime\BUILD-MANIFEST.json` and no `install\active.json`,
@@ -1598,22 +1597,20 @@ log), and the Runtime program `<install folder>\runtime\actingcommand-actingd.ex
 three path keys are not used then, and a `--state-root` that differs from the configuration's is refused. A
 console outside any installation folder may name one with `--root <install folder>` (absolute, with
 `runtime\BUILD-MANIFEST.json` too, and with no `install\active.json` in it or in the folder above: one that
-has is an A/B installation or one of its slots); a console inside one may only repeat that folder with `--root`, and on
-an A/B installation `--root` may only repeat its root, or the red bar says so. A folder that lacks
+has is an old A/B installation or one of its slots); a console inside one may only repeat that folder with
+`--root`, or the red bar says so. A folder that lacks
 something — the Runtime program, the configuration, a configuration that cannot be read or is not JSON,
 no `state_root` or one that is not absolute, or a half-made folder with `actingd.config.json` or `runtime\`
 but no manifest — is said in the red bar part by part, with the advice to run the installer again to
 repair it, and is **never** stood in for by the settings file of somewhere else, so the console does not
 quietly reach another installation; the technical log has each part with its path and the system's own
-error text. The four tiers in order: an A/B installation's selection → `--root` → the installation folder
-the program is in → `--state-root` and the settings file. A console outside any installation folder (such
-as one installed under `%LOCALAPPDATA%\Programs`) takes the last tier as ever, and reads and writes as it
-did. An installation folder must not be named `A` or `B`: the selection reader takes it for an A/B slot and
-fails, and the red bar then says so in one more line. When the selection cannot be read (a folder named
-`A` or `B`, or `ACTINGCOMMAND_INSTALL_ROOT` / `ACTINGCOMMAND_INSTALL_SELECTION` left behind by another
-process), this run has no paths, but its settings are still the installation folder's own (see "Settings
-file"), never the global settings file; a slot of an A/B installation (with `install\active.json` in the
-folder above) is no installation folder and keeps the global settings file. On the workbench's settings page, a line under
+error text. The three tiers in order: `--root` → the installation folder the program is in →
+`--state-root` and the settings file. A console outside any installation folder (such as one installed
+under `%LOCALAPPDATA%\Programs`) takes the last tier as ever, and reads and writes as it did. No
+installation selection is read, from `install\active.json` or from `ACTINGCOMMAND_INSTALL_ROOT` /
+`ACTINGCOMMAND_INSTALL_SELECTION`: whether `install\active.json` is there is only looked at, so that an old
+A/B installation's root, or a slot of one (with `install\active.json` in the folder above), is no
+installation folder and keeps the global settings file. On the workbench's settings page, a line under
 "Appearance" names the installation folder this console uses and the file its settings are saved in.
 
 Only `<install folder>\ui\acui.exe` counts: a console put anywhere else in an installation folder (right
@@ -1646,8 +1643,8 @@ installation folder's; the code
 the check found is kept for that process and its owner epoch and asked again once the Runtime changes; each
 new finding goes into the technical log once. A `runtime-info.json` whose process no longer exists (a
 Runtime that ended without removing it) names no running Runtime: nothing is connected to it either, the
-lamp says the Runtime is not running, and Start is offered. Outside root mode (an A/B installation, the
-settings file's paths) there is no such check.
+lamp says the Runtime is not running, and Start is offered. Outside root mode (the settings file's paths)
+there is no such check.
 
 Two cases the check cannot cover. `unlock-owner` runs this installation folder's own actingd with the
 folder's own configuration and connects to no Runtime, so there is nothing to check. And when the
@@ -1802,7 +1799,7 @@ displayed verbatim, not guessed**.
 Language, text size and theme are stored in a settings file, `acui.toml`. Which one is decided once at
 startup, and the whole run reads and writes that one only:
 
-- **A console outside any installation folder**, and an A/B installation: the one under the per-user
+- **A console outside any installation folder**, an old A/B installation's among them: the one under the per-user
   configuration directory (the global settings file below), as ever:
 
   ```
@@ -1949,11 +1946,10 @@ finished only says so. Of probes in flight, only the newest one's answer is show
   **own** directory: `%LOCALAPPDATA%\ActingCommand\logs\actingd-<unix_ms>.log` (Linux: the same path under
   `$XDG_STATE_HOME` or `$HOME/.local/state`); the directory is created by the console and is **never
   inside the state root**. On Windows it is launched with `DETACHED_PROCESS`: the daemon does not inherit
-  the console program's console, and does not receive its Ctrl+C. Without an installation selection (root
-  mode, or the settings file's paths), both this launch and `unlock-owner` (below) first clear the two
-  environment variables `ACTINGCOMMAND_INSTALL_ROOT` and `ACTINGCOMMAND_INSTALL_SELECTION`, as the
-  Runtime contract install-cli's start rules have it; an A/B installation still hands its own selection to
-  the programs of its slot.
+  the console program's console, and does not receive its Ctrl+C. Both this launch and `unlock-owner`
+  (below) first clear the two environment variables `ACTINGCOMMAND_INSTALL_ROOT` and
+  `ACTINGCOMMAND_INSTALL_SELECTION`, as the Runtime contract install-cli's start rules have it: the console
+  reads no installation selection and hands none on.
 - **Readiness decision**: at most 60 attempts, 500 ms each. Each attempt does `try_wait()` first: if the
   child process has exited it stops and states the exit code, actingd's terminal outcome in that log —
   its last `OUTCOME actingd:` line holding an `actingcommand.outcome.v1` envelope with a code
@@ -3228,7 +3224,7 @@ used by `acui-app` through a safe face that knows nothing of Slint: all the cons
 code and its unsafe code for them are there, and off Windows it only says it cannot. `acui-wizard` (binary
 `acsetup`) is the 0.12 setup wizard: a back-end library with the window and the command line that share
 it; it depends on none of the four layers (its dependencies are under "Setup wizard acsetup").
-`acui-installation` provides the shared installation-selection consumer for the console.
+`acui-host` holds what the wizard and the console share about this machine.
 
 ## Icon
 
