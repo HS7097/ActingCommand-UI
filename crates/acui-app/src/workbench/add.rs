@@ -76,6 +76,25 @@
 //! refusal in words, its code beside them) and the Lab's own words, whose next steps (`config
 //! replace`, `op resume`, `release-hold`) are shown and never run. One hold sends one run: nothing is
 //! retried or followed up, and the panel then reads again by itself.
+//!
+//! **One external runner too** (External runners L2, Runtime 0.12.196 on; the owner's direction that
+//! an external runner, MAA first, is only ever attached to an application, that a person gives only
+//! the program's own folder, and that one copy serves one application): once an add of this console
+//! ends with its application in the configuration, the same as the undo is offered for, the panel
+//! asks on a thread of its own whether the step is offered (`acui_source::runner_inspect::read_gate`:
+//! the root's Lab lists `external-runner inspect` and the Runtime declares `actingd-config` 75); below
+//! that nothing of it shows, and when that cannot be told it says why in amber. Offered, under the
+//! heading 「再挂一个外部程序（可选）」, 「选程序自己的文件夹…」 opens the folder dialog for the
+//! program's own folder, and the folder picked is looked at at once (`run_inspect`, `external-runner inspect <folder> --instance <alias>`, which writes
+//! nothing): the kind recognised, its version against the range its host serves, whether another
+//! application has that copy, the declaration's answer about the adb server as written, and, when the
+//! add would be refused, why in the refusal's own terms (`runner_inspect::told`), a copy taken telling
+//! the person to name another copy in another folder. Then "see what it would write" (`--plan` of
+//! `external-runner add --instance <alias> --home <folder>`, nothing else given), shown as the Settings
+//! page's panel of a change shows it (`super::runners::came_view`), and the confirm, a hold, with the
+//! plan's digest. "Skip it" leaves the application as it is; so does closing the panel, which lets the
+//! step go unless one of its runs is out. One run at a time, never beside an add, a release, a finish,
+//! an undo or a read; after a confirm the panel reads again. Every step is in the technical log.
 
 use std::any::Any;
 use std::collections::BTreeSet;
@@ -93,17 +112,23 @@ use acui_source::add_instance::{
 };
 use acui_source::add_recover::{Act, RecoverOff, Recovery};
 use acui_source::install_guard::InstallState;
+use acui_source::runner_change::{run_change, Attach, Change, ChangeAnswer, ChangeRun, Planned, PlaceRefusal, Step};
+use acui_source::runner_inspect::{
+    read_gate, run_inspect, told, verdict, InUse, InspectAnswer, InspectRun, Inspected, Looked, LookedState, Source,
+    Told, Verdict, Version,
+};
 use serde_json::Value;
-use slint::SharedString;
+use slint::{ComponentHandle, SharedString};
 
 use super::model::{Link, Model};
 use super::paint::{now_ms, put_text, sync};
+use super::runners::{ack_needed, came_view, part_said};
 use crate::install::ToolIssue;
 use crate::launcher::spawn_worker;
 use crate::report;
 use crate::strings::{fill, outcome_short, Labels, Language};
 use crate::ui::Ui;
-use crate::{AddChoice, AddPanelData};
+use crate::{AddChoice, AddPanelData, AddRunnerData};
 
 /// The thread a read runs on, and what the technical log's lines of the panel are under.
 pub const THREAD: &str = "acui-add-instance";
@@ -158,6 +183,172 @@ pub struct AddPanel {
     undo: Option<Undo>,
     /// The undo out: at most one, and never beside an add, a release or a finish.
     undoing: Option<Undoing>,
+    /// External runners L2: one external runner attached to the application the last add of this
+    /// console wrote, from that add's end until the panel closes with none of its runs out, or another
+    /// add starts, or an undo takes the application out.
+    runner: Option<RunnerStep>,
+    /// How many of its gates, dialogs, looks, plans and changes were asked this run: each is told by its
+    /// number.
+    runner_asked: u64,
+}
+
+/// The thread the step's gate, look, plan and change run on, and what the technical log's lines of it
+/// are under.
+pub const RUNNER_THREAD: &str = "acui-add-instance-runner";
+
+/// 「再挂一个外部程序（可选）」 (External runners L2): one external runner attached to the application
+/// `alias` from the program's own folder alone, and what its runs came to.
+struct RunnerStep {
+    alias: String,
+    /// Whether it is offered (`read_gate`): `None` while that is read, by its number `gate_seq`;
+    /// `Ok(false)` below the gate, when nothing of it shows; why it cannot be told.
+    gate: Option<Result<bool, Said>>,
+    gate_seq: u64,
+    /// A folder was asked for (its first button); "skip it" was pressed, and nothing of it shows.
+    open: bool,
+    skipped: bool,
+    /// The program's own folder picked.
+    home: Option<PathBuf>,
+    /// The folder dialog open, by its number; why the last one did not open.
+    dialog: Option<u64>,
+    dialog_failed: Option<String>,
+    /// The look, the plan or the change out: at most one.
+    out: Option<RunnerOut>,
+    /// The newest look at `home`, or why none came (no thread, a panic, no installation folder).
+    looked: Option<Result<InspectRun, String>>,
+    /// The newest plan (`false`) or change (`true`) since that look, or why none came.
+    came: Option<(bool, Result<ChangeRun, String>)>,
+    /// A person said they read the amber lines of that plan.
+    ack: bool,
+    /// A change attached the runner: nothing more is sent from here.
+    done: bool,
+}
+
+/// Which of the step's runs is out.
+#[derive(Clone, Copy, PartialEq)]
+enum RunnerWhat {
+    Look,
+    Plan,
+    Change,
+}
+
+impl RunnerWhat {
+    /// Its name in the technical log.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Look => "look",
+            Self::Plan => "plan",
+            Self::Change => "change",
+        }
+    }
+}
+
+/// A run of the step out: its number, which, and since when.
+struct RunnerOut {
+    seq: u64,
+    what: RunnerWhat,
+    since_ms: u64,
+}
+
+/// Why the step's plan or its confirm cannot be sent.
+enum RunnerOff {
+    /// Something runs, a dialog is open, or the panel reads.
+    Busy,
+    /// No folder picked.
+    Home,
+    /// No look came at that folder yet.
+    Look,
+    /// The look, or the add it foretells, is refused.
+    Refused,
+    /// Whether the add would pass cannot be told.
+    Unknown,
+    /// No plan since the look; a plan that changes nothing; amber lines not said read.
+    Plan,
+    Unchanged,
+    Ack,
+    /// It is attached.
+    Done,
+}
+
+impl RunnerStep {
+    fn new(alias: String) -> Self {
+        Self {
+            alias,
+            gate: None,
+            gate_seq: 0,
+            open: false,
+            skipped: false,
+            home: None,
+            dialog: None,
+            dialog_failed: None,
+            out: None,
+            looked: None,
+            came: None,
+            ack: false,
+            done: false,
+        }
+    }
+
+    /// Whether it shows its buttons: offered by the gate, and not skipped.
+    fn offered(&self) -> bool {
+        matches!(self.gate, Some(Ok(true))) && !self.skipped
+    }
+
+    /// What was looked at or planned is no more what would be asked: the plan goes.
+    fn forget(&mut self) {
+        self.came = None;
+        self.ack = false;
+    }
+
+    /// Whether the newest look lets the add be planned: it found the program, and nothing it judges
+    /// refuses the add for this application (`runner_inspect::verdict`).
+    fn judged(&self) -> Result<(), RunnerOff> {
+        match &self.looked {
+            None => Err(RunnerOff::Look),
+            Some(Ok(InspectRun::Ran { answer: InspectAnswer::Found(inspected), .. })) => match verdict(inspected, &self.alias) {
+                Verdict::Free { .. } => Ok(()),
+                Verdict::Refused(_) => Err(RunnerOff::Refused),
+                Verdict::Unknown(_) => Err(RunnerOff::Unknown),
+            },
+            Some(Ok(InspectRun::Ran { answer: InspectAnswer::Refused { .. }, .. })) => Err(RunnerOff::Refused),
+            Some(_) => Err(RunnerOff::Unknown),
+        }
+    }
+
+    /// The plan that came since the look, when it is one (whatever it says).
+    fn planned(&self) -> Option<&ChangeAnswer> {
+        match &self.came {
+            Some((false, Ok(ChangeRun::Ran { answer, .. }))) => Some(answer),
+            _ => None,
+        }
+    }
+
+    /// Whether the plan (`confirm` false) or the confirm can be sent now, nothing else of the panel out
+    /// (`free`): its change and step, the same words as the look (`Change::AddFromHome`), the confirm
+    /// with the plan's digest; why not otherwise.
+    fn ready(&self, free: bool, confirm: bool) -> Result<(Change, Step), RunnerOff> {
+        if self.done {
+            return Err(RunnerOff::Done);
+        }
+        if !free || self.out.is_some() || self.dialog.is_some() {
+            return Err(RunnerOff::Busy);
+        }
+        let home = self.home.clone().ok_or(RunnerOff::Home)?;
+        self.judged()?;
+        let change = Change::AddFromHome { attach: Attach { instance: self.alias.clone(), home } };
+        if !confirm {
+            return Ok((change, Step::Plan));
+        }
+        let planned: &Planned = match self.planned() {
+            Some(ChangeAnswer::Planned(planned)) if planned.unchanged => return Err(RunnerOff::Unchanged),
+            Some(ChangeAnswer::Planned(planned)) => planned,
+            _ => return Err(RunnerOff::Plan),
+        };
+        if ack_needed(&planned.shown) && !self.ack {
+            return Err(RunnerOff::Ack);
+        }
+        Ok((change, Step::Confirm { expect: planned.shown.entry_sha256.clone() }))
+    }
 }
 
 /// What "Hold to Undo This Add" takes out of the configuration, and what its last hold came to.
@@ -345,9 +536,16 @@ impl AddPanel {
         self.read.as_ref()?.as_ref().ok()
     }
 
-    /// Whether an add, a release, a finish or an undo is out.
+    /// Whether an add, a release, a finish, an undo or a run of the external runner's step is out.
     fn busy(&self) -> bool {
-        self.adding.is_some() || self.recovering.is_some() || self.undoing.is_some()
+        let runner_out = self.runner.as_ref().is_some_and(|step| step.out.is_some());
+        self.adding.is_some() || self.recovering.is_some() || self.undoing.is_some() || runner_out
+    }
+
+    /// Whether the external runner's step may send a run now: nothing else of the panel is out and no
+    /// read is.
+    fn runner_free(&self) -> bool {
+        !self.busy() && self.out.is_none()
     }
 
     /// What `acui_source::add_recover` decides on.
@@ -534,6 +732,11 @@ pub fn closed(ui: &Ui) {
         state.open = false;
         if state.undoing.is_none() {
             state.undo = None;
+        }
+        // External runners L2: the step goes with the panel, the application as it is, unless one of
+        // its runs is out; then it stays with what that came to until the next close.
+        if state.runner.as_ref().is_some_and(|step| step.out.is_none()) {
+            state.runner = None;
         }
     }
     paint(ui);
@@ -986,8 +1189,10 @@ pub fn add_pressed(ui: &Ui) {
     {
         let mut model = ui.model.borrow_mut();
         let state = model.add_panel_mut();
-        // Another add starts: the last one's undo is no more on offer.
+        // Another add starts: the last one's undo, and its external runner's step, are no more on
+        // offer.
         state.undo = None;
+        state.runner = None;
         state.adding = Some(Adding {
             seq,
             alias: request.alias.clone(),
@@ -1114,6 +1319,8 @@ fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
             state.undo = result
                 .in_configuration()
                 .then(|| Undo { alias: adding.alias.clone(), came: None });
+            // External runners L2: and may have one external runner attached, once the gate says so.
+            state.runner = result.in_configuration().then(|| RunnerStep::new(adding.alias.clone()));
         }
         let starts_emulator = adding.is_some_and(|adding| adding.starts_emulator);
         if added {
@@ -1129,6 +1336,7 @@ fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
             },
         });
     }
+    runner_gate(&ui);
     paint(&ui);
     ui.paint_log_notes();
 }
@@ -1377,6 +1585,14 @@ fn undo_landed(seq: u64, run: Result<RemoveRun, String>, took: Duration) {
             return;
         }
         let alias = state.undoing.take().map(|undoing| undoing.alias).unwrap_or_default();
+        // External runners L2: an application taken out has nothing to attach a runner to.
+        let taken_out = matches!(
+            &run,
+            Ok(RemoveRun::Ran { result: RemoveResult::Removed { .. } | RemoveResult::Unchecked { .. }, .. })
+        );
+        if taken_out && state.runner.as_ref().is_some_and(|step| step.alias == alias) {
+            state.runner = None;
+        }
         let came = match run {
             Ok(run) => UndoCame::Run(run),
             Err(why) => UndoCame::Panicked(why),
@@ -2058,6 +2274,651 @@ fn lab_text(lab: &LabWords, labels: &Labels, lang: Lang, entries: bool) -> Strin
     lines.join("\n")
 }
 
+// ---------------------------------------------------------------------------------------------
+// One external runner attached to the application just added (External runners L2).
+
+/// The installation folder whose Lab the step runs and its Runtime's state root, as the Settings page's
+/// external runners find them; `None` when the console's paths lead to none.
+fn runner_place(ui: &Ui) -> Option<(PathBuf, PathBuf)> {
+    let launcher = ui.launcher.as_ref().ok()?;
+    let paths = launcher.tool_paths().ok()?;
+    Some((paths.root, launcher.state_root.clone()))
+}
+
+/// Why the step's run was not sent: there is no installation folder, in words for the log and the
+/// panel.
+fn runner_no_place(ui: &Ui, what: RunnerWhat) {
+    let why = "the console's paths lead to no installation folder".to_owned();
+    report::log(RUNNER_THREAD, &format!("{} not sent: {why}", what.word()));
+    if let Some(step) = ui.model.borrow_mut().add_panel_mut().runner.as_mut().filter(|step| step.out.is_none()) {
+        match what {
+            RunnerWhat::Look => step.looked = Some(Err(why)),
+            RunnerWhat::Plan | RunnerWhat::Change => step.came = Some((what == RunnerWhat::Change, Err(why))),
+        }
+    }
+    paint(ui);
+}
+
+/// After an add that wrote its application: whether the step is offered, read on a thread of its own
+/// (`read_gate`); nothing shows of it till that comes. A thread that does not start, or panics, is
+/// why it cannot be told.
+fn runner_gate(ui: &Ui) {
+    let Ok(root) = install_root(ui) else {
+        return;
+    };
+    let seq = {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        state.runner_asked += 1;
+        let seq = state.runner_asked;
+        let Some(step) = state.runner.as_mut().filter(|step| step.gate.is_none()) else {
+            return;
+        };
+        step.gate_seq = seq;
+        seq
+    };
+    report::log_quiet(RUNNER_THREAD, &format!("gate {seq} asked of {}", root.display()));
+    let spawned = spawn_worker(RUNNER_THREAD, move || {
+        let gate = catch_unwind(AssertUnwindSafe(|| {
+            read_gate(&root, &mut |said: Said| report::log_quiet(RUNNER_THREAD, &said.to_string()))
+        }))
+        .unwrap_or_else(|panic| {
+            let why = panic_text(&*panic);
+            Err(Said::new(why.clone(), why))
+        });
+        report::post(RUNNER_THREAD, move || runner_gated(seq, gate));
+    });
+    if let Err(error) = spawned {
+        let why = error.to_string();
+        report::log(RUNNER_THREAD, &format!("gate {seq}: no thread to read it on: {why}"));
+        if let Some(step) = ui.model.borrow_mut().add_panel_mut().runner.as_mut() {
+            step.gate = Some(Err(Said::new(why.clone(), why)));
+        }
+    }
+}
+
+/// The gate came, on the event loop: the step shows, or not, or says why that cannot be told.
+fn runner_gated(seq: u64, gate: Result<bool, Said>) {
+    match &gate {
+        Ok(offered) => report::log_quiet(RUNNER_THREAD, &format!("gate {seq} came: offered {offered}")),
+        Err(why) => report::log(RUNNER_THREAD, &format!("gate {seq} came: not known: {why}")),
+    }
+    let Some(ui) = crate::ui::current() else {
+        return;
+    };
+    {
+        let mut model = ui.model.borrow_mut();
+        let Some(step) = model.add_panel_mut().runner.as_mut().filter(|step| step.gate_seq == seq) else {
+            report::log_quiet(RUNNER_THREAD, &format!("gate {seq} came when it was not waited for: let go"));
+            return;
+        };
+        step.gate = Some(gate);
+    }
+    paint(&ui);
+    ui.paint_log_notes();
+}
+
+/// The step's first button, 「选程序自己的文件夹…」 under 「再挂一个外部程序（可选）」: the folder dialog, at once.
+pub fn runner_offered(ui: &Ui) {
+    runner_pick(ui);
+}
+
+/// The step's "another folder…", and its first button: the system's folder dialog, for the program's
+/// own folder, while nothing of the panel is out.
+pub fn runner_pick(ui: &Ui) {
+    let Some(window) = ui.workbench() else {
+        return;
+    };
+    let seq = {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        let free = state.runner_free();
+        state.runner_asked += 1;
+        let seq = state.runner_asked;
+        let Some(step) = state.runner.as_mut().filter(|step| free && step.offered() && !step.done && step.dialog.is_none()) else {
+            report::log_quiet(RUNNER_THREAD, "a folder asked for while none can be: no dialog");
+            return;
+        };
+        step.open = true;
+        step.dialog = Some(seq);
+        step.dialog_failed = None;
+        seq
+    };
+    let handle = window.window().window_handle();
+    let asked = acui_glass::pick_folder(&handle, ui.labels().add_runner_dialog, move |picked| {
+        report::post(RUNNER_THREAD, move || runner_picked(seq, picked));
+    });
+    if let Err(why) = asked {
+        report::log(RUNNER_THREAD, &format!("dialog {seq} not shown: {why}"));
+        if let Some(step) = ui.model.borrow_mut().add_panel_mut().runner.as_mut().filter(|step| step.dialog == Some(seq)) {
+            step.dialog = None;
+            step.dialog_failed = Some(why);
+        }
+    }
+    paint(ui);
+}
+
+/// The folder dialog closed, on the event loop: a folder picked takes the place of the one before,
+/// what was looked at and planned goes, and the folder is looked at at once.
+fn runner_picked(seq: u64, picked: Result<Option<PathBuf>, String>) {
+    let Some(ui) = crate::ui::current() else {
+        return;
+    };
+    let look = {
+        let mut model = ui.model.borrow_mut();
+        let Some(step) = model.add_panel_mut().runner.as_mut().filter(|step| step.dialog == Some(seq)) else {
+            report::log_quiet(RUNNER_THREAD, &format!("dialog {seq} closed when it was not waited for: let go"));
+            return;
+        };
+        step.dialog = None;
+        match picked {
+            Ok(None) => false,
+            Err(why) => {
+                report::log(RUNNER_THREAD, &format!("dialog {seq} failed: {why}"));
+                step.dialog_failed = Some(why);
+                false
+            }
+            Ok(Some(path)) => {
+                report::log_quiet(RUNNER_THREAD, &format!("dialog {seq}: {} picked", path.display()));
+                step.home = Some(path);
+                step.looked = None;
+                step.forget();
+                true
+            }
+        }
+    };
+    if look {
+        runner_look(&ui);
+    } else {
+        paint(&ui);
+    }
+}
+
+/// The step's "look again": the folder picked, looked at anew.
+pub fn runner_reinspect(ui: &Ui) {
+    runner_look(ui);
+}
+
+/// The step's "skip it": nothing of it shows any more and nothing runs; the application stays as it
+/// is. Not while one of its runs is out.
+pub fn runner_skip(ui: &Ui) {
+    if let Some(step) = ui.model.borrow_mut().add_panel_mut().runner.as_mut().filter(|step| step.out.is_none()) {
+        step.skipped = true;
+        report::log_quiet(RUNNER_THREAD, &format!("skipped for {}: the application stays as it is", step.alias));
+    }
+    paint(ui);
+}
+
+/// The box that says the amber lines of the step's plan were read.
+pub fn runner_ack_toggled(ui: &Ui, read: bool) {
+    if let Some(step) = ui.model.borrow_mut().add_panel_mut().runner.as_mut().filter(|step| step.out.is_none()) {
+        step.ack = read;
+    }
+    paint(ui);
+}
+
+/// A look at the folder picked (`run_inspect`, `external-runner inspect <folder> --instance <alias>`),
+/// on a thread of its own, while nothing of the panel is out.
+fn runner_look(ui: &Ui) {
+    let Some((root, state_root)) = runner_place(ui) else {
+        runner_no_place(ui, RunnerWhat::Look);
+        return;
+    };
+    let sent = {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        let free = state.runner_free();
+        state.runner_asked += 1;
+        let seq = state.runner_asked;
+        let step = state.runner.as_mut().filter(|step| free && step.offered() && !step.done && step.dialog.is_none() && step.out.is_none());
+        let sent = step.and_then(|step| {
+            let home = step.home.clone()?;
+            step.out = Some(RunnerOut { seq, what: RunnerWhat::Look, since_ms: now_ms() });
+            step.looked = None;
+            step.forget();
+            Some((seq, home, step.alias.clone()))
+        });
+        sent
+    };
+    let Some((seq, home, alias)) = sent else {
+        report::log_quiet(RUNNER_THREAD, "a look asked while none can be sent: nothing sent");
+        paint(ui);
+        return;
+    };
+    report::log(RUNNER_THREAD, &format!("look {seq} sent: {} for the application {alias}", home.display()));
+    let spawned = spawn_worker(RUNNER_THREAD, move || {
+        let started = Instant::now();
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            run_inspect(&root, &state_root, &home, &alias, &mut |said: Said| report::log_quiet(RUNNER_THREAD, &said.to_string()))
+        }))
+        .map_err(|panic| panic_text(&*panic));
+        let took = started.elapsed();
+        report::post(RUNNER_THREAD, move || runner_looked(seq, run, took));
+    });
+    if let Err(error) = spawned {
+        let why = error.to_string();
+        report::log(RUNNER_THREAD, &format!("look {seq}: no thread to run it on: {why}"));
+        if let Some(step) = ui.model.borrow_mut().add_panel_mut().runner.as_mut() {
+            step.out = None;
+            step.looked = Some(Err(why));
+        }
+    }
+    paint(ui);
+    ui.paint_log_notes();
+}
+
+/// A look is over, on the event loop: what it came to, in the log first, then on the panel.
+fn runner_looked(seq: u64, run: Result<InspectRun, String>, took: Duration) {
+    let line = format!("look {seq} came ({} ms): {run:?}", took.as_millis());
+    if matches!(&run, Ok(InspectRun::Ran { answer: InspectAnswer::Found(_), .. })) {
+        report::log_quiet(RUNNER_THREAD, &line);
+    } else {
+        report::log(RUNNER_THREAD, &line);
+    }
+    let Some(ui) = crate::ui::current() else {
+        return;
+    };
+    {
+        let mut model = ui.model.borrow_mut();
+        let Some(step) = model
+            .add_panel_mut()
+            .runner
+            .as_mut()
+            .filter(|step| step.out.as_ref().is_some_and(|out| out.seq == seq))
+        else {
+            report::log(RUNNER_THREAD, &format!("look {seq} came when it was not out: let go"));
+            return;
+        };
+        step.out = None;
+        step.looked = Some(run);
+    }
+    paint(&ui);
+    ui.paint_log_notes();
+}
+
+/// The step's "see what it would write".
+pub fn runner_plan(ui: &Ui) {
+    runner_run(ui, false);
+}
+
+/// The step's confirm, held.
+pub fn runner_confirm_held(ui: &Ui) {
+    runner_run(ui, true);
+}
+
+/// The plan, or the change, of `external-runner add --instance <alias> --home <folder>` sent when the
+/// step lets it (`RunnerStep::ready`), on a thread of its own (`run_change`); a new plan lets the one
+/// before go.
+fn runner_run(ui: &Ui, confirm: bool) {
+    let what = if confirm { RunnerWhat::Change } else { RunnerWhat::Plan };
+    let Some((root, state_root)) = runner_place(ui) else {
+        runner_no_place(ui, what);
+        return;
+    };
+    let sent = {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        let free = state.runner_free();
+        state.runner_asked += 1;
+        let seq = state.runner_asked;
+        let sent = state.runner.as_mut().and_then(|step| {
+            let (change, step_words) = step.ready(free, confirm).ok()?;
+            step.out = Some(RunnerOut { seq, what, since_ms: now_ms() });
+            if !confirm {
+                step.forget();
+            }
+            Some((seq, change, step_words))
+        });
+        sent
+    };
+    let Some((seq, change, step_words)) = sent else {
+        report::log_quiet(RUNNER_THREAD, &format!("a {} pressed while it cannot be sent: nothing sent", what.word()));
+        paint(ui);
+        return;
+    };
+    report::log(RUNNER_THREAD, &format!("{} {seq} sent: {change:?}, {step_words:?}", what.word()));
+    let spawned = spawn_worker(RUNNER_THREAD, move || {
+        let started = Instant::now();
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            run_change(&root, &state_root, &change, &step_words, &mut |said: Said| {
+                report::log_quiet(RUNNER_THREAD, &said.to_string());
+            })
+        }))
+        .map_err(|panic| panic_text(&*panic));
+        let took = started.elapsed();
+        report::post(RUNNER_THREAD, move || runner_ran(seq, confirm, run, took));
+    });
+    if let Err(error) = spawned {
+        let why = error.to_string();
+        report::log(RUNNER_THREAD, &format!("{} {seq}: no thread to run it on: {why}", what.word()));
+        if let Some(step) = ui.model.borrow_mut().add_panel_mut().runner.as_mut() {
+            step.out = None;
+            step.came = Some((confirm, Err(why)));
+        }
+    }
+    paint(ui);
+    ui.paint_log_notes();
+}
+
+/// A plan or a change is over, on the event loop: what it came to, in the log first, then on the
+/// panel. After a change the panel reads again, since the configuration may have changed.
+fn runner_ran(seq: u64, confirm: bool, run: Result<ChangeRun, String>, took: Duration) {
+    let which = if confirm { RunnerWhat::Change } else { RunnerWhat::Plan };
+    let line = format!("{} {seq} came ({} ms): {run:?}", which.word(), took.as_millis());
+    let attached = matches!(&run, Ok(ChangeRun::Ran { answer: ChangeAnswer::Changed(_), .. }));
+    let plain = attached || matches!(&run, Ok(ChangeRun::Ran { answer: ChangeAnswer::Planned(_), .. }));
+    if plain {
+        report::log_quiet(RUNNER_THREAD, &line);
+    } else {
+        report::log(RUNNER_THREAD, &line);
+    }
+    let Some(ui) = crate::ui::current() else {
+        return;
+    };
+    {
+        let mut model = ui.model.borrow_mut();
+        let state = model.add_panel_mut();
+        let Some(step) = state.runner.as_mut().filter(|step| step.out.as_ref().is_some_and(|out| out.seq == seq)) else {
+            report::log(RUNNER_THREAD, &format!("{} {seq} came when it was not out: let go", which.word()));
+            return;
+        };
+        step.out = None;
+        step.came = Some((confirm, run));
+        step.ack = false;
+        step.done = step.done || (confirm && attached);
+        if confirm {
+            state.stale = true;
+        }
+    }
+    if confirm {
+        ask(&ui);
+    }
+    paint(&ui);
+    ui.paint_log_notes();
+}
+
+/// How the version found reads, against the range its host serves: in amber (`true`) one outside it.
+fn version_said(version: Option<&Version>, labels: &Labels) -> (String, bool) {
+    let Some(version) = version else {
+        return (labels.add_runner_version_none.to_owned(), false);
+    };
+    let range = match (&version.min, &version.max) {
+        (Some(min), Some(max)) => fill(labels.add_runner_range_both, &[min, max]),
+        (Some(min), None) => fill(labels.add_runner_range_min, &[min]),
+        (None, Some(max)) => fill(labels.add_runner_range_max, &[max]),
+        (None, None) => "?".to_owned(),
+    };
+    match (&version.version, version.read, version.in_range) {
+        (Some(found), true, Some(true)) => (fill(labels.add_runner_version, &[found, &range]), false),
+        (Some(found), true, Some(false)) => (fill(labels.add_runner_version_outside, &[found, &range]), true),
+        (Some(found), true, None) => (fill(labels.add_runner_version_untold, &[found, &range]), false),
+        _ => match &version.cause {
+            Some(cause) => (fill(labels.add_runner_version_unread_cause, &[cause]), false),
+            None => (labels.add_runner_version_unread.to_owned(), false),
+        },
+    }
+}
+
+/// Why the add would be refused, by `runner_inspect::told`'s choice: the copy taken tells the person to
+/// name another copy in another folder, from the application or the runner the refusal names.
+fn told_said(said: &Told, labels: &Labels) -> String {
+    let mark = |value: &Option<String>| value.clone().unwrap_or_else(|| "?".to_owned());
+    let number = |value: &Option<u64>| value.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    match said {
+        Told::Place(PlaceRefusal::CopyTaken { alias: Some(alias), path, .. }) => {
+            fill(labels.add_runner_copy_taken, &[alias, &mark(path)])
+        }
+        Told::Place(PlaceRefusal::CopyTaken { alias: None, runner, path }) => {
+            fill(labels.add_runner_copy_taken_unattached, &[&mark(runner), &mark(path)])
+        }
+        Told::Place(PlaceRefusal::CopyNamed { part, alias: Some(alias), path, .. }) => {
+            fill(labels.add_runner_copy_named, &[&part_said(part, labels), alias, &mark(path)])
+        }
+        Told::Place(PlaceRefusal::CopyNamed { part, alias: None, runner, path }) => {
+            fill(labels.add_runner_copy_named_unattached, &[&part_said(part, labels), &mark(runner), &mark(path)])
+        }
+        Told::Place(PlaceRefusal::KindTaken { alias, runner }) => fill(labels.add_runner_kind_taken, &[&mark(alias), &mark(runner)]),
+        Told::Place(PlaceRefusal::NoApplication { alias }) => fill(labels.add_runner_no_application, &[&mark(alias)]),
+        Told::Place(PlaceRefusal::Unrelated { .. }) => fill(labels.add_runner_refused_other, &["runner_home_unrelated"]),
+        Told::Place(PlaceRefusal::FileChanged { .. }) => fill(labels.add_runner_refused_other, &["runner_file_changed"]),
+        Told::Place(PlaceRefusal::LeftNamed { .. }) => fill(labels.add_runner_refused_other, &["runner_home_left_named"]),
+        Told::NotRecognised { path, count } => fill(labels.add_runner_not_recognised, &[&number(count), &mark(path)]),
+        Told::Ambiguous { path, count } => fill(labels.add_runner_ambiguous, &[&number(count), &mark(path)]),
+        Told::HostFolder { path } => fill(labels.add_runner_host_folder, &[&mark(path)]),
+        Told::FolderAsked { name } => fill(labels.add_runner_folder_asked, &[name]),
+        Told::Other { code } => fill(labels.add_runner_refused_other, &[code]),
+    }
+}
+
+/// Whose copy a folder no declaration knows lies in, beside the look's refusal.
+fn in_use_said(in_use: &InUse, labels: &Labels) -> String {
+    match &in_use.alias {
+        Some(alias) => fill(labels.add_runner_in_use_beside, &[alias, &in_use.path]),
+        None => fill(labels.add_runner_in_use_beside_unattached, &[&in_use.runner, &in_use.path]),
+    }
+}
+
+/// The declarations a refused look looked at, each by what it came to.
+fn looked_lines(looked: &[Looked], labels: &Labels) -> Vec<String> {
+    if looked.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![labels.add_runner_looked_head.to_owned()];
+    for row in looked {
+        let state = match &row.state {
+            LookedState::Recognised if row.skipped => labels.add_runner_state_skipped.to_owned(),
+            LookedState::Recognised => labels.add_runner_state_recognised.to_owned(),
+            LookedState::FileMissing(missing) => fill(labels.add_runner_state_missing, &[missing.as_deref().unwrap_or("?")]),
+            LookedState::NoDetect => labels.add_runner_state_no_detect.to_owned(),
+            LookedState::Unread(cause) => fill(labels.add_runner_state_unread, &[cause.as_deref().unwrap_or("?")]),
+            LookedState::Other(word) => fill(labels.add_runner_state_other, &[word]),
+        };
+        lines.push(fill(labels.add_runner_looked_row, &[&row.path, &state]));
+    }
+    lines
+}
+
+/// What the step shows of a look: what it found; in amber what is only a note; the declaration's
+/// answer about the adb server; in red why the add would be refused, or why nothing was looked at;
+/// the declarations looked at; the Lab's own words of a refusal.
+#[derive(Default)]
+struct LookShown {
+    found: Vec<String>,
+    warning: Vec<String>,
+    adb: String,
+    taken: Vec<String>,
+    looked: Vec<String>,
+    lab: Vec<String>,
+}
+
+/// The Lab's own words of a refusal: its outcome on one line, and its message.
+fn refusal_lab(outcome: &str, message: Option<&str>, labels: &Labels) -> Vec<String> {
+    let mut lines = vec![fill(labels.runners_lab_outcome, &[outcome])];
+    if let Some(message) = message {
+        lines.push(fill(labels.runners_lab_message, &[message]));
+    }
+    lines
+}
+
+/// What a look found, for the application `alias`.
+fn found_shown(inspected: &Inspected, alias: &str, labels: &Labels) -> LookShown {
+    let mut look = LookShown::default();
+    look.found.push(match &inspected.label {
+        Some(label) => fill(labels.add_runner_found_label, &[&inspected.kind, label]),
+        None => fill(labels.add_runner_found, &[&inspected.kind]),
+    });
+    let (version, outside) = version_said(inspected.version.as_ref(), labels);
+    if outside {
+        look.warning.push(version);
+    } else {
+        look.found.push(version);
+    }
+    if let Some((path, source)) = &inspected.declaration {
+        look.found.push(match source {
+            Source::Installed => fill(labels.add_runner_declaration_installed, &[path]),
+            Source::BesideProgram => fill(labels.add_runner_declaration_beside, &[path]),
+            Source::Given => fill(labels.add_runner_declaration_other, &[path, "given"]),
+            Source::Other(word) => fill(labels.add_runner_declaration_other, &[path, word]),
+        });
+    }
+    for folder in inspected.folders.iter().filter(|folder| folder.from == "caller" && folder.optional && folder.path.is_none()) {
+        look.found.push(fill(labels.add_runner_folder_unused, &[&folder.name]));
+    }
+    look.found.extend(inspected.warnings.iter().map(|warning| fill(labels.runners_warning, &[warning])));
+    look.adb = match &inspected.adb_server {
+        Some(answer) => format!("{}\n{answer}", labels.add_runner_adb_head),
+        None => labels.add_runner_adb_none.to_owned(),
+    };
+    match verdict(inspected, alias) {
+        Verdict::Free { runner, .. } => {
+            look.found.push(labels.add_runner_free_copy.to_owned());
+            look.found.push(fill(labels.add_runner_will_register, &[&runner, alias]));
+        }
+        Verdict::Refused(said) => {
+            look.taken.push(told_said(&said, labels));
+            if let Some(refusal) = &inspected.add_refused {
+                look.lab = refusal_lab(&refusal.outcome, refusal.message.as_deref(), labels);
+            }
+        }
+        Verdict::Unknown(why) => look.taken.push(fill(labels.add_runner_verdict_unknown, &[&why])),
+    }
+    look
+}
+
+/// What a look came to, for the application `alias`, as the step shows it.
+fn look_shown(run: &Result<InspectRun, String>, alias: &str, labels: &Labels, lang: Lang) -> LookShown {
+    let taken = |text: String| LookShown { taken: vec![text], ..LookShown::default() };
+    match run {
+        Err(why) => taken(fill(labels.add_runner_failed, &[why])),
+        Ok(InspectRun::NotThisRoot) => taken(labels.runners_change_not_this_root.to_owned()),
+        Ok(InspectRun::NotRun(InstallState::Unreadable(why))) => taken(fill(labels.runners_change_unreadable, &[why])),
+        Ok(InspectRun::NotRun(InstallState::Unfinished { .. })) => taken(labels.runners_change_unfinished.to_owned()),
+        Ok(InspectRun::NotRun(InstallState::Working | InstallState::Idle)) => taken(labels.runners_change_working.to_owned()),
+        Ok(InspectRun::NoLab(None)) => taken(labels.runners_change_no_lab.to_owned()),
+        Ok(InspectRun::NoLab(Some(why))) => taken(fill(labels.runners_change_lab_unknown, &[why.in_lang(lang)])),
+        Ok(InspectRun::Refused(why)) => taken(fill(labels.runners_change_words, &[why.in_lang(lang)])),
+        Ok(InspectRun::Ran { answer: InspectAnswer::Unknown(why), .. }) => taken(fill(labels.add_runner_unknown, &[why])),
+        Ok(InspectRun::Ran { answer: InspectAnswer::Refused { refusal, in_use, looked }, .. }) => {
+            let mut look = taken(told_said(&told(refusal), labels));
+            look.taken.extend(in_use.as_ref().map(|in_use| in_use_said(in_use, labels)));
+            look.looked = looked_lines(looked, labels);
+            look.lab = refusal_lab(&refusal.outcome, refusal.message.as_deref(), labels);
+            look
+        }
+        Ok(InspectRun::Ran { answer: InspectAnswer::Found(inspected), .. }) => found_shown(inspected, alias, labels),
+    }
+}
+
+/// Why the step's plan or confirm cannot be sent, in words; nothing while one of its runs is out,
+/// which it says in its place, and nothing once it is attached.
+fn runner_off_said(off: &RunnerOff, step: &RunnerStep, labels: &Labels) -> String {
+    match off {
+        RunnerOff::Busy if step.out.is_some() => String::new(),
+        RunnerOff::Busy => labels.add_runner_off_busy.to_owned(),
+        RunnerOff::Home => labels.runners_plan_off_home.to_owned(),
+        RunnerOff::Look => labels.add_runner_plan_off_look.to_owned(),
+        RunnerOff::Refused => labels.add_runner_plan_off_refused.to_owned(),
+        RunnerOff::Unknown => labels.add_runner_plan_off_unknown.to_owned(),
+        RunnerOff::Plan => labels.runners_confirm_off_plan.to_owned(),
+        RunnerOff::Unchanged => labels.runners_confirm_off_unchanged.to_owned(),
+        RunnerOff::Ack => labels.runners_confirm_off_ack.to_owned(),
+        RunnerOff::Done => String::new(),
+    }
+}
+
+/// The step in the words of `labels`: nothing while the gate is read or says no, or once skipped; why
+/// it is not offered when that cannot be told; else its buttons, what its look found, its plan's and
+/// change's answers as the Settings page's panel of a change shows them, and what runs.
+fn runner_shown(state: &AddPanel, labels: &Labels, lang: Lang, entries: bool) -> AddRunnerData {
+    let Some(step) = state.runner.as_ref().filter(|step| !step.skipped) else {
+        return AddRunnerData::default();
+    };
+    let mut data = AddRunnerData { title: labels.add_runner_title.into(), ..AddRunnerData::default() };
+    match &step.gate {
+        None | Some(Ok(false)) => return AddRunnerData::default(),
+        Some(Err(why)) => {
+            data.shown = true;
+            data.gate_note = fill(labels.add_runner_gate_unknown, &[why.in_lang(lang)]).into();
+            return data;
+        }
+        Some(Ok(true)) => data.shown = true,
+    }
+    let free = state.runner_free() && step.dialog.is_none() && !step.done;
+    data.skip_label = labels.add_runner_skip.into();
+    data.skip_enabled = step.out.is_none() && !step.done;
+    if !step.open {
+        data.offer_shown = true;
+        data.offer_label = labels.add_runner_offer.into();
+        data.offer_enabled = free;
+        data.offer_after = fill(labels.add_runner_offer_after, &[&step.alias]).into();
+        if !free {
+            data.offer_off = labels.add_runner_off_busy.into();
+        }
+        return data;
+    }
+    data.open = true;
+    if let Some(home) = &step.home {
+        data.home = fill(labels.add_runner_home, &[&home.display().to_string()]).into();
+    }
+    data.pick_label = labels.add_runner_pick.into();
+    data.pick_enabled = free;
+    data.reinspect_label = labels.add_runner_reinspect.into();
+    data.reinspect_enabled = free && step.home.is_some();
+    if let Some(why) = &step.dialog_failed {
+        data.dialog_failed = fill(labels.runners_dialog_failed, &[why]).into();
+    }
+    if let Some(out) = &step.out {
+        let since = acui_rows::format_minute(out.since_ms);
+        let doing = match out.what {
+            RunnerWhat::Look => labels.add_runner_inspecting,
+            RunnerWhat::Plan => labels.runners_planning,
+            RunnerWhat::Change => labels.runners_writing,
+        };
+        data.progress = fill(doing, &[&since]).into();
+    }
+    if let Some(run) = &step.looked {
+        let look = look_shown(run, &step.alias, labels, lang);
+        data.found = look.found.join("\n").into();
+        data.found_warning = look.warning.join("\n").into();
+        data.adb = look.adb.into();
+        data.taken = look.taken.join("\n").into();
+        data.looked = look.looked.join("\n").into();
+        data.look_lab = look.lab.join("\n").into();
+        data.plan_shown = true;
+    }
+    let runner_free = state.runner_free();
+    data.plan_label = labels.runners_plan.into();
+    match step.ready(runner_free, false) {
+        Ok(_) => data.plan_enabled = true,
+        Err(off) => data.plan_off = runner_off_said(&off, step, labels).into(),
+    }
+    data.confirm_label = labels.runners_confirm_attach.into();
+    match step.ready(runner_free, true) {
+        Ok(_) => data.confirm_enabled = true,
+        Err(off) => data.confirm_off = runner_off_said(&off, step, labels).into(),
+    }
+    if let Some((_, run)) = &step.came {
+        let view = came_view(run, labels, lang, entries);
+        data.answer = view.text.join("\n").into();
+        data.answer_failed = view.failed;
+        data.answer_warning = view.warning;
+        data.amber = view.amber.join("\n").into();
+        data.restart = view.restart.into();
+        if view.restart_warning {
+            data.restart_warning = labels.runners_restart_warning.into();
+        }
+        data.lab = view.lab.join("\n").into();
+    }
+    data.ack_shown = matches!(step.planned(), Some(ChangeAnswer::Planned(planned)) if ack_needed(&planned.shown));
+    data.ack_label = labels.runners_ack.into();
+    data.ack = step.ack;
+    data.ack_enabled = step.out.is_none();
+    if step.done {
+        data.done_note = labels.add_runner_done_note.into();
+    }
+    data
+}
+
 /// The panel as it stands, into the window: its words in the language shown, its lists a row at a
 /// time, and the name's field only when it holds another name. And "+ Add Instance": off, and which
 /// check failed, with no installation folder to read.
@@ -2071,11 +2932,20 @@ pub fn paint(ui: &Ui) {
     let unavailable = root.err().map_or_else(String::new, |why| no_root_text(&why, labels));
     window.set_add_unavailable(unavailable.into());
     let runtime = runtime_now(ui);
-    let Shown { data, emulators, games, servers, notes, alias } = {
+    let lang = match labels.tongue {
+        Language::Zh => Lang::Zh,
+        Language::En => Lang::En,
+    };
+    let (Shown { data, emulators, games, servers, notes, alias }, runner) = {
         let model = ui.model.borrow();
-        shown(model.add_panel(), &runtime, labels, ui.lab_entries_shown())
+        let state = model.add_panel();
+        let entries = ui.lab_entries_shown();
+        (shown(state, &runtime, labels, entries), runner_shown(state, labels, lang, entries))
     };
     window.set_add(data);
+    if window.get_add_runner() != runner {
+        window.set_add_runner(runner);
+    }
     sync(window.get_add_emulator_rows(), emulators, |rows| window.set_add_emulator_rows(rows));
     sync(window.get_add_game_rows(), games, |rows| window.set_add_game_rows(rows));
     sync(window.get_add_server_rows(), servers, |rows| window.set_add_server_rows(rows));

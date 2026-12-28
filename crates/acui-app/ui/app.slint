@@ -736,6 +736,65 @@ export struct AddPanelData {
     undo-result-lab: string,
 }
 
+// External runners L2 (the owner's direction that a person gives only the program's own folder):
+// the add panel's optional step after an add of this console that wrote its application, in words.
+// Whether it shows, its title; in amber why it is not offered when that cannot be told. Its first
+// button (it opens the folder dialog), whether it shows and can be pressed, beside it what it does,
+// under it why it is off. Once a folder is asked for: the folder chosen, "another folder", "look
+// again" and "skip it" with their words and whether each can be pressed; a dialog that did not
+// open; what runs and since when. What the look found, in amber what is only a note, the
+// declaration's answer about the adb server as written, in red why the add would be refused, in grey
+// the declarations looked at and the Lab's own words. "See what it would write", whether it shows and
+// can be pressed and why not; its answer as the Settings page's panel of a change shows it (red or
+// amber, in amber what must be read, a restart's command and its warning, the Lab's own words); the
+// box that says the amber lines were read; the confirm, held; after an attach, in amber what undoing
+// the add then needs.
+export struct AddRunnerData {
+    shown: bool,
+    title: string,
+    gate-note: string,
+    offer-shown: bool,
+    offer-label: string,
+    offer-enabled: bool,
+    offer-after: string,
+    offer-off: string,
+    open: bool,
+    home: string,
+    pick-label: string,
+    pick-enabled: bool,
+    reinspect-label: string,
+    reinspect-enabled: bool,
+    skip-label: string,
+    skip-enabled: bool,
+    dialog-failed: string,
+    progress: string,
+    found: string,
+    found-warning: string,
+    adb: string,
+    taken: string,
+    looked: string,
+    look-lab: string,
+    plan-shown: bool,
+    plan-label: string,
+    plan-enabled: bool,
+    plan-off: string,
+    answer: string,
+    answer-failed: bool,
+    answer-warning: bool,
+    amber: string,
+    restart: string,
+    restart-warning: string,
+    lab: string,
+    ack-shown: bool,
+    ack-label: string,
+    ack: bool,
+    ack-enabled: bool,
+    confirm-label: string,
+    confirm-enabled: bool,
+    confirm-off: string,
+    done-note: string,
+}
+
 // The Settings page's section of this machine's external runners (External runners E2), in
 // words: whether a read is out; what the read says, red when it failed, amber when it was not
 // run for now; the configuration file read and whether it is in effect; in amber what of the
@@ -5736,6 +5795,184 @@ component RunnersHereSection {
     }
 }
 
+// External runners L2: the add panel's optional step after an add of this console that wrote its
+// application (`AddRunnerData`): one external runner attached to it from the program's own folder
+// alone. Its title; why it is not offered when that cannot be told; "attach an external runner",
+// which opens the folder dialog, what it does, and "skip it"; once a folder is asked for, the folder,
+// "another folder", "look again", "skip it"; what the look found and why the add would be refused;
+// "see what it would write" and its answer, as the Settings page's panel of a change shows it; the box
+// that says the amber lines were read; the confirm, held. Every press is reported to the window;
+// nothing here changes anything by itself.
+component AddRunnerSection {
+    in property <AddRunnerData> data;
+    callback offered();
+    callback pick();
+    callback reinspect();
+    callback skip();
+    callback plan();
+    callback ack-toggled(bool);
+    callback confirm-held();
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 6px;
+        AddHeading {
+            text: root.data.title;
+        }
+        if root.data.gate-note != "": Notice {
+            text: root.data.gate-note;
+            warning: true;
+        }
+        if root.data.offer-shown: AddPress {
+            label: root.data.offer-label;
+            enabled: root.data.offer-enabled;
+            after: root.data.offer-after;
+            off: root.data.offer-off;
+            sent => {
+                root.offered();
+            }
+        }
+        if root.data.offer-shown: HorizontalLayout {
+            alignment: start;
+            vertical-stretch: 0;
+            SkinButton {
+                text: root.data.skip-label;
+                enabled: root.data.skip-enabled;
+                clicked => {
+                    root.skip();
+                }
+            }
+        }
+        if root.data.open: VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 0;
+            if root.data.home != "": Notice {
+                text: root.data.home;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                vertical-stretch: 0;
+                SkinButton {
+                    text: root.data.pick-label;
+                    enabled: root.data.pick-enabled;
+                    clicked => {
+                        root.pick();
+                    }
+                }
+                SkinButton {
+                    text: root.data.reinspect-label;
+                    enabled: root.data.reinspect-enabled;
+                    clicked => {
+                        root.reinspect();
+                    }
+                }
+                SkinButton {
+                    text: root.data.skip-label;
+                    enabled: root.data.skip-enabled;
+                    clicked => {
+                        root.skip();
+                    }
+                }
+            }
+            if root.data.dialog-failed != "": Notice {
+                text: root.data.dialog-failed;
+                failed: true;
+            }
+            if root.data.progress != "": Notice {
+                text: root.data.progress;
+            }
+            if root.data.found != "": Notice {
+                text: root.data.found;
+            }
+            if root.data.found-warning != "": Notice {
+                text: root.data.found-warning;
+                warning: true;
+            }
+            if root.data.adb != "": Notice {
+                text: root.data.adb;
+            }
+            if root.data.taken != "": Notice {
+                text: root.data.taken;
+                failed: true;
+            }
+            if root.data.looked != "": Notice {
+                text: root.data.looked;
+                font-size: Scale.grey-font;
+            }
+            if root.data.look-lab != "": Notice {
+                text: root.data.look-lab;
+                font-size: Scale.grey-font;
+            }
+            if root.data.plan-shown: HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 0;
+                SkinButton {
+                    text: root.data.plan-label;
+                    enabled: root.data.plan-enabled;
+                    clicked => {
+                        root.plan();
+                    }
+                }
+                Notice {
+                    text: root.data.plan-off;
+                    vertical-alignment: center;
+                    min-width: 40px * Scale.factor;
+                    horizontal-stretch: 1;
+                }
+            }
+            if root.data.answer != "": Notice {
+                text: root.data.answer;
+                failed: root.data.answer-failed;
+                warning: root.data.answer-warning;
+            }
+            if root.data.amber != "": Notice {
+                text: root.data.amber;
+                warning: true;
+            }
+            // Only a restart takes it: the Lab's command, which the console never runs, to copy.
+            if root.data.restart != "": LineEdit {
+                text: root.data.restart;
+                read-only: true;
+                font-size: Scale.body-font;
+                min-width: 160px * Scale.factor;
+            }
+            if root.data.restart-warning != "": Notice {
+                text: root.data.restart-warning;
+                warning: true;
+            }
+            if root.data.lab != "": Notice {
+                text: root.data.lab;
+                font-size: Scale.grey-font;
+            }
+            if root.data.ack-shown: HorizontalLayout {
+                alignment: start;
+                vertical-stretch: 0;
+                SkinCheckBox {
+                    text: root.data.ack-label;
+                    checked: root.data.ack;
+                    enabled: root.data.ack-enabled;
+                    toggled => {
+                        root.ack-toggled(self.checked);
+                    }
+                }
+            }
+            if root.data.plan-shown: AddHold {
+                label: root.data.confirm-label;
+                enabled: root.data.confirm-enabled;
+                after: "";
+                off: root.data.confirm-off;
+                held => {
+                    root.confirm-held();
+                }
+            }
+            if root.data.done-note != "": Notice {
+                text: root.data.done-note;
+                warning: true;
+            }
+        }
+    }
+}
+
 // The panel "add an instance" (Workflow #492 C2, D2, E2). At its top its title, "read again" while no
 // read and no run is out, and "close"; under them what the reads say, which way an add would go,
 // and the first prerequisite not met with which operation it names and where to look. Then the
@@ -5756,8 +5993,16 @@ component AddInstancePanel {
     in property <[string]> touch-options;
     in property <[string]> capture-options;
     in-out property <string> alias;
+    in property <AddRunnerData> runner;
     callback reread();
     callback closed();
+    callback runner-offered();
+    callback runner-pick();
+    callback runner-reinspect();
+    callback runner-skip();
+    callback runner-plan();
+    callback runner-ack-toggled(bool);
+    callback runner-confirm-held();
     callback emulator-picked(string);
     callback game-picked(string);
     callback server-picked(string);
@@ -6035,6 +6280,32 @@ component AddInstancePanel {
         }
         if root.data.undo-result-lab != "": Notice {
             text: root.data.undo-result-lab;
+        }
+        // External runners L2: under all of it, one external runner attached to the application just
+        // added, from the program's own folder alone; skipping it leaves the application as it is.
+        if root.runner.shown: AddRunnerSection {
+            data: root.runner;
+            offered => {
+                root.runner-offered();
+            }
+            pick => {
+                root.runner-pick();
+            }
+            reinspect => {
+                root.runner-reinspect();
+            }
+            skip => {
+                root.runner-skip();
+            }
+            plan => {
+                root.runner-plan();
+            }
+            ack-toggled(ticked) => {
+                root.runner-ack-toggled(ticked);
+            }
+            confirm-held => {
+                root.runner-confirm-held();
+            }
         }
     }
 }
@@ -6484,6 +6755,7 @@ export component WorkbenchWindow inherits Window {
     in property <[string]> add-touch-options;
     in property <[string]> add-capture-options;
     in-out property <string> add-alias-text;
+    in property <AddRunnerData> add-runner;
     // The Settings page's section of this machine's external runners (External runners E2): its
     // lines, and a row for each runner.
     in property <RunnersData> runners;
@@ -6743,6 +7015,15 @@ export component WorkbenchWindow inherits Window {
     callback add-pressed();
     callback add-recover-pressed();
     callback add-undo-held();
+    // External runners L2: the add panel's optional step, one external runner attached to the
+    // application just added.
+    callback add-runner-offered();
+    callback add-runner-pick();
+    callback add-runner-reinspect();
+    callback add-runner-skip();
+    callback add-runner-plan();
+    callback add-runner-ack-toggled(bool);
+    callback add-runner-confirm-held();
     // The external runners' "read again", and a runner's every file shown or hidden (its
     // identifier).
     callback runners-reread();
@@ -8040,6 +8321,28 @@ export component WorkbenchWindow inherits Window {
                                     }
                                     undo-held => {
                                         root.add-undo-held();
+                                    }
+                                    runner: root.add-runner;
+                                    runner-offered => {
+                                        root.add-runner-offered();
+                                    }
+                                    runner-pick => {
+                                        root.add-runner-pick();
+                                    }
+                                    runner-reinspect => {
+                                        root.add-runner-reinspect();
+                                    }
+                                    runner-skip => {
+                                        root.add-runner-skip();
+                                    }
+                                    runner-plan => {
+                                        root.add-runner-plan();
+                                    }
+                                    runner-ack-toggled(ticked) => {
+                                        root.add-runner-ack-toggled(ticked);
+                                    }
+                                    runner-confirm-held => {
+                                        root.add-runner-confirm-held();
                                     }
                                 }
                             }

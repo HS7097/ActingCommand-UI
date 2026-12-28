@@ -221,6 +221,13 @@ pub enum Change {
     /// `external-runner remove <runner>`: L1, the entry and the application it is attached to go
     /// together.
     Remove { runner: String },
+    /// External runners L2 (Runtime 75bcaa34, since 0.12.196): `external-runner add --instance
+    /// <alias> --home <folder>`, the program's own folder alone. The declaration that knows the
+    /// program is the Lab's to find, the newest placed in the root first, as `external-runner
+    /// inspect` of the same words found it (`contracts/install-cli.md:2956-2963`;
+    /// `contracts/lab-operations.json:4511`); nothing else is given, so the entry's digest is the
+    /// one that inspect answered (`crate::runner_inspect`).
+    AddFromHome { attach: Attach },
 }
 
 impl Change {
@@ -263,7 +270,7 @@ pub enum Step {
 }
 
 /// Refuses a word that cannot be one of the Lab's line: empty, or begun with `-`.
-fn word_ok(name: &str, value: &str) -> Result<(), Said> {
+pub(crate) fn word_ok(name: &str, value: &str) -> Result<(), Said> {
     if value.is_empty() || value.starts_with('-') {
         return Err(Said::new(
             format!("{name} 的值「{value}」不能作为 Lab 命令里的一个词（空的，或以 - 开头）"),
@@ -314,7 +321,7 @@ fn placed(words: &mut Vec<OsString>, instance: Option<&str>, home: Option<&Path>
 pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said> {
     let mut words: Vec<OsString> = Vec::new();
     let row = match change {
-        Change::Add { .. } => ADD_ROW,
+        Change::Add { .. } | Change::AddFromHome { .. } => ADD_ROW,
         Change::Update { .. } => UPDATE_ROW,
         Change::Remove { .. } => REMOVE_ROW,
     };
@@ -342,6 +349,9 @@ pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said>
         Change::Remove { runner } => {
             word_ok("<runner>", runner)?;
             words.push(runner.into());
+        }
+        Change::AddFromHome { attach: Attach { instance, home } } => {
+            placed(&mut words, Some(instance.as_str()), Some(home.as_path()))?;
         }
     }
     match (step, change) {
@@ -669,15 +679,15 @@ impl ChangeAnswer {
     }
 }
 
-fn lacks(what: &str) -> String {
+pub(crate) fn lacks(what: &str) -> String {
     format!("the answer lacks {what}, or it is not of its shape")
 }
 
-fn text<'a>(value: &'a Value, member: &str) -> Result<&'a str, String> {
+pub(crate) fn text<'a>(value: &'a Value, member: &str) -> Result<&'a str, String> {
     value.get(member).and_then(Value::as_str).ok_or_else(|| lacks(member))
 }
 
-fn flag(value: &Value, member: &str) -> Result<bool, String> {
+pub(crate) fn flag(value: &Value, member: &str) -> Result<bool, String> {
     value.get(member).and_then(Value::as_bool).ok_or_else(|| lacks(member))
 }
 
@@ -686,7 +696,7 @@ fn count(value: &Value, member: &str) -> Result<u64, String> {
 }
 
 /// A count or `null` (or absent): `None` for either.
-fn maybe_count(value: &Value, member: &str) -> Result<Option<u64>, String> {
+pub(crate) fn maybe_count(value: &Value, member: &str) -> Result<Option<u64>, String> {
     match value.get(member) {
         None | Some(Value::Null) => Ok(None),
         Some(found) => found.as_u64().map(Some).ok_or_else(|| lacks(member)),
@@ -694,7 +704,7 @@ fn maybe_count(value: &Value, member: &str) -> Result<Option<u64>, String> {
 }
 
 /// A text or `null` (or absent): `None` for either.
-fn maybe_text(value: &Value, member: &str) -> Result<Option<String>, String> {
+pub(crate) fn maybe_text(value: &Value, member: &str) -> Result<Option<String>, String> {
     match value.get(member) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
@@ -703,7 +713,7 @@ fn maybe_text(value: &Value, member: &str) -> Result<Option<String>, String> {
 }
 
 /// A list of texts, none when absent.
-fn texts(value: &Value, member: &str) -> Result<Vec<String>, String> {
+pub(crate) fn texts(value: &Value, member: &str) -> Result<Vec<String>, String> {
     match value.get(member) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(items)) => items
@@ -715,7 +725,7 @@ fn texts(value: &Value, member: &str) -> Result<Vec<String>, String> {
 }
 
 /// Each row of the list `member` read by `read`, none when absent.
-fn rows<T>(value: &Value, member: &str, read: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
+pub(crate) fn rows<T>(value: &Value, member: &str, read: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
     match value.get(member) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(items)) => items.iter().map(read).collect(),
@@ -744,7 +754,7 @@ fn entry_of(line: &Value) -> Result<Option<Entry>, String> {
     }))
 }
 
-fn shown_of(line: &Value) -> Result<ChangeShown, String> {
+pub(crate) fn shown_of(line: &Value) -> Result<ChangeShown, String> {
     let action = text(line, "action")?.to_owned();
     let entry_sha256 = match line.get("entry_sha256") {
         Some(Value::Null) => None,
@@ -849,7 +859,7 @@ fn flag_or_null(value: &Value, member: &str) -> Result<Option<bool>, String> {
     }
 }
 
-fn config_of(line: &Value) -> Result<ConfigSeen, String> {
+pub(crate) fn config_of(line: &Value) -> Result<ConfigSeen, String> {
     let config = line.get("config").filter(|config| config.is_object()).ok_or_else(|| lacks("config"))?;
     Ok(ConfigSeen {
         path: text(config, "path")?.to_owned(),
@@ -990,6 +1000,19 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
             outcome: words,
         };
     }
+    match refusal_of(outcome, line) {
+        Some(refusal) => ChangeAnswer::Refused(refusal),
+        None => ChangeAnswer::Unknown(format!("exit {exit}, a line with no outcome code: {line}")),
+    }
+}
+
+/// The refusal `outcome` says, by its `install_refusal`, else its top code, and the values that say
+/// where: the outcome's, else the `details` of `line`, its `message` the line's. An outcome alone, as
+/// an inspect's `add_refused` (`crate::runner_inspect`), is its own `line`. `None` for an outcome with
+/// no code.
+pub(crate) fn refusal_of(outcome: &Value, line: &Value) -> Option<Refusal> {
+    let top = outcome["code"].as_str()?;
+    let refusal = outcome.pointer("/values/install_refusal").and_then(Value::as_str);
     let value = |name: &str| {
         outcome["values"]
             .get(name)
@@ -1001,7 +1024,7 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
             })
     };
     let number = |name: &str| outcome["values"].get(name).and_then(Value::as_u64);
-    ChangeAnswer::Refused(Refusal {
+    Some(Refusal {
         code: refusal.unwrap_or(top).to_owned(),
         path: value("path"),
         json_pointer: value("json_pointer"),
@@ -1014,7 +1037,7 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
         argument_problem: value("argument_problem"),
         problem: any_value(outcome, "config_value_problem").and_then(Value::as_str).map(str::to_owned),
         alias: value("alias"),
-        outcome: words,
+        outcome: outcome_text(outcome),
         message: line.get("message").and_then(Value::as_str).map(str::to_owned),
     })
 }
@@ -1325,6 +1348,37 @@ mod tests {
 
         // The gate: 71 on, and nothing for a revision not read.
         assert!(!attach_offered(Some(70)) && attach_offered(Some(ATTACH_REVISION)) && attach_offered(Some(72)) && !attach_offered(None));
+    }
+
+    #[test]
+    fn an_add_from_the_programs_folder_alone_names_the_application_and_the_folder_and_nothing_else() {
+        // External runners L2 (Runtime 75bcaa34 `install-cli.md:2956-2958`): the same words as the look
+        // (`crate::runner_inspect::inspect_words`), to the plan and to the change alike.
+        let words = |change: &Change, step: &Step| {
+            change_words(change, step).expect("the words").into_iter().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        let add = Change::AddFromHome { attach: Attach { instance: "neutral.a".to_owned(), home: PathBuf::from("/programs/engine") } };
+        assert_eq!(
+            words(&add, &Step::Plan),
+            ["external-runner", "add", "--instance", "neutral.a", "--home", "/programs/engine", "--plan"]
+        );
+        assert_eq!(
+            words(&add, &Step::Confirm { expect: Some(DIGEST.to_owned()) }),
+            ["external-runner", "add", "--instance", "neutral.a", "--home", "/programs/engine", "--expect", DIGEST]
+        );
+        assert!(change_words(&add, &Step::Confirm { expect: None }).is_err(), "never without the plan's digest");
+        for (instance, home) in [("neutral.a", ""), ("--plan", "/programs/engine"), ("", "/programs/engine")] {
+            let bad = Change::AddFromHome { attach: Attach { instance: instance.to_owned(), home: PathBuf::from(home) } };
+            assert!(change_words(&bad, &Step::Plan).is_err(), "{instance:?} {home:?}");
+        }
+        // An add's refusal said beside a look, as its own line: by its code and values.
+        let outcome = refused("runner_home_in_use", json!({"path": "/programs/engine", "external_runner": ENGINE, "alias": "neutral.b", "json_pointer": "/home"}));
+        let refusal = refusal_of(&outcome, &outcome).expect("a refusal");
+        assert_eq!(
+            refusal.place(),
+            Some(PlaceRefusal::CopyTaken { alias: Some("neutral.b".to_owned()), runner: Some(ENGINE.to_owned()), path: Some("/programs/engine".to_owned()) })
+        );
+        assert_eq!(refusal_of(&json!({"values": {}}), &Value::Null), None);
     }
 
     #[test]

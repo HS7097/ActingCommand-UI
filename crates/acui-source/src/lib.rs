@@ -95,6 +95,10 @@ pub mod external_runners;
 /// External runners E3: the Settings page's add, update and removal of one external runner,
 /// through the root's Lab, each planned before it is made.
 pub mod runner_change;
+/// External runners L2 (Runtime 0.12.196 on): the add panel's optional step after an application is
+/// added, one external runner attached to it from the program's own folder alone, looked at by the
+/// root's Lab's `external-runner inspect` before it is planned and added.
+pub mod runner_inspect;
 /// #524 509z: where the emulator host program runs and where its next start belongs.
 pub mod host_desk;
 /// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).
