@@ -6,11 +6,24 @@
 //! with (`acui_wizard::pre_lay_tools`, said on that page and kept by the install), or the same
 //! Tools the options page lays there to ask the set's Lab whether it can leave the Lab's entries
 //! out when neither the developer declaration nor the agent harness is ticked
-//! (`acui_wizard::lab_entry`; a Lab that cannot keeps the confirm page shut, saying so), and then
+//! (`acui_wizard::lab_entry`; a Lab that cannot keeps the confirm page shut, saying so), or that
+//! the instance page lays there to look at an application's MAA folder (and, for that look, two
+//! small files in the wizard's own folder under the system's temporary folder), and then
 //! `acui_wizard::install` does it all on a worker thread, step by step. What the usage page
 //! ticks decides the pages after the games: without MuMu, the emulator page is passed by and
 //! MuMu is not looked for; without Android phones, the phone page; with neither, the instance
 //! page too.
+//!
+//! An external program (MAA first, MaaFramework later) only ever attaches to an application, and
+//! scheduling works without one: the instance page offers each application an optional block,
+//! "External program (optional)", where a person gives only the program's own folder (MAA's
+//! folder). The set's Lab looks at it at once ([`App::inspect_maa_folder`], laying the Tools first
+//! as the phone and options pages do) and the row says the program's kind and version and whether
+//! the copy is another's; one copy serves one application, so a copy two applications name stops
+//! the page. The install places the host the set carries and attaches each folder to its
+//! application ([`plan_runners`]; `acui_wizard::runners`). Nothing is downloaded. Each application
+//! may also name a standby package ([`standby_choices`]: none to choose from yet). The confirm and
+//! finish pages list both for each application ([`confirm_extras`], [`finish_extras`]).
 //!
 //! Everything the window shows is painted from `State` in the language picked: a switch of
 //! language paints it all again. Work that waits (hashing the set, a folder check, the emulator
@@ -41,11 +54,13 @@ use acui_wizard::log::LOG_FILE;
 use acui_wizard::manifest::Program;
 use acui_wizard::mumu::{self, Discovery, MumuInstance, MINIMUM_VERSION};
 use acui_wizard::occupancy::{self, OtherRoot};
-use acui_wizard::plan::{lab_entries, Plan, PlanHandset, PlanInstance, PlanOptions, PLAN_SCHEMA};
+use acui_wizard::plan::{copy_taken, lab_entries, same_copy, Plan, PlanHandset, PlanInstance, PlanOptions, PlanRunner, PLAN_SCHEMA};
 use acui_wizard::platform;
 use acui_wizard::root::{check_root, check_root_beside_tools, is_installation_root, plain_size, text_issues, RootIssue};
+use acui_wizard::runners::{self, Inspected};
 use acui_wizard::runtime::Answer;
 use acui_wizard::set::{self, InstallSet, SetError, SetFault, VerifiedSet, SET_FILE};
+use acui_wizard::standby::registered_standby_packages;
 use acui_wizard::winpath::strip_verbatim;
 use acui_wizard::{
     cleanup, install, pre_lay_tools, Done, Event, Failure, LaidFor, Lang, Left, PreLaid, PreLayFailure, Request, Said, Step,
@@ -165,6 +180,17 @@ enum PhoneState {
     Failed(Said),
 }
 
+/// What a folder picker is open for.
+#[derive(Clone, Copy)]
+enum Pick {
+    /// The install set's folder.
+    Set,
+    /// The install folder.
+    Root,
+    /// The external program's folder (MAA's) for the n-th application of the instance page.
+    Maa(usize),
+}
+
 /// The options page's question to the set's Lab ([`App::entries_work`]): whether it can leave out
 /// the Lab's entries for agents and for people (`acui_wizard::lab_entry`), asked on "Next" only
 /// with neither the developer declaration nor the agent harness ticked, before the confirm page.
@@ -214,6 +240,33 @@ struct Account {
     /// A phone's instance: the phone's device key, as the phone page listed it under the run's
     /// key salt; `None` for an emulator's.
     device_key: Option<String>,
+    /// The external program's own folder (MAA's) the person gave this application, optional: the
+    /// install attaches it ([`plan_runners`]).
+    maa_folder: Option<PathBuf>,
+    /// What the set's Lab said of it ([`App::inspect_maa_folder`]), and the number of the look it
+    /// waits for (`State::maa_generation`; 0, none).
+    maa_seen: MaaSeen,
+    maa_look: u64,
+    /// The standby package chosen ([`standby_choices`]); none, not enabled.
+    standby: Option<String>,
+}
+
+/// What the set's Lab said of an application's external program's folder.
+#[derive(Clone)]
+enum MaaSeen {
+    /// No folder, or not looked at.
+    Idle,
+    /// Its game is not chosen yet: which host knows the program goes by the game.
+    NoGame,
+    /// The Tools are being laid into the install folder for the look, by this look or another.
+    Laying,
+    Looking,
+    /// The program found.
+    Seen(Box<Inspected>),
+    /// The set's Lab cannot look at a folder: what it lacks.
+    Unable(Vec<String>),
+    /// The look failed, or the Lab refused it: why.
+    Failed(Said),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -272,6 +325,13 @@ struct State {
     /// answer to an older one is not shown, though what its lay wrote is kept.
     entries: EntriesState,
     entries_generation: u64,
+    /// The number of the newest look at an application's external program's folder, and whether
+    /// one of them is laying the Tools.
+    maa_generation: u64,
+    maa_laying: bool,
+    /// The wizard's own folder under the system's temporary folder for that look's two files
+    /// (`runners::lay_inspect_scratch`), one for each run of the window.
+    scratch: PathBuf,
     set_dir: Option<PathBuf>,
     preview: Option<Preview>,
     set: SetState,
@@ -359,7 +419,7 @@ impl State {
     /// The phone page, or the options page's question to the set's Lab, is writing: it holds the
     /// window until it is done.
     fn laying(&self) -> bool {
-        matches!(self.phone, PhoneState::Laying { .. }) || matches!(self.entries, EntriesState::Laying { .. })
+        matches!(self.phone, PhoneState::Laying { .. }) || matches!(self.entries, EntriesState::Laying { .. }) || self.maa_laying
     }
 
     /// The set's Lab said, for the folder in the box, that it can leave the Lab's entries out.
@@ -391,6 +451,14 @@ fn with_app(work: impl FnOnce(&App)) {
 /// has closed for good, when there is no one left to tell; the install keeps its own log.
 fn post(work: impl FnOnce(&App) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with_app(work));
+}
+
+/// The folder of this run of the window under the system's temporary folder, for the look at an
+/// external program's folder: `acsetup-inspect-<process>-<ms>`. It is made only when a look needs
+/// it, and the wizard deletes nothing.
+fn scratch_dir() -> PathBuf {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
+    std::env::temp_dir().join(format!("acsetup-inspect-{}-{ms}", std::process::id()))
 }
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), String> {
@@ -469,6 +537,9 @@ pub fn run() -> ExitCode {
         phone_rows: Vec::new(),
         entries: EntriesState::Idle,
         entries_generation: 0,
+        maa_generation: 0,
+        maa_laying: false,
+        scratch: scratch_dir(),
         set_dir,
         preview,
         set,
@@ -523,8 +594,8 @@ impl App {
         wiz.on_cancel(|| with_app(App::cancel));
         wiz.on_language(|english| with_app(|app| app.language(if english { Lang::En } else { Lang::Zh })));
         wiz.on_dialog_answer(|yes| with_app(|app| app.answer(yes)));
-        wiz.on_choose_set_folder(|| with_app(|app| app.pick(true)));
-        wiz.on_browse_root(|| with_app(|app| app.pick(false)));
+        wiz.on_choose_set_folder(|| with_app(|app| app.pick(Pick::Set)));
+        wiz.on_browse_root(|| with_app(|app| app.pick(Pick::Root)));
         wiz.on_usage_toggled(|which| with_app(|app| app.usage_toggled(which)));
         wiz.on_root_edited(|text| with_app(|app| app.root_edited(text.to_string())));
         wiz.on_game_toggled(|row| with_app(|app| app.game_toggled(row)));
@@ -559,6 +630,24 @@ impl App {
         wiz.on_advanced_toggled(|row| {
             with_app(|app| app.account_changed(row, |account| account.advanced = !account.advanced))
         });
+        // An application's external program: its folder picked, or let go of.
+        wiz.on_maa_pick(|row| {
+            with_app(|app| {
+                if let Ok(row) = usize::try_from(row) {
+                    app.pick(Pick::Maa(row));
+                }
+            })
+        });
+        wiz.on_maa_clear(|row| {
+            with_app(|app| {
+                app.account_changed(row, |account| {
+                    account.maa_folder = None;
+                    account.maa_seen = MaaSeen::Idle;
+                    account.maa_look = 0;
+                })
+            })
+        });
+        wiz.on_standby_picked(|row, pick| with_app(|app| app.standby_picked(row, pick)));
         wiz.on_option_toggled(|which| with_app(|app| app.option_toggled(which)));
         wiz.on_open_console(|| with_app(App::open_console));
         wiz.on_open_folder(|| with_app(App::open_folder));
@@ -610,6 +699,11 @@ impl App {
         strings.set_capture_label(l.capture_label.into());
         strings.set_start_emulator(l.start_emulator.into());
         strings.set_advanced_note(l.advanced_note.into());
+        strings.set_maa_note(l.maa_note.into());
+        strings.set_maa_head(l.maa_head.into());
+        strings.set_maa_pick(l.maa_pick.into());
+        strings.set_maa_clear(l.maa_clear.into());
+        strings.set_standby_head(l.standby_head.into());
         strings.set_opt_desktop(l.opt_desktop.into());
         strings.set_opt_start_menu(l.opt_start_menu.into());
         strings.set_opt_watchdog(l.opt_watchdog.into());
@@ -670,7 +764,7 @@ impl App {
         wiz.set_steps(model(steps));
         // While the phone page lays the device bridge, or the options page the Lab it asks, it
         // holds the window (`App::back`).
-        wiz.set_back_shown((USAGE..=CONFIRM).contains(&page) && !((page == PHONES || page == OPTIONS) && state.laying()));
+        wiz.set_back_shown((USAGE..=CONFIRM).contains(&page) && !((page == PHONES || page == OPTIONS || page == ACCOUNTS) && state.laying()));
         wiz.set_next_shown(page <= CONFIRM);
         wiz.set_next_text(if page == CONFIRM { l.install } else { l.next }.into());
         wiz.set_next_enabled(can_next(&state));
@@ -704,6 +798,10 @@ impl App {
             ACCOUNTS => {
                 wiz.set_accounts_note(accounts_note(&state).into());
                 wiz.set_account_problems(shared(account_problems(&state)));
+                // An external program's folder picker that did not open stops nothing: the
+                // program is optional.
+                let picker = state.picker_error.as_ref().map_or_else(String::new, |picker| fill(l.dialog_failed, &[picker]));
+                wiz.set_maa_problem(picker.into());
             }
             OPTIONS => paint_options(&state, &wiz),
             CONFIRM => paint_confirm(&state, &wiz),
@@ -715,21 +813,19 @@ impl App {
     /// Every account row afresh (on entering the page and on a language switch).
     fn paint_accounts(&self) {
         let state = self.state.borrow();
-        let chosen = state.chosen_games();
-        let rows: Vec<AccountRow> = state
-            .accounts
-            .iter()
-            .map(|account| account_row(account, &chosen, state.labels()))
-            .collect();
+        let rows: Vec<AccountRow> = (0..state.accounts.len()).filter_map(|row| row_of(&state, row)).collect();
         self.accounts.set_vec(rows);
     }
 
+    /// The row `row` afresh, and every other row with an external program's folder, whose word on
+    /// a copy two applications name follows the others' folders.
     fn paint_account(&self, row: usize) {
         let state = self.state.borrow();
-        let chosen = state.chosen_games();
-        if let Some(account) = state.accounts.get(row) {
-            if row < self.accounts.row_count() {
-                self.accounts.set_row_data(row, account_row(account, &chosen, state.labels()));
+        for (at, account) in state.accounts.iter().enumerate() {
+            if (at == row || account.maa_folder.is_some()) && at < self.accounts.row_count() {
+                if let Some(painted) = row_of(&state, at) {
+                    self.accounts.set_row_data(at, painted);
+                }
             }
         }
     }
@@ -813,7 +909,7 @@ impl App {
             match state.page {
                 // The device bridge, or the Lab to ask, is being laid: the page holds until it is
                 // done.
-                PHONES | OPTIONS if state.laying() => return,
+                PHONES | OPTIONS | ACCOUNTS if state.laying() => return,
                 PHONES if !state.use_mumu => GAMES,
                 PHONES => EMULATORS,
                 ACCOUNTS if state.use_android => PHONES,
@@ -1079,8 +1175,9 @@ impl App {
         self.paint();
     }
 
-    /// The folder picker, for the install set (`for_set`) or for the install location.
-    fn pick(&self, for_set: bool) {
+    /// The folder picker `what` asks for: the install set's, the install location, or an
+    /// application's external program's (MAA's own folder).
+    fn pick(&self, what: Pick) {
         let title = {
             let mut state = self.state.borrow_mut();
             if state.picking {
@@ -1089,15 +1186,21 @@ impl App {
             state.picking = true;
             state.picker_error = None;
             let l = state.labels();
-            let title = if for_set { l.set_dialog_title } else { l.root_dialog_title };
-            title.to_owned()
+            match what {
+                Pick::Set => l.set_dialog_title.to_owned(),
+                Pick::Root => l.root_dialog_title.to_owned(),
+                Pick::Maa(row) => {
+                    let alias = state.accounts.get(row).map_or("", |account| account.alias.as_str());
+                    fill(l.maa_dialog_title, &[alias])
+                }
+            }
         };
         // The picker is owned by this window, so it opens above it and the window takes no
         // input until it closes; the window also draws a veil of its own meanwhile (`picking`).
         let owner = self.handle();
         let spawned = spawn("acsetup-folder-picker", move || {
             let picked = desktop::pick_folder(&title, owner);
-            post(move |app| app.picked(for_set, picked));
+            post(move |app| app.picked(what, picked));
         });
         if let Err(error) = spawned {
             let mut state = self.state.borrow_mut();
@@ -1119,7 +1222,8 @@ impl App {
         from_slint.or_else(desktop::active_window)
     }
 
-    fn picked(&self, for_set: bool, picked: Result<Option<PathBuf>, String>) {
+    /// What the folder picker `what` answered.
+    fn picked(&self, what: Pick, picked: Result<Option<PathBuf>, String>) {
         let chosen = {
             let mut state = self.state.borrow_mut();
             state.picking = false;
@@ -1135,33 +1239,51 @@ impl App {
             self.paint();
             return;
         };
-        if for_set {
-            let holds_set = dir.join(SET_FILE).is_file();
-            {
-                let mut state = self.state.borrow_mut();
-                if holds_set {
-                    state.preview = read_preview(&dir);
-                    state.set_dir = Some(dir);
-                    state.set = SetState::Waiting;
-                } else {
-                    state.set = SetState::Missing { wrong_pick: true };
+        match what {
+            Pick::Set => {
+                let holds_set = dir.join(SET_FILE).is_file();
+                {
+                    let mut state = self.state.borrow_mut();
+                    if holds_set {
+                        state.preview = read_preview(&dir);
+                        state.set_dir = Some(dir);
+                        state.set = SetState::Waiting;
+                    } else {
+                        state.set = SetState::Missing { wrong_pick: true };
+                    }
                 }
+                if holds_set {
+                    self.start_check();
+                    return;
+                }
+                self.paint();
             }
-            if holds_set {
-                self.start_check();
-                return;
+            Pick::Root => {
+                let text = strip_verbatim(&dir.to_string_lossy());
+                self.window.global::<Wiz>().set_root_text(text.as_str().into());
+                {
+                    let mut state = self.state.borrow_mut();
+                    state.root_text = text;
+                    state.root_generation += 1;
+                }
+                self.check_root();
+                self.paint();
             }
-            self.paint();
-        } else {
-            let text = strip_verbatim(&dir.to_string_lossy());
-            self.window.global::<Wiz>().set_root_text(text.as_str().into());
-            {
-                let mut state = self.state.borrow_mut();
-                state.root_text = text;
-                state.root_generation += 1;
+            // Kept for its application, in place of one given before, and looked at by the set's Lab.
+            Pick::Maa(row) => {
+                let kept = match self.state.borrow_mut().accounts.get_mut(row) {
+                    Some(account) => {
+                        account.maa_folder = Some(dir);
+                        true
+                    }
+                    None => false,
+                };
+                if kept {
+                    self.inspect_maa_folder(row);
+                    self.paint_account(row);
+                }
+                self.paint();
             }
-            self.check_root();
-            self.paint();
         }
     }
 
@@ -1529,10 +1651,18 @@ impl App {
             if account.game.as_deref() != game.as_ref().map(|game| game.game.as_str()) {
                 account.game = game.as_ref().map(|game| game.game.clone());
                 account.server = game.as_ref().and_then(only_server);
+                account.standby = None;
                 if !account.edited {
                     account.alias = account_default_alias(account, game.as_ref());
                 }
+                // Which host knows the program goes by the game.
+                account.maa_look = 0;
+                account.maa_seen = MaaSeen::Idle;
             }
+        }
+        let look = self.state.borrow().accounts.get(row).is_some_and(|account| account.maa_folder.is_some() && account.maa_look == 0);
+        if look {
+            self.inspect_maa_folder(row);
         }
         self.paint_account(row);
         self.paint();
@@ -1557,6 +1687,9 @@ impl App {
                         .map(|server| server.server.clone())
                 });
             if let Some(account) = state.accounts.get_mut(row) {
+                if account.server != server {
+                    account.standby = None;
+                }
                 account.server = server;
             }
         }
@@ -1574,6 +1707,151 @@ impl App {
                 return;
             };
             change(account);
+        }
+        self.paint_account(row);
+        self.paint();
+    }
+
+    /// The set's Lab asked what the folder given to the `row`-th application holds, on a worker
+    /// ([`maa_worker`]): the Tools laid into the install folder first unless a page laid them
+    /// there already (as the phone and options pages lay them, and kept by the install as such),
+    /// then `help external-runner inspect`, then `external-runner inspect <folder> --declaration
+    /// <file> --config <file>`. Before the install the root has no configuration and no host is
+    /// placed in it, so the two files are the wizard's own, in its folder under the system's
+    /// temporary folder (`runners::lay_inspect_scratch`): an empty candidate, and the declaration
+    /// packed in the host the set carries for the application's game (without one, the Lab looks
+    /// only beside the program's folder). The row then says the program's kind and version,
+    /// whether the copy is another's (the Lab's `in_use`, and another application of this page
+    /// naming the same copy, `plan::same_copy`), and the host's word on the adb server
+    /// ([`maa_seen_text`]). Each look is a question of its own (`State::maa_generation`, kept on the
+    /// account): the answer to one asked before, or for a folder let go of since, is not shown. A
+    /// look that needs the Tools while another lays them waits for that lay ([`App::maa_laid`]).
+    fn inspect_maa_folder(&self, row: usize) {
+        let job = {
+            let mut state = self.state.borrow_mut();
+            state.maa_generation += 1;
+            let generation = state.maa_generation;
+            let root = state.root();
+            let laid = state.pre_laid_here().is_some();
+            let laying = state.maa_laying;
+            let set = state.verified().cloned();
+            let scratch = state.scratch.clone();
+            let Some(account) = state.accounts.get_mut(row) else {
+                return;
+            };
+            account.maa_look = generation;
+            let job = match (account.maa_folder.clone(), account.game.clone(), set) {
+                (None, _, _) => {
+                    account.maa_seen = MaaSeen::Idle;
+                    None
+                }
+                (Some(_), None, _) => {
+                    account.maa_seen = MaaSeen::NoGame;
+                    None
+                }
+                // The files page lets no one past a set that is not checked: should one get here,
+                // it is said, not passed over.
+                (Some(_), Some(_), None) => {
+                    account.maa_seen = MaaSeen::Failed(Said::new("安装文件还没有核对", "the setup package is not checked"));
+                    None
+                }
+                (Some(_), Some(_), Some(_)) if !laid && laying => {
+                    account.maa_seen = MaaSeen::Laying;
+                    None
+                }
+                (Some(folder), Some(game), Some(set)) => {
+                    account.maa_seen = if laid { MaaSeen::Looking } else { MaaSeen::Laying };
+                    Some(MaaJob { set, root, laid, folder, game, scratch, generation })
+                }
+            };
+            if job.as_ref().is_some_and(|job| !job.laid) {
+                state.maa_laying = true;
+            }
+            job
+        };
+        if let Some(job) = job {
+            let (generation, laid) = (job.generation, job.laid);
+            if let Err(error) = spawn("acsetup-maa-look", move || maa_worker(job)) {
+                if !laid {
+                    self.state.borrow_mut().maa_laying = false;
+                }
+                self.maa_answered(generation, MaaSeen::Failed(Said::new(fill(ZH.worker_failed, &[&error]), fill(EN.worker_failed, &[&error]))));
+                return;
+            }
+        }
+        self.paint_account(row);
+        self.paint();
+    }
+
+    /// The lay's end, kept as the phone page's is ([`keep_laid`]): the look that laid goes on to
+    /// look, and each that waited for it is asked again, now that the Tools are there; a lay that
+    /// failed fails them all, saying why.
+    fn maa_laid(&self, generation: u64, result: Result<PreLaid, PreLayFailure>) {
+        let waiting = {
+            let mut state = self.state.borrow_mut();
+            state.maa_laying = false;
+            let kept = keep_laid(&mut state, result);
+            let failed = kept.as_ref().err().map(|failure| failure.reason.clone().with(failure.dir.display()));
+            let mut waiting = Vec::new();
+            for (row, account) in state.accounts.iter_mut().enumerate() {
+                let this = account.maa_look == generation;
+                if !this && !matches!(account.maa_seen, MaaSeen::Laying) {
+                    continue;
+                }
+                match &failed {
+                    Some(why) => account.maa_seen = MaaSeen::Failed(why.clone()),
+                    None if this => account.maa_seen = MaaSeen::Looking,
+                    None => waiting.push(row),
+                }
+            }
+            waiting
+        };
+        for row in waiting {
+            self.inspect_maa_folder(row);
+        }
+        self.paint_accounts();
+        self.paint();
+    }
+
+    /// What the Lab answered goes into the install log with the Tools laid into `root`; what the
+    /// look came to goes to the account that waits for it.
+    fn maa_looked(&self, generation: u64, root: PathBuf, answers: Vec<Answer>, seen: MaaSeen) {
+        {
+            let mut state = self.state.borrow_mut();
+            for answer in &answers {
+                Self::note_answer(&mut state, &root, Said::new("外部程序文件夹的查看答复", "the external program's folder's look answered"), answer);
+            }
+        }
+        self.maa_answered(generation, seen);
+    }
+
+    fn maa_answered(&self, generation: u64, seen: MaaSeen) {
+        let row = {
+            let mut state = self.state.borrow_mut();
+            let row = state.accounts.iter().position(|account| account.maa_look == generation);
+            if let Some(row) = row {
+                state.accounts[row].maa_seen = seen;
+            }
+            row
+        };
+        if let Some(row) = row {
+            self.paint_account(row);
+        }
+        self.paint();
+    }
+
+    /// The `pick`-th choice of the `row`-th application's standby package: the first, none.
+    fn standby_picked(&self, row: i32, pick: i32) {
+        let Ok(row) = usize::try_from(row) else {
+            return;
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            let choices = state.accounts.get(row).and_then(|account| standby_choices(&state, account)).unwrap_or_default();
+            let chosen = usize::try_from(pick).ok().and_then(|pick| pick.checked_sub(1)).and_then(|pick| choices.get(pick)).cloned();
+            if let Some(account) = state.accounts.get_mut(row) {
+                account.standby = chosen;
+            }
         }
         self.paint_account(row);
         self.paint();
@@ -2272,8 +2550,9 @@ fn drop_phones(state: &mut State) {
 }
 
 /// The accounts for the emulators ticked, then for the phones ticked, keeping what was set for
-/// each already (an emulator's by its index, a phone's by its device key): a game no longer
-/// ticked is let go, a lone game or server is taken, an untouched name follows its game.
+/// each already (an emulator's by its index, a phone's by its device key, its external program's
+/// folder too): a game no longer ticked is let go, a lone game or server is taken, an untouched
+/// name follows its game.
 fn sync_accounts(state: &mut State) {
     let chosen = state.chosen_games();
     let mut accounts = Vec::new();
@@ -2296,6 +2575,10 @@ fn sync_accounts(state: &mut State) {
                 confirmed_in_use: false,
                 advanced: false,
                 device_key: None,
+                maa_folder: None,
+                maa_seen: MaaSeen::Idle,
+                maa_look: 0,
+                standby: None,
             });
         account.name = row.instance.name.clone();
         account.confirmed_in_use = row.confirmed;
@@ -2326,6 +2609,10 @@ fn sync_accounts(state: &mut State) {
                 confirmed_in_use: false,
                 advanced: false,
                 device_key: Some(key.clone()),
+                maa_folder: None,
+                maa_seen: MaaSeen::Idle,
+                maa_look: 0,
+                standby: None,
             });
         account.index = u16::try_from(at + 1).unwrap_or(u16::MAX);
         account.name = entry.row.model.clone().unwrap_or_default();
@@ -2374,7 +2661,41 @@ fn accounts_note(state: &State) -> String {
     notes.join("\n")
 }
 
-fn account_row(account: &Account, chosen: &[Game], l: &Labels) -> AccountRow {
+/// The row `row` of the instance page: [`account_row`] with what it needs of the others.
+fn row_of(state: &State, row: usize) -> Option<AccountRow> {
+    let account = state.accounts.get(row)?;
+    let chosen = state.chosen_games();
+    let taken = taken_here(&state.accounts, row);
+    let choices = standby_choices(state, account);
+    Some(account_row(account, &chosen, taken.as_deref(), choices.as_deref(), state.labels(), state.lang))
+}
+
+/// The name of another application of the page whose external program's folder is the same copy
+/// as the `row`-th's ([`same_copy`]), the first such.
+fn taken_here(accounts: &[Account], row: usize) -> Option<String> {
+    let folder = path_text(accounts.get(row)?.maa_folder.as_deref()?);
+    accounts
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at != row)
+        .find(|(_, other)| other.maa_folder.as_deref().is_some_and(|other| same_copy(&path_text(other), &folder)))
+        .map(|(_, other)| other.alias.clone())
+}
+
+/// A folder as the window writes it: without `\\?\`.
+fn path_text(path: &Path) -> String {
+    strip_verbatim(&path.to_string_lossy())
+}
+
+/// The standby packages an application may choose from: those its game's package registers for
+/// its server (`acui_wizard::standby::registered_standby_packages`, none yet); `None` while its
+/// game or server is not chosen, or the set not checked.
+fn standby_choices(state: &State, account: &Account) -> Option<Vec<String>> {
+    let bundle = state.verified()?.bundle(account.game.as_deref()?)?;
+    Some(registered_standby_packages(bundle, account.server.as_deref()?))
+}
+
+fn account_row(account: &Account, chosen: &[Game], taken: Option<&str>, standby: Option<&[String]>, l: &Labels, lang: Lang) -> AccountRow {
     let game = account.game.as_ref().and_then(|folder| chosen.iter().find(|game| game.game == *folder));
     let game_index = account
         .game
@@ -2404,7 +2725,122 @@ fn account_row(account: &Account, chosen: &[Game], l: &Labels) -> AccountRow {
         start_emulator: account.start_emulator,
         advanced: account.advanced,
         phone,
+        maa_folder: maa_folder_text(account, l).into(),
+        maa_chosen: account.maa_folder.is_some(),
+        maa_seen: maa_seen_text(account, taken, l, lang).0.into(),
+        maa_seen_problem: maa_seen_text(account, taken, l, lang).1,
+        standby_options: shared(std::iter::once(l.standby_off).chain(standby.unwrap_or_default().iter().map(String::as_str))),
+        standby_index: standby
+            .and_then(|choices| choices.iter().position(|choice| Some(choice) == account.standby.as_ref()))
+            .map_or(0, |at| at as i32 + 1),
+        standby_note: if standby.is_some_and(<[String]>::is_empty) { l.standby_none } else { "" }.into(),
     }
+}
+
+/// What the row says of its external program's folder, and whether that stops the page: the
+/// look's state, or the program found (its name and version, a version outside its host's, the
+/// copy another's or no one else's, the host's word on the adb server); `taken` the name of
+/// another application of the page that names the same copy.
+fn maa_seen_text(account: &Account, taken: Option<&str>, l: &Labels, lang: Lang) -> (String, bool) {
+    if account.maa_folder.is_none() {
+        return (String::new(), false);
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut problem = false;
+    match &account.maa_seen {
+        MaaSeen::Idle => {}
+        MaaSeen::NoGame => lines.push(l.maa_no_game.to_owned()),
+        MaaSeen::Laying => lines.push(l.maa_laying.to_owned()),
+        MaaSeen::Looking => lines.push(l.maa_looking.to_owned()),
+        MaaSeen::Seen(seen) => {
+            let name = seen.label.as_deref().unwrap_or(&seen.kind);
+            let version = seen.version.as_ref().and_then(|version| version.version.as_deref()).unwrap_or(l.maa_version_unread);
+            let mut line = fill(l.maa_seen, &[name, version]);
+            if seen.version.as_ref().and_then(|version| version.in_range) == Some(false) {
+                line.push_str(l.maa_out_of_range);
+            }
+            lines.push(line);
+            match &seen.in_use {
+                Some(in_use) => {
+                    lines.push(said(&runners::copy_in_use(in_use.alias.as_deref()), lang));
+                    problem = true;
+                }
+                None if taken.is_none() => lines.push(l.maa_free.to_owned()),
+                None => {}
+            }
+            if let Some(adb) = &seen.adb_server {
+                lines.push(fill(l.maa_adb, &[adb]));
+            }
+        }
+        MaaSeen::Unable(missing) => {
+            lines.push(fill(l.maa_unable, &[&missing.join(l.list_separator)]));
+            problem = true;
+        }
+        MaaSeen::Failed(why) => {
+            lines.push(fill(l.maa_failed, &[&said(why, lang)]));
+            problem = true;
+        }
+    }
+    if let Some(other) = taken {
+        lines.push(fill(l.maa_taken_here, &[other]));
+        problem = true;
+    }
+    (lines.join("\n"), problem)
+}
+
+/// An application's external program as its row and the confirm page show it: the folder given,
+/// else that none is.
+fn maa_folder_text(account: &Account, l: &Labels) -> String {
+    account
+        .maa_folder
+        .as_ref()
+        .map_or_else(|| l.maa_none.to_owned(), |folder| strip_verbatim(&folder.to_string_lossy()))
+}
+
+/// The confirm page's lines for each application: its name, its external program (the folder,
+/// with the program's kind and version once the Lab named them, or none) and its standby package
+/// (or not enabled). `None` without any application: an install of the core alone offers neither.
+fn confirm_extras(accounts: &[Account], l: &Labels) -> Option<String> {
+    if accounts.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = accounts
+        .iter()
+        .map(|account| {
+            let folder = maa_folder_text(account, l);
+            let program = match (&account.maa_folder, &account.maa_seen) {
+                (Some(_), MaaSeen::Seen(seen)) => {
+                    let version = seen.version.as_ref().and_then(|version| version.version.as_deref()).unwrap_or(l.maa_version_unread);
+                    format!("{folder} ({} {version})", seen.kind)
+                }
+                _ => folder,
+            };
+            fill(l.extras_line, &[&account.alias, &program, account.standby.as_deref().unwrap_or(l.standby_off)])
+        })
+        .collect();
+    Some(lines.join("\n"))
+}
+
+/// The finish page's lines for each application of the install (`aliases`, in the page's order):
+/// the external program attached to it (`runners`, its kind, version, folder and the identifier it
+/// is registered by) and its standby package (`standby`), as the install wrote them; `None` when it
+/// wrote neither for any.
+fn finish_extras(aliases: &[&str], attached: &[runners::Registered], standby: &[(String, String)], l: &Labels) -> Option<String> {
+    if attached.is_empty() && standby.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = aliases
+        .iter()
+        .map(|alias| {
+            let program = attached.iter().find(|runner| runner.alias == *alias).map_or_else(
+                || l.maa_none.to_owned(),
+                |runner| format!("{} {} ← {} ({})", runner.kind, runner.version.as_deref().unwrap_or(l.maa_version_unread), runner.home, runner.runner),
+            );
+            let package = standby.iter().find(|(named, _)| named == alias).map_or(l.standby_off, |(_, package)| package.as_str());
+            fill(l.extras_line, &[alias, &program, package])
+        })
+        .collect();
+    Some(fill(l.finish_extras, &[&lines.join("\n")]))
 }
 
 /// What stops the accounts page, each once.
@@ -2443,6 +2879,31 @@ fn account_problems(state: &State) -> Vec<String> {
         };
         if let Some(problem) = backends {
             push(fill(l.accounts_backend, &[&account_label(account, l), &said(&problem, lang)]));
+        }
+    }
+    // An external program's folder: its look done and come to the program, the copy no one
+    // else's, and no copy named by two applications of the page.
+    for (row, account) in state.accounts.iter().enumerate() {
+        let Some(folder) = account.maa_folder.as_deref().map(path_text) else {
+            continue;
+        };
+        let named = |what: String| fill(l.maa_problem_line, &[&account.alias, &what]);
+        match &account.maa_seen {
+            MaaSeen::Laying | MaaSeen::Looking => push(l.maa_wait.to_owned()),
+            MaaSeen::Unable(missing) => push(named(fill(l.maa_unable, &[&missing.join(l.list_separator)]))),
+            MaaSeen::Failed(why) => push(named(fill(l.maa_failed, &[&said(why, lang)]))),
+            MaaSeen::Seen(seen) => {
+                if let Some(in_use) = &seen.in_use {
+                    push(named(said(&runners::copy_in_use(in_use.alias.as_deref()), lang)));
+                }
+            }
+            MaaSeen::Idle | MaaSeen::NoGame => {}
+        }
+        let earlier = state.accounts[..row]
+            .iter()
+            .find(|other| other.maa_folder.as_deref().is_some_and(|other| same_copy(&path_text(other), &folder)));
+        if let Some(first) = earlier {
+            push(said(&copy_taken(&first.alias, &account.alias, &folder), lang));
         }
     }
     problems
@@ -2516,6 +2977,7 @@ fn plan_of(state: &State) -> Plan {
             capture_backend: account.capture.clone(),
             start_emulator: account.start_emulator,
             confirmed_in_use: account.confirmed_in_use,
+            standby_package: account.standby.clone(),
         })
         .collect();
     // Each phone by the key the phone page listed it with, which the install's bind finds it by.
@@ -2530,6 +2992,7 @@ fn plan_of(state: &State) -> Plan {
                 touch_backend: account.touch.clone(),
                 capture_backend: account.capture.clone(),
                 device_key: account.device_key.clone()?,
+                standby_package: account.standby.clone(),
             })
         })
         .collect();
@@ -2540,8 +3003,19 @@ fn plan_of(state: &State) -> Plan {
         mumu_root: if instances.is_empty() { None } else { state.mumu_root() },
         instances,
         handsets,
+        runners: plan_runners(state),
         options: state.options.clone(),
     }
+}
+
+/// Each application's external program's folder, for the install to attach to it
+/// (`acui_wizard::runners`, step 9): by the application's alias, the folder as the window shows it.
+fn plan_runners(state: &State) -> Vec<PlanRunner> {
+    state
+        .accounts
+        .iter()
+        .filter_map(|account| Some(PlanRunner { instance: account.alias.clone(), home: path_text(account.maa_folder.as_deref()?) }))
+        .collect()
 }
 
 fn paint_confirm(state: &State, wiz: &Wiz<'_>) {
@@ -2625,6 +3099,10 @@ fn paint_confirm(state: &State, wiz: &Wiz<'_>) {
         key: l.key_accounts.into(),
         value: if accounts.is_empty() { l.accounts_none.to_owned() } else { accounts.join("\n") }.into(),
     });
+    // Each application's external program and standby package, as given on the instance page.
+    if let Some(value) = confirm_extras(&state.accounts, l) {
+        summary.push(KeyValue { key: l.extras_head.into(), value: value.into() });
+    }
     let options = &state.options;
     let chosen: Vec<&str> = [
         options.desktop_shortcut,
@@ -2749,6 +3227,14 @@ fn paint_finish(state: &State, wiz: &Wiz<'_>) {
                 }
                 next.push_str(&fill(l.finish_phones, &[&done.phones.join(l.list_separator)]));
             }
+            // Each application's external program and standby package, as the install wrote them.
+            let aliases: Vec<&str> = state.accounts.iter().map(|account| account.alias.as_str()).collect();
+            if let Some(extras) = finish_extras(&aliases, &done.runners, &done.standby, l) {
+                if !next.is_empty() {
+                    next.push('\n');
+                }
+                next.push_str(&extras);
+            }
             wiz.set_finished_ok(true);
             wiz.set_finish_body(fill(body, &[&root]).into());
             wiz.set_finish_next(next.into());
@@ -2757,6 +3243,12 @@ fn paint_finish(state: &State, wiz: &Wiz<'_>) {
             if !done.shortcuts.is_empty() {
                 let made: Vec<String> = done.shortcuts.iter().map(|path| path.display().to_string()).collect();
                 note.push_str(&fill(l.finish_shortcuts, &[&made.join(l.list_separator)]));
+                note.push('\n');
+            }
+            // The files the external runners' registrations kept: the settings before each.
+            if !done.runner_backups.is_empty() {
+                let kept: Vec<String> = done.runner_backups.iter().map(|path| strip_verbatim(path)).collect();
+                note.push_str(&fill(l.finish_runner_backups, &[&kept.join(l.list_separator)]));
                 note.push('\n');
             }
             // Without the Lab's entries no command line of the Lab is shown: the watchdog's task
@@ -2924,6 +3416,73 @@ fn entries_worker(set: VerifiedSet, root: PathBuf, laid: bool, generation: u64) 
     post(move |app| app.entries_asked(generation, root, asked));
 }
 
+// ---- The look at an external program's folder, on a worker ---------------------------------------
+
+/// One look at an application's external program's folder ([`App::inspect_maa_folder`]).
+struct MaaJob {
+    set: VerifiedSet,
+    root: PathBuf,
+    /// The Tools are laid into `root` already.
+    laid: bool,
+    folder: PathBuf,
+    game: String,
+    scratch: PathBuf,
+    generation: u64,
+}
+
+/// [`App::inspect_maa_folder`]'s parts, in order, each handed to the window's thread as it ends:
+/// unless `laid`, the Tools laid into the install folder (`acui_wizard::pre_lay_tools`); then the
+/// look ([`maa_look`]). A lay that fails ends it.
+fn maa_worker(job: MaaJob) {
+    let MaaJob { set, root, laid, folder, game, scratch, generation } = job;
+    if !laid {
+        let result = pre_lay_tools(&set, &root, LaidFor::Runners, &mut |_: Event| {});
+        let failed = result.is_err();
+        post(move |app| app.maa_laid(generation, result));
+        if failed {
+            return;
+        }
+    }
+    let (answers, seen) = maa_look(&set, &root, &folder, &game, &scratch);
+    post(move |app| app.maa_looked(generation, root, answers, seen));
+}
+
+/// The look itself (see [`App::inspect_maa_folder`]): the Lab's answers, for the log, and what it
+/// came to.
+fn maa_look(set: &VerifiedSet, root: &Path, folder: &Path, game: &str, scratch: &Path) -> (Vec<Answer>, MaaSeen) {
+    let asked = match runners::ask(root, &runners::WINDOW_NEEDS) {
+        Ok(asked) => asked,
+        Err(problem) => return (Vec::new(), MaaSeen::Failed(problem)),
+    };
+    let mut answers = asked.answers;
+    if !asked.missing.is_empty() {
+        return (answers, MaaSeen::Unable(asked.missing));
+    }
+    let host = set.bundle(game).and_then(|bundle| bundle.entry.host.clone());
+    let declaration = match (set.host(game), &host) {
+        (Some((zip, _)), Some(entry)) => match runners::host_declaration(&zip) {
+            Ok(bytes) => Some((entry.zip.sha256.clone(), bytes)),
+            Err(problem) => return (answers, MaaSeen::Failed(problem)),
+        },
+        _ => None,
+    };
+    let laid = runners::lay_inspect_scratch(scratch, declaration.as_ref().map(|(sha256, bytes)| (game, sha256.as_str(), bytes.as_slice())));
+    let (candidate, declaration) = match laid {
+        Ok(laid) => laid,
+        Err(problem) => return (answers, MaaSeen::Failed(problem)),
+    };
+    let answer = match runners::inspect(root, folder, None, declaration.as_deref(), &candidate) {
+        Ok(answer) => answer,
+        Err(problem) => return (answers, MaaSeen::Failed(problem)),
+    };
+    let seen = match runners::read_inspect(answer.code, answer.line.as_ref()) {
+        Ok(inspected) => MaaSeen::Seen(Box::new(inspected)),
+        Err(problem) => MaaSeen::Failed(problem),
+    };
+    answers.push(answer);
+    (answers, seen)
+}
+
 // ---- The folder check, on a worker ------------------------------------------------------------
 
 /// The folder `text` checked, with `needed` bytes of room; `laid`: the phone page laid the device
@@ -2979,4 +3538,232 @@ fn root_report(text: &str, needed: u64, laid: bool) -> RootReport {
         lines.extend(space.into_iter().cloned().map(RootLine::Issue));
     }
     RootReport { lines, usable }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An emulator's application as the instance page holds one, named `alias`, given `folder`.
+    fn account(index: u16, alias: &str, folder: Option<&str>) -> Account {
+        Account {
+            index,
+            name: format!("MuMu-{index}"),
+            alias: alias.to_owned(),
+            edited: true,
+            game: None,
+            server: None,
+            touch: DEFAULT_BACKEND.to_owned(),
+            capture: DEFAULT_BACKEND.to_owned(),
+            start_emulator: false,
+            confirmed_in_use: false,
+            advanced: false,
+            device_key: None,
+            maa_folder: folder.map(PathBuf::from),
+            maa_seen: MaaSeen::Idle,
+            maa_look: 0,
+            standby: None,
+        }
+    }
+
+    /// The window's state as it opens, with nothing found or chosen.
+    fn blank_state() -> State {
+        State {
+            lang: Lang::En,
+            page: WELCOME,
+            ask: None,
+            picking: false,
+            picker_error: None,
+            use_mumu: true,
+            use_android: false,
+            key_salt: Err(Said::new("没有", "none")),
+            pre_laid: Vec::new(),
+            stray: Vec::new(),
+            phone: PhoneState::Idle,
+            phone_generation: 0,
+            phone_root: None,
+            phone_rows: Vec::new(),
+            entries: EntriesState::Idle,
+            entries_generation: 0,
+            maa_generation: 0,
+            maa_laying: false,
+            scratch: PathBuf::from(r"X:\Temp\acsetup-inspect-1-1"),
+            set_dir: None,
+            preview: None,
+            set: SetState::Missing { wrong_pick: false },
+            set_generation: 0,
+            root_text: String::new(),
+            root_generation: 0,
+            root_report: None,
+            games: Vec::new(),
+            emu: EmuState::Idle,
+            emu_generation: 0,
+            emu_rows: Vec::new(),
+            accounts: Vec::new(),
+            options: PlanOptions::default(),
+            install: InstallState::NotStarted,
+            marks: Vec::new(),
+            current: None,
+            detail: None,
+            bytes: None,
+            action_error: None,
+        }
+    }
+
+    fn emulator(index: u16) -> EmuRow {
+        EmuRow {
+            instance: MumuInstance {
+                index,
+                name: format!("MuMu-{index}"),
+                running: false,
+                adb_port: None,
+                android_version: None,
+            },
+            taken: None,
+            picked: true,
+            confirmed: false,
+        }
+    }
+
+    /// What the Lab said of a folder of a neutral program.
+    fn seen(version: Option<&str>, in_range: Option<bool>, in_use: Option<&str>) -> MaaSeen {
+        MaaSeen::Seen(Box::new(Inspected {
+            kind: "engine_a".to_owned(),
+            label: Some("Engine A".to_owned()),
+            version: Some(runners::VersionSeen { version: version.map(str::to_owned), in_range, min: None, max: None }),
+            adb_server: Some("It has no such switch.".to_owned()),
+            in_use: in_use.map(|alias| runners::InUse {
+                path: r"X:\MAA".to_owned(),
+                runner: "engine_a".to_owned(),
+                alias: Some(alias.to_owned()),
+            }),
+            entry_sha256: None,
+            add_refused: None,
+        }))
+    }
+
+    #[test]
+    fn an_install_of_the_core_alone_offers_no_external_program() {
+        assert_eq!(confirm_extras(&[], &ZH), None);
+        assert_eq!(confirm_extras(&[], &EN), None);
+        assert_eq!(finish_extras(&[], &[], &[], &EN), None);
+    }
+
+    #[test]
+    fn the_confirm_page_lists_each_applications_program_and_standby_package() {
+        let mut found = account(0, "a", Some(r"X:\MAA"));
+        found.maa_seen = seen(Some("5.4.2"), Some(true), None);
+        let mut resting = account(1, "b", None);
+        resting.standby = Some("game.standby.dock".to_owned());
+        let accounts = [found, resting];
+        assert_eq!(
+            confirm_extras(&accounts, &EN).as_deref(),
+            Some("a: external program X:\\MAA (engine_a 5.4.2); standby package Not enabled\nb: external program None chosen; standby package game.standby.dock")
+        );
+        assert_eq!(
+            confirm_extras(&accounts, &ZH).as_deref(),
+            Some("a：外部程序 X:\\MAA (engine_a 5.4.2)；待机包 不启用\nb：外部程序 没有选；待机包 game.standby.dock")
+        );
+    }
+
+    #[test]
+    fn the_finish_page_lists_what_the_install_wrote_for_each_application() {
+        let attached = [runners::Registered {
+            alias: "a".to_owned(),
+            runner: "engine_a".to_owned(),
+            home: r"X:\MAA".to_owned(),
+            kind: "engine_a".to_owned(),
+            version: Some("5.4.2".to_owned()),
+        }];
+        let standby = [("b".to_owned(), "game.standby.dock".to_owned())];
+        let text = finish_extras(&["a", "b"], &attached, &standby, &EN).expect("lines");
+        assert_eq!(
+            text,
+            "Each application's external program and standby package:\na: external program engine_a 5.4.2 ← X:\\MAA (engine_a); standby package Not enabled\nb: external program None chosen; standby package game.standby.dock"
+        );
+        assert!(finish_extras(&["a"], &[], &standby, &ZH).expect("lines").contains("待机包 不启用"));
+    }
+
+    #[test]
+    fn a_row_shows_its_folder_plain_or_none() {
+        assert_eq!(maa_folder_text(&account(0, "a", Some(r"X:\MAA")), &EN), r"X:\MAA");
+        assert_eq!(maa_folder_text(&account(0, "a", Some(r"\\?\X:\MAA")), &ZH), r"X:\MAA");
+        assert_eq!(maa_folder_text(&account(0, "a", None), &EN), EN.maa_none);
+        assert_eq!(maa_folder_text(&account(0, "a", None), &ZH), ZH.maa_none);
+    }
+
+    #[test]
+    fn a_row_says_what_the_lab_found_and_whose_copy_it_is() {
+        let mut row = account(0, "a", Some(r"X:\MAA"));
+        // Nothing for no folder; the look's state while it runs.
+        assert_eq!(maa_seen_text(&account(0, "a", None), None, &EN, Lang::En), (String::new(), false));
+        row.maa_seen = MaaSeen::Looking;
+        assert_eq!(maa_seen_text(&row, None, &EN, Lang::En), (EN.maa_looking.to_owned(), false));
+        // Found: its name and version, no one else's, the host's word on adb.
+        row.maa_seen = seen(Some("5.4.2"), Some(true), None);
+        let (text, problem) = maa_seen_text(&row, None, &EN, Lang::En);
+        assert_eq!(text, "Recognised: Engine A, version 5.4.2\nNo other application uses this copy of MAA.\nOf this computer's adb server, its host says: It has no such switch.");
+        assert!(!problem);
+        // A version not read and one outside its host's stop nothing.
+        row.maa_seen = seen(None, Some(false), None);
+        let (text, problem) = maa_seen_text(&row, None, &ZH, Lang::Zh);
+        assert!(text.starts_with("认出来了：Engine A，版本 读不出（不在它的宿主支持的版本里"), "{text}");
+        assert!(!problem);
+        // Another's copy, in the Lab's word or on this page: a problem, in the Runtime's words.
+        row.maa_seen = seen(Some("5.4.2"), Some(true), Some("b"));
+        let (text, problem) = maa_seen_text(&row, None, &EN, Lang::En);
+        assert!(problem && text.contains("this copy of MAA is the application \"b\"'s already"), "{text}");
+        row.maa_seen = seen(Some("5.4.2"), Some(true), None);
+        let (text, problem) = maa_seen_text(&row, Some("c"), &EN, Lang::En);
+        assert!(problem && text.contains("is the one \"c\" names") && !text.contains("No other application"), "{text}");
+        // A Lab that cannot look, a look that failed.
+        row.maa_seen = MaaSeen::Unable(vec!["external-runner inspect declaration".to_owned()]);
+        assert!(maa_seen_text(&row, None, &EN, Lang::En).1);
+        row.maa_seen = MaaSeen::Failed(Said::new("认不出", "not recognised"));
+        assert_eq!(maa_seen_text(&row, None, &EN, Lang::En), ("This folder could not be looked at: not recognised".to_owned(), true));
+    }
+
+    #[test]
+    fn a_copy_two_applications_name_stops_the_page_and_a_look_under_way_too() {
+        let mut state = blank_state();
+        state.accounts = vec![account(0, "a", Some(r"X:\MAA")), account(1, "b", Some(r"x:\maa\copy"))];
+        assert_eq!(taken_here(&state.accounts, 0).as_deref(), Some("b"));
+        assert_eq!(taken_here(&state.accounts, 1).as_deref(), Some("a"));
+        let problems = account_problems(&state);
+        assert!(problems.iter().any(|problem| problem.contains("Put another copy of MAA in another folder for \"b\"")), "{problems:?}");
+        // Another folder: none.
+        state.accounts[1].maa_folder = Some(PathBuf::from(r"X:\MAA-2"));
+        assert_eq!(taken_here(&state.accounts, 0), None);
+        assert!(!account_problems(&state).iter().any(|problem| problem.contains("another copy")));
+        // A look under way holds the page; a failed one names its application.
+        state.accounts[1].maa_seen = MaaSeen::Looking;
+        assert!(account_problems(&state).contains(&EN.maa_wait.to_owned()));
+        state.accounts[1].maa_seen = MaaSeen::Failed(Said::new("认不出", "not recognised"));
+        assert!(account_problems(&state).iter().any(|problem| problem.starts_with("MAA folder of \"b\": ")));
+    }
+
+    #[test]
+    fn a_folder_stays_with_its_application_and_goes_into_the_plan_with_its_standby_package() {
+        let mut state = blank_state();
+        state.emu_rows = vec![emulator(0), emulator(1)];
+        sync_accounts(&mut state);
+        assert!(state.accounts.iter().all(|account| account.maa_folder.is_none()));
+        state.accounts[1].maa_folder = Some(PathBuf::from(r"\\?\X:\MAA"));
+        state.accounts[1].maa_seen = seen(Some("5.4.2"), Some(true), None);
+        state.accounts[1].standby = Some("game.standby.dock".to_owned());
+        // The first emulator let go of: the second's application keeps what it was given.
+        state.emu_rows[0].picked = false;
+        sync_accounts(&mut state);
+        assert_eq!(state.accounts.len(), 1);
+        assert_eq!(state.accounts[0].index, 1);
+        assert_eq!(state.accounts[0].maa_folder.as_deref(), Some(Path::new(r"\\?\X:\MAA")));
+        assert!(matches!(state.accounts[0].maa_seen, MaaSeen::Seen(_)));
+        // The plan attaches the folder, as the window writes it, to the application by its name.
+        let alias = state.accounts[0].alias.clone();
+        let plan = plan_of(&state);
+        assert_eq!(plan.runners, [PlanRunner { instance: alias, home: r"X:\MAA".to_owned() }]);
+        assert_eq!(plan.instances[0].standby_package.as_deref(), Some("game.standby.dock"));
+        // No standby package to choose from while the set is not checked.
+        assert_eq!(standby_choices(&state, &state.accounts[0]), None);
+    }
 }

@@ -33,6 +33,11 @@
 //!   Lab found as the list finds it. A plan is ended at its bound: it writes nothing. A change is
 //!   never ended: past its bound it is left running and said so.
 //!
+//! The declaration's folders and the rows' words are the setup wizard's too, which registers a runner
+//! into the configuration's candidate during an install: they live in `acui_host::external_runner`,
+//! with their tests (L1's [`Attach`], [`Change::attach`] and [`Change::moved`] too), and are named
+//! here by the paths the console always used.
+//!
 //! **External runners L1** (Runtime 36e96c4a, since 0.12.194; the owner's direction of 2026-12-27:
 //! one copy of a program, one folder, serves one application, and a second application takes a copy
 //! in another folder). Runtime lines: `contracts/install-cli.md:2657-2705`, "Attached to an
@@ -61,7 +66,6 @@
 //!   external_runner}]`, only when there are any, which a person lifts with `task lift`
 //!   (`install-cli.md:2756-2763`; [`Changed::paused_tasks`]).
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -74,18 +78,13 @@ use crate::external_runners::{described_of, ConfigSeen, DeviceAccess, Described,
 use crate::install_guard::{self, InstallState};
 
 pub use acui_host::{Lang, Said};
+// The declaration's folders and the rows' words, which the setup wizard shares
+// (`acui_host::external_runner`), under the paths the console always named.
+pub use acui_host::external_runner::{
+    change_words, declaration_of, identifier, read_declaration, word_ok, Attach, Change, Declaration, Step, ADD_ROW,
+    ONLY_FOLDER, REMOVE_ROW, UPDATE_ROW,
+};
 
-/// The three rows (`lab-operations.json:4412, 4435, 4455`).
-pub const ADD_ROW: &str = "external-runner add";
-pub const UPDATE_ROW: &str = "external-runner update";
-pub const REMOVE_ROW: &str = "external-runner remove";
-
-/// The name given the one folder of a declaration whose places name none: with one folder alone the
-/// name may be left out, and the Lab takes that folder whatever it is named
-/// (`external-runner-declaration.md:52-53`).
-pub const ONLY_FOLDER: &str = "folder";
-/// The most bytes of a declaration the console reads: a declaration is a small JSON file.
-const DECLARATION_BYTES: u64 = 1024 * 1024;
 /// The bound at which a plan is ended: it reads the declaration's folders and hashes every file, and
 /// writes nothing.
 pub const PLAN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -111,265 +110,6 @@ pub const ATTACH_REVISION: u64 = 71;
 /// attaches each runner to one application: [`ATTACH_REVISION`] or later.
 pub fn attach_offered(declared: Option<u64>) -> bool {
     declared.is_some_and(|revision| revision >= ATTACH_REVISION)
-}
-
-/// Which folders a declaration names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Declaration {
-    /// Its identifier and its one-line name, as it writes them, when it does.
-    pub id: Option<String>,
-    pub label: Option<String>,
-    /// The folders its places and its arguments name, in the order they first appear;
-    /// [`ONLY_FOLDER`] alone when it writes its places without a folder's name.
-    pub folders: Vec<String>,
-}
-
-/// Whether `name` has an identifier's form: 1 to 32 bytes of `a-z`, `0-9` and `_`, as a folder's
-/// name and a runner's identifier take (`external-runner-declaration.md:38, 52`).
-pub fn identifier(name: &str) -> bool {
-    (1..=32).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
-/// The folders the text of a declaration names: see the module's description. A text that is no
-/// JSON object is refused, why; members of another shape are passed over, for the Lab to refuse.
-pub fn declaration_of(text: &str) -> Result<Declaration, String> {
-    let document: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
-    let members = document.as_object().ok_or_else(|| "not a JSON object".to_owned())?;
-    let mut folders: Vec<String> = Vec::new();
-    let mut unnamed = false;
-    let mut name = |found: Option<&str>| match found {
-        Some(found) if identifier(found) => {
-            if !folders.iter().any(|known| known == found) {
-                folders.push(found.to_owned());
-            }
-        }
-        Some(_) => {}
-        None => unnamed = true,
-    };
-    let mut places: Vec<&str> = Vec::new();
-    places.extend(members.get("program").and_then(Value::as_str));
-    for list in ["files", "exclude"] {
-        places.extend(members.get(list).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str));
-    }
-    places.extend(members.get("describe").and_then(|describe| describe.get("file")).and_then(Value::as_str));
-    for place in places {
-        name(place.split_once(':').map(|(folder, _)| folder));
-    }
-    for argument in members.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-        let mut rest = argument;
-        while let Some(open) = rest.find('{') {
-            let after = &rest[open + 1..];
-            let Some(close) = after.find('}') else {
-                break;
-            };
-            let body = &after[..close];
-            if let Some(named) = body.strip_prefix("dir:") {
-                name(Some(named.split_once(':').map_or(named, |(folder, _)| folder)));
-            } else if let Some(named) = body.strip_prefix("file:") {
-                name(named.split_once(':').map(|(folder, _)| folder));
-            }
-            rest = &after[close + 1..];
-        }
-    }
-    if folders.is_empty() && unnamed {
-        folders.push(ONLY_FOLDER.to_owned());
-    }
-    let text_of = |member: &str| members.get(member).and_then(Value::as_str).map(str::to_owned);
-    Ok(Declaration { id: text_of("id"), label: text_of("label"), folders })
-}
-
-/// The declaration at `path`, read whole (at most [`DECLARATION_BYTES`]), a byte-order mark taken
-/// off: which folders it names; why not, when it does not read.
-pub fn read_declaration(path: &Path) -> Result<Declaration, Said> {
-    let unread = |why: String| Said::new("读不出这份声明", "this declaration cannot be read").with(format!("{}: {why}", path.display()));
-    let size = std::fs::metadata(path).map_err(|error| unread(error.to_string()))?.len();
-    if size > DECLARATION_BYTES {
-        return Err(unread(format!("{size} bytes, more than {DECLARATION_BYTES}")));
-    }
-    let bytes = std::fs::read(path).map_err(|error| unread(error.to_string()))?;
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    let text = std::str::from_utf8(bytes).map_err(|error| unread(format!("not UTF-8: {error}")))?;
-    declaration_of(text).map_err(unread)
-}
-
-/// External runners L1: the application an added runner is attached to, by its alias, and the
-/// program's own folder, the copy that application gets (`--instance`, `--home`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Attach {
-    pub instance: String,
-    pub home: PathBuf,
-}
-
-/// One change of a runner, as the console asks it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Change {
-    /// `external-runner add [--instance <alias> --home <folder>] --declaration <file> --dir
-    /// <name>=<path>… [--id <id>]`: `id` the identifier to register it by in place of the
-    /// declaration's own (`install-cli.md:2591-2596`; `lab-operations.json:4417`), whose form the Lab
-    /// judges (`--id`, `not_recognised`, `runner_edit.rs:135-142`); `attach` the application and the
-    /// folder, which a Lab of [`ATTACH_REVISION`] needs and one before it refuses.
-    Add { declaration: PathBuf, folders: Vec<(String, PathBuf)>, id: Option<String>, attach: Option<Attach> },
-    /// `external-runner update <runner> [--instance <alias>] [--home <folder>]`: with its declaration
-    /// and folders again; L1: given to another application (`instance`), its program followed to
-    /// another folder (`home`), what is not given staying.
-    Update {
-        runner: String,
-        declaration: Option<(PathBuf, Vec<(String, PathBuf)>)>,
-        instance: Option<String>,
-        home: Option<PathBuf>,
-    },
-    /// `external-runner remove <runner>`: L1, the entry and the application it is attached to go
-    /// together.
-    Remove { runner: String },
-    /// External runners L2 (Runtime 75bcaa34, since 0.12.196): `external-runner add --instance
-    /// <alias> --home <folder>`, the program's own folder alone. The declaration that knows the
-    /// program is the Lab's to find, the newest placed in the root first, as `external-runner
-    /// inspect` of the same words found it (`contracts/install-cli.md:2956-2963`;
-    /// `contracts/lab-operations.json:4511`); nothing else is given, so the entry's digest is the
-    /// one that inspect answered (`crate::runner_inspect`).
-    AddFromHome { attach: Attach },
-}
-
-impl Change {
-    /// L1: the runner `runner`, attached to none, given to the application `alias`, its program in
-    /// the folder `folder` (spaces before and after taken off; empty: the one the entry has,
-    /// `registered`). The folder is named whenever the entry has none or another, since an entry
-    /// attached to none takes both at once (`install-cli.md:2691-2694`); `None` when neither names
-    /// one.
-    pub fn attach(runner: &str, alias: &str, registered: Option<&str>, folder: &str) -> Option<Self> {
-        let folder = folder.trim();
-        let home = match (registered, folder) {
-            (None, "") => return None,
-            (Some(_), "") => None,
-            (Some(registered), folder) if registered == folder => None,
-            (_, folder) => Some(PathBuf::from(folder)),
-        };
-        Some(Self::Update { runner: runner.to_owned(), declaration: None, instance: Some(alias.to_owned()), home })
-    }
-
-    /// L1: the program of `runner` followed to the folder `folder` (spaces before and after taken
-    /// off), its application and files as registered; `None` for no folder.
-    pub fn moved(runner: &str, folder: &str) -> Option<Self> {
-        let folder = folder.trim();
-        (!folder.is_empty()).then(|| Self::Update {
-            runner: runner.to_owned(),
-            declaration: None,
-            instance: None,
-            home: Some(PathBuf::from(folder)),
-        })
-    }
-}
-
-/// Which of the two steps.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Step {
-    /// `--plan`.
-    Plan,
-    /// The change, `--expect` the plan's `entry_sha256` (none for a removal).
-    Confirm { expect: Option<String> },
-}
-
-/// Refuses a word that cannot be one of the Lab's line: empty, or begun with `-`.
-pub(crate) fn word_ok(name: &str, value: &str) -> Result<(), Said> {
-    if value.is_empty() || value.starts_with('-') {
-        return Err(Said::new(
-            format!("{name} 的值「{value}」不能作为 Lab 命令里的一个词（空的，或以 - 开头）"),
-            format!("the value \"{value}\" of {name} cannot be a word of the Lab's command line (empty, or beginning with -)"),
-        ));
-    }
-    Ok(())
-}
-
-/// `--declaration <file>` and a `--dir <name>=<path>` for each folder, each path as given.
-fn declared(words: &mut Vec<OsString>, declaration: &Path, folders: &[(String, PathBuf)]) -> Result<(), Said> {
-    word_ok("--declaration", &declaration.to_string_lossy())?;
-    words.push("--declaration".into());
-    words.push(declaration.as_os_str().to_owned());
-    for (name, path) in folders {
-        if path.as_os_str().is_empty() {
-            return Err(Said::new(format!("文件夹「{name}」还没选"), format!("no folder is chosen for \"{name}\"")));
-        }
-        word_ok("--dir", name)?;
-        let mut given = OsString::from(format!("{name}="));
-        given.push(path.as_os_str());
-        words.push("--dir".into());
-        words.push(given);
-    }
-    Ok(())
-}
-
-/// L1: `--instance <alias>` and `--home <folder>`, each when given, the folder as given.
-fn placed(words: &mut Vec<OsString>, instance: Option<&str>, home: Option<&Path>) -> Result<(), Said> {
-    if let Some(instance) = instance {
-        word_ok("--instance", instance)?;
-        words.push("--instance".into());
-        words.push(instance.into());
-    }
-    if let Some(home) = home {
-        word_ok("--home", &home.to_string_lossy())?;
-        words.push("--home".into());
-        words.push(home.as_os_str().to_owned());
-    }
-    Ok(())
-}
-
-/// The Lab's words after `--json` for `change` at `step` (`lab-operations.json:4411-4540`): the row,
-/// its runner, L1's `--instance` and `--home` when given, the declaration and its folders, an add's
-/// `--id` when it has one, then `--plan`, or `--expect <digest>` for an add or an update. A value
-/// that cannot be a word, a folder not chosen, and a change without the digest its plan answered are
-/// refused: nothing runs.
-pub fn change_words(change: &Change, step: &Step) -> Result<Vec<OsString>, Said> {
-    let mut words: Vec<OsString> = Vec::new();
-    let row = match change {
-        Change::Add { .. } | Change::AddFromHome { .. } => ADD_ROW,
-        Change::Update { .. } => UPDATE_ROW,
-        Change::Remove { .. } => REMOVE_ROW,
-    };
-    words.extend(row.split(' ').map(OsString::from));
-    match change {
-        Change::Add { declaration, folders, id, attach } => {
-            if let Some(Attach { instance, home }) = attach {
-                placed(&mut words, Some(instance.as_str()), Some(home.as_path()))?;
-            }
-            declared(&mut words, declaration, folders)?;
-            if let Some(id) = id {
-                word_ok("--id", id)?;
-                words.push("--id".into());
-                words.push(id.into());
-            }
-        }
-        Change::Update { runner, declaration, instance, home } => {
-            word_ok("<runner>", runner)?;
-            words.push(runner.into());
-            placed(&mut words, instance.as_deref(), home.as_deref())?;
-            if let Some((declaration, folders)) = declaration {
-                declared(&mut words, declaration, folders)?;
-            }
-        }
-        Change::Remove { runner } => {
-            word_ok("<runner>", runner)?;
-            words.push(runner.into());
-        }
-        Change::AddFromHome { attach: Attach { instance, home } } => {
-            placed(&mut words, Some(instance.as_str()), Some(home.as_path()))?;
-        }
-    }
-    match (step, change) {
-        (Step::Plan, _) => words.push("--plan".into()),
-        (Step::Confirm { .. }, Change::Remove { .. }) => {}
-        (Step::Confirm { expect: Some(expect) }, _) => {
-            word_ok("--expect", expect)?;
-            words.push("--expect".into());
-            words.push(expect.into());
-        }
-        (Step::Confirm { expect: None }, _) => {
-            return Err(Said::new(
-                "没有看过要写什么，不能写：先「看一下要写什么」",
-                "what it would write was not looked at, so nothing is written: see what it would write first",
-            ))
-        }
-    }
-    Ok(words)
 }
 
 /// How many files an item of the declaration matches, or takes out (`matched`).
@@ -1204,149 +944,9 @@ mod tests {
     }
 
     #[test]
-    fn a_declaration_names_its_folders_in_the_order_they_first_appear() {
-        // external-runner-declaration.md:15-29, the example, and a fourth folder only an argument names (gate d4).
-        let text = r#"{
-          "schema_version": "actingcommand.external-runner-declaration.v1",
-          "id": "engine_a", "label": "Engine A",
-          "program": "host:runner.exe",
-          "files": ["adapter:start.txt", "adapter:parts/*.txt", "engine:lib/**/*.bin", "engine:about.json"],
-          "exclude": ["engine:lib/samples/**/*"],
-          "args": ["--start", "{file:adapter:start.txt}", "--engine", "{dir:engine}", "{dir:data:sub}"],
-          "max_ms": 900000, "device_access": "lent",
-          "describe": {"file": "engine:about.json", "name": "/name", "version": "/version"}
-        }"#;
-        assert_eq!(
-            declaration_of(text),
-            Ok(Declaration {
-                id: Some(ENGINE.to_owned()),
-                label: Some("Engine A".to_owned()),
-                folders: vec!["host".to_owned(), "adapter".to_owned(), "engine".to_owned(), "data".to_owned()],
-            })
-        );
-        // One folder alone, its name left out: one folder asked for, by the console's own name.
-        let one = r#"{"id": "engine_a", "program": "runner.exe", "files": ["lib/*.bin"], "args": ["{file:lib/one.bin}"]}"#;
-        assert_eq!(declaration_of(one).expect("read").folders, [ONLY_FOLDER]);
-        // A name of another form is the Lab's to refuse; no place at all asks for no folder.
-        let odd = r#"{"program": "Host Folder:runner.exe", "args": ["{weird}", "{dir:"]}"#;
-        assert_eq!(declaration_of(odd).expect("read").folders, Vec::<String>::new());
-        assert!(declaration_of("[1, 2]").is_err());
-        assert!(declaration_of("no json").is_err());
-        assert!(identifier("engine_a") && !identifier("Engine") && !identifier("") && !identifier(&"a".repeat(33)));
-    }
-
-    #[test]
-    fn the_words_are_the_rows_with_the_plan_or_the_digest_and_nothing_else() {
-        let folders = vec![("host".to_owned(), PathBuf::from("/programs/host")), ("engine".to_owned(), PathBuf::from("/programs/engine"))];
-        let add = Change::Add { declaration: PathBuf::from("/programs/declaration.json"), folders: folders.clone(), id: None, attach: None };
-        let words = |change: &Change, step: &Step| {
-            change_words(change, step).expect("the words").into_iter().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            words(&add, &Step::Plan),
-            ["external-runner", "add", "--declaration", "/programs/declaration.json", "--dir", "host=/programs/host", "--dir", "engine=/programs/engine", "--plan"]
-        );
-        assert_eq!(words(&add, &Step::Confirm { expect: Some(DIGEST.to_owned()) })[8..], ["--expect", DIGEST]);
-        assert!(change_words(&add, &Step::Confirm { expect: None }).is_err(), "never without the plan's digest");
-        // Another identifier: `--id` to the plan and to the change alike, after the folders.
-        let named = Change::Add {
-            declaration: PathBuf::from("/programs/declaration.json"),
-            folders: folders.clone(),
-            id: Some("engine_b".to_owned()),
-            attach: None,
-        };
-        assert_eq!(words(&named, &Step::Plan)[8..], ["--id", "engine_b", "--plan"]);
-        assert_eq!(words(&named, &Step::Confirm { expect: Some(DIGEST.to_owned()) })[8..], ["--id", "engine_b", "--expect", DIGEST]);
-        // Its form is the Lab's to judge; a value the Lab would read as an option or as none runs nothing.
-        let odd = Change::Add {
-            declaration: PathBuf::from("/programs/declaration.json"),
-            folders: folders.clone(),
-            id: Some("Engine B".to_owned()),
-            attach: None,
-        };
-        assert_eq!(words(&odd, &Step::Plan)[8..10], ["--id", "Engine B"]);
-        for bad in ["--plan", ""] {
-            let bad = Change::Add {
-                declaration: PathBuf::from("/programs/declaration.json"),
-                folders: folders.clone(),
-                id: Some(bad.to_owned()),
-                attach: None,
-            };
-            assert!(change_words(&bad, &Step::Plan).is_err());
-        }
-        let kept = Change::Update { runner: ENGINE.to_owned(), declaration: None, instance: None, home: None };
-        assert_eq!(words(&kept, &Step::Plan), ["external-runner", "update", ENGINE, "--plan"]);
-        let again = Change::Update {
-            runner: ENGINE.to_owned(),
-            declaration: Some((PathBuf::from("/programs/declaration.json"), folders)),
-            instance: None,
-            home: None,
-        };
-        assert_eq!(words(&again, &Step::Plan)[3..5], ["--declaration", "/programs/declaration.json"]);
-        let remove = Change::Remove { runner: ENGINE.to_owned() };
-        assert_eq!(words(&remove, &Step::Plan), ["external-runner", "remove", ENGINE, "--plan"]);
-        assert_eq!(words(&remove, &Step::Confirm { expect: None }), ["external-runner", "remove", ENGINE], "a removal takes no digest");
-        // A folder not chosen, a runner read as an option: nothing runs.
-        let unchosen =
-            Change::Add { declaration: PathBuf::from("/d.json"), folders: vec![("host".to_owned(), PathBuf::new())], id: None, attach: None };
-        assert!(change_words(&unchosen, &Step::Plan).is_err());
-        assert!(change_words(&Change::Remove { runner: "--plan".to_owned() }, &Step::Plan).is_err());
-    }
-
-    #[test]
-    fn an_add_of_l1_names_its_application_and_folder_and_an_update_what_it_moves() {
-        let words = |change: &Change, step: &Step| {
-            change_words(change, step).expect("the words").into_iter().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>()
-        };
-        // An add: the application and the copy's folder, before the declaration, to the plan and to
-        // the change alike.
-        let add = Change::Add {
-            declaration: PathBuf::from("/programs/declaration.json"),
-            folders: vec![("host".to_owned(), PathBuf::from("/programs/copy-b"))],
-            id: None,
-            attach: Some(Attach { instance: "neutral.b".to_owned(), home: PathBuf::from("/programs/copy-b") }),
-        };
-        assert_eq!(
-            words(&add, &Step::Plan),
-            [
-                "external-runner", "add", "--instance", "neutral.b", "--home", "/programs/copy-b",
-                "--declaration", "/programs/declaration.json", "--dir", "host=/programs/copy-b", "--plan"
-            ]
-        );
-        assert_eq!(words(&add, &Step::Confirm { expect: Some(DIGEST.to_owned()) })[10..], ["--expect", DIGEST]);
-        // A folder or an application that cannot be a word runs nothing.
-        for (instance, home) in [("neutral.b", ""), ("--plan", "/programs/copy-b"), ("", "/programs/copy-b")] {
-            let bad = Change::Add {
-                declaration: PathBuf::from("/programs/declaration.json"),
-                folders: Vec::new(),
-                id: None,
-                attach: Some(Attach { instance: instance.to_owned(), home: PathBuf::from(home) }),
-            };
-            assert!(change_words(&bad, &Step::Plan).is_err(), "{instance:?} {home:?}");
-        }
-
-        // Attached: the application alone while the folder is the one registered or none is typed.
-        let given = Change::attach(ENGINE, "neutral.a", Some("/programs/copy-a"), " /programs/copy-a ").expect("a change");
-        assert_eq!(words(&given, &Step::Plan), ["external-runner", "update", ENGINE, "--instance", "neutral.a", "--plan"]);
-        let kept = Change::attach(ENGINE, "neutral.a", Some("/programs/copy-a"), "").expect("a change");
-        assert_eq!(kept, given);
-        // Another folder, or an entry that has none (registered before 0.12.194): both at once.
-        let other = Change::attach(ENGINE, "neutral.a", Some("/programs/copy-a"), "/programs/copy-c").expect("a change");
-        assert_eq!(
-            words(&other, &Step::Confirm { expect: Some(DIGEST.to_owned()) }),
-            ["external-runner", "update", ENGINE, "--instance", "neutral.a", "--home", "/programs/copy-c", "--expect", DIGEST]
-        );
-        let old = Change::attach(ENGINE, "neutral.a", None, "/programs/copy-a").expect("a change");
-        assert_eq!(words(&old, &Step::Plan)[3..7], ["--instance", "neutral.a", "--home", "/programs/copy-a"]);
-        // An entry with no folder and none typed: nothing to send.
-        assert_eq!(Change::attach(ENGINE, "neutral.a", None, "  "), None);
-
-        // Moved: the folder alone, the application and the files as registered.
-        let moved = Change::moved(ENGINE, "/programs/copy-d").expect("a change");
-        assert_eq!(words(&moved, &Step::Plan), ["external-runner", "update", ENGINE, "--home", "/programs/copy-d", "--plan"]);
-        assert_eq!(Change::moved(ENGINE, " "), None);
-
-        // The gate: 71 on, and nothing for a revision not read.
+    fn l1_is_offered_from_its_revision_on() {
+        // The gate: 71 on, and nothing for a revision not read. The words of the rows, and their
+        // tests, are `acui_host::external_runner`'s.
         assert!(!attach_offered(Some(70)) && attach_offered(Some(ATTACH_REVISION)) && attach_offered(Some(72)) && !attach_offered(None));
     }
 

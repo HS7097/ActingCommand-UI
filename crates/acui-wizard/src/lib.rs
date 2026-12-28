@@ -15,7 +15,11 @@
 //! bound by the root's own Lab (`devices`), which the wizard lays before the install for that
 //! alone (`engine::pre_lay_tools`). With neither the developer declaration nor the agent harness
 //! ticked, the Tools' two MCP programs are left out and the root is adopted with `--mcp false`,
-//! once the set's Lab, laid the same way, said it can (`lab_entry`).
+//! once the set's Lab, laid the same way, said it can (`lab_entry`). An application may be given
+//! the folder of an external program the person placed (MAA's): the same Lab places the host the
+//! install set carries for its game and attaches the folder to the application once the
+//! configuration is in place, before the root is handed over (`runners`); nothing is downloaded.
+//! An application may name a standby package too (`standby`, `config`).
 //!
 //! It never writes the console's global settings file, never touches another installation,
 //! and never deletes anything: a failed step stops the install and leaves what it wrote, and
@@ -32,8 +36,10 @@ pub mod log;
 pub mod manifest;
 pub mod plan;
 pub mod root;
+pub mod runners;
 pub mod runtime;
 pub mod set;
+pub mod standby;
 
 // What the console shares (Workflow #492 slice B), under the paths the wizard always named.
 pub use acui_host::{alias, apps, child, digest, key_salt, mumu, occupancy, platform, text, winpath};

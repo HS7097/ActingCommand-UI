@@ -21,6 +21,11 @@
 //! own licence files too ([`DIRECTML_LICENSES`]); the configuration still names the CPU provider.
 //! The licences of the vision models (`vision.licenses`, at least one with a model) go to
 //! `<root>\licenses\vision\<path>`, by the rules of a standard package's own files.
+//!
+//! A game may carry the host of its external program (`bundles[].host`, [`HostEntry`]; External
+//! runners L3): its attachment zip and the `SHA256SUMS` that lists it, both checked as every file
+//! is, the sums then read for the zip's own line and the zip for its declaration. It is optional;
+//! whether public sets carry one waits for a licence check.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -147,6 +152,45 @@ pub struct BundleEntry {
     /// is refused.
     #[serde(default)]
     pub required_files: Vec<String>,
+    /// External runners L3: the attachment of the host of the game's external program, when the
+    /// set carries one ([`HostEntry`]); none: the install places none for this game.
+    #[serde(default)]
+    pub host: Option<HostEntry>,
+}
+
+/// External runners L3 (Runtime b550c845 `contracts/external-runner-declaration.md:172-222`, "The
+/// attachment of a host"; `contracts/install-cli.md:2855-2896`): the host of a game's external
+/// program, which the install places in the root (`external-runner host place <zip> --sums
+/// <sums>`) before it registers a program's folder for an application of the game. The game's
+/// resource bundle build makes it, beside its own output: `runner-hosts\<kind>-<host version>.zip`
+/// (`maa_copilot-0.2.x.zip` for one), and its own `runner-hosts\SHA256SUMS`, which lists that zip
+/// alone by its file name and is no part of the bundle's sums; its version is its own, not the
+/// bundle's. Where the two files lie in the set is `tools/make_install_set.py`'s to say (its
+/// `HOST_FOLDER`); the set file names them here, each with its size and SHA-256.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HostEntry {
+    pub zip: FileRef,
+    pub sums: FileRef,
+}
+
+/// The declaration at the root of a host's attachment (`external-runner-declaration.md:178-183`).
+pub const HOST_DECLARATION: &str = "external-runner.json";
+
+/// The SHA-256 a `SHA256SUMS` text gives the file `name`, in lowercase: the first line `<hex>
+/// <name>` (`sha256sum`'s form: the name after one or two spaces, a `*` before it for a binary
+/// file); `None` when no line names it.
+pub fn sums_digest(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let line = line.trim_end_matches('\r');
+        let (digest, rest) = line.split_once(char::is_whitespace)?;
+        let listed = rest.trim_start_matches([' ', '\t']).trim_start_matches('*');
+        (listed == name && is_sha256(digest)).then(|| digest.to_ascii_lowercase())
+    })
+}
+
+/// The last `/`-separated part of a set file's path: its file name.
+fn file_name(file: &str) -> &str {
+    file.rsplit('/').next().unwrap_or(file)
 }
 
 impl BundleEntry {
@@ -204,6 +248,10 @@ impl InstallSet {
             files.push((format!("standard package {}", bundle.game), bundle.file_ref()));
             for placed in &bundle.files {
                 files.push((format!("standard package {} file {}", bundle.game, placed.path), placed.file_ref()));
+            }
+            if let Some(host) = &bundle.host {
+                files.push((format!("external program host {}", bundle.game), host.zip.clone()));
+                files.push((format!("external program host {} SHA256SUMS", bundle.game), host.sums.clone()));
             }
         }
         for vision in &self.vision.files {
@@ -308,6 +356,21 @@ pub fn set_problems(set: &InstallSet) -> Vec<Said> {
                 problems.push(
                     Said::new("标准包随带文件的位置重复", "a standard package's own file is placed twice")
                         .with(format!("{}: {}", bundle.game, file.path)),
+                );
+            }
+        }
+        // A host's attachment is a zip, and its sums another file.
+        if let Some(host) = &bundle.host {
+            if !file_name(&host.zip.file).to_ascii_lowercase().ends_with(".zip") {
+                problems.push(
+                    Said::new("外部程序宿主的附件不是 .zip 文件", "the external program host's attachment is no .zip file")
+                        .with(format!("{}: {}", bundle.game, host.zip.file)),
+                );
+            }
+            if host.zip.file.eq_ignore_ascii_case(&host.sums.file) {
+                problems.push(
+                    Said::new("外部程序宿主的附件和它的 SHA256SUMS 是同一个文件", "the external program host's attachment and its SHA256SUMS are one file")
+                        .with(format!("{}: {}", bundle.game, host.zip.file)),
                 );
             }
         }
@@ -529,6 +592,14 @@ impl VerifiedSet {
         self.bundles.iter().find(|bundle| bundle.entry.game == game)
     }
 
+    /// External runners L3: where the host of `game`'s external program and its `SHA256SUMS` are,
+    /// when the set carries one ([`HostEntry`]).
+    pub fn host(&self, game: &str) -> Option<(PathBuf, PathBuf)> {
+        let host = self.bundle(game)?.entry.host.as_ref()?;
+        let at = |file: &str| file.split('/').fold(self.dir.clone(), |path, part| path.join(part));
+        Some((at(&host.zip.file), at(&host.sums.file)))
+    }
+
     /// The games of the set, as the window lists them.
     pub fn games(&self) -> Vec<Game> {
         self.bundles.iter().map(|bundle| bundle.game.clone()).collect()
@@ -723,6 +794,13 @@ pub fn verify_set(dir: &Path, report: &mut dyn FnMut(Event)) -> Result<VerifiedS
             format!("已核对：{label}的游戏资源"),
             format!("Checked: the game resources of {label}"),
         )));
+        if let Some(host) = &entry.host {
+            verify_host(dir, &entry.game, host).map_err(|said| SetError::damaged(&host.zip.file, said))?;
+            report(Event::Line(
+                Said::new("外部程序宿主已核对", "external program host checked")
+                    .with(format!("{} ({}, {})", entry.game, host.zip.file, host.sums.file)),
+            ));
+        }
         bundles.push(bundle);
     }
     let vision_bytes = set.vision.files.iter().chain(&set.vision.licenses).map(|file| file.size).sum();
@@ -734,6 +812,45 @@ pub fn verify_set(dir: &Path, report: &mut dyn FnMut(Event)) -> Result<VerifiedS
         bundles,
         vision_bytes,
     })
+}
+
+/// A host's attachment, its two files hashed already: its `SHA256SUMS` lists the zip by its file
+/// name with the SHA-256 the set gives it, as `host place` will read it, and the zip holds its
+/// declaration at its root. What else is in it is the Lab's to judge when it places it.
+fn verify_host(dir: &Path, game: &str, host: &HostEntry) -> Result<(), Said> {
+    let sums_path = dir.join(&host.sums.file);
+    let bytes = fs::read(&sums_path).map_err(|error| {
+        Said::new("外部程序宿主的 SHA256SUMS 读不出", "the external program host's SHA256SUMS cannot be read")
+            .with(format!("{game}: {}: {error}", sums_path.display()))
+    })?;
+    let text = String::from_utf8_lossy(&bytes);
+    let name = file_name(&host.zip.file);
+    match sums_digest(&text, name) {
+        Some(digest) if digest.eq_ignore_ascii_case(&host.zip.sha256) => {}
+        Some(digest) => {
+            return Err(Said::new(
+                "外部程序宿主的 SHA256SUMS 给附件的 SHA-256 与安装集不符",
+                "the external program host's SHA256SUMS gives its attachment another SHA-256 than the install set",
+            )
+            .with(format!("{game}: {name}: {digest}, the set {}", host.zip.sha256)))
+        }
+        None => {
+            return Err(Said::new(
+                "外部程序宿主的 SHA256SUMS 没有按文件名列出它的附件",
+                "the external program host's SHA256SUMS does not list its attachment by its file name",
+            )
+            .with(format!("{game}: {name} in {}", host.sums.file)))
+        }
+    }
+    let archive = Archive::open(&dir.join(&host.zip.file))?;
+    if archive.size_of(HOST_DECLARATION).is_none() {
+        return Err(Said::new(
+            "外部程序宿主的附件根上没有它的声明",
+            "the external program host's attachment holds no declaration at its root",
+        )
+        .with(format!("{game}: {}: {HOST_DECLARATION}", host.zip.file)));
+    }
+    Ok(())
 }
 
 fn verify_program(
@@ -1139,6 +1256,63 @@ mod tests {
             change(&mut set);
             assert!(!problems(set).is_empty(), "{name}");
         }
+    }
+
+    /// `good()` whose game carries the host of its external program, as the bundle's build lays it
+    /// beside its output (`runner-hosts\`), and as `tools/make_install_set.py` copies it.
+    fn with_host() -> Value {
+        let mut set = good();
+        set["bundles"][0]["host"] = json!({
+            "zip": {"file": "bundles/azurlane/runner-hosts/engine_a-0.2.1.zip", "size": 20, "sha256": sha('7')},
+            "sums": {"file": "bundles/azurlane/runner-hosts/SHA256SUMS", "size": 90, "sha256": sha('8')}
+        });
+        set
+    }
+
+    #[test]
+    fn a_game_may_carry_the_host_of_its_external_program() {
+        assert_eq!(problems(with_host()), Vec::<Said>::new());
+        let set = parse_install_set(&serde_json::to_vec(&with_host()).unwrap()).unwrap();
+        let host = set.bundles[0].host.as_ref().expect("a host");
+        assert_eq!(host.zip.file, "bundles/azurlane/runner-hosts/engine_a-0.2.1.zip");
+        assert_eq!(host.sums.size, 90);
+        // Both files are checked as every file of the set is, right after the game's own.
+        let files = set.files();
+        assert_eq!(files.len(), 16);
+        assert_eq!(files[6].0, "external program host azurlane");
+        assert_eq!(files[7].0, "external program host azurlane SHA256SUMS");
+        // Optional: a set without one carries none (`good()` has none).
+        let plain = parse_install_set(&serde_json::to_vec(&good()).unwrap()).unwrap();
+        assert!(plain.bundles[0].host.is_none());
+        for (name, change) in [
+            case("not a zip", |set| set["bundles"][0]["host"]["zip"]["file"] = json!("bundles/azurlane/runner-hosts/engine_a.tar")),
+            case("one file", |set| set["bundles"][0]["host"]["sums"]["file"] = json!("bundles/azurlane/runner-hosts/ENGINE_A-0.2.1.ZIP")),
+            case("escaping", |set| set["bundles"][0]["host"]["zip"]["file"] = json!("../engine_a-0.2.1.zip")),
+            case("sums sha256", |set| set["bundles"][0]["host"]["sums"]["sha256"] = json!("8")),
+            case("zip size", |set| set["bundles"][0]["host"]["zip"]["size"] = json!(0)),
+        ] {
+            let mut set = with_host();
+            change(&mut set);
+            assert!(!problems(set).is_empty(), "{name}");
+        }
+        // Without its sums the host does not read.
+        let mut lacking = with_host();
+        lacking["bundles"][0]["host"].as_object_mut().unwrap().remove("sums");
+        assert!(parse_install_set(&serde_json::to_vec(&lacking).unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_sums_file_gives_a_file_its_digest_by_its_name() {
+        let listed = format!("{}  engine_a-0.2.1.zip\r\n{} *other.zip\n", sha('A'), sha('b'));
+        assert_eq!(sums_digest(&listed, "engine_a-0.2.1.zip"), Some(sha('a')));
+        assert_eq!(sums_digest(&listed, "other.zip"), Some(sha('b')));
+        // Another name, a part of a name, a digest of another form: none.
+        assert_eq!(sums_digest(&listed, "engine_a-0.2.zip"), None);
+        assert_eq!(sums_digest(&listed, "engine_a"), None);
+        assert_eq!(sums_digest("abc  engine_a-0.2.1.zip\n", "engine_a-0.2.1.zip"), None);
+        assert_eq!(sums_digest("", "engine_a-0.2.1.zip"), None);
+        assert_eq!(file_name("bundles/azurlane/runner-hosts/engine_a-0.2.1.zip"), "engine_a-0.2.1.zip");
+        assert_eq!(file_name("SHA256SUMS"), "SHA256SUMS");
     }
 
     #[test]

@@ -133,6 +133,19 @@ pub fn lab(root: &Path, words: &[OsString], timeout: Duration, on_timeout: OnTim
     answer(&lab_spec(root, words), timeout, on_timeout)
 }
 
+/// [`lab`], telling a Lab left running past its time from every other failure
+/// ([`child::NoOutput::left_running`]), its output pipes still held after it exited dealt with as
+/// `on_held` says ([`Answer::held`]).
+pub fn lab_or_left(
+    root: &Path,
+    words: &[OsString],
+    timeout: Duration,
+    on_timeout: OnTimeout,
+    on_held: OnHeld,
+) -> Result<Answer, child::NoOutput> {
+    answer_or_left(&lab_spec(root, words), timeout, on_timeout, on_held)
+}
+
 /// [`lab`] with the run's key salt as the Lab's variable `variable` and nowhere else
 /// ([`KeySalt::pass_in_env`]): `words` name the variable (`--key-salt-env <variable>`), so the
 /// command line [`Answer::command`] carries into the log holds no salt. A Lab left running past

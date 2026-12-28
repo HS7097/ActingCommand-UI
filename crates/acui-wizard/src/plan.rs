@@ -10,6 +10,17 @@
 //! the file is read; and the device key the window names it by is made under the run's own key
 //! salt, which no file holds and no later run has. Phones are the window's alone, which lists
 //! them and installs them in one run.
+//!
+//! The external runners (`runners`, External runners L1 to L3) are a file's as well as the
+//! window's: each is an application of the plan, by its alias, and the program's own folder (MAA's
+//! folder), a full path on this machine that holds until the person moves the program. One copy
+//! serves one application, so two applications never name one folder, nor one inside another's
+//! ([`same_copy`]). The install places the host the install set carries for the application's game
+//! and registers the folder for that application (`crate::runners`). The program is placed by the
+//! person; nothing is downloaded.
+//!
+//! Each application may name a standby package (`standby_package`, Workflow #526 standby): the
+//! package it rests by in place of its game's return-home package (`config`); none, not enabled.
 
 use std::collections::BTreeSet;
 
@@ -23,6 +34,7 @@ use crate::config::{
     HANDSET_KIND, HANDSET_TOUCH_DEFAULT,
 };
 use crate::text::{Lang, Said};
+use crate::winpath::{drive_absolute, network_or_device};
 
 pub const PLAN_SCHEMA: &str = "actingcommand.install-wizard-plan.v1";
 
@@ -42,8 +54,65 @@ pub struct Plan {
     /// The phones' instances: the window's alone, never a file's ([`parse_plan`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handsets: Vec<PlanHandset>,
+    /// The external programs the install registers for applications of the plan, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runners: Vec<PlanRunner>,
     #[serde(default)]
     pub options: PlanOptions,
+}
+
+/// An external program the install registers for one application (External runners L1 to L3;
+/// `crate::runners`): the application's alias (`instance`, an emulator's or a phone's of this plan)
+/// and the program's own folder (`home`, MAA's folder), a full path. What the folder holds is the
+/// Lab's to say, by the host placed in the root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRunner {
+    pub instance: String,
+    pub home: String,
+}
+
+/// The most bytes of a standby package's id (Runtime b550c845 `contracts/runtime-config.md:2464`).
+pub const STANDBY_PACKAGE_BYTES: usize = 128;
+
+/// Why `id` cannot be a standby package's id: none to 128 bytes, or a path (`/`, `\` or `:` in it),
+/// which the Runtime refuses `out_of_range` (`runtime-config.md:2464`). Whether the game root
+/// registers it, and whether it may be one, is the Runtime's to say.
+pub fn standby_problem(id: &str) -> Option<Said> {
+    if id.is_empty() || id.len() > STANDBY_PACKAGE_BYTES || id.contains(['/', '\\', ':']) || id.trim() != id {
+        return Some(
+            Said::new("待机包要写包的 id（1 到 128 个字节，不是路径）", "a standby package is named by its package id (1 to 128 bytes, no path)")
+                .with(id),
+        );
+    }
+    None
+}
+
+/// A folder as two folders are compared for one copy: `\` for `/`, a `\\?\` taken off, no `\` at the
+/// end, in lowercase (Windows names folders without regard to case).
+fn folder_key(path: &str) -> String {
+    let plain = path.trim().replace('/', "\\");
+    let plain = plain.strip_prefix(r"\\?\").unwrap_or(&plain);
+    plain.trim_end_matches('\\').to_lowercase()
+}
+
+/// Whether the folders `one` and `other` are one copy of a program by their names: the same
+/// folder, or one inside the other (the Runtime compares them so too, and by the disk as well,
+/// `install-cli.md:2922-2932`).
+pub fn same_copy(one: &str, other: &str) -> bool {
+    let (one, other) = (folder_key(one), folder_key(other));
+    let inside = |inner: &str, outer: &str| inner.len() > outer.len() && inner.starts_with(outer) && inner[outer.len()..].starts_with('\\');
+    one == other || inside(&one, &other) || inside(&other, &one)
+}
+
+/// What a folder two applications name is refused with, before anything is written: one copy of a
+/// program serves one application, as the Runtime refuses a second (`runner_home_in_use`, "put a copy
+/// of the program in another folder and name that one", `lab-operations.json:4524`).
+pub fn copy_taken(first: &str, second: &str, home: &str) -> Said {
+    Said::new(
+        format!("「{first}」和「{second}」选了同一份 MAA（同一个文件夹，或一个在另一个里面）：一份只能给一个应用用。给「{second}」另放一份 MAA 到别的文件夹，再选那个文件夹。"),
+        format!("\"{first}\" and \"{second}\" name one copy of MAA (the same folder, or one inside the other): one copy serves one application. Put another copy of MAA in another folder for \"{second}\" and name that one."),
+    )
+    .with(home)
 }
 
 /// A phone's instance (an Android phone over USB, `config::HandsetInstance`): its alias, game,
@@ -62,6 +131,9 @@ pub struct PlanHandset {
     pub capture_backend: String,
     #[serde(default)]
     pub device_key: String,
+    /// The package it rests by in place of its game's return-home package; none, not enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby_package: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +153,9 @@ pub struct PlanInstance {
     /// The person confirmed taking an instance another ActingCommand on this machine uses.
     #[serde(default)]
     pub confirmed_in_use: bool,
+    /// The package it rests by in place of its game's return-home package; none, not enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby_package: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +263,8 @@ pub fn parse_plan(bytes: &[u8]) -> Result<Plan, Said> {
 /// [`HANDSET_ALIAS_LIMIT`] bytes too and once among every instance's, its backends a phone's,
 /// its phone named by a device key and no phone taken twice (one device drives one instance,
 /// Runtime `contracts/device-binding.md`, "The private binding file");
+/// each standby package an id of its form ([`standby_problem`]); each external program for one
+/// application of the plan, its folder a full path, no copy named twice ([`runner_problems`]);
 /// with instances, the first-start pause only together with the wizard's start, which alone can
 /// set it (a first start with the instances and without the pause the options page promised is
 /// never possible). The watchdog needs no rule: it never
@@ -289,6 +366,18 @@ pub fn plan_problems(plan: &Plan, games: &[Game]) -> Vec<Said> {
             problems.push(problem.with(&named));
         }
     }
+    // Each standby package an id of its form; whether the game root registers it is the Runtime's.
+    let standby = plan
+        .instances
+        .iter()
+        .map(|instance| (instance.alias.as_str(), instance.standby_package.as_deref()))
+        .chain(plan.handsets.iter().map(|handset| (handset.alias.as_str(), handset.standby_package.as_deref())));
+    for (alias, package) in standby {
+        if let Some(problem) = package.and_then(standby_problem) {
+            problems.push(problem.with(alias));
+        }
+    }
+    problems.extend(runner_problems(plan));
     let instances = !plan.instances.is_empty() || !plan.handsets.is_empty();
     if instances && plan.options.pause_first_start && !plan.options.start_after_install {
         problems.push(Said::new(
@@ -297,6 +386,47 @@ pub fn plan_problems(plan: &Plan, games: &[Game]) -> Vec<Said> {
         ));
     }
     problems
+}
+
+/// The rules of the plan's external programs: each for an application of the plan, by its alias,
+/// and one at most for each; each folder a full path, as the Lab takes `--home`; and no two
+/// applications naming one copy ([`same_copy`], [`copy_taken`]), said before anything is written.
+pub fn runner_problems(plan: &Plan) -> Vec<Said> {
+    let mut problems = Vec::new();
+    let aliases: BTreeSet<&str> = plan
+        .instances
+        .iter()
+        .map(|instance| instance.alias.as_str())
+        .chain(plan.handsets.iter().map(|handset| handset.alias.as_str()))
+        .collect();
+    let mut given = BTreeSet::new();
+    for (at, runner) in plan.runners.iter().enumerate() {
+        let named = format!("{}: {}", runner.instance, runner.home);
+        if !aliases.contains(runner.instance.as_str()) {
+            problems.push(
+                Said::new("外部程序要接给计划里的一个应用，计划里没有这个应用", "an external program is given to an application of the plan, and the plan has no such application")
+                    .with(&named),
+            );
+        } else if !given.insert(runner.instance.as_str()) {
+            problems.push(
+                Said::new("一个应用只能接一个外部程序的文件夹", "an application is given one external program's folder at most").with(&named),
+            );
+        }
+        if !full_path(&runner.home) {
+            problems.push(
+                Said::new("外部程序的文件夹要写完整路径", "an external program's folder is named by its full path").with(&named),
+            );
+        }
+        if let Some(first) = plan.runners[..at].iter().find(|earlier| same_copy(&earlier.home, &runner.home)) {
+            problems.push(copy_taken(&first.instance, &runner.instance, &runner.home));
+        }
+    }
+    problems
+}
+
+/// Whether `text` is a full path on Windows: `X:\…` (or `X:/…`), or a network or device path.
+fn full_path(text: &str) -> bool {
+    drive_absolute(text) || network_or_device(text)
 }
 
 #[cfg(test)]
@@ -496,6 +626,7 @@ mod tests {
             touch_backend: HANDSET_TOUCH_DEFAULT.to_owned(),
             capture_backend: HANDSET_CAPTURE_DEFAULT.to_owned(),
             device_key: key.to_owned(),
+            standby_package: None,
         };
         let with = |handsets: Vec<PlanHandset>| Plan { handsets, ..plan(GOOD) };
         // Two phones beside the emulators, each named by its own key: fine.
@@ -532,5 +663,85 @@ mod tests {
         let problems = plan_problems(&alone, &games());
         assert_eq!(problems.len(), 1);
         assert!(problems[0].en.contains("start after install"), "{}", problems[0]);
+    }
+
+    #[test]
+    fn a_plan_gives_an_application_the_folder_of_its_external_program() {
+        // Paths of a machine that is no one's: the rules read their text alone.
+        let text = GOOD.replace(
+            "\"options\"",
+            r#""runners": [
+            {"instance": "azurlane-5", "home": "X:\\Programs\\MAA"},
+            {"instance": "日服号", "home": "\\\\server\\share\\MAA-2"}
+        ],
+        "options""#,
+        );
+        let good = plan(&text);
+        assert_eq!(plan_problems(&good, &games()), Vec::<Said>::new());
+        assert_eq!(good.runners[0], PlanRunner { instance: "azurlane-5".to_owned(), home: r"X:\Programs\MAA".to_owned() });
+        // Written back, a plan without runners says nothing of them, and one with them reads again the same.
+        assert!(!serde_json::to_string(&plan(GOOD)).expect("json").contains("runners"));
+        let again: Plan = serde_json::from_str(&serde_json::to_string(&good).expect("json")).expect("a plan");
+        assert_eq!(again, good);
+        let runner = |instance: &str, home: &str| PlanRunner { instance: instance.to_owned(), home: home.to_owned() };
+        let with = |runners: Vec<PlanRunner>| Plan { runners, ..plan(GOOD) };
+        let broken = [
+            // An application the plan does not have, one given two folders, a folder that is no full path.
+            vec![runner("arknights-1", r"X:\MAA")],
+            vec![runner("azurlane-5", r"X:\MAA"), runner("azurlane-5", r"X:\MAA-2")],
+            vec![runner("azurlane-5", r"Programs\MAA")],
+            vec![runner("azurlane-5", "")],
+        ];
+        for runners in broken {
+            let named = format!("{runners:?}");
+            assert!(!plan_problems(&with(runners), &games()).is_empty(), "{named}");
+        }
+    }
+
+    #[test]
+    fn two_applications_naming_one_copy_are_refused_before_anything_is_written() {
+        let runner = |instance: &str, home: &str| PlanRunner { instance: instance.to_owned(), home: home.to_owned() };
+        let with = |runners: Vec<PlanRunner>| Plan { runners, ..plan(GOOD) };
+        // The same folder however it is spelled, and a folder inside the other's: one copy.
+        for (first, second) in [
+            (r"X:\Programs\MAA", r"X:\Programs\MAA"),
+            (r"X:\Programs\MAA", r"x:/programs/maa/"),
+            (r"\\?\X:\Programs\MAA", r"X:\Programs\MAA"),
+            (r"X:\Programs\MAA", r"X:\Programs\MAA\copy"),
+            (r"X:\Programs\MAA\copy", r"X:\Programs"),
+        ] {
+            assert!(same_copy(first, second), "{first} {second}");
+            let refused = runner_problems(&with(vec![runner("azurlane-5", first), runner("日服号", second)]));
+            assert_eq!(refused.len(), 1, "{first} {second}: {refused:?}");
+            assert!(refused[0].en.contains("one copy serves one application"), "{}", refused[0]);
+            assert!(refused[0].en.contains("Put another copy of MAA in another folder for \"日服号\""), "{}", refused[0]);
+            assert!(refused[0].zh.contains("给「日服号」另放一份 MAA"), "{}", refused[0]);
+        }
+        // Folders side by side, and one whose name only begins like the other's: two copies.
+        for (first, second) in [(r"X:\Programs\MAA", r"X:\Programs\MAA-2"), (r"X:\MAA", r"Y:\MAA"), (r"X:\Programs\MAA", r"X:\Programs\MAAX")] {
+            assert!(!same_copy(first, second), "{first} {second}");
+            assert_eq!(runner_problems(&with(vec![runner("azurlane-5", first), runner("日服号", second)])), Vec::<Said>::new());
+        }
+    }
+
+    #[test]
+    fn a_standby_package_is_named_by_its_id() {
+        let mut chosen = plan(GOOD);
+        chosen.instances[0].standby_package = Some("azurlane.standby.dock".to_owned());
+        assert_eq!(plan_problems(&chosen, &games()), Vec::<Said>::new());
+        // None is not enabled, and a plan without it says nothing of it.
+        assert!(!serde_json::to_string(&plan(GOOD)).expect("json").contains("standby_package"));
+        let again: Plan = serde_json::from_str(&serde_json::to_string(&chosen).expect("json")).expect("a plan");
+        assert_eq!(again, chosen);
+        let long = "a".repeat(STANDBY_PACKAGE_BYTES + 1);
+        for bad in ["", " padded", r"X:\packs\standby", "packs/standby", long.as_str()] {
+            assert!(standby_problem(bad).is_some(), "{bad:?}");
+            let mut broken = plan(GOOD);
+            broken.instances[1].standby_package = Some(bad.to_owned());
+            let refused = plan_problems(&broken, &games());
+            assert_eq!(refused.len(), 1, "{bad:?}");
+            assert!(refused[0].en.contains("日服号"), "{}", refused[0]);
+        }
+        assert_eq!(standby_problem(&"a".repeat(STANDBY_PACKAGE_BYTES)), None);
     }
 }

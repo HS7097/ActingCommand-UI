@@ -202,6 +202,43 @@ pub struct Labels {
     pub accounts_duplicate: &'static str,
     pub accounts_choose: &'static str,
     pub accounts_backend: &'static str,
+    /// An application's optional external program (MAA): the page's note, once, then each row's
+    /// head, its picker and the picker's title (with the application's name), the folder let go
+    /// of, and none given.
+    pub maa_note: &'static str,
+    pub maa_head: &'static str,
+    pub maa_pick: &'static str,
+    pub maa_dialog_title: &'static str,
+    pub maa_clear: &'static str,
+    pub maa_none: &'static str,
+    /// What the set's Lab said of the folder: its game not chosen yet, the Lab being laid, the look
+    /// under way, the program found (its kind, its version), its version not read, a version
+    /// outside its host's, the copy no one else's, the copy another application of the page names
+    /// (that one's name), the declaration's word on the adb server, a Lab that cannot look (what it
+    /// lacks), a look that failed (why); a row's problem as the page lists it (the application,
+    /// what); a look not done yet.
+    pub maa_no_game: &'static str,
+    pub maa_laying: &'static str,
+    pub maa_looking: &'static str,
+    pub maa_seen: &'static str,
+    pub maa_version_unread: &'static str,
+    pub maa_out_of_range: &'static str,
+    pub maa_free: &'static str,
+    pub maa_taken_here: &'static str,
+    pub maa_adb: &'static str,
+    pub maa_unable: &'static str,
+    pub maa_failed: &'static str,
+    pub maa_problem_line: &'static str,
+    pub maa_wait: &'static str,
+    /// An application's optional standby package: the row's head, the choice of none, and the
+    /// line for a game whose package registers none.
+    pub standby_head: &'static str,
+    pub standby_off: &'static str,
+    pub standby_none: &'static str,
+    /// The confirm page's key and line for each application: its name, its external program, its
+    /// standby package.
+    pub extras_head: &'static str,
+    pub extras_line: &'static str,
 
     // 9 Options.
     pub opt_desktop: &'static str,
@@ -267,13 +304,18 @@ pub struct Labels {
     pub confirm_note: &'static str,
 
     // 11 Install, in the order the install runs them (`Step::ALL`).
-    pub install_steps: [&'static str; 16],
+    pub install_steps: [&'static str; 17],
     pub install_skipped: &'static str,
     pub install_pre: &'static str,
 
     // 12 Finish.
     /// The phones' instances bound, and what they do today.
     pub finish_phones: &'static str,
+    /// Each application's external program and standby package, as the install wrote them (the
+    /// lines, each `extras_line`).
+    pub finish_extras: &'static str,
+    /// The files their registrations kept: the settings as they were before each.
+    pub finish_runner_backups: &'static str,
     pub finish_paused: &'static str,
     pub finish_running: &'static str,
     pub finish_installed: &'static str,
@@ -503,6 +545,30 @@ pub const ZH: Labels = Labels {
     accounts_duplicate: "有两个应用用了同一个名字，请改成不同的。",
     accounts_choose: "请给每个应用选好游戏和区服。",
     accounts_backend: "{} 的触控方式和截图方式配不上：{}。",
+    maa_note: "每个应用还可以接一个外部程序（可选），不接也照常调度。已经在这台电脑上放好 MAA 的话，只要指出它自己的文件夹；一个文件夹里的这一份只能给一个应用用。向导不下载任何东西。",
+    maa_head: "外部程序（可选）",
+    maa_pick: "MAA 所在的文件夹…",
+    maa_dialog_title: "选择「{}」要用的 MAA 所在的文件夹",
+    maa_clear: "清除",
+    maa_none: "没有选",
+    maa_no_game: "先给这个应用选游戏：用哪个宿主查看 MAA 文件夹，要看是哪个游戏。",
+    maa_laying: "正在把 Lab 铺进安装位置，好查看这个文件夹……",
+    maa_looking: "正在查看这个文件夹……",
+    maa_seen: "认出来了：{}，版本 {}",
+    maa_version_unread: "读不出",
+    maa_out_of_range: "（不在它的宿主支持的版本里，照样可以装）",
+    maa_free: "这份 MAA 没有别的应用在用。",
+    maa_taken_here: "这份 MAA 和「{}」选的是同一份（同一个文件夹，或一个在另一个里面）：一份只能给一个应用用。另放一份 MAA 到别的文件夹，再选那个文件夹。",
+    maa_adb: "关于这台电脑的 adb 服务，它的宿主说：{}",
+    maa_unable: "这个安装集里的 Lab 查看不了外部程序的文件夹，它缺：{}",
+    maa_failed: "查看不了这个文件夹：{}",
+    maa_problem_line: "「{}」的 MAA 文件夹：{}",
+    maa_wait: "还在查看 MAA 文件夹，查完才能继续。",
+    standby_head: "待机包（可选）",
+    standby_off: "不启用",
+    standby_none: "这个游戏的包里还没有登记待机包",
+    extras_head: "外部程序和待机包",
+    extras_line: "{}：外部程序 {}；待机包 {}",
 
     opt_desktop: "在桌面放「ActingCommand 监控台」快捷方式",
     opt_start_menu: "在开始菜单放快捷方式",
@@ -567,6 +633,7 @@ pub const ZH: Labels = Labels {
         "写入设置",
         "绑定手机",
         "检查设置",
+        "放好宿主，给应用接上 MAA",
         "登记这次安装",
         "写入监控台设置",
         "建立快捷方式",
@@ -580,6 +647,8 @@ pub const ZH: Labels = Labels {
     install_pre: "正在做写入前的最后检查：再核一遍安装文件、模拟器和安装位置……",
 
     finish_phones: "手机实例已绑定：{}。它们能连接、能看画面；跑任务要等后续版本。",
+    finish_extras: "各应用的外部程序和待机包：\n{}",
+    finish_runner_backups: "登记外部程序之前的设置留底在：{}（向导不删除）",
     finish_paused: "ActingCommand 已装到 {}，正在运行，所有应用都先暂停着。",
     finish_running: "ActingCommand 已装到 {}，正在运行。",
     finish_installed: "ActingCommand 已装到 {}。打开监控台后按「启动」即可运行。",
@@ -777,6 +846,30 @@ pub const EN: Labels = Labels {
     accounts_duplicate: "Two applications have the same name. Give them different names.",
     accounts_choose: "Choose a game and server for every application.",
     accounts_backend: "The touch and capture methods of {} do not go together: {}.",
+    maa_note: "Each application may also use an external program (optional); scheduling works without one. If MAA is already in place on this computer, give only its own folder; the copy in one folder serves one application only. The wizard downloads nothing.",
+    maa_head: "External program (optional)",
+    maa_pick: "MAA's folder…",
+    maa_dialog_title: "Choose the folder of the MAA \"{}\" is to use",
+    maa_clear: "Clear",
+    maa_none: "None chosen",
+    maa_no_game: "Choose this application's game first: which host looks at the MAA folder depends on the game.",
+    maa_laying: "Laying the Lab into the install folder to look at this folder…",
+    maa_looking: "Looking at this folder…",
+    maa_seen: "Recognised: {}, version {}",
+    maa_version_unread: "not read",
+    maa_out_of_range: " (not among the versions its host serves; it can be installed all the same)",
+    maa_free: "No other application uses this copy of MAA.",
+    maa_taken_here: "This copy of MAA is the one \"{}\" names (the same folder, or one inside the other): one copy serves one application. Put another copy of MAA in another folder and name that one.",
+    maa_adb: "Of this computer's adb server, its host says: {}",
+    maa_unable: "This install set's Lab cannot look at an external program's folder; it lacks: {}",
+    maa_failed: "This folder could not be looked at: {}",
+    maa_problem_line: "MAA folder of \"{}\": {}",
+    maa_wait: "Still looking at an MAA folder; wait until it is done.",
+    standby_head: "Standby package (optional)",
+    standby_off: "Not enabled",
+    standby_none: "This game's package registers no standby package yet",
+    extras_head: "External programs and standby packages",
+    extras_line: "{}: external program {}; standby package {}",
 
     opt_desktop: "Put an \"ActingCommand Console\" shortcut on the desktop",
     opt_start_menu: "Add it to the Start menu",
@@ -841,6 +934,7 @@ pub const EN: Labels = Labels {
         "Write settings",
         "Bind the phones",
         "Check settings",
+        "Place the hosts and attach MAA",
         "Register this installation",
         "Write console settings",
         "Create shortcuts",
@@ -854,6 +948,8 @@ pub const EN: Labels = Labels {
     install_pre: "Running the last checks before anything is written: the setup files, the emulators and the folder…",
 
     finish_phones: "The phone instances are bound: {}. They connect and show their screens; running tasks comes in a later version.",
+    finish_extras: "Each application's external program and standby package:\n{}",
+    finish_runner_backups: "The settings as they were before each external runner was registered are kept in: {} (the wizard deletes nothing)",
     finish_paused: "ActingCommand is installed in {} and running, with every application paused for now.",
     finish_running: "ActingCommand is installed in {} and running.",
     finish_installed: "ActingCommand is installed in {}. Open the console and press Start to run it.",
