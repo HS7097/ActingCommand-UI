@@ -1248,6 +1248,17 @@ fn notice_short(labels: &Labels, notice: &RuntimeNotice) -> &'static str {
         RuntimeNotice::GateNewsLost => labels.notice_gate_news_lost,
         RuntimeNotice::GateNotStanding { .. } => labels.notice_gate_not_standing,
         RuntimeNotice::GateServerUnready { .. } => labels.notice_gate_server_unready,
+        RuntimeNotice::GateClosesCounted => labels.notice_gate_closes_counted,
+        RuntimeNotice::GateServerLeft { .. } => labels.notice_gate_server_left,
+        RuntimeNotice::GateStepUntold { .. } => labels.notice_gate_step_untold,
+        RuntimeNotice::CapacityGateClosed { .. } => labels.notice_capacity_closed,
+        RuntimeNotice::CapacityGateOpened => labels.notice_capacity_opened,
+        RuntimeNotice::DeviceWatchRecovered => labels.notice_watch_recovered,
+        RuntimeNotice::DeviceWatchLinesSkipped => labels.notice_watch_lines_skipped,
+        RuntimeNotice::CalibrationRefined => labels.notice_calibration_refined,
+        RuntimeNotice::CalibrationRefinementRefused { .. } => {
+            labels.notice_calibration_refinement_refused
+        }
     }
 }
 
@@ -1383,6 +1394,33 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
         RuntimeNotice::GateServerUnready { .. } => {
             (labels.notice_gate_server_unready_detail, None)
         }
+        RuntimeNotice::GateClosesCounted => (labels.notice_gate_closes_counted_detail, None),
+        RuntimeNotice::GateServerLeft { trouble } => {
+            let detail = match trouble.as_deref() {
+                Some("elsewhere_close_refused") => labels.notice_gate_server_left_refused_detail,
+                Some("elsewhere_untold") => labels.notice_gate_server_left_untold_detail,
+                _ => labels.notice_gate_server_left_detail,
+            };
+            (detail, None)
+        }
+        RuntimeNotice::GateStepUntold { trouble } => {
+            let detail = match trouble.as_deref() {
+                Some("job_unnamed") => labels.notice_gate_step_unnamed_detail,
+                Some("job_unseen") => labels.notice_gate_step_unseen_detail,
+                _ => labels.notice_gate_step_untold_detail,
+            };
+            (detail, None)
+        }
+        RuntimeNotice::CapacityGateClosed { .. } => (labels.notice_capacity_closed_detail, None),
+        RuntimeNotice::CapacityGateOpened => (labels.notice_capacity_opened_detail, None),
+        RuntimeNotice::DeviceWatchRecovered => (labels.notice_watch_recovered_detail, None),
+        RuntimeNotice::DeviceWatchLinesSkipped => {
+            (labels.notice_watch_lines_skipped_detail, None)
+        }
+        RuntimeNotice::CalibrationRefined => (labels.notice_calibration_refined_detail, None),
+        RuntimeNotice::CalibrationRefinementRefused { .. } => {
+            (labels.notice_calibration_refinement_refused_detail, None)
+        }
     };
     let mut lines = vec![field(labels, "pause_outcome", detail.to_owned(), notice.code())];
     // A switch that keeps failing (Runtime 0.12.147) names the step its latest failure was at.
@@ -1438,21 +1476,52 @@ fn notice_lines(labels: &Labels, notice: &RuntimeNotice) -> Vec<FieldLine> {
     // Runtime 0.12.197: why the adb gate turned a program away, and what it wanted; what keeps the
     // gate from its port, or its server from its own.
     if let RuntimeNotice::GateProgramRefused { refusal: Some(refusal), .. }
-    | RuntimeNotice::GateRefusalsCounted { refusal: Some(refusal) }
-    | RuntimeNotice::GateRefusalsObserved { refusal: Some(refusal) } = notice
+    | RuntimeNotice::GateRefusalsCounted { refusal: Some(refusal), .. }
+    | RuntimeNotice::GateRefusalsObserved { refusal: Some(refusal), .. } = notice
     {
         let words = labels.gate_refusal(refusal).to_owned();
         lines.push(field(labels, "adb_gate_refusal", words, refusal.clone()));
+    }
+    // Runtime 0.12.198: of a program an external step started, what it asked beyond the device the
+    // step lends it, in the adb guard's words.
+    if let RuntimeNotice::GateProgramRefused { beyond_lent: Some(beyond), .. }
+    | RuntimeNotice::GateRefusalsCounted { beyond_lent: Some(beyond), .. }
+    | RuntimeNotice::GateRefusalsObserved { beyond_lent: Some(beyond), .. } = notice
+    {
+        let words = labels.adb_refusal(beyond).to_owned();
+        lines.push(field(labels, "beyond_lent", words, beyond.clone()));
     }
     if let RuntimeNotice::GateProgramRefused { request: Some(request), .. } = notice {
         let words = labels.gate_request(request).to_owned();
         lines.push(field(labels, "adb_request", words, request.clone()));
     }
     if let RuntimeNotice::GateNotStanding { trouble: Some(trouble) }
-    | RuntimeNotice::GateServerUnready { trouble: Some(trouble) } = notice
+    | RuntimeNotice::GateServerUnready { trouble: Some(trouble) }
+    | RuntimeNotice::GateServerLeft { trouble: Some(trouble) }
+    | RuntimeNotice::GateStepUntold { trouble: Some(trouble) } = notice
     {
         let words = labels.gate_trouble(trouble).to_owned();
         lines.push(field(labels, "adb_gate_trouble", words, trouble.clone()));
+    }
+    // Runtime 0.12.198: what the volume that closed the disk capacity gate is used for; why a
+    // refined factor of a display calibration did not hold, and why the target that kept its page
+    // from being recognised did.
+    if let RuntimeNotice::CapacityGateClosed { purposes } = notice {
+        if !purposes.is_empty() {
+            let words: Vec<&str> = purposes.iter().map(|word| labels.capacity_purpose(word)).collect();
+            let shown = words.join(labels.tasks_also_join);
+            lines.push(field(labels, "capacity_purposes", shown, purposes.join(", ")));
+        }
+    }
+    if let RuntimeNotice::CalibrationRefinementRefused { problem, unmet } = notice {
+        if let Some(problem) = problem {
+            let words = labels.display_problem(problem).to_owned();
+            lines.push(field(labels, "display_problem", words, problem.clone()));
+        }
+        if let Some(unmet) = unmet {
+            let words = labels.unmet_target_problem(unmet).to_owned();
+            lines.push(field(labels, "unmet_target_problem", words, unmet.clone()));
+        }
     }
     if let Some(code) = cause {
         let words = outcome_short(labels, code).unwrap_or_else(|| code.to_owned());
@@ -1495,6 +1564,8 @@ fn gate_refused_lines(
         AllowWay::ReinstallTools => labels.gate_way_reinstall,
         AllowWay::Never => labels.gate_way_never,
         AllowWay::NothingToDo => labels.gate_way_nothing,
+        AllowWay::ChangeTheStep => labels.gate_way_change_step,
+        AllowWay::StepUntold => labels.gate_way_step_untold,
         AllowWay::NoAdvice => labels.gate_way_no_advice,
     };
     vec![

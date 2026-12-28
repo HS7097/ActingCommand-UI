@@ -11,7 +11,12 @@
 //!   port, 5037, which is the default: the Runtime then keeps no gate and records nothing of one
 //!   (`contracts/runtime-config.md:2627-2629, 2770-2771`); an empty list where an earlier start
 //!   recorded one. Read out of the same fact snapshot as the settings, by its key
-//!   ([`read`]); a row that does not read makes the whole fact not read, said in the log.
+//!   ([`read`]); a row that does not read makes the whole fact not read, said in the log. Since
+//!   Runtime 0.12.198 (75bcaa34 `contracts/runtime-fact-store.md:893-911`) the first row also says
+//!   what stands on other ports than adb's own that the gate left ([`LeftServers`]), whose server it
+//!   ended last on another port ([`ClosedElsewhere`]) and the installation's own adb running on
+//!   other ports ([`ProtectedElsewhere`]); a refused program of an external step's row, what it
+//!   asked beyond the device it is lent.
 //! - **Who a refusal was.** The record of a program's first refusal (`adb_gate_program_refused`, a
 //!   warning) keeps in its public projection only its code, its level and the words `adb_gate_refusal`
 //!   and `adb_request` (contract `outcome.rs:933-939`, `outcome/keys.rs:1176-1181`); who it was is
@@ -51,6 +56,11 @@ pub const REFUSAL_NO_PROTECTED_ADB: &str = "no_protected_adb";
 pub const REFUSAL_THE_SERVER: &str = "the_server";
 pub const REFUSAL_NOT_LISTED: &str = "not_listed";
 pub const REFUSAL_UNTOLD: &str = "untold";
+/// Runtime 0.12.198 (75bcaa34 adb-gate-link `codes.rs:72-77`): a program an external step started
+/// asked for something else than the one device the step lends it; a program of such a step asked
+/// while no Runtime says which device the step lends.
+pub const REFUSAL_EXTERNAL_STEP: &str = "external_step";
+pub const REFUSAL_EXTERNAL_STEP_UNTOLD: &str = "external_step_untold";
 
 /// Two members both kinds of row have.
 const REFUSED_REQUESTS: &str = "refused_requests";
@@ -105,9 +115,54 @@ pub struct GateStands {
     /// The gate judged requests its full table has no row for, so the counts may be more than
     /// they say. Absent is false.
     pub counts_incomplete: bool,
-    /// How many other adb servers it ended on adb's own port, and when last.
+    /// How many other adb servers it ended, and when last: on adb's own port, and since Runtime
+    /// 0.12.198 other programs' on other ports too.
     pub closed_servers: Option<i64>,
     pub last_closed_at_unix_ms: Option<u64>,
+    /// Runtime 0.12.198: what stands on other ports than adb's own that the gate left. Absent from
+    /// a Runtime before it.
+    pub left: Option<LeftServers>,
+    /// Runtime 0.12.198, only where there is one: the program whose adb server the gate ended last
+    /// on another port than adb's own.
+    pub closed_elsewhere: Option<ClosedElsewhere>,
+    /// Runtime 0.12.198, only where there is one: servers of the installation's own adb on other
+    /// ports than the configured one, which nothing ends.
+    pub protected_elsewhere: Option<ProtectedElsewhere>,
+}
+
+/// Runtime 0.12.198 (`left_servers`, 75bcaa34 `contracts/runtime-fact-store.md:893-897`): how many
+/// adb servers of other programs, or what may be one, stand on other ports than adb's own that the
+/// gate did not end; of one of them, another program's for sure first, why it was left (a word of
+/// `adb_gate_trouble`: `elsewhere_close_refused`, `elsewhere_untold`), the full path of its program
+/// and its port, each absent where it is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftServers {
+    pub count: i64,
+    pub trouble: Option<String>,
+    pub program: Option<String>,
+    pub port: Option<i64>,
+}
+
+/// Runtime 0.12.198 (`closed_elsewhere_*`, `contracts/runtime-fact-store.md:898-901`): of the
+/// program whose adb server the gate ended last on another port than adb's own, the full path of
+/// its adb, how many of its servers it ended there since it began, and the last one's port and
+/// time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedElsewhere {
+    pub program: Option<String>,
+    pub servers: Option<i64>,
+    pub port: Option<i64>,
+    pub at_unix_ms: Option<u64>,
+}
+
+/// Runtime 0.12.198 (`protected_elsewhere*`, `contracts/runtime-fact-store.md:901-903`): how many
+/// servers of the installation's own adb run on other ports than the configured one, which nothing
+/// ends, and the port and process of one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtectedElsewhere {
+    pub count: i64,
+    pub port: Option<i64>,
+    pub process_id: Option<i64>,
 }
 
 /// Who has one of the gate's places, adb's own port (`stand`) or the server's (`server`).
@@ -133,6 +188,9 @@ pub struct RefusedProgram {
     pub refusal: String,
     /// What it asked the last time, a word of `adb_request`.
     pub request: Option<String>,
+    /// Runtime 0.12.198: of a program an external step started, what it asked beyond the one
+    /// device the step lends it, a word of `adb_refusal` (`contracts/runtime-fact-store.md:909-910`).
+    pub beyond_lent: Option<String>,
     pub first_refused_at_unix_ms: Option<u64>,
     pub last_refused_at_unix_ms: Option<u64>,
     /// How often.
@@ -185,7 +243,51 @@ fn stands_of(row: &Row) -> Result<GateStands, String> {
         counts_incomplete: flag(row, "counts_incomplete")?.unwrap_or(false),
         closed_servers: number(row, "closed_servers")?,
         last_closed_at_unix_ms: time(row, "last_closed_at_unix_ms")?,
+        left: left_of(row)?,
+        closed_elsewhere: closed_elsewhere_of(row)?,
+        protected_elsewhere: protected_elsewhere_of(row)?,
     })
+}
+
+/// Runtime 0.12.198: `left_servers` and the left one it names, as the runtime host writes them
+/// (`standing_row`, runtime-host `host/adb_gate.rs:974-1070` at 75bcaa34); none without the count.
+fn left_of(row: &Row) -> Result<Option<LeftServers>, String> {
+    let Some(count) = number(row, "left_servers")? else {
+        return Ok(None);
+    };
+    Ok(Some(LeftServers {
+        count,
+        trouble: text(row, "left_server_trouble")?,
+        program: text(row, "left_server_program")?,
+        port: number(row, "left_server_port")?,
+    }))
+}
+
+/// Runtime 0.12.198: the `closed_elsewhere_` members, none where the row has none of them.
+fn closed_elsewhere_of(row: &Row) -> Result<Option<ClosedElsewhere>, String> {
+    let closed = ClosedElsewhere {
+        program: text(row, "closed_elsewhere_program")?,
+        servers: number(row, "closed_elsewhere_servers")?,
+        port: number(row, "closed_elsewhere_port")?,
+        at_unix_ms: time(row, "closed_elsewhere_at_unix_ms")?,
+    };
+    let none = closed.program.is_none()
+        && closed.servers.is_none()
+        && closed.port.is_none()
+        && closed.at_unix_ms.is_none();
+    Ok((!none).then_some(closed))
+}
+
+/// Runtime 0.12.198: `protected_elsewhere` and the one it names; none without the count.
+fn protected_elsewhere_of(row: &Row) -> Result<Option<ProtectedElsewhere>, String> {
+    let Some(count) = number(row, "protected_elsewhere")? else {
+        return Ok(None);
+    };
+    Ok(Some(ProtectedElsewhere {
+        count,
+        port: number(row, "protected_elsewhere_port")?,
+        process_id: number(row, "protected_elsewhere_process_id")?,
+    }))
 }
 
 fn refused_of(row: &Row) -> Result<RefusedProgram, String> {
@@ -194,6 +296,7 @@ fn refused_of(row: &Row) -> Result<RefusedProgram, String> {
         sha256: text(row, "sha256")?,
         refusal: required(text(row, "refusal"), "refusal")?,
         request: text(row, "request")?,
+        beyond_lent: text(row, "adb_refusal")?,
         first_refused_at_unix_ms: time(row, "first_refused_at_unix_ms")?,
         last_refused_at_unix_ms: time(row, LAST_REFUSED_AT)?,
         refused_requests: number(row, REFUSED_REQUESTS)?,
@@ -349,6 +452,15 @@ pub enum AllowWay {
     Never,
     /// `the_server`, `untold`: nothing to do, unless a program meant to pass does not.
     NothingToDo,
+    /// `external_step` (Runtime 0.12.198): a program an external step started asked for something
+    /// else than the one device the step lends it. Nothing lets that through, the installation's
+    /// adb included: where its work needs it, the program or its adapter is to change (75bcaa34
+    /// `contracts/outcome-codes/adb-gate-link.json`, `adb_gate_program_refused`'s handling).
+    ChangeTheStep,
+    /// `external_step_untold` (Runtime 0.12.198): such a program asked while no Runtime told the gate
+    /// which device its step lends; the records of the gate not standing and of the step it was not
+    /// told of, of the same time, say why. The Runtime tells a gate that comes back within a second.
+    StepUntold,
     /// `no_request`, a word this console has no way for, or none: no advice; the gate's own log has
     /// more.
     NoAdvice,
@@ -362,6 +474,8 @@ pub fn allow_way(refusal: Option<&str>, developer: bool) -> AllowWay {
         Some(REFUSAL_NO_PROTECTED_ADB) => AllowWay::ReinstallTools,
         Some(REFUSAL_WHOLE_SERVER) => AllowWay::Never,
         Some(REFUSAL_THE_SERVER | REFUSAL_UNTOLD) => AllowWay::NothingToDo,
+        Some(REFUSAL_EXTERNAL_STEP) => AllowWay::ChangeTheStep,
+        Some(REFUSAL_EXTERNAL_STEP_UNTOLD) => AllowWay::StepUntold,
         Some(_) | None => AllowWay::NoAdvice,
     }
 }
@@ -577,8 +691,8 @@ mod tests {
 
     use super::{
         allow_read, allow_way, entry_of, listed, read, standing, whom, with_added, without,
-        AllowEntry, AllowNotSent, AllowRead, AllowWay, GateMode, GateRead, Place, RefusedProgram,
-        Standing, Whom, FACT_KEY,
+        AllowEntry, AllowNotSent, AllowRead, AllowWay, ClosedElsewhere, GateMode, GateRead,
+        LeftServers, Place, ProtectedElsewhere, RefusedProgram, Standing, Whom, FACT_KEY,
     };
     use crate::workbench::ConfigEdit;
 
@@ -660,6 +774,7 @@ mod tests {
             sha256: program.map(|_| format!("sha256:{}", digest("ab"))),
             refusal: refusal.to_owned(),
             request: Some("looks_at_devices".to_owned()),
+            beyond_lent: None,
             first_refused_at_unix_ms: Some(first),
             last_refused_at_unix_ms: Some(first + 500),
             refused_requests: Some(3),
@@ -818,7 +933,10 @@ mod tests {
 
     /// What lets a refused program through goes by its reason: the installation's adb for another
     /// adb, the list for a program that is no adb (behind the developer declaration, which the
-    /// words say), the Tools again for a missing adb, nothing for a request on the whole server.
+    /// words say), the Tools again for a missing adb, nothing for a request on the whole server;
+    /// since Runtime 0.12.198, for a program of an external step, its program or adapter changed when
+    /// it asked beyond the device it is lent, and the records of the same time when the gate was not
+    /// told of its step.
     #[test]
     fn the_way_through_goes_by_the_reason() {
         for (refusal, developer, way) in [
@@ -829,11 +947,93 @@ mod tests {
             (Some("whole_server"), true, AllowWay::Never),
             (Some("the_server"), false, AllowWay::NothingToDo),
             (Some("untold"), false, AllowWay::NothingToDo),
+            (Some("external_step"), true, AllowWay::ChangeTheStep),
+            (Some("external_step_untold"), false, AllowWay::StepUntold),
             (Some("no_request"), false, AllowWay::NoAdvice),
             (Some("a_later_word"), false, AllowWay::NoAdvice),
             (None, true, AllowWay::NoAdvice),
         ] {
             assert_eq!(allow_way(refusal, developer), way, "{refusal:?}");
+        }
+    }
+
+    /// Runtime 0.12.198: the first row says what stands on other ports that the gate left, whose
+    /// server it ended last on another port, and the installation's own adb running elsewhere; a
+    /// program of an external step's row says what it asked beyond the device it is lent. A row of
+    /// a Runtime before it has none of them, and one that names no server ended elsewhere and no
+    /// installation's adb elsewhere has neither.
+    #[test]
+    fn the_first_row_says_what_stands_on_other_ports() {
+        let mut first = answering();
+        for (name, value) in [
+            ("left_servers", FactScalar::Integer(2)),
+            ("left_server_trouble", word("elsewhere_close_refused")),
+            ("left_server_program", word(OTHER)),
+            ("left_server_port", FactScalar::Integer(5_555)),
+            ("closed_elsewhere_program", word(SPEAKER)),
+            ("closed_elsewhere_servers", FactScalar::Integer(4)),
+            ("closed_elsewhere_port", FactScalar::Integer(5_557)),
+            ("closed_elsewhere_at_unix_ms", FactScalar::TimestampMs(3_000)),
+            ("protected_elsewhere", FactScalar::Integer(1)),
+            ("protected_elsewhere_port", FactScalar::Integer(5_039)),
+            ("protected_elsewhere_process_id", FactScalar::Integer(4_500)),
+        ] {
+            first.insert(name.to_owned(), value);
+        }
+        let mut stepped = refused_row(None, "external_step", 7_000);
+        stepped.insert("adb_refusal".to_owned(), word("device_not_lent"));
+        let GateRead::Read(fact) = read(&[record(vec![first, stepped])]) else {
+            panic!("the fact reads");
+        };
+        let stands = &fact.stands;
+        assert_eq!(
+            stands.left,
+            Some(LeftServers {
+                count: 2,
+                trouble: Some("elsewhere_close_refused".to_owned()),
+                program: Some(OTHER.to_owned()),
+                port: Some(5_555),
+            })
+        );
+        assert_eq!(
+            stands.closed_elsewhere,
+            Some(ClosedElsewhere {
+                program: Some(SPEAKER.to_owned()),
+                servers: Some(4),
+                port: Some(5_557),
+                at_unix_ms: Some(3_000),
+            })
+        );
+        assert_eq!(
+            stands.protected_elsewhere,
+            Some(ProtectedElsewhere { count: 1, port: Some(5_039), process_id: Some(4_500) })
+        );
+        assert_eq!(fact.refused[0].beyond_lent.as_deref(), Some("device_not_lent"));
+        assert_eq!(entry_of(&fact.refused[0]), None);
+
+        // As the Runtime writes it with nothing on other ports: the count alone.
+        let mut quiet = answering();
+        quiet.insert("left_servers".to_owned(), FactScalar::Integer(0));
+        let GateRead::Read(fact) = read(&[record(vec![quiet])]) else {
+            panic!("the fact reads");
+        };
+        let left = LeftServers { count: 0, trouble: None, program: None, port: None };
+        assert_eq!(fact.stands.left, Some(left));
+        assert_eq!((fact.stands.closed_elsewhere, fact.stands.protected_elsewhere), (None, None));
+
+        // A Runtime of 0.12.197 writes none of them.
+        let GateRead::Read(fact) = read(&[record(vec![answering()])]) else {
+            panic!("the fact reads");
+        };
+        assert_eq!(fact.stands.left, None);
+        assert!(fact.refused.is_empty());
+
+        // A member of the wrong type makes the fact not read, as any other.
+        let mut wrong = answering();
+        wrong.insert("left_servers".to_owned(), word("two"));
+        match read(&[record(vec![wrong])]) {
+            GateRead::Unread(why) => assert!(why.contains("left_servers is no integer"), "{why}"),
+            other => panic!("not read: {other:?}"),
         }
     }
 

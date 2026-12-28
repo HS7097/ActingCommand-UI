@@ -45,7 +45,8 @@ use acui_source::workbench::goals::{
     ORDER_SEARCH_FROM, VALUE_BYTES,
 };
 use acui_source::workbench::adb_gate::{
-    self, AllowRead, GateMode, GateRead, Place as GatePlace, RefusedProgram, Standing, ADB_OWN_PORT,
+    self, AllowRead, ClosedElsewhere, GateMode, GateRead, LeftServers, Place as GatePlace,
+    ProtectedElsewhere, RefusedProgram, Standing, ADB_OWN_PORT,
 };
 use acui_source::workbench::inventory::{self, Amount, Booked, PoolBookStop, ResourceRow};
 use acui_source::workbench::pack::{PackSource, PackState};
@@ -2792,11 +2793,70 @@ fn gate_status(ui: &Ui, labels: &Labels, gate: &GateView) -> (String, bool) {
                 }
                 lines.push(line);
             }
+            // Runtime 0.12.198: what the gate did, and did not do, on other ports than adb's own.
+            if let Some(closed) = &stands.closed_elsewhere {
+                lines.push(closed_elsewhere_words(labels, closed));
+            }
+            let left = stands.left.as_ref().filter(|left| left.count > 0);
+            if let Some(left) = left {
+                lines.push(left_words(labels, left));
+            }
+            if let Some(protected) = &stands.protected_elsewhere {
+                lines.push(protected_elsewhere_words(labels, protected));
+            }
             let trouble = matches!(stands.stand, GatePlace::Trouble { .. })
-                || matches!(stands.server, Some(GatePlace::Trouble { .. }));
+                || matches!(stands.server, Some(GatePlace::Trouble { .. }))
+                || left.is_some();
             (lines.join("\n"), trouble)
         }
     }
+}
+
+/// Runtime 0.12.198: the program whose adb server the gate ended last on another port than adb's
+/// own, by the full path of its adb (this machine's, never copied into a report), how many of its
+/// servers it ended there, on which port and when, each where the fact says it.
+fn closed_elsewhere_words(labels: &Labels, closed: &ClosedElsewhere) -> String {
+    let program = closed.program.as_deref().unwrap_or(labels.gate_program_untold);
+    let mut line = fill(labels.gate_closed_elsewhere, &[program]);
+    if let Some(servers) = closed.servers {
+        line.push_str(&fill(labels.gate_closed_elsewhere_count, &[&servers.to_string()]));
+    }
+    if let Some(port) = closed.port {
+        line.push_str(&fill(labels.gate_on_port, &[&port.to_string()]));
+    }
+    if let Some(at) = closed.at_unix_ms {
+        line.push_str(&fill(labels.gate_last_at, &[&acui_rows::format_minute(at)]));
+    }
+    line
+}
+
+/// Runtime 0.12.198: how many servers of other programs, or what may be one, the gate left on other
+/// ports, and of one of them why, which program and which port, each where the fact says it.
+fn left_words(labels: &Labels, left: &LeftServers) -> String {
+    let mut line = fill(labels.gate_left, &[&left.count.to_string()]);
+    if let Some(trouble) = &left.trouble {
+        line.push_str(&fill(labels.gate_left_why, &[labels.gate_trouble(trouble)]));
+    }
+    if let Some(program) = &left.program {
+        line.push_str(&fill(labels.gate_left_program, &[program]));
+    }
+    if let Some(port) = left.port {
+        line.push_str(&fill(labels.gate_on_port, &[&port.to_string()]));
+    }
+    line
+}
+
+/// Runtime 0.12.198: servers of the installation's own adb on other ports than the configured one,
+/// which nothing ends: how many, and the port and process of one.
+fn protected_elsewhere_words(labels: &Labels, protected: &ProtectedElsewhere) -> String {
+    let mut line = fill(labels.gate_protected_elsewhere, &[&protected.count.to_string()]);
+    if let Some(port) = protected.port {
+        line.push_str(&fill(labels.gate_on_port, &[&port.to_string()]));
+    }
+    if let Some(id) = protected.process_id {
+        line.push_str(&fill(labels.gate_process, &[&id.to_string()]));
+    }
+    line
 }
 
 /// One of the gate's places in words: who has it, with its process; `stand` for adb's own port,
@@ -2840,6 +2900,12 @@ fn refused_line(labels: &Labels, row: &RefusedProgram, offer: &GateOffer) -> Gat
             &time(row.last_refused_at_unix_ms),
         ],
     );
+    // Runtime 0.12.198: of a program an external step started, what it asked beyond the device the
+    // step lends it.
+    if let Some(beyond) = &row.beyond_lent {
+        note.push_str(" · ");
+        note.push_str(&fill(labels.gate_beyond_lent, &[labels.adb_refusal(beyond)]));
+    }
     if let Some(sha256) = &row.sha256 {
         note.push_str(" · ");
         note.push_str(&digest_words(labels, sha256));
@@ -6927,6 +6993,9 @@ fn reason_words(ui: &Ui, labels: &Labels, class: ReasonClass, why: &str) -> Stri
         // Runtime 0.12.194 on: it waits until a runner of that kind is attached; which kind, the
         // row does not say.
         ReasonClass::RunnerNotAttached => labels.card_why_runner_not_attached,
+        // Runtime 0.12.198 on: no new work goes in anywhere until a volume has space again; which
+        // volume, the ledger window's record of the closing says.
+        ReasonClass::DiskFull => labels.card_why_disk_full,
         ReasonClass::ReasonMissing => {
             let line = format!("the Runtime gave a decision no reason: {why}");
             if ui.model.borrow_mut().first_told(&line) {

@@ -300,13 +300,13 @@ pub struct Labels {
     /// the detail's lines of a record of a pause's life (`pause_life_*`), and the last two name the
     /// step a switch failed at (`switch_steps`) and what held a placement of the emulator host
     /// program (`placement_holds`).
-    pub fields: [(&'static str, &'static str); 86],
+    pub fields: [(&'static str, &'static str); 90],
     /// `ExecutionBackendProvenance`, by wire value.
     pub provenances: [(&'static str, &'static str); 2],
     /// #524 (Workflow #509 section 3.4): a reason in four to eight characters, as the daily task
     /// list shows it beside a task's name, by its class's key (`ReasonClass::token`); its whole
     /// sentence and its code show on hover.
-    pub reason_shorts: [(&'static str, &'static str); 70],
+    pub reason_shorts: [(&'static str, &'static str); 71],
     /// `application_switch_step`, by wire value (Runtime `contracts/outcome-codes/catalog.json`
     /// 10767-10790 at 99b2a8d3): the step of the switch before a run that failed.
     pub switch_steps: [(&'static str, &'static str); 4],
@@ -328,9 +328,20 @@ pub struct Labels {
     /// asked of adb (`adb_request`), and what keeps the gate from adb's own port or the adb server
     /// from its own (`adb_gate_trouble`), by wire value, in words a person who is no developer
     /// follows.
-    pub gate_refusals: [(&'static str, &'static str); 7],
+    pub gate_refusals: [(&'static str, &'static str); 9],
     pub gate_requests: [(&'static str, &'static str); 10],
-    pub gate_troubles: [(&'static str, &'static str); 21],
+    pub gate_troubles: [(&'static str, &'static str); 25],
+    /// Runtime 0.12.198 (75bcaa34 contract `performance/capacity.rs:11-37`): what a volume whose
+    /// free space the disk capacity gate watches is used for (`capacity_purpose`), by wire value.
+    pub capacity_purposes: [(&'static str, &'static str); 4],
+    /// Runtime 0.12.198 (75bcaa34 display-adapter `codes.rs`, `DisplayProblem`; catalog
+    /// `display_problem`): why a factor a display calibration's marks gave did not hold, the three
+    /// words `display_calibration_refinement_refused` names; any other is shown as it is.
+    pub display_problems: [(&'static str, &'static str); 3],
+    /// Runtime 0.12.198 (75bcaa34 catalog `unmet_target_problem`, recognition-pack `codes.rs`,
+    /// `UnmetTargetProblem`): why a target kept its page from being recognised under a display
+    /// calibration's factor, by wire value; no word says what was read.
+    pub unmet_target_problems: [(&'static str, &'static str); 15],
     /// `signal_kind`, by wire value (runtime-host `codes.rs:3796-3806` at b621056f): which channel
     /// the shadow measurement judged.
     pub signal_kinds: [(&'static str, &'static str); 4],
@@ -1721,6 +1732,39 @@ pub struct Labels {
     pub notice_gate_not_standing_detail: &'static str,
     pub notice_gate_server_unready: &'static str,
     pub notice_gate_server_unready_detail: &'static str,
+    /// Runtime 0.12.198: three more records of the adb gate, each short and in detail
+    /// (75bcaa34 `contracts/outcome-codes/adb-gate-link.json`): another program's servers on other
+    /// ports ended again, counted; one left on another port, by why (`elsewhere_close_refused`,
+    /// `elsewhere_untold`, else the plain one); a step's program it may not hold to its device, by
+    /// why (`job_unnamed`, `job_unseen`, else the plain one, for the gate's own troubles).
+    pub notice_gate_closes_counted: &'static str,
+    pub notice_gate_closes_counted_detail: &'static str,
+    pub notice_gate_server_left: &'static str,
+    pub notice_gate_server_left_detail: &'static str,
+    pub notice_gate_server_left_refused_detail: &'static str,
+    pub notice_gate_server_left_untold_detail: &'static str,
+    pub notice_gate_step_untold: &'static str,
+    pub notice_gate_step_untold_detail: &'static str,
+    pub notice_gate_step_unnamed_detail: &'static str,
+    pub notice_gate_step_unseen_detail: &'static str,
+    /// Runtime 0.12.198: the disk capacity gate closed and opened again (75bcaa34
+    /// `contracts/outcome-codes/runtime-host.json`, `capacity_gate_closed`, `capacity_gate_opened`);
+    /// the phones' link watch's first list came after all, and lines of a list named no device
+    /// (`device_watch_recovered`, `device_watch_lines_skipped`); a display calibration's refined
+    /// factor taken, and not (`contracts/outcome-codes/display-adapter.json`). Each short and in
+    /// detail.
+    pub notice_capacity_closed: &'static str,
+    pub notice_capacity_closed_detail: &'static str,
+    pub notice_capacity_opened: &'static str,
+    pub notice_capacity_opened_detail: &'static str,
+    pub notice_watch_recovered: &'static str,
+    pub notice_watch_recovered_detail: &'static str,
+    pub notice_watch_lines_skipped: &'static str,
+    pub notice_watch_lines_skipped_detail: &'static str,
+    pub notice_calibration_refined: &'static str,
+    pub notice_calibration_refined_detail: &'static str,
+    pub notice_calibration_refinement_refused: &'static str,
+    pub notice_calibration_refinement_refused_detail: &'static str,
     /// Who a program the gate turned away was: one of several (`{}` their paths), and why it
     /// cannot be told; a row that names no program.
     pub gate_who_several: &'static str,
@@ -1736,6 +1780,10 @@ pub struct Labels {
     pub gate_way_reinstall: &'static str,
     pub gate_way_never: &'static str,
     pub gate_way_nothing: &'static str,
+    /// Runtime 0.12.198: a program of an external step that asked beyond the device it is lent;
+    /// one that asked while the gate was not told of its step.
+    pub gate_way_change_step: &'static str,
+    pub gate_way_step_untold: &'static str,
     pub gate_way_no_advice: &'static str,
     /// Workflow #515 ACIPB-WIRE: an input an Android handset's ACIPB touch refused before anything
     /// was pressed, of no recovery ladder (Runtime ed6d713b `contracts/device-binding.md:251-263`,
@@ -1945,6 +1993,18 @@ pub struct Labels {
     pub gate_refused_counts: &'static str,
     pub gate_last_at: &'static str,
     pub gate_closed_counts: &'static str,
+    /// Runtime 0.12.198: on other ports than adb's own, the program whose server the gate ended
+    /// last (`{}` its adb's full path) with how many of its servers and on which port; how many
+    /// the gate left (`{}`), why, which program; the installation's own adb's servers elsewhere
+    /// (`{}` how many); and what a program of an external step asked beyond the device it is lent.
+    pub gate_closed_elsewhere: &'static str,
+    pub gate_closed_elsewhere_count: &'static str,
+    pub gate_on_port: &'static str,
+    pub gate_left: &'static str,
+    pub gate_left_why: &'static str,
+    pub gate_left_program: &'static str,
+    pub gate_protected_elsewhere: &'static str,
+    pub gate_beyond_lent: &'static str,
     pub gate_counts_incomplete: &'static str,
     pub gate_refused_title: &'static str,
     pub gate_refused_note: &'static str,
@@ -2374,6 +2434,8 @@ pub struct Labels {
     /// runner of a kind none attached to this application is, so it waits, with no wake of its own,
     /// until one is attached; a person is to attach one.
     pub card_why_runner_not_attached: &'static str,
+    /// Runtime 0.12.198: the disk capacity gate is closed, so no new work goes in anywhere.
+    pub card_why_disk_full: &'static str,
     pub card_why_reason_missing: &'static str,
     pub card_why_unlisted: &'static str,
     /// The right column's second tab, the account's daily task list (UI-3f1), and what it says
@@ -3922,6 +3984,10 @@ pub const ZH: Labels = Labels {
         ("adb_gate_trouble", "挡着的是"),
         ("adb_gate_who", "是哪个程序"),
         ("adb_gate_allow", "怎么让它过"),
+        ("beyond_lent", "借的设备以外它还要"),
+        ("capacity_purposes", "这个磁盘用来放"),
+        ("display_problem", "没用上的原因"),
+        ("unmet_target_problem", "页面没认出来，因为"),
     ],
     provenances: [
         ("physical_device", "实机"),
@@ -3996,6 +4062,7 @@ pub const ZH: Labels = Labels {
         ("device_group_wait", "等同机应用"),
         ("maintenance", "游戏维护中"),
         ("runner_not_attached", "缺外部程序"),
+        ("disk_full", "磁盘空间不够"),
         ("reason_missing", "原因没写明"),
         ("unlisted", "现在不安排"),
     ],
@@ -4049,6 +4116,8 @@ pub const ZH: Labels = Labels {
         ("the_server", "是 adb 服务自己连过来（为某台设备反向连接）"),
         ("not_listed", "它不是 adb，又不在放行名单上"),
         ("untold", "说不清是哪个程序（它的进程已经退出或打不开）"),
+        ("external_step", "它是外部步骤起的程序，要碰借给这一步的那台设备以外的东西"),
+        ("external_step_untold", "它是外部步骤起的程序，可门当时不知道这一步借的是哪台设备"),
     ],
     gate_requests: [
         ("asks_the_server", "问 adb 服务本身的情况（版本、状态）"),
@@ -4084,6 +4153,38 @@ pub const ZH: Labels = Labels {
         ("server_untold", "说不清是哪个程序占着 adb 服务的端口"),
         ("server_not_started", "adb 服务启动了，却没在它的端口上听"),
         ("server_withheld", "没启动 adb 服务：adb 自己的端口上还有别的 adb 服务，或说不清的程序"),
+        ("job_unnamed", "系统没给外部步骤的作业起一个所有会话都看得见的名字"),
+        ("job_unseen", "门打不开外部步骤的作业（不在同一个会话，或没有权限）"),
+        ("elsewhere_close_refused", "别的端口上那个别的程序的 adb 服务，系统不让门关"),
+        ("elsewhere_untold", "别的端口上有个程序可能是 adb 服务，说不准"),
+    ],
+    capacity_purposes: [
+        ("installation", "本软件自己的程序"),
+        ("state", "账本和 Runtime 的数据库"),
+        ("artifact", "存下的画面、诊断和证据"),
+        ("artifact_staging", "存档前暂放的文件"),
+    ],
+    display_problems: [
+        ("calibration_unmatched", "按这个比例找标记，有的没找到，或找到不止一处"),
+        ("calibration_misplaced", "按这个比例，最远的标记离该在的位置太远，比原来的比例还远"),
+        ("calibration_unverified", "按这个比例，这一页没能单独认出来"),
+    ],
+    unmet_target_problems: [
+        ("template_below_threshold", "模板最像的地方也没到它的门槛"),
+        ("color_mismatch", "颜色不是该有的颜色"),
+        ("color_unplaced", "模板找到了，但要查颜色的地方出了画面"),
+        ("luma_below_floor", "模板找到了，但那一块太暗或太平，不算数"),
+        ("match_not_unique", "要求只出现一处，却在旁边又找到一处"),
+        ("anchor_not_matched", "文字区域挂靠的模板没找到（或找到两处），没读文字"),
+        ("region_too_narrow", "两个模板之间的文字区域太窄，没读文字"),
+        ("text_not_read", "读了文字区域，没读出字"),
+        ("text_mismatch", "读出的字不是期望的任何一个"),
+        ("text_outside_cells", "期望的字出现在它声明的格子之外"),
+        ("label_missing", "分类器给出的标签里没有它要的"),
+        ("low_confidence", "认是认出来了，但把握不够"),
+        ("value_unresolved", "数值比较的一边读不出数"),
+        ("value_not_met", "数值读出来了，但比较不成立"),
+        ("forbidden_passed", "这一页不该出现的东西出现了"),
     ],
     signal_kinds: [
         ("touch_response", "触控"),
@@ -5045,7 +5146,7 @@ pub const ZH: Labels = Labels {
     notice_gate_refusals_observed: "adb 门只记不挡：本会挡下一个程序",
     notice_gate_refusals_observed_detail: "门的做法是「只记录不挡」，所以放这个程序过去了，只记下它本该被挡。想好哪些程序改用装好的 adb、哪些加进放行名单以后，把做法改回「挡下」",
     notice_gate_server_closed: "adb 门关掉了一个别的 adb 服务",
-    notice_gate_server_closed_detail: "adb 自己的端口上有个不是真正那个的 adb 服务（多半是别的程序带来的 adb 起的），门把它关了，好让所有设备都经真正的服务连接。刚改过 adb 服务的端口就不用管；否则让起这个 adb 的程序改用随本软件装好的 adb。被关掉的服务上原有的端口转发和连接都没了",
+    notice_gate_server_closed_detail: "门关掉了一个不是真正那个的 adb 服务：在 adb 自己的端口上，是为了占住这个端口；在别的端口上，是别的程序自带的 adb 起的服务，它会和真正的服务抢 USB 上的手机（别的端口上每个程序只提醒第一次，之后只计数）。刚改过 adb 服务的端口就不用管；否则让起这个 adb 的程序改用随本软件装好的 adb。被关掉的服务上原有的端口转发和连接都没了；门在的时候，那个程序要用自己 adb 服务的功能用不了。只有把门的做法改成「关闭」，才不关这些服务",
     notice_gate_server_started: "adb 门启动了 adb 服务",
     notice_gate_server_started_detail: "配置的端口上没有 adb 服务，门让装好的 adb 起了一个。不用处理；反复出现说明有东西在关 adb 服务",
     notice_gate_server_taken_on: "adb 门接手了在跑的 adb 服务",
@@ -5058,6 +5159,28 @@ pub const ZH: Labels = Labels {
     notice_gate_not_standing_detail: "已经半分钟了，门没回话，或没占住 adb 自己的端口（5037），别的程序带来的 adb 可能在那里起自己的服务。Runtime 自己的 adb 用配置的端口，不受影响。门不回话的时候，它挡下了谁都记不下来，所以这段时间没有「挡下」的记录不等于没挡过。挡着的是什么见下一行；门和看守会自己再试",
     notice_gate_server_unready: "adb 门后面的 adb 服务没起来",
     notice_gate_server_unready_detail: "已经半分钟了，配置的端口上没有装好的 adb 起的服务在听，经门用 adb 的都会失败。挡着的是什么见下一行",
+    notice_gate_closes_counted: "adb 门又关掉了同一个程序在别的端口上的 adb 服务",
+    notice_gate_closes_counted_detail: "那个程序的 adb 服务每次被关掉都会再起一个（模拟器自带的工具常这样），门每次都关，这条只记次数（每个程序最多一小时一条）。设备那边不用做什么；那个程序自己用 adb 的功能用不了。要它好用，就让它改用随本软件装好的 adb（安装目录下的 tools\\platform-tools\\adb.exe），或者关掉那个程序；要放着这种服务不管，只能把门的做法改成「关闭」，那等于整个门都不管了",
+    notice_gate_server_left: "adb 门没关掉别的端口上的一个 adb 服务",
+    notice_gate_server_left_detail: "在 adb 自己的端口以外，有别的程序的 adb 服务（或可能是），门没有关它。Runtime 自己的 adb 不受影响，但两个 adb 服务可能互相抢 USB 上的手机。没关的原因见下一行；现在还在不在，看设置页开发者设置里「adb 门」的状态",
+    notice_gate_server_left_refused_detail: "别的端口上有个别的程序的 adb 服务，系统不让门关它（它的权限比门高，或是别的用户起的）。Runtime 自己的 adb 不受影响，但两个 adb 服务可能互相抢 USB 上的手机。可以按它的权限手动结束这个进程，或者关掉起它的程序；门过一阵自己会再试，最晚一小时一次。现在还在不在，看设置页开发者设置里「adb 门」的状态",
+    notice_gate_server_left_untold_detail: "别的端口上有个程序可能是 adb 服务，可说不准（读不到它的进程、文件或命令行），门没动它。看一下那个进程，是不需要的 adb 服务就手动结束；门下次看的时候会再问",
+    notice_gate_step_untold: "adb 门没法把外部步骤的程序限在借给它的设备上",
+    notice_gate_step_untold_detail: "一个外部步骤开始时，门还不知道这一步借的是哪台设备（门没回话、正在换，或是另一份安装的门）。这一步照常跑，交给它的 adb 还是守卫那一个；在门知道以前，这个程序绕过守卫要的东西门一律不放，Runtime 每秒会再告诉门几次。这一条本身不用处理；门要是一直没站住，会另有「adb 门没守住」的记录",
+    notice_gate_step_unnamed_detail: "系统没给这个外部步骤的作业起一个所有会话都看得见的名字（多半是名字都被占了，好比同时跑了六十多个步骤）。和 Runtime 在同一个会话里的门照样能把这个程序限在借给它的设备上；别的会话里的门把它当成普通程序",
+    notice_gate_step_unseen_detail: "门打不开这个外部步骤的作业：门和 Runtime 不在同一个会话，或者没有权限打开它。不在同一个会话时，门把这个程序当成普通程序，经装好的 adb 它能碰所有设备；没有权限时，这一步跑着的时候门谁都不放。让门和 Runtime 在同一个会话、用同一个用户运行：tools\\actingcommand-adb-gate.exe --leave 5037 会结束现在的门，Runtime 马上另起一个",
+    notice_capacity_closed: "磁盘空间不够，新的任务都先停着",
+    notice_capacity_closed_detail: "Runtime 要写的某个磁盘剩下的空间低于硬底线（或者读不到还剩多少），所以每个应用都不放进新的任务：到点的任务先等着，客户端要的运行、截图也会被拒；Runtime 不会停，正在跑的也会尽量跑完。这个磁盘用来放什么见下一行。腾出空间（或者调低 capacity_thresholds.hard_bytes）就行，下一次采样时自动恢复，等着的任务接着派发。磁盘满着的时候 Runtime 重启会起不来，先腾空间",
+    notice_capacity_opened: "磁盘空间够了，新的任务可以进了",
+    notice_capacity_opened_detail: "Runtime 要写的每个磁盘都又有了足够的空间，下一轮调度会把等着的任务派出去。不用处理；要是一会儿关一会儿开，说明空间正卡在底线上，再多腾一些",
+    notice_watch_recovered: "手机连接监视的第一份清单到了",
+    notice_watch_recovered_detail: "之前报过手机连接监视迟迟没给第一份设备清单，现在到了，每台手机的连接都重新读了一遍：连着的手机等一会儿再重新准备。不用处理；反复出现的话，查一下 adb 服务为什么响应这么慢",
+    notice_watch_lines_skipped: "手机设备清单里有认不出的行",
+    notice_watch_lines_skipped_detail: "adb 给的设备清单里有几行不是「序列号、制表符、状态」的样子，比上一份多，这几行跳过了，其余照读，没有哪台手机的连接因此变化。只要每台手机都显示连着就不用管；有手机明明插着却显示不在，对一下 adb devices 里它那一行和绑定的序列号",
+    notice_calibration_refined: "画面校准改用了按标记位置算出的比例",
+    notice_calibration_refined_detail: "这一趟运行校准画面比例时，按标记的位置算出了更准的比例，用它替掉了扫描定下的那个；同一帧上已经按它认出了页面，还要第二帧再核一次。不用处理；最后存没存下，看这一趟结束时的记录",
+    notice_calibration_refinement_refused: "按标记位置算出的比例没有用上",
+    notice_calibration_refinement_refused_detail: "按标记位置算出的比例在同一帧上没站住，所以还用扫描定下的那个，就当没算过。没用上的原因见下一行；页面没认出来时，再下一行是挡住它的那个目标为什么没过。这一趟的校准成功了就不用处理；要是因为标记偏得太远而失败，查一下这一页的标记和它们挂靠的锚点",
     gate_who_several: "下面几个中的一个：{}",
     gate_who_not_read: "监控台还没读到 adb 门的情况（和 Runtime 的设置一起读，Runtime 在跑时每半分钟一次）",
     gate_who_no_gate: "现在没有 adb 门，门记下的程序已经不在了",
@@ -5070,6 +5193,8 @@ pub const ZH: Labels = Labels {
     gate_way_reinstall: "重新安装这一版的工具（Tools），装好的 adb 回来以后就能过",
     gate_way_never: "放不了行：所有设备共用的 adb 服务谁都不许关、不许清空。让那个程序别这么做",
     gate_way_nothing: "一般不用处理；只有本该能过的程序过不去时才要查",
+    gate_way_change_step: "放不了行：外部步骤起的程序只能碰借给这一步的那台设备，经装好的 adb 也一样。它的活要用到别的，就得改那个程序或它的适配",
+    gate_way_step_untold: "门当时不知道这一步借的是哪台设备；看同一时间「adb 门没守住」和「没法把外部步骤的程序限在借给它的设备上」两条记录。门回来以后，Runtime 一秒内就会告诉它",
     gate_way_no_advice: "监控台对这个原因没有现成的办法；门自己的日志在安装目录的 watchdog 文件夹里的 adb-gate.log",
     notice_acipb_frame_required: "没按：输入没指明照哪一帧",
     notice_acipb_frame_required_detail: "这台手机用 ACIPB 触控，它只在 Runtime 存下的一帧画面上按。这次输入没有指明是照哪一帧定的，所以什么都没按。这个码不会启动恢复步骤；正在跑的任务到这里就结束了。先截一帧，再照那一帧发输入",
@@ -5234,6 +5359,14 @@ pub const ZH: Labels = Labels {
     gate_refused_counts: "挡下过 {} 个程序，共 {} 次请求",
     gate_last_at: "，最近一次 {}",
     gate_closed_counts: "关掉过 {} 个别的 adb 服务",
+    gate_closed_elsewhere: "别的端口上最近关掉的是 {} 的 adb 服务",
+    gate_closed_elsewhere_count: "，这个程序的一共关了 {} 个",
+    gate_on_port: "（端口 {}）",
+    gate_left: "别的端口上还有 {} 个别的程序的 adb 服务（或可能是）没关掉，可能会和真正的服务抢 USB 上的手机",
+    gate_left_why: "；没关的原因：{}",
+    gate_left_program: "；其中一个：{}",
+    gate_protected_elsewhere: "装好的 adb 另在别的端口上跑着 {} 个服务，没有谁会关它们",
+    gate_beyond_lent: "借的设备以外它还要：{}",
     gate_counts_incomplete: "（数不全：门的表满了，实际可能更多）",
     gate_refused_title: "挡下的程序（最近的在前）",
     gate_refused_note: "{} · 它想：{} · {} 次 · 第一次 {} · 最近 {}",
@@ -5529,6 +5662,7 @@ pub const ZH: Labels = Labels {
     card_why_device_group_wait: "同一台实例上的另一个应用占着它，这个应用先等",
     card_why_maintenance: "游戏在维护，等一阵再试",
     card_why_runner_not_attached: "任务包要用的外部程序没有挂到这个应用上，挂上以前一直等着",
+    card_why_disk_full: "磁盘空间不够，新的任务都先等着；腾出空间后自动接着跑",
     card_why_reason_missing: "原因没写明（程序的问题，已记入日志）",
     card_why_unlisted: "现在不安排",
     tasks_tab: "日常任务",
@@ -6681,6 +6815,10 @@ pub const EN: Labels = Labels {
         ("adb_gate_trouble", "What Is in the Way"),
         ("adb_gate_who", "Which Program"),
         ("adb_gate_allow", "How to Let It Through"),
+        ("beyond_lent", "What It Asked Beyond the Device Lent"),
+        ("capacity_purposes", "What the Disk Holds"),
+        ("display_problem", "Why It Was Not Taken"),
+        ("unmet_target_problem", "Why the Page Was Not Recognised"),
     ],
     provenances: [
         ("physical_device", "Real Machine"),
@@ -6755,6 +6893,7 @@ pub const EN: Labels = Labels {
         ("device_group_wait", "Instance Shared, Waiting"),
         ("maintenance", "Game Maintenance"),
         ("runner_not_attached", "No Runner Attached"),
+        ("disk_full", "Disk Full"),
         ("reason_missing", "No Reason Given"),
         ("unlisted", "Not Now"),
     ],
@@ -6808,6 +6947,8 @@ pub const EN: Labels = Labels {
         ("the_server", "The adb server itself connected (for a device's way back to it)"),
         ("not_listed", "It is no adb, and it is not on the list of programs let through"),
         ("untold", "Which program it was cannot be told (its process ended or cannot be opened)"),
+        ("external_step", "An external step started it, and it asked for something beyond the one device the step lends it"),
+        ("external_step_untold", "An external step started it, and the gate had not been told which device that step lends"),
     ],
     gate_requests: [
         ("asks_the_server", "Ask the adb server about itself (its version, its status)"),
@@ -6843,6 +6984,38 @@ pub const EN: Labels = Labels {
         ("server_untold", "Nobody can say which program has the adb server's port"),
         ("server_not_started", "The adb server was started and does not listen on its port"),
         ("server_withheld", "No adb server was started: another one, or a program nobody can tell, stands on adb's own port"),
+        ("job_unnamed", "The system gave the external step's job no name every session sees"),
+        ("job_unseen", "The gate cannot open the external step's job (another session, or no rights to it)"),
+        ("elsewhere_close_refused", "The system does not let the gate end another program's adb server on another port"),
+        ("elsewhere_untold", "What listens on another port may be an adb server, and nobody can say for sure"),
+    ],
+    capacity_purposes: [
+        ("installation", "This software's own programs"),
+        ("state", "The ledger and the Runtime's database"),
+        ("artifact", "Stored frames, diagnostics and evidence"),
+        ("artifact_staging", "Files waiting to be stored"),
+    ],
+    display_problems: [
+        ("calibration_unmatched", "Under it a mark was not found, or found more than once"),
+        ("calibration_misplaced", "Under it the farthest mark lay too far from its place, farther than under the sweep's factor"),
+        ("calibration_unverified", "Under it the page was not recognised alone"),
+    ],
+    unmet_target_problems: [
+        ("template_below_threshold", "The template's best match scored below its threshold"),
+        ("color_mismatch", "The colour was not the expected one"),
+        ("color_unplaced", "The template was found, but where its colour is checked lies outside the frame"),
+        ("luma_below_floor", "The template was found in a part too dark or too flat to count"),
+        ("match_not_unique", "It is to be found once, and was found a second time close by"),
+        ("anchor_not_matched", "A template the text region hangs on was not found (or found twice); no text was read"),
+        ("region_too_narrow", "The text region between its two templates was too narrow; no text was read"),
+        ("text_not_read", "The text region was read and gave no text"),
+        ("text_mismatch", "The text read was none of the expected ones"),
+        ("text_outside_cells", "An expected text was found outside every cell it declares"),
+        ("label_missing", "The classifier gave none of the labels it takes"),
+        ("low_confidence", "It was read with too little confidence"),
+        ("value_unresolved", "A side of its value test could not be read as a value"),
+        ("value_not_met", "The values were read and do not compare as it asks"),
+        ("forbidden_passed", "Something the page forbids was found"),
     ],
     signal_kinds: [
         ("touch_response", "Touch"),
@@ -7804,7 +7977,7 @@ pub const EN: Labels = Labels {
     notice_gate_refusals_observed: "The Adb Gate Only Counted a Program It Would Turn Away",
     notice_gate_refusals_observed_detail: "The gate's mode is Only Count, so it let this program through and only counted that it would have turned it away. Once it is decided which programs are to use the installed adb and which go on the list, set the mode back to Turn Away",
     notice_gate_server_closed: "The Adb Gate Ended Another Adb Server",
-    notice_gate_server_closed_detail: "An adb server that was not the real one had adb's own port (most likely started by another program's adb), and the gate ended it, so that every device is reached through the real one. Right after a change of the adb server's port nothing needs doing; otherwise have the program that starts that adb use the one installed with this software. The forwards and connections that server had are gone with it",
+    notice_gate_server_closed_detail: "The gate ended an adb server that was not the real one: on adb's own port, to have that port; on another port, another program's adb server, which would take the phones on USB from the real one (of each program on other ports only the first is told, the rest counted). Right after a change of the adb server's port nothing needs doing; otherwise have the program that starts that adb use the one installed with this software. The forwards and connections that server had are gone with it, and while the gate stands what of that program needs its own adb server does not work. Only the gate's mode Off leaves such servers alone",
     notice_gate_server_started: "The Adb Gate Started the Adb Server",
     notice_gate_server_started_detail: "No adb server listened on the configured port, and the gate had the installed adb start one. Nothing needs doing; if it comes again and again, something ends the adb server",
     notice_gate_server_taken_on: "The Adb Gate Went On With the Running Adb Server",
@@ -7817,6 +7990,28 @@ pub const EN: Labels = Labels {
     notice_gate_not_standing_detail: "For half a minute the gate has not answered, or not had adb's own port (5037), so another program's adb can start a server of its own there. The Runtime's own adb uses the configured port and is not affected. While the gate does not answer, nothing it turns away is recorded, so no record of a refusal then does not mean none was turned away. What is in the way is on the next line; the gate and the watchdog try again by themselves",
     notice_gate_server_unready: "The Adb Server Behind the Gate Is Not Up",
     notice_gate_server_unready_detail: "For half a minute the installed adb's server has not listened on the configured port, so whoever uses adb through the gate gets a failure. What is in the way is on the next line",
+    notice_gate_closes_counted: "The Adb Gate Ended the Same Program's Adb Servers Again",
+    notice_gate_closes_counted_detail: "That program starts an adb server again each time one is ended (the tools an emulator brings along often do), and the gate ends each one; this only counts them (at most once an hour per program). Nothing needs doing for the devices; what of that program needs its own adb does not work. To have it work, have it use the adb installed with this software (tools\\platform-tools\\adb.exe in the installation folder), or end the program; only the gate's mode Off leaves such servers alone, and that switches the whole gate off",
+    notice_gate_server_left: "The Adb Gate Left an Adb Server on Another Port",
+    notice_gate_server_left_detail: "On a port other than adb's own there is another program's adb server, or what may be one, and the gate left it. The Runtime's own adb is not affected, but two adb servers may take a phone on USB from each other. Why it was left is on the next line; whether one still stands, the adb gate's state among the developer settings on the Settings page says",
+    notice_gate_server_left_refused_detail: "Another program's adb server listens on another port, and the system does not let the gate end it (it runs with more rights, or as another user). The Runtime's own adb is not affected, but two adb servers may take a phone on USB from each other. End the process by hand with the rights it has, or end what started it; the gate tries again by itself, at least once an hour. Whether it still stands, the adb gate's state among the developer settings on the Settings page says",
+    notice_gate_server_left_untold_detail: "What listens on another port may be an adb server, and nobody can say for sure (its process, file or command line cannot be read), so the gate left it. Look at that process and end it by hand if it is an adb server that is not needed; the gate asks again at its next look",
+    notice_gate_step_untold: "The Adb Gate Cannot Hold an External Step's Program to Its Device",
+    notice_gate_step_untold_detail: "As an external step started, the gate did not know which device the step lends (it did not answer, was being replaced, or is another installation's). The step runs on, and the adb it was handed is the adb guard all the same; until the gate is told, it lets nothing of that program past the guard, and the Runtime tells it several times a second. Nothing needs doing about this one; a gate that does not stand has a record of its own",
+    notice_gate_step_unnamed_detail: "The system gave this external step's job no name every session sees (most likely every name is in use, as if more than sixty steps ran at once). A gate in the Runtime's session holds the program to its device all the same; a gate in another session takes it for any other program",
+    notice_gate_step_unseen_detail: "The gate cannot open this external step's job: it runs in another session than the Runtime's, or has no rights to it. In another session it takes the program for any other one, so through the installed adb it reaches every device; without the rights it lets nobody through while the step runs. Have the gate run in the Runtime's session and as its user: tools\\actingcommand-adb-gate.exe --leave 5037 ends the one that stands, and the Runtime starts another at once",
+    notice_capacity_closed: "Disk Space Too Low: No New Work Is Let In",
+    notice_capacity_closed_detail: "A disk the Runtime writes to has less free space than its hard line, or how much is free cannot be read, so no new work is let in on any application: due tasks wait, and a run or a capture a client asks for is refused; the Runtime does not stop, and what is under way goes on as far as it can. What that disk holds is on the next line. Free space on it (or lower capacity_thresholds.hard_bytes): the next sample opens the gate by itself, and the waiting tasks go on. While the disk is that full the Runtime does not start again, so free the space before a restart",
+    notice_capacity_opened: "Disk Space Is Enough Again",
+    notice_capacity_opened_detail: "Every disk the Runtime writes to has enough free space again, and the next evaluation dispatches the tasks that waited. Nothing needs doing; if it closes and opens again and again, the free space stands at the line, so free more",
+    notice_watch_recovered: "The Phones' Link Watch Gave Its First List After All",
+    notice_watch_recovered_detail: "The phones' link watch, told earlier as late with its first device list, gave it after all, and each phone's link is read again: a connected phone is prepared again after its settle wait. Nothing needs doing; if it happens again and again, look at why the adb server answers so slowly",
+    notice_watch_lines_skipped: "Lines of the Phones' Device List Named No Device",
+    notice_watch_lines_skipped_detail: "A device list from adb has more lines than the one before that are no serial, tab and state; they are left out and the others read, and no phone's link changes for them. While every phone shows linked, nothing needs doing; if one shows absent though it is plugged in, compare its line in adb devices with its bound serial",
+    notice_calibration_refined: "The Display Calibration Took the Factor Its Marks Gave",
+    notice_calibration_refined_detail: "As this run calibrated its display, the places of the marks gave a closer factor than the sweep's, and it was taken; the page was recognised under it on the same frame, and a second frame is still to verify it. Nothing needs doing; whether the calibration was stored, the run's end says",
+    notice_calibration_refinement_refused: "The Factor the Marks Gave Did Not Hold",
+    notice_calibration_refinement_refused_detail: "The factor the places of the marks gave did not hold on the same frame, so the sweep's stands, as if there had been none. Why it did not hold is on the next line; where the page was not recognised, the line after says why the target that kept it from being recognised did. When the run's calibration held, nothing needs doing; when the run failed for marks too far from their places, check the marks of that page and the anchors they declare",
     gate_who_several: "One of these: {}",
     gate_who_not_read: "The console has not read how the adb gate stands yet (it is read with the Runtime's settings, every half minute while the Runtime runs)",
     gate_who_no_gate: "No adb gate is kept now, so the programs it recorded are gone",
@@ -7829,6 +8024,8 @@ pub const EN: Labels = Labels {
     gate_way_reinstall: "Install the Tools of this version again; once the installed adb is back, it gets through",
     gate_way_never: "Nothing lets it through: nobody may end or clear the adb server every device shares. Have that program not do so",
     gate_way_nothing: "Usually nothing needs doing; look into it only if a program that is meant to get through does not",
+    gate_way_change_step: "Nothing lets it through: a program an external step started may reach only the one device the step lends it, through the installed adb too. Where its work needs more, the program or its adapter is to change",
+    gate_way_step_untold: "The gate had not been told which device the step lends; see the records of the gate not standing and of the step's program it could not hold, of the same time. The Runtime tells a gate that comes back within a second",
     gate_way_no_advice: "The console has no way to offer for this reason; the gate's own log is adb-gate.log in the watchdog folder of the installation",
     notice_acipb_frame_required: "Not Pressed: No Frame Named",
     notice_acipb_frame_required_detail: "This phone's touch is ACIPB, which presses only on a frame the Runtime kept. This input named no such frame, so nothing was pressed. The code starts no recovery; a run that sent it ends there. Capture a frame first, then send the input with that frame",
@@ -7993,6 +8190,14 @@ pub const EN: Labels = Labels {
     gate_refused_counts: "Turned away {} programs, {} requests in all",
     gate_last_at: ", last at {}",
     gate_closed_counts: "Ended {} other adb servers",
+    gate_closed_elsewhere: "Last ended on another port: the adb server of {}",
+    gate_closed_elsewhere_count: ", {} of that program's so far",
+    gate_on_port: " (port {})",
+    gate_left: "{} adb servers of other programs, or what may be one, stand on other ports and were left; they may take a phone on USB from the real one",
+    gate_left_why: "; why: {}",
+    gate_left_program: "; one of them: {}",
+    gate_protected_elsewhere: "{} servers of the installed adb run on other ports than the configured one, which nothing ends",
+    gate_beyond_lent: "Beyond the device lent it asked: {}",
     gate_counts_incomplete: " (not all counted: the gate's table is full, so there may be more)",
     gate_refused_title: "Programs Turned Away (Latest First)",
     gate_refused_note: "{} · Wanted to: {} · {} times · first {} · last {}",
@@ -8294,6 +8499,7 @@ pub const EN: Labels = Labels {
     card_why_device_group_wait: "Another application on the same instance has the instance; this one waits",
     card_why_maintenance: "The game is under maintenance; it tries again in a while",
     card_why_runner_not_attached: "Its package needs an external program that is not attached to this application; it waits until one is",
+    card_why_disk_full: "A disk is too full: no new work goes in anywhere until space is freed, then it goes on by itself",
     card_why_reason_missing: "No reason was given (a program problem; written to the log)",
     card_why_unlisted: "Not scheduled right now",
     tasks_tab: "Daily Tasks",
@@ -9175,6 +9381,22 @@ impl Labels {
 
     pub fn gate_trouble<'a>(&self, wire: &'a str) -> &'a str {
         pick(&self.gate_troubles, wire).unwrap_or(wire)
+    }
+
+    /// Runtime 0.12.198: the words of what a volume the disk capacity gate watches is used for
+    /// (`capacity_purpose`), of why a display calibration's refined factor did not hold
+    /// (`display_problem`) and of why a target kept its page from being recognised
+    /// (`unmet_target_problem`), or the wire word itself.
+    pub fn capacity_purpose<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.capacity_purposes, wire).unwrap_or(wire)
+    }
+
+    pub fn display_problem<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.display_problems, wire).unwrap_or(wire)
+    }
+
+    pub fn unmet_target_problem<'a>(&self, wire: &'a str) -> &'a str {
+        pick(&self.unmet_target_problems, wire).unwrap_or(wire)
     }
 
     /// The words of a judged channel (`signal_kind`), or the wire token itself.
