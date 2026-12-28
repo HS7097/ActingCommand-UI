@@ -1488,14 +1488,36 @@ impl Model {
     }
 
     /// The tasks of `package` the newest read of `alias`'s list says a failure holds paused, in the
-    /// Runtime's order, by the names' table of the newest `packs` answer.
+    /// Runtime's order, by the names' table of the newest `packs` answer. Runtime 0.12.198: where
+    /// that read holds the Runtime's own list of held tasks (`runtime-client` 45), the tasks of it the
+    /// catalog in use still has, by the same table as the list's rows (`tasks::package_of`, none
+    /// without one); a held task whose package is not known, alone, by its key
+    /// (`lift::paused_task_of_key`).
     fn held_tasks(&self, alias: &str, package: &str) -> Vec<String> {
-        let Names::Ready { packs, .. } = &self.names else {
-            return Vec::new();
-        };
         if self.tasks.of.as_deref() != Some(alias) || self.tasks.error.is_some() {
             return Vec::new();
         }
+        let packs = match &self.names {
+            Names::Ready { packs, .. } => Some(packs),
+            Names::NotAsked | Names::Unreadable => None,
+        };
+        if let Some(paused) = self.tasks.value.as_ref().and_then(|read| read.paused.as_ref()) {
+            let held = acui_source::workbench::lift::held_tasks(paused, |task| {
+                tasks::package_of(packs, task).map(str::to_owned)
+            });
+            if let Some(task) = super::lift::paused_task_of_key(package) {
+                return held
+                    .unplaced
+                    .iter()
+                    .filter(|row| row.in_catalog && row.task_id == task)
+                    .map(|row| row.task_id.clone())
+                    .collect();
+            }
+            return held.packages.get(package).map(|of| of.offered.clone()).unwrap_or_default();
+        }
+        let Some(packs) = packs else {
+            return Vec::new();
+        };
         let Some(entry) = self.tasks.value.as_ref().and_then(|read| read.entry.as_ref()) else {
             return Vec::new();
         };

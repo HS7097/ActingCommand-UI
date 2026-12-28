@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::{Beat, LiveFrameRead, LiveStatus, NotOpened, Opened};
+use crate::reads_45::Reads45;
 use crate::ClientFailure;
 
 /// No view is ever open here.
@@ -23,7 +24,12 @@ pub enum Tick {
 }
 
 impl LiveView {
-    pub fn open(_root: &Path, _alias: &str, _now: Instant) -> Result<Self, NotOpened> {
+    pub fn open(
+        _root: &Path,
+        _alias: &str,
+        _now: Instant,
+        _reads_45: &mut Reads45,
+    ) -> Result<Self, NotOpened> {
         Err(NotOpened::Platform)
     }
 
