@@ -19,8 +19,9 @@ use acui_host::lab::{self, Answer, INITIATOR_VARIABLE, RESCUE_INITIATOR};
 pub use acui_host::{Lang, Said};
 use acui_rows::{code, EventActor, EventSource};
 use actingcommand_contract::{
-    device_key_valid, FactContent, FactScalar, FactScope, FactValue, RuntimeFactScope,
-    CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
+    config_parameter_fact_section, device_key_valid, FactContent, FactScalar, FactScope, FactValue,
+    RuntimeFactScope, CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX, CONFIG_PARAMETERS_FACT_PREFIX,
+    CONFIG_SELECTION_FACT_KEY,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_config::{
@@ -160,34 +161,51 @@ fn health(client: &RuntimeClient, alias: &str) -> Result<Health, Said> {
 
 /// IPC only, including for phones with no backend rows (iOS). No discovery on opening the page.
 pub fn configured(state_root: &Path) -> Result<Vec<Target>, Said> {
-    Ok(roster(state_root)?.targets)
+    Ok(roster(state_root, false)?.targets)
 }
 
-fn roster(state_root: &Path) -> Result<Roster, Said> {
+fn roster(state_root: &Path, for_change: bool) -> Result<Roster, Said> {
     let config = RuntimeClientConfig::new(state_root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
         .with_io_timeout(Duration::from_secs(10));
     let client = crate::runtime_connection(config).map_err(ipc_error)?;
     let epoch = code(&client.runtime_info().owner_epoch());
     let status = client.status().map_err(ipc_error)?;
+    if code(&status.owner_epoch()) != epoch {
+        return Err(stale());
+    }
     let read = client.runtime_fact_snapshot_kept(
         &[CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY],
         crate::asks_fact_prefixes().map_err(|_| bad_config())?,
     ).map_err(ipc_error)?;
     let mut parameters = BTreeMap::new();
     let mut selection = None;
+    // A missing instance fact must not make one member of a shared device look
+    // independent. Older read-only installations can still have a combined fact.
+    let mut reported = BTreeSet::new();
     for record in &read.snapshot.records {
         if record.scope != RuntimeFactScope::Runtime {
             continue;
         }
         let FactValue::RecordList(rows) = &record.value else { return Err(bad_config()) };
         if record.key == CONFIG_SELECTION_FACT_KEY {
+            if selection.is_some() || rows.len() != 1 {
+                return Err(bad_config());
+            }
             let Some(FactScalar::String(digest)) = rows.first().and_then(|row| row.get("config_sha256")) else {
                 return Err(bad_config());
             };
             selection = Some(digest.clone());
-        } else if record.key.starts_with(CONFIG_PARAMETERS_FACT_PREFIX) {
+        } else if let Some(section) = record.key.strip_prefix(CONFIG_PARAMETERS_FACT_PREFIX) {
+            if let Some(id) = record.key.strip_prefix(CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX) {
+                if !rows.is_empty() && !reported.insert(id) {
+                    return Err(bad_config());
+                }
+            }
             for row in rows {
                 let Some(FactScalar::String(key)) = row.get("key") else { return Err(bad_config()) };
+                if for_change && config_parameter_fact_section(key) != section {
+                    return Err(bad_config());
+                }
                 if parameters.insert(key.as_str(), row.get("value")).is_some() {
                     return Err(bad_config());
                 }
@@ -196,9 +214,13 @@ fn roster(state_root: &Path) -> Result<Roster, Said> {
     }
     let mut targets = Vec::new();
     let mut emulators = Vec::new();
+    let mut emulator_groups = BTreeSet::new();
     let mut pauses = BTreeMap::new();
     for instance in status.instances() {
         let instance_id = code(&instance.instance_id());
+        if for_change && !reported.remove(instance_id.as_str()) {
+            return Err(bad_config());
+        }
         if let Some(pause) = instance.pause() {
             pauses.insert(instance.instance_alias().to_owned(), pause.revision);
         }
@@ -219,7 +241,9 @@ fn roster(state_root: &Path) -> Result<Roster, Said> {
         match param(DEVICE_KIND)? {
             Some("handset") => {}
             Some("emulator") | None => {
-                if instance.game_id().is_some() && param(DEVICE_GROUP)?.is_none() {
+                if let Some(group) = param(DEVICE_GROUP)? {
+                    emulator_groups.insert(group);
+                } else if instance.game_id().is_some() {
                     emulators.push(change::Registered {
                         alias: instance.instance_alias().to_owned(),
                         instance_id,
@@ -264,8 +288,14 @@ fn roster(state_root: &Path) -> Result<Roster, Said> {
         }
     }
     let mut groups = BTreeMap::new();
+    if for_change && (!reported.is_empty() || read.config_version.is_none()) {
+        return Err(bad_config());
+    }
     for target in &targets {
         if let Some(group) = &target.group {
+            if emulator_groups.contains(group.as_str()) {
+                return Err(bad_config());
+            }
             let (system, members) = groups.entry(group.clone()).or_insert((target.system, Vec::new()));
             if *system != target.system {
                 return Err(bad_config());
@@ -449,10 +479,10 @@ pub fn list(root: &Path, state_root: &Path) -> Result<Listing, Said> {
 
 fn read_listing(root: &Path, state_root: &Path) -> Result<Listing, Said> {
     guard(root, state_root)?;
-    let roster = roster(state_root)?;
     if crate::runtime_client_revision().map_err(|_| bad_config())? < 46 {
         return Err(unsupported());
     }
+    let roster = roster(state_root, true)?;
     help(root, "devices", &["key_salt_env"])?;
     help(root, "devices bind", &["instance", "device_key", "key_salt_env", "bound_via"])?;
     help(root, "devices unbind", &["instance"])?;
@@ -541,7 +571,7 @@ impl Listing {
         if fresh.keys != self.scan.keys || fresh.phones != self.scan.phones || fresh.warnings != self.scan.warnings {
             return Err(stale());
         }
-        let now = roster(&self.state_root)?;
+        let now = roster(&self.state_root, true)?;
         if self.roster.pid != now.pid || self.roster.version != now.version || self.roster.selection != now.selection
             || members.iter().any(|name| {
                 if self.roster.pauses.get(name) != now.pauses.get(name) {
