@@ -1316,6 +1316,21 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::start_back_to_file(&ui);
         }
     });
+    window.on_rest_member_picked(|key| {
+        if let Some(ui) = current() {
+            workbench::actions::rest_member::picked(&ui, &key);
+        }
+    });
+    window.on_rest_member_confirmed(|| {
+        if let Some(ui) = current() {
+            workbench::actions::rest_member::confirmed(&ui);
+        }
+    });
+    window.on_rest_member_cancelled(|| {
+        if let Some(ui) = current() {
+            workbench::actions::rest_member::cancelled(&ui);
+        }
+    });
     // Workflow #526 standby: the rules panel's section of the package its application rests by:
     // "read again", a package picked (its id), the switch that lists those it may not name too,
     // "use this standby package" and "rest at home".

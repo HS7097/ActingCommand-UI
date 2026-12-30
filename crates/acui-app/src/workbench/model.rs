@@ -849,6 +849,26 @@ impl Model {
         self.config.value.as_ref()
     }
 
+    /// A settings edit must not use a cached or previous owner's device membership.
+    pub fn rest_group(
+        &self,
+        id: &str,
+    ) -> Result<
+        Option<acui_source::workbench::rest_member::Group>,
+        acui_source::workbench::rest_member::Problem,
+    > {
+        let Some(read) = self.config_read() else {
+            return Ok(None);
+        };
+        if self.actions.rows_behind()
+            || self.config_failed()
+            || self.online_epoch() != Some(read.epoch.as_str())
+        {
+            return Ok(None);
+        }
+        acui_source::workbench::rest_member::group(read, &self.instances, id)
+    }
+
     /// Every scheduling pause the newest `Status` shows, the global one without an alias and each
     /// instance's by its alias, with its reason; none while it is not online. What the panel "add
     /// an instance" is told of the Runtime's pauses (Workflow #492, `super::add`).
