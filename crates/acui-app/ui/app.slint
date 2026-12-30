@@ -677,6 +677,9 @@ export struct PhonesData {
     refresh: string,
     scan: string,
     scan-enabled: bool,
+    find-devices: string,
+    find-hint: string,
+    find-enabled: bool,
     status: string,
     failed: bool,
     notes: string,
@@ -5238,8 +5241,9 @@ component PhonesPage {
     in property <[AddChoice]> devices;
     callback refresh();
     callback scan();
+    callback find-devices();
     callback application-picked(string);
-    callback device-picked(int);
+    callback device-picked(string);
     callback unbind();
     callback cancel();
     callback confirm();
@@ -5261,7 +5265,7 @@ component PhonesPage {
                     enabled: !root.data.busy;
                     clicked => { root.refresh(); }
                 }
-                if root.data.plan == "": SkinButton {
+                if root.data.plan == "" && root.data.scan != "": SkinButton {
                     text: root.data.scan;
                     enabled: root.data.scan-enabled;
                     clicked => { root.scan(); }
@@ -5273,6 +5277,26 @@ component PhonesPage {
             VerticalLayout {
                 alignment: LayoutAlignment.start;
                 spacing: 8px;
+                // An explicit, separate discovery. Never run it by opening the page or
+                // reading USB devices. Its wider scope is stated before the press.
+                if root.data.plan == "" && root.data.find-devices != "": Card {
+                    vertical-stretch: 0;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 12px;
+                        Notice {
+                            text: root.data.find-hint;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            vertical-alignment: center;
+                        }
+                        SkinButton {
+                            text: root.data.find-devices;
+                            enabled: root.data.find-enabled;
+                            clicked => { root.find-devices(); }
+                        }
+                    }
+                }
                 if root.data.status != "" || root.data.notes != "": Card {
                     vertical-stretch: 0;
                     VerticalLayout {
@@ -5339,9 +5363,9 @@ component PhonesPage {
                             padding: 10px;
                             spacing: 6px;
                             AddHeading { text: root.data.usb-title; }
-                            for row[index] in root.devices: AddChoiceView {
+                            for row in root.devices: AddChoiceView {
                                 choice: row;
-                                picked => { root.device-picked(index); }
+                                picked => { root.device-picked(row.key); }
                             }
                             if root.data.unbind != "": SkinButton {
                                 text: root.data.unbind;
@@ -6965,8 +6989,9 @@ export component WorkbenchWindow inherits Window {
     callback phones-open();
     callback phones-refresh();
     callback phones-scan();
+    callback phones-find-devices();
     callback phones-application-picked(string);
-    callback phones-device-picked(int);
+    callback phones-device-picked(string);
     callback phones-unbind();
     callback phones-cancel();
     callback phones-confirm();
@@ -8525,8 +8550,9 @@ export component WorkbenchWindow inherits Window {
                     devices: root.phone-devices;
                     refresh => { root.phones-refresh(); }
                     scan => { root.phones-scan(); }
+                    find-devices => { root.phones-find-devices(); }
                     application-picked(alias) => { root.phones-application-picked(alias); }
-                    device-picked(index) => { root.phones-device-picked(index); }
+                    device-picked(key) => { root.phones-device-picked(key); }
                     unbind => { root.phones-unbind(); }
                     cancel => { root.phones-cancel(); }
                     confirm => { root.phones-confirm(); }

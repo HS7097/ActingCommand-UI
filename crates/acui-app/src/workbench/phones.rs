@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Workflow #518. Opening Phone Devices reads configured applications only. A USB read is
-//! explicit, and the one snapshot that names a phone is consumed by a single installation
-//! operation. Only the source layer sees the device keys, salt and command output.
+//! Workflow #518. Opening Phone Devices reads configured applications and checks the Lab's
+//! help. USB discovery and the wider scan for device changes have separate explicit buttons.
+//! A write consumes its snapshot. Only the source sees device keys, salt and command output.
 
+use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use acui_rows::format_second;
-use acui_source::phone_devices::{self, Lang, Listing, Phone, Said, System, Target};
+use acui_source::phone_devices::{self, Lang, Listing, MoveChoice, Moves, Phone, Said, System, Target};
 use acui_source::workbench::TAKEOVER_RUNNING_OUT_PAUSE_REASON;
 
 use super::model::{Model, Page};
@@ -22,17 +23,32 @@ const THREAD: &str = "acui-phones";
 enum Snapshot {
     Configured(Vec<Target>),
     Usb(Listing),
+    Moves(Moves),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Read {
+    Configured,
+    Usb,
+    Moves,
 }
 
 enum Job {
-    Configured,
-    Usb,
+    Reading(Read),
     Change(Vec<String>),
+    Moving(String),
 }
 
 enum Answer {
+    Configured(Vec<Target>, Result<bool, Said>),
     Read(Snapshot),
     Changed(Said),
+}
+
+#[derive(Clone, Copy)]
+enum Review {
+    Binding(Plan),
+    Move(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -57,7 +73,9 @@ pub(super) struct Panel {
     read_at: u64,
     // A choice is kept across a USB read only when it is still the same application.
     picked: Option<(String, String, String)>,
-    plan: Option<Plan>,
+    plan: Option<Review>,
+    // Only an explicit positive help answer enables the separate, wider scan.
+    can_move: Option<Result<bool, Said>>,
     answer: Option<Result<Said, Said>>,
 }
 
@@ -66,13 +84,19 @@ impl Panel {
         match &self.read {
             Some(Snapshot::Configured(targets)) => targets,
             Some(Snapshot::Usb(list)) => list.targets(),
-            None => &[],
+            Some(Snapshot::Moves(_)) | None => &[],
         }
     }
 
     fn picked(&self) -> Option<&Target> {
         let (epoch, alias, id) = self.picked.as_ref()?;
         self.targets().iter().find(|item| {
+            item.members.len() == 1 && item.epoch == *epoch && item.alias == *alias && item.instance_id == *id
+        })
+    }
+
+    fn picked_move(&self, item: &MoveChoice) -> bool {
+        self.picked.as_ref().is_some_and(|(epoch, alias, id)| {
             item.epoch == *epoch && item.alias == *alias && item.instance_id == *id
         })
     }
@@ -85,18 +109,23 @@ pub fn install(window: &WorkbenchWindow) {
             if model.page() == Page::Settings && model.phones.is_none() {
                 model.phones = Some(Panel::default());
                 drop(model);
-                refresh(&ui, false);
+                refresh(&ui, Read::Configured);
             }
         }
     });
     window.on_phones_refresh(|| {
         if let Some(ui) = current() {
-            refresh(&ui, false);
+            refresh(&ui, Read::Configured);
         }
     });
     window.on_phones_scan(|| {
         if let Some(ui) = current() {
-            refresh(&ui, true);
+            refresh(&ui, Read::Usb);
+        }
+    });
+    window.on_phones_find_devices(|| {
+        if let Some(ui) = current() {
+            refresh(&ui, Read::Moves);
         }
     });
     window.on_phones_application_picked(|alias| {
@@ -104,19 +133,27 @@ pub fn install(window: &WorkbenchWindow) {
             let mut model = ui.model.borrow_mut();
             let Some(panel) = &mut model.phones else { return };
             if panel.job.is_none() && panel.plan.is_none() {
-                panel.picked = panel.targets().iter().find(|item| item.alias == alias.as_str())
-                    .map(|target| (target.epoch.clone(), target.alias.clone(), target.instance_id.clone()));
+                panel.picked = match &panel.read {
+                    Some(Snapshot::Moves(moves)) => moves.choices().iter().find(|item| item.alias == alias.as_str())
+                        .map(|item| (item.epoch.clone(), item.alias.clone(), item.instance_id.clone())),
+                    _ => panel.targets().iter().find(|item| item.members.len() == 1 && item.alias == alias.as_str())
+                        .map(|item| (item.epoch.clone(), item.alias.clone(), item.instance_id.clone())),
+                };
                 drop(model);
                 paint(&ui);
             }
         }
     });
-    window.on_phones_device_picked(|index| {
-        if let Ok(index) = usize::try_from(index) {
-            review(Some(Plan::Bind(index)));
+    window.on_phones_device_picked(|key| {
+        // Each displayed destination keeps its index in the original snapshot, not the
+        // position it happens to have in a filtered list.
+        if let Some(index) = key.strip_prefix("move:").and_then(|n| n.parse().ok()) {
+            review(Some(Review::Move(index)));
+        } else if let Some(index) = key.strip_prefix("bind:").and_then(|n| n.parse().ok()) {
+            review(Some(Review::Binding(Plan::Bind(index))));
         }
     });
-    window.on_phones_unbind(|| review(Some(Plan::Unbind)));
+    window.on_phones_unbind(|| review(Some(Review::Binding(Plan::Unbind))));
     window.on_phones_cancel(|| review(None));
     window.on_phones_confirm(confirm);
 }
@@ -132,49 +169,71 @@ pub fn back(ui: &Ui) {
     }
 }
 
-fn refresh(ui: &Ui, usb: bool) {
+fn refresh(ui: &Ui, read: Read) {
     let mut model = ui.model.borrow_mut();
     let Some(panel) = &mut model.phones else { return };
-    if panel.job.is_some() || panel.plan.is_some() || (usb && panel.targets().is_empty()) {
+    if panel.job.is_some() || panel.plan.is_some()
+        || (read == Read::Usb && panel.targets().is_empty())
+        || (read == Read::Moves && !matches!(panel.can_move, Some(Ok(true))))
+    {
         return;
+    }
+    if read == Read::Configured {
+        panel.can_move = None;
+    }
+    if read == Read::Moves || matches!(panel.read, Some(Snapshot::Moves(_))) {
+        panel.picked = None;
     }
     panel.read = None;
     panel.answer = None;
-    panel.job = Some(if usb { Job::Usb } else { Job::Configured });
+    panel.job = Some(Job::Reading(read));
     drop(model);
     let Ok(launcher) = &ui.launcher else {
         settle(ui, Err(Said::new(ZH.runners_no_settings, EN.runners_no_settings)));
         return;
     };
     let state = launcher.state_root.clone();
-    if usb {
-        let (Some(root), Ok(paths)) = (launcher.checked_root.clone(), launcher.tool_paths()) else {
-            settle(ui, Err(Said::new(ZH.phones_no_lab, EN.phones_no_lab)));
-            return;
-        };
-        run(ui, move || {
+    let place = (launcher.checked_root.clone(), launcher.tool_paths());
+    run(ui, move || {
+        let verified = || {
+            let (Some(root), Ok(paths)) = place else {
+                return Err(Said::new(ZH.phones_no_lab, EN.phones_no_lab));
+            };
             // A settings path may identify the right Lab but a different state root.
             if !crate::install::same_place(&root, &paths.root) {
                 return Err(Said::new(ZH.phones_wrong_root, EN.phones_wrong_root));
             }
             crate::install::check_start_root(&root, &state)
                 .map_err(|_| Said::new(ZH.phones_wrong_root, EN.phones_wrong_root))?;
-            phone_devices::list(&root, &state).map(|list| Answer::Read(Snapshot::Usb(list)))
-        });
-    } else {
-        run(ui, move || phone_devices::configured(&state).map(|apps| Answer::Read(Snapshot::Configured(apps))));
-    }
+            Ok(root)
+        };
+        match read {
+            Read::Configured => {
+                let targets = phone_devices::configured(&state)?;
+                let support = verified().and_then(|root| phone_devices::can_move(&root, &state));
+                Ok(Answer::Configured(targets, support))
+            }
+            Read::Usb => {
+                let root = verified()?;
+                phone_devices::list(&root, &state).map(|list| Answer::Read(Snapshot::Usb(list)))
+            }
+            Read::Moves => {
+                let root = verified()?;
+                phone_devices::moves(&root, &state).map(|moves| Answer::Read(Snapshot::Moves(moves)))
+            }
+        }
+    });
 }
 
 /// A hold may confirm only a review still on screen; a selection never submits a write.
-fn review(plan: Option<Plan>) {
+fn review(plan: Option<Review>) {
     let Some(ui) = current() else { return };
     let mut model = ui.model.borrow_mut();
     let Some(panel) = &mut model.phones else { return };
     if panel.job.is_some() || (panel.plan.is_some() && plan.is_some()) {
         return;
     }
-    if let Some(change) = plan {
+    if let Some(Review::Binding(change)) = plan {
         let (Some(Snapshot::Usb(list)), Some(target)) = (&panel.read, panel.picked()) else { return };
         if let Some(index) = change.index() {
             if list.rows().get(index).is_none() {
@@ -182,6 +241,18 @@ fn review(plan: Option<Plan>) {
             }
         }
         if let Err(why) = list.check(&target.alias, change.index()) {
+            panel.answer = Some(Err(why));
+            drop(model);
+            paint(&ui);
+            return;
+        }
+    }
+    if let Some(Review::Move(index)) = plan {
+        let Some(Snapshot::Moves(moves)) = &panel.read else { return };
+        if !moves.choices().get(index).is_some_and(|item| panel.picked_move(item)) {
+            return;
+        }
+        if let Err(why) = moves.check(index) {
             panel.answer = Some(Err(why));
             drop(model);
             paint(&ui);
@@ -197,6 +268,9 @@ fn review(plan: Option<Plan>) {
 /// A new epoch, removal or another operation on a group member can make a displayed review
 /// obsolete. The source checks the actual identities and binding again before writing.
 fn check(model: &Model, list: &Listing, target: &Target, plan: Plan) -> Result<(), Said> {
+    if target.members.len() > 1 {
+        return Err(Said::new(ZH.phones_group_locked, EN.phones_group_locked));
+    }
     for alias in &target.members {
         let present = list.targets().iter().any(|item| {
             item.alias == *alias && model.online_epoch() == Some(item.epoch.as_str())
@@ -212,11 +286,54 @@ fn check(model: &Model, list: &Listing, target: &Target, plan: Plan) -> Result<(
     list.check(&target.alias, plan.index())
 }
 
+/// The device change is for the exact alias and id shown, never a blind restore by number.
+/// The source revalidates the discovery and the installed Lab's no-restart option before use.
+fn check_move(model: &Model, moves: &Moves, index: usize) -> Result<(), Said> {
+    let stale = || Said::new(ZH.phones_stale, EN.phones_stale);
+    let item = moves.choices().get(index).ok_or_else(stale)?;
+    if item.members.len() > 1 {
+        return Err(Said::new(ZH.phones_group_locked, EN.phones_group_locked));
+    }
+    if model.online_epoch() != Some(item.epoch.as_str())
+        || model.phone_instance(&item.alias, &item.instance_id).is_none()
+        || !item.members.contains(&item.alias)
+    {
+        return Err(stale());
+    }
+    if item.members.iter().any(|alias| model.device_busy(alias).is_some()) {
+        return Err(Said::new(ZH.phones_busy, EN.phones_busy));
+    }
+    moves.check(index)
+}
+
 fn confirm() {
     let Some(ui) = current() else { return };
     let mut model = ui.model.borrow_mut();
     let Some(panel) = &model.phones else { return };
-    let (None, Some(plan), Some(Snapshot::Usb(list)), Some(target)) =
+    if let (None, Some(Review::Move(index)), Some(Snapshot::Moves(moves))) =
+        (&panel.job, panel.plan, &panel.read)
+    {
+        let Some(item) = moves.choices().get(index).filter(|item| panel.picked_move(item)) else { return };
+        if let Err(why) = check_move(&model, moves, index) {
+            if let Some(panel) = &mut model.phones {
+                panel.answer = Some(Err(why));
+            }
+            drop(model);
+            paint(&ui);
+            return;
+        }
+        let alias = item.alias.clone();
+        let Some(panel) = &mut model.phones else { return };
+        let Some(Snapshot::Moves(moves)) = panel.read.take() else { return };
+        panel.job = Some(Job::Moving(alias));
+        panel.picked = None;
+        panel.plan = None;
+        panel.answer = None;
+        drop(model);
+        run(&ui, move || moves.apply(index).map(Answer::Changed));
+        return;
+    }
+    let (None, Some(Review::Binding(plan)), Some(Snapshot::Usb(list)), Some(target)) =
         (&panel.job, panel.plan, &panel.read, panel.picked()) else { return };
     if let Err(why) = check(&model, list, target, plan) {
         if let Some(panel) = &mut model.phones {
@@ -261,19 +378,23 @@ fn run(ui: &Ui, action: impl FnOnce() -> Result<Answer, Said> + Send + 'static) 
 fn settle(ui: &Ui, result: Result<Answer, Said>) {
     let mut model = ui.model.borrow_mut();
     let Some(panel) = &mut model.phones else { return };
-    let change = matches!(panel.job.take(), Some(Job::Change(_)));
+    let change = matches!(panel.job.take(), Some(Job::Change(_) | Job::Moving(_)));
     match result {
-        Ok(Answer::Read(read)) => {
-            panel.read = Some(read);
-            panel.read_at = now_ms();
-            if panel.picked().is_none() {
-                panel.picked = None;
-            }
+        Ok(Answer::Configured(targets, support)) => {
+            panel.read = Some(Snapshot::Configured(targets));
+            panel.can_move = Some(support);
         }
+        Ok(Answer::Read(read)) => panel.read = Some(read),
         Ok(Answer::Changed(note)) => panel.answer = Some(Ok(note)),
         Err(why) => {
-            report::log(THREAD, if change { "phone binding not confirmed" } else { "phone read failed" });
+            report::log(THREAD, if change { "device change not confirmed" } else { "phone read failed" });
             panel.answer = Some(Err(why));
+        }
+    }
+    if panel.read.is_some() {
+        panel.read_at = now_ms();
+        if panel.picked().is_none() {
+            panel.picked = None;
         }
     }
     drop(model);
@@ -344,7 +465,7 @@ fn application(
         note: format!("{} · {}", target.backend.in_lang(lang), target.health.in_lang(lang)).into(),
         why: states.join(" · ").into(),
         warning: live.is_none(),
-        enabled: live.is_some(),
+        enabled: live.is_some() && target.members.len() == 1,
         selected: picked,
     }
 }
@@ -367,11 +488,87 @@ fn usb_row(
     };
     let off = target.and_then(|target| check(model, list, target, Plan::Bind(index)).err());
     AddChoice {
+        key: format!("bind:{index}").into(),
         title: phone_name(phone).into(),
         note: format!("{state} · {bound}").into(),
         why: off.as_ref().map_or("", |reason| reason.in_lang(lang)).into(),
         enabled: target.is_some() && off.is_none(),
         ..AddChoice::default()
+    }
+}
+
+/// Device moves are a separate operation, not USB binds. The left side lists applications
+/// once, and the right side only the candidates the scan established for that application.
+fn move_view(
+    model: &Model,
+    panel: &Panel,
+    moves: &Moves,
+    labels: &Labels,
+    lang: Lang,
+    data: &mut PhonesData,
+    apps: &mut Vec<AddChoice>,
+    devices: &mut Vec<AddChoice>,
+) {
+    data.title = labels.phones_move_title.into();
+    data.refresh = labels.phones_title.into();
+    data.scan = "".into();
+    data.notes = moves.warnings().iter().map(|why| why.in_lang(lang)).collect::<Vec<_>>().join("\n").into();
+    if let Some(Review::Move(index)) = panel.plan {
+        let Some(item) = moves.choices().get(index).filter(|item| panel.picked_move(item)) else {
+            data.failed = true;
+            data.status = labels.phones_stale.into();
+            return;
+        };
+        data.plan = fill(labels.phones_move_review, &[
+            &item.alias, item.source.in_lang(lang), item.title.in_lang(lang),
+            &item.members.join(labels.goals_list_separator),
+        ]).into();
+        data.effect = format!("{}\n{}", item.note.in_lang(lang), labels.phones_move_effect).into();
+        data.cancel = labels.phones_cancel.into();
+        data.confirm = labels.phones_confirm_move.into();
+        if let Err(why) = check_move(model, moves, index) {
+            data.confirm_off = why.in_lang(lang).into();
+        }
+        return;
+    }
+    if moves.choices().is_empty() {
+        data.status = labels.phones_move_empty.into();
+        return;
+    }
+    if !data.failed {
+        data.status = labels.phones_move_pick.into();
+    }
+    let at = fill(labels.phones_read_at, &[&format_second(panel.read_at)]);
+    data.apps_title = format!("{} · {at}", labels.phones_move_from).into();
+    data.usb_title = labels.phones_move_to.into();
+    let mut shown = BTreeSet::new();
+    for (index, item) in moves.choices().iter().enumerate() {
+        let selected = panel.picked_move(item);
+        if shown.insert(&item.alias) {
+            let current = model.online_epoch() == Some(item.epoch.as_str())
+                && model.phone_instance(&item.alias, &item.instance_id).is_some();
+            apps.push(AddChoice {
+                key: item.alias.as_str().into(),
+                title: item.alias.as_str().into(),
+                note: item.source.in_lang(lang).into(),
+                why: if current { "" } else { labels.phones_stale }.into(),
+                enabled: current,
+                selected,
+                warning: !current,
+            });
+        }
+        if selected {
+            let off = check_move(model, moves, index).err();
+            devices.push(AddChoice {
+                key: format!("move:{index}").into(),
+                title: item.title.in_lang(lang).into(),
+                note: item.note.in_lang(lang).into(),
+                why: off.as_ref().map_or("", |why| why.in_lang(lang)).into(),
+                warning: off.is_some(),
+                enabled: off.is_none(),
+                ..AddChoice::default()
+            });
+        }
     }
 }
 
@@ -413,9 +610,11 @@ fn view(
     if let Some(job) = &panel.job {
         data.busy = true;
         data.status = match job {
-            Job::Configured => labels.phones_reading.into(),
-            Job::Usb => labels.phones_scanning.into(),
+            Job::Reading(Read::Configured) => labels.phones_reading.into(),
+            Job::Reading(Read::Usb) => labels.phones_scanning.into(),
+            Job::Reading(Read::Moves) => labels.phones_finding.into(),
             Job::Change(members) => fill(labels.phones_applying, &[&members.join(labels.goals_list_separator)]).into(),
+            Job::Moving(alias) => fill(labels.phones_moving, &[alias]).into(),
         };
         return;
     }
@@ -429,10 +628,40 @@ fn view(
         data.status = format!("{}\n{}", data.status, labels.phones_next).into();
         return;
     };
+    if let Snapshot::Moves(moves) = read {
+        move_view(model, panel, moves, labels, lang, data, apps, devices);
+        return;
+    }
+    let mut notes = Vec::new();
+    match &panel.can_move {
+        Some(Ok(true)) => {
+            data.find_devices = labels.phones_find_devices.into();
+            data.find_hint = labels.phones_find_hint.into();
+            data.find_enabled = model.online_epoch().is_some();
+        }
+        Some(Err(why)) => notes.push(why.in_lang(lang).to_owned()),
+        _ => {}
+    }
+    if let Snapshot::Usb(list) = read {
+        notes.extend(list.warnings().iter().map(|why| why.in_lang(lang).to_owned()));
+    }
+    // A shared binding can affect every member, even an application not currently
+    // running. Show the whole group once, before a USB read as well as after it.
+    let mut shared = BTreeSet::new();
+    for target in panel.targets().iter().filter(|item| item.members.len() > 1) {
+        if let Some(group) = &target.group {
+            if shared.insert(group) {
+                notes.push(fill(labels.phones_group_members, &[group, &target.members.join(labels.goals_list_separator)]));
+            }
+        }
+    }
+    if !shared.is_empty() {
+        notes.push(labels.phones_group_locked.to_owned());
+    }
+    data.notes = notes.join("\n").into();
     let picked = panel.picked();
     if let Snapshot::Usb(list) = read {
-        data.notes = list.warnings().iter().map(|why| why.in_lang(lang)).collect::<Vec<_>>().join("\n").into();
-        if let (Some(target), Some(plan)) = (picked, panel.plan) {
+        if let (Some(target), Some(Review::Binding(plan))) = (picked, panel.plan) {
             let affected = target.members.join(labels.goals_list_separator);
             let change = match plan {
                 Plan::Bind(index) => {
@@ -473,18 +702,23 @@ fn view(
     }
     data.scan_enabled = model.online_epoch().is_some();
     data.usb_title = labels.phones_usb.into();
+    let read_only = panel.targets().iter().all(|item| item.members.len() > 1);
     let Snapshot::Usb(list) = read else {
-        data.status = labels.phones_scan_hint.into();
+        if !read_only {
+            data.status = labels.phones_scan_hint.into();
+        }
         return;
     };
     // A stale selection's reason takes precedence over the usual prompt.
     if !data.failed {
         if list.rows().is_empty() {
             data.status = labels.phones_no_usb.into();
-        } else if picked.is_none() {
-            data.status = labels.phones_pick.into();
-        } else {
-            data.usb_title = labels.phones_bind.into();
+        } else if !read_only {
+            if picked.is_none() {
+                data.status = labels.phones_pick.into();
+            } else {
+                data.usb_title = labels.phones_bind.into();
+            }
         }
     }
     for (index, phone) in list.rows().iter().enumerate() {

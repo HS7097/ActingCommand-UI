@@ -24,12 +24,15 @@ use actingcommand_contract::{
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_config::{
-    instance_key, CAPTURE_BACKEND, CAPTURE_BACKEND_TOKENS, DEVICE_GROUP, DEVICE_KIND,
+    find_row, instance_key, KeyName, CAPTURE_BACKEND, CAPTURE_BACKEND_TOKENS, DEVICE_GROUP, DEVICE_KIND,
     DEVICE_SYSTEM, TOUCH_BACKEND, TOUCH_BACKEND_TOKENS,
 };
 use serde_json::Value;
 
 use crate::install_guard::{self, InstallState};
+
+mod change;
+pub use change::{can_move, moves, MoveChoice, Moves};
 
 const SALT: &str = "ACUI_DEVICE_KEY_SALT";
 const TIMEOUT: Duration = Duration::from_secs(180);
@@ -69,6 +72,9 @@ pub struct Phone {
 
 struct Roster {
     targets: Vec<Target>,
+    emulators: Vec<change::Registered>,
+    pid: u32,
+    pauses: BTreeMap<String, u64>,
     selection: String,
     version: Option<u64>,
 }
@@ -189,8 +195,20 @@ fn roster(state_root: &Path) -> Result<Roster, Said> {
         }
     }
     let mut targets = Vec::new();
+    let mut emulators = Vec::new();
+    let mut pauses = BTreeMap::new();
     for instance in status.instances() {
         let instance_id = code(&instance.instance_id());
+        if let Some(pause) = instance.pause() {
+            pauses.insert(instance.instance_alias().to_owned(), pause.revision);
+        }
+        let occupied = instance.lease_active() || instance.activity().is_some()
+            || instance.destructive_step_active() || instance.device_held().is_some()
+            || instance.takeover_cooldown_active() || instance.ladder_busy_hold().is_some()
+            || instance.pause().is_some_and(|pause| {
+                let why = pause.pause_reason.as_str();
+                why.starts_with("lab-takeover-") || why == crate::workbench::TAKEOVER_RUNNING_OUT_PAUSE_REASON
+            });
         let param = |name: &str| -> Result<Option<&str>, Said> {
             match parameters.get(instance_key(&instance_id, name).as_str()) {
                 None => Ok(None),
@@ -200,7 +218,17 @@ fn roster(state_root: &Path) -> Result<Roster, Said> {
         };
         match param(DEVICE_KIND)? {
             Some("handset") => {}
-            Some("emulator") | None => continue,
+            Some("emulator") | None => {
+                if instance.game_id().is_some() && param(DEVICE_GROUP)?.is_none() {
+                    emulators.push(change::Registered {
+                        alias: instance.instance_alias().to_owned(),
+                        instance_id,
+                        epoch: epoch.clone(),
+                        busy: occupied || instance.resource_fence().is_some(),
+                    });
+                }
+                continue;
+            }
             _ => return Err(bad_config()),
         }
         let (system, backend) = match param(DEVICE_SYSTEM)? {
@@ -221,9 +249,19 @@ fn roster(state_root: &Path) -> Result<Roster, Said> {
         targets.push(Target {
             epoch: epoch.clone(), instance_id, system, backend, group, alias,
             health: health.text, unbound: health.unbound, members: Vec::new(),
-            busy: instance.lease_active() || instance.activity().is_some()
-                || instance.destructive_step_active() || instance.device_held().is_some(),
+            busy: occupied,
         });
+    }
+    // A missing Status entry must not make a shared phone appear to have just one
+    // application: the Lab binds the configuration's full group, not the visible rows.
+    for key in parameters.keys() {
+        if let Some((row, Some(id))) = find_row(key) {
+            if row.name == KeyName::PerInstance(DEVICE_GROUP)
+                && !status.instances().iter().any(|app| code(&app.instance_id()) == id)
+            {
+                return Err(bad_config());
+            }
+        }
     }
     let mut groups = BTreeMap::new();
     for target in &targets {
@@ -241,11 +279,21 @@ fn roster(state_root: &Path) -> Result<Roster, Said> {
             None => vec![target.alias.clone()],
         };
     }
-    Ok(Roster { targets, selection: selection.ok_or_else(bad_config)?, version: read.config_version })
+    Ok(Roster {
+        targets, emulators, pid: client.runtime_info().pid(), pauses,
+        selection: selection.ok_or_else(bad_config)?, version: read.config_version,
+    })
 }
 
 /// As in installed_start, a linked tools folder must not redirect a press to another root.
 fn guard(root: &Path, state_root: &Path) -> Result<(), Said> {
+    if install_guard::clear_to_run(root, Duration::from_millis(500)) != InstallState::Idle {
+        return Err(Said::new("安装操作尚未完成或无法核实，请稍后重读", "Installation unfinished or busy. Refresh later"));
+    }
+    check_tool(root, state_root)
+}
+
+fn check_tool(root: &Path, state_root: &Path) -> Result<(), Said> {
     if !crate::tool_may_connect(state_root) {
         return Err(Said::new("Runtime 不属于这个安装", "The Runtime does not belong to this installation"));
     }
@@ -255,9 +303,6 @@ fn guard(root: &Path, state_root: &Path) -> Result<(), Said> {
         || canonical.parent().is_some_and(|dir| dir.ends_with("install/builds"))
     {
         return Err(Said::new("Lab 不属于这个安装", "The Lab does not belong to this installation"));
-    }
-    if install_guard::clear_to_run(root, Duration::from_millis(500)) != InstallState::Idle {
-        return Err(Said::new("安装操作尚未完成或无法核实，请稍后重读", "Installation unfinished or busy. Refresh later"));
     }
     Ok(())
 }
@@ -399,6 +444,10 @@ fn reason(outcome: &Value) -> &str {
 /// Only on request. Each invocation uses a new salt; two lists cannot trade selections.
 pub fn list(root: &Path, state_root: &Path) -> Result<Listing, Said> {
     let _operation = OPERATION.try_lock().map_err(|_| busy())?;
+    read_listing(root, state_root)
+}
+
+fn read_listing(root: &Path, state_root: &Path) -> Result<Listing, Said> {
     guard(root, state_root)?;
     let roster = roster(state_root)?;
     if crate::runtime_client_revision().map_err(|_| bad_config())? < 46 {
@@ -434,7 +483,7 @@ impl Listing {
     }
 
     /// A local check for the confirmation UI. None denotes an unbind, never an absent choice
-    /// on the bind button. A group is moved together, never by writing its members one by one.
+    /// on the bind button. Shared phones stay read-only until whole-group hot apply is available.
     pub fn check(&self, alias: &str, selected: Option<usize>) -> Result<(), Said> {
         if self.at.elapsed() >= FRESH {
             return Err(Said::new("列表已过期，请重新查找手机", "The list has expired. List phones again"));
@@ -443,18 +492,13 @@ impl Listing {
         if alias.starts_with('-') || alias.trim().is_empty() {
             return Err(bad_config());
         }
-        if selected.is_none() && target.members.len() > 1 {
-            return Err(Said::new("共用手机的应用不能单独解绑", "An application on a shared phone cannot be unbound separately"));
-        }
+        single_member(target)?;
         let current = self.current(target);
-        for member in &target.members {
-            let other = self.target(member)?;
-            if other.busy {
-                return Err(Said::new("手机正被占用，请稍后重读", "The phone is in use. Refresh later"));
-            }
-            if self.current(other) != current || other.unbound != current.is_none() {
-                return Err(unknown());
-            }
+        if target.busy {
+            return Err(Said::new("手机正被占用，请稍后重读", "The phone is in use. Refresh later"));
+        }
+        if target.unbound != current.is_none() {
+            return Err(unknown());
         }
         if let Some(index) = current {
             let before = &self.rows()[index];
@@ -463,7 +507,7 @@ impl Listing {
             {
                 return Err(unknown());
             }
-        } else if selected.is_none() || target.members.len() != 1 {
+        } else if selected.is_none() {
             return Err(unknown());
         }
         if let Some(index) = selected {
@@ -489,35 +533,54 @@ impl Listing {
         Ok(())
     }
 
-    /// Consumes this confirmation. The Lab has no "expect" flag for a binding, so check both the
-    /// source and destination again, with the same salt, immediately before the one write.
-    pub fn apply(self, alias: &str, selected: Option<usize>) -> Result<Said, Said> {
-        let _operation = OPERATION.try_lock().map_err(|_| busy())?;
-        self.check(alias, selected)?;
+    /// Neither write takes a preview token. Match each confirmed application and both sides
+    /// of the move again, with the same salt, just before sending it.
+    fn recheck(&self, members: &[String]) -> Result<(), Said> {
         guard(&self.root, &self.state_root)?;
         let fresh = scan(&self.root, &self.salt, &self.roster)?;
         if fresh.keys != self.scan.keys || fresh.phones != self.scan.phones || fresh.warnings != self.scan.warnings {
             return Err(stale());
         }
-        let target = self.target(alias)?;
         let now = roster(&self.state_root)?;
-        if self.roster.version != now.version || self.roster.selection != now.selection
-            || target.members.iter().any(|name| {
-                let before = self.targets().iter().find(|t| &t.alias == name);
-                let after = now.targets.iter().find(|t| &t.alias == name);
-                before != after
+        if self.roster.pid != now.pid || self.roster.version != now.version || self.roster.selection != now.selection
+            || members.iter().any(|name| {
+                if self.roster.pauses.get(name) != now.pauses.get(name) {
+                    return true;
+                }
+                if let Some(before) = self.targets().iter().find(|t| &t.alias == name) {
+                    !now.targets.contains(before)
+                } else {
+                    !self.roster.emulators.iter().any(|item| &item.alias == name && now.emulators.contains(item))
+                }
             })
         {
             return Err(stale());
         }
-        // Never let the Lab write a different application's binding because the selected file
-        // and the running roster have diverged. No file contents or digest are shown.
+        Ok(())
+    }
+
+    /// Last local checks after any slow discovery. No sleep, device command or separate
+    /// Lab query between these and sending the reviewed change.
+    fn before_write(&self) -> Result<(), Said> {
+        check_tool(&self.root, &self.state_root)?;
+        if install_guard::install_state(&self.root) != InstallState::Idle {
+            return Err(busy());
+        }
         let config = self.root.join("actingd.config.json");
         let (hash, _) = sha256_file(&config, &mut |_| {}).map_err(|_| bad_config())?;
         if self.roster.selection != format!("sha256:{hash}") {
             return Err(Said::new("文件与运行中的配置不同，未改绑定", "The file differs from the running configuration. No binding changed"));
         }
-        guard(&self.root, &self.state_root)?;
+        Ok(())
+    }
+
+    /// Consumes this confirmation. Never issue a second bind or unbind after a lost answer.
+    pub fn apply(self, alias: &str, selected: Option<usize>) -> Result<Said, Said> {
+        let _operation = OPERATION.try_lock().map_err(|_| busy())?;
+        self.check(alias, selected)?;
+        let target = self.target(alias)?;
+        self.recheck(&target.members)?;
+        self.before_write()?;
         self.check(alias, selected)?;
         let mut spec = Spec::new(&lab::actinglab(&self.root)).arg("--json").arg("devices")
             .env(INITIATOR_VARIABLE, RESCUE_INITIATOR).cwd(&self.root);
@@ -539,6 +602,19 @@ impl Listing {
             said = said.with_said(&Said::new("Lab 另有诊断信息或输出管道仍被占用", "Lab diagnostics or a pipe held open"));
         }
         Ok(said)
+    }
+}
+
+// Runtime a32c9b8d contracts/device-binding.md:526-535. A group bind writes all
+// members before asking the Runtime. Reject it before constructing either write.
+fn single_member(target: &Target) -> Result<(), Said> {
+    match target.members.as_slice() {
+        [alias] if alias == &target.alias => Ok(()),
+        [_, _, ..] => Err(Said::new(
+            "换绑会影响整组，需等下次启动才能生效，也不能单独解绑。此处仅供查看。",
+            "Rebinding affects the entire group and takes effect at the next start. Members cannot be unbound separately. View only.",
+        )),
+        _ => Err(unknown()),
     }
 }
 
@@ -633,7 +709,10 @@ mod tests {
 
     #[test]
     fn ios_does_not_claim_a_link_state_and_old_bindings_are_not_a_free_phone() {
-        let roster = Roster { targets: Vec::new(), selection: String::new(), version: None };
+        let roster = Roster {
+            targets: Vec::new(), emulators: Vec::new(), pid: 1, pauses: BTreeMap::new(),
+            selection: String::new(), version: None,
+        };
         let line = json!({"devices": [
             {"transport":"tcp", "state":"device"},
             {"system":"ios", "transport":"usb", "label":"not a model"},
@@ -647,6 +726,20 @@ mod tests {
         assert_eq!(read.phones[1].state, "unauthorized");
         let old = json!({"devices": [{"transport":"usb", "state":"device", "bound_aliases":["old"]}]});
         assert!(read_scan(&old, &roster).is_err());
+    }
+
+    #[test]
+    fn both_binding_operations_require_a_single_identified_member() {
+        let mut target = Target {
+            alias: "alpha".into(), instance_id: "one".into(), epoch: "first".into(),
+            system: System::Ios, members: vec!["alpha".into(), "beta".into()], group: Some("group".into()),
+            health: Said::new("", ""), backend: Said::new("", ""), unbound: false, busy: false,
+        };
+        assert!(single_member(&target).is_err());
+        target.members.remove(0);
+        assert!(single_member(&target).is_err());
+        target.members = vec!["alpha".into()];
+        assert!(single_member(&target).is_ok());
     }
 
     #[test]
