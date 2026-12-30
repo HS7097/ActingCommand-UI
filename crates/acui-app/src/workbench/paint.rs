@@ -2531,6 +2531,7 @@ fn value_text(labels: &Labels, value: &SettingValue) -> String {
 /// a snapshot that reports no configuration each go to the log once; rows that do not read, each
 /// by its key and why, once for each owner epoch.
 pub fn settings(ui: &Ui) {
+    super::phones::paint(ui);
     let Some(window) = ui.workbench() else {
         return;
     };
