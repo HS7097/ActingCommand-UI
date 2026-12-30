@@ -19,10 +19,11 @@
 //! the folder of an external program the person placed (MAA's): the same Lab places the host the
 //! install set carries for its game and attaches the folder to the application once the
 //! configuration is in place, before the root is handed over (`runners`); nothing is downloaded.
-//! An application may name a standby package too (`standby`, `config`).
+//! An application may name a standby package too (`standby`, `config`); the window can read the
+//! list from a temporary copy of the game and Tools, removing only that copy afterwards.
 //!
 //! It never writes the console's global settings file, never touches another installation,
-//! and never deletes anything: a failed step stops the install and leaves what it wrote, and
+//! and never deletes installation files: a failed step stops the install and leaves what it wrote, and
 //! says what to stop and remove before the folder is deleted ([`cleanup`]).
 
 pub mod archive;

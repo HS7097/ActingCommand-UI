@@ -103,6 +103,8 @@ pub mod runner_inspect;
 pub mod host_desk;
 /// #524 510c: whether an installer operation is under way at a root (`install\current.json`, `install\writer.lock`).
 pub mod install_guard;
+/// One start of an installed Runtime, through its own Lab.
+pub mod installed_start;
 /// The console's live view (Runtime 0.12.182 on, `runtime-client` 34): a device's frames through
 /// a shared memory surface, never the disk.
 pub mod live_view;
@@ -2176,7 +2178,7 @@ const SHUTDOWN_BUSY_WAIT: Duration = Duration::from_secs(1);
 /// waits for it to stop.
 pub fn request_shutdown(state_root: &Path, mut retrying: impl FnMut(u32)) -> ShutdownOutcome {
     let (interaction, action_sequence) =
-        match record_press(state_root, "request_shutdown") {
+        match record_press(state_root, "request_shutdown", None) {
             Ok(recorded) => recorded,
             Err(failure) => return ShutdownOutcome { attempts: 0, result: Err(failure) },
         };
@@ -2214,9 +2216,13 @@ pub fn request_shutdown(state_root: &Path, mut retrying: impl FnMut(u32)) -> Shu
 /// record it, so a start that never got ready records nothing. Whether a
 /// process was launched is an outcome the ledger states on its own, not a
 /// value of the press; a press that found the Runtime running is its own control.
-pub fn record_start(state_root: &Path, spawned: bool) -> Result<u64, ClientFailure> {
+pub fn record_start(
+    state_root: &Path,
+    spawned: bool,
+    owner: &RuntimeFacts,
+) -> Result<u64, ClientFailure> {
     let control_id = if spawned { "launcher.start" } else { "launcher.start.skipped_running" };
-    let (_, sequence) = record_press(state_root, control_id)?;
+    let (_, sequence) = record_press(state_root, control_id, Some(owner))?;
     Ok(sequence)
 }
 
@@ -2228,8 +2234,16 @@ pub fn record_start(state_root: &Path, spawned: bool) -> Result<u64, ClientFailu
 /// record the contract refuses to build fails with the contract's own code; a
 /// receipt without its terminal event is the console's own
 /// `CONSOLE_CLIENT_ACTION_TERMINAL_MISSING`.
-fn record_press(state_root: &Path, control_id: &str) -> Result<(RuntimeClient, u64), ClientFailure> {
+fn record_press(
+    state_root: &Path,
+    control_id: &str,
+    expected: Option<&RuntimeFacts>,
+) -> Result<(RuntimeClient, u64), ClientFailure> {
     let client = OnlineSource::connect_as_person(state_root)?;
+    // The installation may have changed hands between the readiness probe and this press.
+    if expected.is_some_and(|owner| *owner != RuntimeFacts::of(client.runtime_info())) {
+        return Err(RebuildFailed::OwnerEpochChanged.into_failure());
+    }
     let interaction = client.begin_interaction()?;
     let action =
         ClientActionRecord::new("acui.launcher", control_id, ClientActionKind::Button, None, None)

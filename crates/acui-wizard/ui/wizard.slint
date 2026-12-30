@@ -57,7 +57,7 @@ export struct PhoneRow {
 // `maa-folder` is its external program's folder as given, or that none is (`maa-chosen` false);
 // `maa-seen` what the set's Lab said of it, a problem when `maa-seen-problem`. `standby-options`
 // are its standby package's choices, the first "not enabled", `standby-index` the one chosen;
-// with no other choice `standby-note` says why.
+// `standby-read` offers the initial read or a retry, `standby-note` the result or a warning.
 export struct AccountRow {
     emulator: string,
     alias: string,
@@ -76,7 +76,9 @@ export struct AccountRow {
     maa-seen-problem: bool,
     standby-options: [string],
     standby-index: int,
+    standby-read: string,
     standby-note: string,
+    standby-problem: bool,
 }
 
 // The words that never change while a language is shown.
@@ -242,6 +244,7 @@ export global Wiz {
     in property <string> accounts-note;
     in property <[string]> account-problems;
     in property <string> maa-problem;
+    in property <bool> standby-busy;
     // 9 Options.
     in property <bool> opt-desktop;
     in property <bool> opt-start-menu;
@@ -304,6 +307,7 @@ export global Wiz {
     // The n-th application's external program: its folder to pick, or to let go of.
     callback maa-pick(int);
     callback maa-clear(int);
+    callback read-standby(int);
     // The n-th application's standby package picked: its index among the row's choices.
     callback standby-picked(int, int);
     callback option-toggled(int);
@@ -1037,6 +1041,7 @@ component AccountLine inherits VerticalLayout {
         game-box := SkinComboBox {
             horizontal-stretch: 1;
             min-width: 160px;
+            enabled: !Wiz.standby-busy;
             model: root.account.games;
             current-index: root.account.game-index;
             selected(value) => {
@@ -1048,7 +1053,7 @@ component AccountLine inherits VerticalLayout {
             max-width: root.server-width;
             model: root.account.servers;
             current-index: root.account.server-index;
-            enabled: root.account.game-index > 0;
+            enabled: root.account.game-index > 0 && !Wiz.standby-busy;
             selected(value) => {
                 Wiz.server-picked(root.index, self.current-index);
             }
@@ -1150,8 +1155,7 @@ component AccountLine inherits VerticalLayout {
         small: true;
         tint: root.account.maa-seen-problem ? Look.status-fault : Look.text-secondary;
     }
-    // Its standby package, optional: the choices its game's package registers, or why there are
-    // none.
+    // Reading the standby list is optional, and shared by all applications of the game.
     HorizontalLayout {
         spacing: 8px;
         alignment: start;
@@ -1162,26 +1166,36 @@ component AccountLine inherits VerticalLayout {
             color: Look.text-secondary;
             vertical-alignment: center;
         }
-        if root.account.standby-options.length > 1: SkinComboBox {
-            width: 220px;
+        if root.account.standby-read != "": SkinButton {
+            text: root.account.standby-read;
+            enabled: !Wiz.standby-busy && !Wiz.picking;
+            clicked => {
+                Wiz.read-standby(root.index);
+            }
+        }
+        standby-box := SkinComboBox {
+            visible: root.account.standby-options.length > 1;
+            enabled: self.visible;
+            horizontal-stretch: 1;
+            min-width: 0px;
             model: root.account.standby-options;
             current-index: root.account.standby-index;
             selected(value) => {
                 Wiz.standby-picked(root.index, self.current-index);
             }
         }
-        if root.account.standby-note != "": Text {
-            text: root.account.standby-note;
-            font-size: Scale.grey-font;
-            color: Look.text-caption;
-            vertical-alignment: center;
-        }
+    }
+    if root.account.standby-note != "": Words {
+        text: root.account.standby-note;
+        small: true;
+        tint: root.account.standby-problem ? Look.status-fault : Look.text-secondary;
     }
     // The boxes follow the row whenever the Rust side changes it (a game picked anew resets
     // the server), since a pick by hand ends their bindings to it.
     changed account => {
         game-box.current-index = root.account.game-index;
         server-box.current-index = root.account.server-index;
+        standby-box.current-index = root.account.standby-index;
     }
 }
 

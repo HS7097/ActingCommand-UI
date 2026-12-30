@@ -15,7 +15,8 @@
 //!   in the instance's queue and the io timeout;
 //! - an emulator's control (`ControlEmulatorInstance`) a fixed wait of its action's, which the
 //!   io timeout plays no part in: a restart's is the longest, over twelve minutes;
-//! - a game's (`ApplicationLifecycle`) the io timeout and its claim's wait, and then the client
+//! - a game's (`ApplicationLifecycle`) also allows for name and backend checks and the device
+//!   commands (Runtime a32c9b8d `crates/runtime-client/src/client.rs:7929`), and then the client
 //!   reads the request's records back by its correlation, a bounded read of the ledger, as the
 //!   picture's refresh does ([`super::preview::observe_frame`]).
 //!
@@ -37,11 +38,8 @@ use super::backends::{self, Holder};
 use super::configure_config;
 use crate::{runtime_connection, ClientFailure, RUNTIME_RESULT_UNEXPECTED};
 
-/// The io timeout of a device's connection, within the client's bound of 60 s. At the client's
-/// default of 5 s a game's receipt would be waited for 8 s, where its restart closes the
-/// device's resources and runs two adb commands of up to 12 s each; at 30 s it is 33 s, and a
-/// self-check's 63 s. A receipt not back by then is unconfirmed, never a success, and a Runtime
-/// that hangs is told 30 s later, on the caller's thread.
+/// The connection's IO margin, within the client's bound of 60 s. The client adds each
+/// operation's own budget. A missing receipt is unconfirmed, never a success.
 pub const DEVICE_IO: Duration = Duration::from_secs(30);
 
 /// The client's and the contract's own spellings of the three operations
@@ -156,7 +154,8 @@ pub fn operate(root: &Path, alias: &str, op: DeviceOp) -> DeviceOutcome {
 }
 
 fn self_check(client: &RuntimeClient, alias: &str) -> DeviceOutcome {
-    match client.self_check_instance(alias) {
+    // Reconnecting is not consent to accept a different emulator under this number.
+    match client.self_check_instance(alias, None) {
         Ok(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) => {
             DeviceOutcome::Done(self_checked(selfcheck))
         }

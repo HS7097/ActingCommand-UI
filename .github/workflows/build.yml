@@ -382,8 +382,8 @@ jobs:
           $rustc = ((& rustc --version --verbose) -join "`n").Trim()
           if ($LASTEXITCODE -ne 0) { throw "rustc version query failed with exit code $LASTEXITCODE" }
           # Workflow #364: this build's interface declaration, component-interfaces.json at the repository root
-          # (Runtime contracts/component-interfaces.md). A file that is not a valid v1
-          # declaration, or that disagrees with installation_selection_schema, stops the build.
+          # (Runtime contracts/component-interfaces.md). Neither program reads an installation
+          # selection. The manifest carries no selection schema and must declare [0, 0].
           $interfaces = Get-Content -LiteralPath 'component-interfaces.json' -Raw | ConvertFrom-Json -Depth 20
           if ($interfaces.schema_version -cne 'actingcommand.component-interfaces.v1') {
             throw "component-interfaces.json: schema_version is not actingcommand.component-interfaces.v1: $($interfaces.schema_version)"
@@ -397,8 +397,8 @@ jobs:
             }
           }
           $selection = @($interfaces.speaks.'install-selection')
-          if ([int64]"$($selection[0])" -gt 1 -or [int64]"$($selection[1])" -lt 1) {
-            throw 'component-interfaces.json: install-selection must hold 1, as installation_selection_schema is actingcommand.install-selection.v1'
+          if ($selection[0] -ne 0 -or $selection[1] -ne 0) {
+            throw 'component-interfaces.json: install-selection must be [0, 0] for a single-root build'
           }
           $manifest = [ordered]@{
             repository = $env:GITHUB_REPOSITORY
@@ -408,7 +408,6 @@ jobs:
             rust_toolchain = $rustc
             target = 'x86_64-pc-windows-msvc'
             configuration = 'release'
-            installation_selection_schema = 'actingcommand.install-selection.v1'
             workflow_run_id = [uint64]$env:GITHUB_RUN_ID
             workflow_run_attempt = [uint32]$env:GITHUB_RUN_ATTEMPT
             source_artifact_name = $name

@@ -73,6 +73,8 @@ sha2 = "0.10"
 # umbrella's `zip -r -X` writes: no crypto, no bzip2, no zstd, no time. The 0.6
 # line is what the Runtime's artifact store already locks.
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
+# The wizard unpacks a verified game root for the Lab's offline standby list.
+tempfile = "3.27"
 # getrandom fills the 32-byte secret_fingerprint_salt and each new
 # instance_id from the OS RNG; nothing else in the wizard needs randomness.
 getrandom = "0.4"

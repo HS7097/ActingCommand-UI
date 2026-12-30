@@ -115,7 +115,7 @@ use crate::root::{check_root, check_root_beside_tools, text_issues, RootIssue};
 use crate::runners;
 use crate::runtime::{self, FIRST_START_REASON};
 use crate::set::{
-    verify_set, PlacedFile, VerifiedProgram, VerifiedSet, DIRECTML_LIBRARY, LICENSES_DIR, VISION_LICENSES_DIR,
+    verify_set, PlacedFile, VerifiedBundle, VerifiedProgram, VerifiedSet, DIRECTML_LIBRARY, LICENSES_DIR, VISION_LICENSES_DIR,
 };
 use crate::text::{Lang, Said};
 use crate::winpath::{last_segment, strip_verbatim};
@@ -557,12 +557,13 @@ impl Told<'_> {
 
 /// What the Tools are laid before the install for: the phone page's device bridge, the question
 /// to the set's Lab whether it can leave the Lab's entries out (`lab_entry`), or the look at an
-/// application's external program's folder (`runners`).
+/// application's external program's folder (`runners`). The standby list uses a temporary root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaidFor {
     Phones,
     LabEntries,
     Runners,
+    Standby,
 }
 
 /// Lays the Tools of the checked `set` into `<root>\tools` before the install: the one write
@@ -628,6 +629,10 @@ fn lay_tools_early(
                 "the Tools laid before the install (the install set's Lab is to say what an application's external program's folder holds)",
             ),
         ),
+        LaidFor::Standby => (
+            Said::new("正在准备读取待机包……", "Preparing to list standby packages…"),
+            Said::new("在临时文件夹里铺安装集的 Lab，读待机包列表", "the set's Lab laid in a temporary folder for the standby list"),
+        ),
     };
     told.plain(plain);
     told.say(why.with(format!("{} → {}", verified.zip.display(), dir.display())));
@@ -671,7 +676,7 @@ fn lay_tools_early(
     )));
     told.plain(match laid_for {
         LaidFor::Phones => Said::new("已铺好：设备桥（adb 和 Lab）", "Laid out: the device bridge (adb and the Lab)"),
-        LaidFor::LabEntries | LaidFor::Runners => Said::new("已铺好：Lab", "Laid out: the Lab"),
+        LaidFor::LabEntries | LaidFor::Runners | LaidFor::Standby => Said::new("已铺好：Lab", "Laid out: the Lab"),
     });
     Ok((count, done))
 }
@@ -1679,6 +1684,43 @@ fn place_vision(run: &mut Run<'_>, set: &VerifiedSet) -> Result<Said, Said> {
     Ok(summary)
 }
 
+/// Recheck the zip just before unpacking it, for the install and for the offline standby list.
+pub(crate) fn checked_bundle_zip(bundle: &VerifiedBundle) -> Result<String, Said> {
+    let (sha256, size) = sha256_file(&bundle.zip, &mut |_: u64| {})
+        .map_err(|error| io_said("读不出标准包 zip", "the standard package zip cannot be read", &bundle.zip, error))?;
+    if size != bundle.entry.size || !sha256.eq_ignore_ascii_case(&bundle.entry.sha256) {
+        return Err(Said::new(
+            "标准包 zip 与安装集不符（核对之后被改过）",
+            "the standard package zip does not match the install set (it changed after the check)",
+        )
+        .with(format!(
+            "{}: expected {} bytes {}, found {size} bytes {sha256}",
+            bundle.zip.display(),
+            bundle.entry.size,
+            bundle.entry.sha256
+        )));
+    }
+    Ok(sha256)
+}
+
+/// The same installed game root in both places. `progress` hears each entry's bytes.
+pub(crate) fn unpack_bundle(bundle: &VerifiedBundle, packages: &Path, mut progress: impl FnMut(u64)) -> Result<PathBuf, Said> {
+    let game_root = packages.join(&bundle.entry.game);
+    fs::create_dir(&game_root).map_err(|error| io_said("建不了文件夹", "the folder cannot be created", &game_root, error))?;
+    let mut archive = Archive::open(&bundle.zip)?;
+    for (name, target) in &bundle.layout {
+        let expected = archive.size_of(name).unwrap_or(0);
+        let path = under(&game_root, target);
+        let written = archive.extract(name, &path)?;
+        if written != expected {
+            return Err(Said::new("解出的大小与 zip 不符", "the size unpacked does not match the zip")
+                .with(format!("{}: expected {expected}, found {written}", path.display())));
+        }
+        progress(written);
+    }
+    Ok(game_root)
+}
+
 fn lay_packs(run: &mut Run<'_>, set: &VerifiedSet, games: &[String]) -> Result<Said, Said> {
     let packages = run.root.join(PACKAGES_DIR);
     let chosen: Vec<_> = games.iter().filter_map(|game| set.bundle(game)).collect();
@@ -1689,38 +1731,13 @@ fn lay_packs(run: &mut Run<'_>, set: &VerifiedSet, games: &[String]) -> Result<S
     let mut done = 0u64;
     let mut laid = Vec::new();
     for bundle in chosen {
-        // The zip once more against the set, right before it is laid: the set's folder is not
-        // the wizard's, and the check before the install was a while ago.
-        let (sha256, size) = sha256_file(&bundle.zip, &mut |_: u64| {})
-            .map_err(|error| io_said("读不出标准包 zip", "the standard package zip cannot be read", &bundle.zip, error))?;
-        if size != bundle.entry.size || !sha256.eq_ignore_ascii_case(&bundle.entry.sha256) {
-            return Err(Said::new(
-                "标准包 zip 与安装集不符（核对之后被改过）",
-                "the standard package zip does not match the install set (it changed after the check)",
-            )
-            .with(format!(
-                "{}: expected {} bytes {}, found {size} bytes {sha256}",
-                bundle.zip.display(),
-                bundle.entry.size,
-                bundle.entry.sha256
-            )));
-        }
+        let sha256 = checked_bundle_zip(bundle)?;
         run.say(Said::new("标准包 zip 铺之前又核了一次 SHA-256", "the standard package zip's SHA-256 checked again before it is laid")
             .with(format!("{} {sha256}", bundle.entry.file)))?;
-        let game_root = packages.join(&bundle.entry.game);
-        fs::create_dir(&game_root).map_err(|error| io_said("建不了文件夹", "the folder cannot be created", &game_root, error))?;
-        let mut archive = Archive::open(&bundle.zip)?;
-        for (name, target) in &bundle.layout {
-            let expected = archive.size_of(name).unwrap_or(0);
-            let path = under(&game_root, target);
-            let written = archive.extract(name, &path)?;
-            if written != expected {
-                return Err(Said::new("解出的大小与 zip 不符", "the size unpacked does not match the zip")
-                    .with(format!("{}: expected {expected}, found {written}", path.display())));
-            }
+        let game_root = unpack_bundle(bundle, &packages, |written| {
             done += written;
             run.bytes(done, total);
-        }
+        })?;
         run.say(Said::new("标准包已铺", "standard package laid out").with(format!(
             "{} ← {} ({} packs)",
             game_root.display(),

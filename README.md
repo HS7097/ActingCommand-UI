@@ -10,18 +10,18 @@
 
 <p>
   <a href="https://github.com/HS7097/ActingCommand">Project overview</a> ·
-  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.94">Download UI v0.12.94 (pre-release)</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.95">Download UI v0.12.95 (pre-release)</a> ·
   <a href="REFERENCE.md">Reference</a> ·
   <a href="https://github.com/HS7097/ActingCommand-UI/issues">Report an issue</a>
 </p>
 
 </div>
 
-`acui.exe` is a desktop client for the [Runtime](https://github.com/HS7097/ActingCommand-Runtime). The Runtime schedules tasks and operates devices. Application registration and report export use the installation's `tools\actinglab.exe`. Closing the UI leaves `actingd` running.
+`acui.exe` is a desktop client for the [Runtime](https://github.com/HS7097/ActingCommand-Runtime). The Runtime schedules tasks and operates devices. Starting a single-root installation, registering applications and exporting reports use the installation's `tools\actinglab.exe`. Closing the UI leaves `actingd` running.
 
 ## Distribution and entry points
 
-[v0.12.94](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.94) ships `acui-windows-<sha>.zip` and `SHA256SUMS`, where `<sha>` is the full UI commit SHA. The ZIP contains `acui.exe`, `acsetup.exe`, `BUILD-MANIFEST.json`, the license and English README. The Runtime, install set and modelling tool are separate. After verification and extraction to `.\console`, run these examples independently:
+[v0.12.95](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.95) ships `acui-windows-<sha>.zip` and `SHA256SUMS`, where `<sha>` is the full UI commit SHA. The ZIP contains `acui.exe`, `acsetup.exe`, `BUILD-MANIFEST.json`, the license and English README. The Runtime, install set and modelling tool are separate. After verification and extraction to `.\console`, run these examples independently:
 
 ```powershell
 .\console\acui.exe --root "$PWD\AC" --lang en
@@ -32,9 +32,9 @@
 
 - **Single root:** `--root` names an absolute path containing `actingd.config.json`, `runtime\BUILD-MANIFEST.json` and `runtime\actingcommand-actingd.exe`. An installed `ui\acui.exe` detects its root. The configuration supplies `state_root`.
 - **GlobalLedger:** `--source` selects the ledger reader only. `auto` offers manual offline access if the connection fails; `online` uses Runtime IPC; `offline` opens a state snapshot directly. Inspect copies from outside an installation. `--tab` accepts `events / observation / changes / errors / health / lab`.
-- **New installation:** `acsetup.exe` opens the offline wizard without arguments. `check-set` verifies only. A [v0.12 install set](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/tools/make_install_set.py) needs `install-set.json`, Runtime / Tools / UI ZIPs, standard packages, vision files and licenses. The wizard downloads nothing. [Umbrella v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) is a legacy suite. Pausing on first launch requires the wizard to start the Runtime. Selecting either the developer or agent harness option installs both MCP programs (`actinglab-mcp.exe` and `actingcommand-mcp-entry-g2.exe`). The wizard does not register MCP clients.
+- **New installation:** `acsetup.exe` opens the offline wizard without arguments. `check-set` verifies only. A [v0.12 install set](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/tools/make_install_set.py) needs `install-set.json`, Runtime / Tools / UI ZIPs, standard packages, vision files and licenses. The wizard downloads nothing. [Umbrella v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) is a legacy suite. Pausing on first launch requires the wizard to start the Runtime. Selecting either the developer or agent harness option installs both MCP programs (`actinglab-mcp.exe` and `actingcommand-mcp-entry-g2.exe`). The wizard does not register MCP clients.
 
-## v0.12.94 controls and diagnostics
+## v0.12.95 controls and diagnostics
 
 | Scope | Capabilities and limits |
 |---|---|
@@ -48,18 +48,18 @@
 
 ## Interface compatibility
 
-[Build dependencies](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/Cargo.toml) pin [Runtime v0.12.198](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.198). [Runtime v0.12.202](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202) also satisfies the [wizard's four single-root interface checks](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/crates/acui-wizard/src/manifest.rs). This does not imply UI support for every newer Runtime feature.
+[Build dependencies](Cargo.toml) pin [Runtime v0.12.202](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202). The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
 
-| Interface | [UI .94](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/component-interfaces.json) | [Runtime .198](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.198/distribution/windows/component-interfaces.json) | [Runtime .202](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.202/distribution/windows/component-interfaces.json) | Check |
+| Interface | [UI .95](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/component-interfaces.json) | [Runtime .198](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.198/distribution/windows/component-interfaces.json) | [Runtime .202](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.202/distribution/windows/component-interfaces.json) | Check |
 |---|---|---|---|---|
-| `actingd-config` | 5–77 | 5–77 | 5–78 | Ranges overlap |
-| `runtime-client` | 12–45 | 18–45 | 18–46 | Ranges overlap |
+| `actingd-config` | 5–78 | 5–77 | 5–78 | Ranges overlap |
+| `runtime-client` | 12–46 | 18–45 | 18–46 | Ranges overlap |
 | `ledger` | 3–21 | 3–21 | 3–21 | UI reads the Runtime's highest revision |
 | `runtime-outcomes` | 1 | 1 | 1 | UI reads the Runtime's highest revision |
 
-Use each artifact's `BUILD-MANIFEST.json`. A bundle's maximum `package` revision must separately fall within the Runtime's range. Single roots skip `install-selection`; Runtime .202 rejects A/B roots.
+Use each artifact's `BUILD-MANIFEST.json`. A bundle's maximum `package` revision must separately fall within the Runtime's range. Neither UI program reads an A/B selection. The UI declares `install-selection [0, 0]`; Runtime .202 rejects A/B roots.
 
-**[Unreleased main at a976b059](https://github.com/HS7097/ActingCommand-UI/compare/v0.12.94...a976b05958536902bb723eff3475c57cacb2d33a)** drops A/B selection reads. With a compatible Lab, attach a runner by folder after adding an application. The wizard can register local MAA copies per application through a host supplied in the set. Its [standby list](crates/acui-wizard/src/standby.rs) is still empty; the online console can select eligible registered packages.
+Attach an external runner by folder after adding an application, or register a local copy per application through a host supplied in the install set. After selecting a game and server in the wizard, request the offline standby list from the set’s Lab (.200 or later). Standby packages are optional and off by default. Reconnecting never accepts an emulator rename.
 
 ## Offline modelling
 
