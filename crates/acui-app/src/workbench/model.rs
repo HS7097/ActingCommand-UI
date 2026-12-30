@@ -476,6 +476,8 @@ pub struct Model {
     /// the application it shows, the read and the change out, and what each came to
     /// (`super::standby`).
     standby: StandbyPanel,
+    /// Settings' phone page. Closing it discards its snapshot and any pending read.
+    pub(super) phones: Option<super::phones::Panel>,
     /// #524 509r2: the device whose page the right column shows, its row on the left rail picked:
     /// the picture of the instance using it (`pick_device`) and a tile for each of its instances.
     /// None: the picked instance's own page. A card picked leaves it.
@@ -653,6 +655,7 @@ impl Model {
             add: AddPanel::default(),
             runners: RunnersPanel::default(),
             standby: StandbyPanel::default(),
+            phones: None,
             device_page: None,
             panel: Panel::default(),
             panel_fault: None,
@@ -847,6 +850,11 @@ impl Model {
     /// The newest fact snapshot of this owner epoch.
     pub fn config_read(&self) -> Option<&ConfigRead> {
         self.config.value.as_ref()
+    }
+
+    /// Match both parts of the application identity; an alias may have been reused.
+    pub(super) fn phone_instance(&self, alias: &str, id: &str) -> Option<&InstanceLive> {
+        self.instances.iter().find(|item| item.alias == alias && item.instance_id == id)
     }
 
     /// Every scheduling pause the newest `Status` shows, the global one without an alias and each

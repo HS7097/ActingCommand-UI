@@ -1004,6 +1004,7 @@ fn language_index(language: Language) -> i32 {
 /// window. Closing it ends the program, after its fade if it has a frame of its
 /// own, unless an unlock runs: then it stays and says why, without fading.
 fn install_workbench(window: &WorkbenchWindow) {
+    workbench::phones::install(window);
     window.on_page_picked(|page| {
         if let Some(ui) = current() {
             workbench::show_page(&ui, workbench::paint::page_picked(page));

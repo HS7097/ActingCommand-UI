@@ -94,6 +94,7 @@ pub mod live_view;
 pub mod model;
 pub mod paint;
 pub mod panel;
+pub mod phones;
 pub mod picture;
 pub mod preview;
 pub mod read;
@@ -325,6 +326,10 @@ pub fn stop(ui: &Ui) {
 /// It also runs `watchdog status` once, the only time that runs, and reads the external runners
 /// (`runners`) unless that read is out. The picture reads only on the main page.
 pub fn show_page(ui: &Ui, page: Page) {
+    if ui.model.borrow().phones.is_some() {
+        phones::back(ui);
+        return;
+    }
     if ui.model.borrow().page() == page {
         return;
     }
