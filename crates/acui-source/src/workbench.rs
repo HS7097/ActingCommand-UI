@@ -348,6 +348,9 @@ pub struct ReadLane {
     /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
     /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
     config_revision: Option<(String, u64)>,
+    /// The idle-member control verifies the running image separately. Never use
+    /// a configured directory alone to authorize that edit.
+    rest_build: Option<crate::connected_build::ConnectedBuild>,
     /// Runtime 0.12.198: whether the task list asks for the paused tasks too
     /// (`ScheduleExplanation.with_paused_tasks`), judged once per owner epoch: the manifest beside
     /// the Runtime's programs declares `runtime-client` 45 or later, and the Runtime of that epoch
@@ -405,6 +408,7 @@ impl ReadLane {
             fact_prefixes: None,
             pending_move: None,
             config_revision: None,
+            rest_build: None,
             paused_tasks: crate::reads_45::Reads45::default(),
             goal_steps: Vec::new(),
         }
@@ -797,7 +801,11 @@ impl ReadLane {
                 // #524 509k: beside it, on the same connection, the servers not read yet.
                 let servers = self.ask_servers(&client, &epoch, version);
                 let revision = self.config_revision(&epoch);
-                Ok(config_read(epoch, &read.snapshot, version, servers, revision))
+                let mut config = config_read(epoch, &read.snapshot, version, servers, revision);
+                if let Ok(rows) = &mut config.rest_members {
+                    rows.check_owner(&client, &config.config_revision, &mut self.rest_build);
+                }
+                Ok(config)
             }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }

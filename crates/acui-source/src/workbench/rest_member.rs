@@ -21,7 +21,8 @@ use super::{
     configure_config, configure_failed, setting_source, ConfigEdit, ConfigOutcome, ConfigRead,
     InstanceLive, SettingSource,
 };
-use crate::{runtime_connection, ClientFailure};
+use crate::connected_build::ConnectedBuild;
+use crate::{runtime_connection, ClientFailure, FACT_PREFIX_REVISION};
 
 const REST_REVISION: u64 = 70;
 
@@ -61,9 +62,8 @@ pub struct Group {
     pub selected: Option<String>,
     pub protected: bool,
     protection_source: SettingSource,
-    epoch: String,
+    build: ConnectedBuild,
     version: u64,
-    revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -77,6 +77,7 @@ pub(super) struct Rows {
     version: u64,
     entries: BTreeMap<String, Entry>,
     protection: (bool, SettingSource),
+    owner: Option<Result<ConnectedBuild, Problem>>,
 }
 
 /// The rail can leave an unreadable group out. A write must not turn a broken or
@@ -191,10 +192,34 @@ pub(super) fn read(records: &[RuntimeFactRecord], version: Option<u64>) -> Resul
         version,
         entries,
         protection,
+        owner: None,
     })
 }
 
 impl Rows {
+    /// On the slow lane only. A single application needs no device-wide choice.
+    pub(super) fn check_owner(
+        &mut self,
+        client: &RuntimeClient,
+        revision: &Result<u64, String>,
+        cache: &mut Option<ConnectedBuild>,
+    ) {
+        if !matches!(revision, Ok(value) if *value >= REST_REVISION) {
+            return;
+        }
+        let mut names = BTreeSet::new();
+        if self
+            .entries
+            .values()
+            .filter_map(|e| e.group.as_ref())
+            .any(|name| !names.insert(name))
+        {
+            let verified = ConnectedBuild::verify(client, cache.as_ref()).map_err(Problem);
+            *cache = verified.as_ref().ok().cloned();
+            self.owner = Some(verified);
+        }
+    }
+
     fn group<'a>(
         &self,
         epoch: &str,
@@ -244,6 +269,17 @@ impl Rows {
         if members.len() < 2 {
             return Ok(None);
         }
+        let build = self
+            .owner
+            .as_ref()
+            .ok_or_else(|| Problem("unverified Runtime build".into()))?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if build.epoch() != epoch || build.config != revision || build.config < REST_REVISION {
+            return Err(Problem(
+                "Runtime owner or configuration capability changed".into(),
+            ));
+        }
         members.sort_by(|a, b| a.alias.cmp(&b.alias));
         Ok(Some(Group {
             name: name.clone(),
@@ -251,9 +287,8 @@ impl Rows {
             selected,
             protected: self.protection.0,
             protection_source: self.protection.1,
-            epoch: epoch.to_owned(),
+            build: build.clone(),
             version: self.version,
-            revision,
         }))
     }
 }
@@ -288,21 +323,22 @@ impl Group {
     }
 
     fn read_again(&self, client: &RuntimeClient) -> Result<Self, Problem> {
-        if code(&client.runtime_info().owner_epoch()) != self.epoch {
+        if code(&client.runtime_info().owner_epoch()) != self.build.epoch() {
             return Err(Problem("Runtime owner changed".into()));
         }
-        let revision = crate::actingd_config_revision().map_err(Problem)?;
-        if revision != self.revision || revision < REST_REVISION {
-            return Err(Problem("Runtime configuration revision changed".into()));
+        let build = ConnectedBuild::verify(client, None).map_err(Problem)?;
+        if self.build != build || build.config < REST_REVISION {
+            return Err(Problem("Runtime executable or manifest changed".into()));
         }
-        let by_prefixes = crate::asks_fact_prefixes().map_err(Problem)?;
+        let by_prefixes = build.client >= FACT_PREFIX_REVISION;
         let status = client.status()?;
-        if code(&status.owner_epoch()) != self.epoch {
+        if code(&status.owner_epoch()) != build.epoch() {
             return Err(Problem("Status owner changed".into()));
         }
         let facts =
             client.runtime_fact_snapshot_kept(&[CONFIG_PARAMETERS_FACT_PREFIX], by_prefixes)?;
-        let rows = read(&facts.snapshot.records, facts.config_version)?;
+        let mut rows = read(&facts.snapshot.records, facts.config_version)?;
+        rows.owner = Some(ConnectedBuild::verify(client, Some(&build)).map_err(Problem));
         let listed = status
             .instances()
             .iter()
@@ -311,7 +347,7 @@ impl Group {
             .members
             .first()
             .ok_or_else(|| Problem("empty device group".into()))?;
-        rows.group(&self.epoch, revision, listed, &first.id)?
+        rows.group(build.epoch(), build.config, listed, &first.id)?
             .ok_or_else(|| Problem("device group no longer shared".into()))
     }
 
@@ -470,7 +506,9 @@ mod tests {
     }
 
     fn choice(records: &[RuntimeFactRecord], version: u64) -> Result<Option<Group>, Problem> {
-        read(records, Some(version))?.group("owner", REST_REVISION, listed(), "i1")
+        let mut rows = read(records, Some(version))?;
+        rows.owner = Some(Ok(ConnectedBuild::sample("owner", REST_REVISION)));
+        rows.group("owner", REST_REVISION, listed(), "i1")
     }
 
     #[test]
@@ -529,9 +567,13 @@ mod tests {
         assert!(read(&records, None).is_err());
         let shared = choice(&records, 1).unwrap().unwrap();
         assert_eq!(shared.members[1].source, None);
-        let rows = read(&records, Some(1)).unwrap();
-        assert_ne!(
-            rows.group("new owner", 70, listed(), "i1").unwrap(),
+        let mut rows = read(&records, Some(1)).unwrap();
+        assert!(rows.group("owner", 70, listed(), "i1").is_err());
+        rows.owner = Some(Ok(ConnectedBuild::sample("owner", 70)));
+        assert!(rows.group("new owner", 70, listed(), "i1").is_err());
+        assert!(rows.group("owner", 71, listed(), "i1").is_err());
+        assert_eq!(
+            rows.group("owner", 70, listed(), "i1").unwrap(),
             Some(shared)
         );
         let mut behind = read_of(vec![]);

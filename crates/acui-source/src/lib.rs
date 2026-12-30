@@ -89,6 +89,7 @@ use crate::workbench::Obstacle;
 pub mod add_instance;
 /// Workflow #492 E3: what the add panel offers after an add, and when it can be pressed.
 pub mod add_recover;
+mod connected_build;
 /// External runners E2: the Settings page's list of the configuration's external runners and the
 /// state of their files, through the root's Lab's read-only rows.
 pub mod external_runners;
