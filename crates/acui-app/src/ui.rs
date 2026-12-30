@@ -1004,6 +1004,7 @@ fn language_index(language: Language) -> i32 {
 /// window. Closing it ends the program, after its fade if it has a frame of its
 /// own, unless an unlock runs: then it stays and says why, without fading.
 fn install_workbench(window: &WorkbenchWindow) {
+    workbench::phones::install(window);
     window.on_page_picked(|page| {
         if let Some(ui) = current() {
             workbench::show_page(&ui, workbench::paint::page_picked(page));
@@ -1776,6 +1777,9 @@ fn install_workbench(window: &WorkbenchWindow) {
         let Some(ui) = current() else {
             return CloseRequestResponse::HideWindow;
         };
+        if workbench::phones::busy(&ui) {
+            return CloseRequestResponse::KeepWindowShown;
+        }
         if ui.unlocking() {
             ui.close_refused.set(true);
             ui.paint_notices();
@@ -1806,6 +1810,10 @@ fn install_workbench(window: &WorkbenchWindow) {
 /// it faded, so an unlock may have begun: then it stays, as if asked during the
 /// unlock.
 fn finish_workbench_close(ui: &Ui) {
+    if workbench::phones::busy(ui) {
+        ui.skins.close_called_off(ui, WindowKey::Workbench);
+        return;
+    }
     if ui.unlocking() {
         ui.skins.close_called_off(ui, WindowKey::Workbench);
         ui.close_refused.set(true);
