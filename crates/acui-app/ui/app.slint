@@ -919,6 +919,19 @@ export struct RunnersHereData {
     attach-off: string,
 }
 
+// A shared device rests on one application, independently of that application's standby package.
+export struct RestMemberData {
+    shown: bool,
+    title: string,
+    current: string,
+    blocked: string,
+    review: string,
+    confirm: string,
+    cancel: string,
+    answer: string,
+    failed: bool,
+}
+
 // Workflow #526 standby: the section of an application's rules panel that names the package it
 // rests by, in words, while the panel shows its rules and its Runtime declares the Lab's rows
 // (`actingd-config` 70). Whether it shows; its title, "read again" and whether that can be pressed;
@@ -5401,6 +5414,59 @@ component AddHold {
     }
 }
 
+component RestMemberSection {
+    in property <RestMemberData> data;
+    in property <[AddChoice]> choices;
+    callback picked(string);
+    callback confirmed();
+    callback cancelled();
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: root.data.title;
+            font-size: Scale.body-font;
+            font-weight: 700;
+            color: Look.text;
+            wrap: word-wrap;
+            vertical-stretch: 0;
+        }
+        if root.data.current != "": Notice {
+            text: root.data.current;
+        }
+        if root.data.blocked != "": Notice {
+            text: root.data.blocked;
+            warning: true;
+        }
+        for entry in root.choices: AddChoiceView {
+            choice: entry;
+            picked => {
+                root.picked(entry.key);
+            }
+        }
+        if root.data.review != "": Notice {
+            text: root.data.review;
+            warning: true;
+        }
+        if root.data.review != "": HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            SkinButton {
+                text: root.data.confirm;
+                clicked => { root.confirmed(); }
+            }
+            SkinButton {
+                text: root.data.cancel;
+                clicked => { root.cancelled(); }
+            }
+        }
+        if root.data.answer != "": Notice {
+            text: root.data.answer;
+            failed: root.data.failed;
+        }
+    }
+}
+
 // Workflow #526 standby: the section of an application's rules panel that names the package it
 // rests by (`StandbyData`), under its other rules. Its title and "read again"; what the read says;
 // the package in use and whether the application ever rests; the packages it may name as a list to
@@ -6856,6 +6922,8 @@ export component WorkbenchWindow inherits Window {
     // What the rules panel's field of how long its account has no task before it rests at home
     // holds, both ways: what is typed, else the value in effect in whole minutes.
     in-out property <string> rest-gap-text;
+    in property <RestMemberData> rest-member;
+    in property <[AddChoice]> rest-member-choices;
     // Workflow #526 standby: under the rules panel's rules, while it shows them and the Runtime
     // declares the Lab's rows, the section that names the package the application rests by, in
     // words, and the packages to pick from.
@@ -7085,6 +7153,9 @@ export component WorkbenchWindow inherits Window {
     callback rest-gap-back-to-file();
     callback start-picked(bool);
     callback start-back-to-file();
+    callback rest-member-picked(string);
+    callback rest-member-confirmed();
+    callback rest-member-cancelled();
     // Workflow #526 standby: the section's "read again", a package picked (its id), the switch that
     // lists those it may not name too, "use this standby package" and "rest at home".
     callback standby-reread();
@@ -8095,6 +8166,13 @@ export component WorkbenchWindow inherits Window {
                                         start-back-to-file => {
                                             root.start-back-to-file();
                                         }
+                                    }
+                                    if root.picture-tab && root.rescue.rules-open && root.rest-member.shown: RestMemberSection {
+                                        data: root.rest-member;
+                                        choices: root.rest-member-choices;
+                                        picked(key) => { root.rest-member-picked(key); }
+                                        confirmed => { root.rest-member-confirmed(); }
+                                        cancelled => { root.rest-member-cancelled(); }
                                     }
                                     // Workflow #526 standby: under its rules, the package the
                                     // application rests by, while the panel shows them and the

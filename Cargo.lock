@@ -326,6 +326,7 @@ name = "acui-source"
 version = "0.1.0"
 dependencies = [
  "actingcommand-contract",
+ "actingcommand-host-metrics",
  "actingcommand-ledger",
  "actingcommand-ledger-forensics",
  "actingcommand-live-view-surface",

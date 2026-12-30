@@ -160,6 +160,7 @@ pub mod matrix;
 pub mod pack;
 pub mod preview;
 pub mod rest_gap;
+pub mod rest_member;
 pub mod rules;
 pub mod stop;
 
@@ -347,6 +348,9 @@ pub struct ReadLane {
     /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
     /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
     config_revision: Option<(String, u64)>,
+    /// The idle-member control verifies the running image separately. Never use
+    /// a configured directory alone to authorize that edit.
+    rest_build: Option<crate::connected_build::ConnectedBuild>,
     /// Runtime 0.12.198: whether the task list asks for the paused tasks too
     /// (`ScheduleExplanation.with_paused_tasks`), judged once per owner epoch: the manifest beside
     /// the Runtime's programs declares `runtime-client` 45 or later, and the Runtime of that epoch
@@ -404,6 +408,7 @@ impl ReadLane {
             fact_prefixes: None,
             pending_move: None,
             config_revision: None,
+            rest_build: None,
             paused_tasks: crate::reads_45::Reads45::default(),
             goal_steps: Vec::new(),
         }
@@ -796,7 +801,11 @@ impl ReadLane {
                 // #524 509k: beside it, on the same connection, the servers not read yet.
                 let servers = self.ask_servers(&client, &epoch, version);
                 let revision = self.config_revision(&epoch);
-                Ok(config_read(epoch, &read.snapshot, version, servers, revision))
+                let mut config = config_read(epoch, &read.snapshot, version, servers, revision);
+                if let Ok(rows) = &mut config.rest_members {
+                    rows.check_owner(&client, &config.config_revision, &mut self.rest_build);
+                }
+                Ok(config)
             }
             Err(error) => Err(NoConnection::Failed(self.settled(error))),
         }
@@ -3304,6 +3313,9 @@ pub struct ConfigRead {
     /// Workflow #526: each instance's own idle keys in effect, the hidden ones too, by instance id
     /// ([`rest_gap::idle_rows`]): what [`ConfigRead::rest_gap`] checks by.
     idle_rows: BTreeMap<String, Vec<ConfigParameter>>,
+    /// The idle member is a whole-device choice. Unlike the rail's grouping it needs every
+    /// member, its setting's source and the version that actually came with the rows.
+    rest_members: Result<rest_member::Rows, rest_member::Problem>,
     /// Workflow #526: the highest `actingd-config` revision the Runtime declares, which says
     /// whether it takes [`rules::IdleChoice::RestAtHome`] ([`ConfigRead::idle_offer`]). `Err` when
     /// its build manifest does not read: why, for the log.
@@ -3903,6 +3915,7 @@ fn config_read(
         device_groups: groups::read(&snapshot.records),
         device_kinds: backends::drives(&snapshot.records),
         idle_rows: rest_gap::idle_rows(&snapshot.records),
+        rest_members: rest_member::read(&snapshot.records, version),
         config_revision,
         adb_gate: adb_gate::read(&snapshot.records),
     }
@@ -5911,6 +5924,7 @@ mod tests {
             device_groups: BTreeMap::new(),
             device_kinds: super::backends::drives(&records),
             idle_rows: super::rest_gap::idle_rows(&records),
+            rest_members: super::rest_member::read(&records, None),
             config_revision: Ok(58),
             adb_gate: super::adb_gate::read(&records),
         }

@@ -149,6 +149,7 @@ use acui_source::workbench::backends::{
 };
 use acui_source::workbench::groups::Place;
 use acui_source::workbench::rest_gap::{GapProblem, GapTyped, RestGap};
+use acui_source::workbench::rest_member::Outcome as RestOutcome;
 use acui_source::workbench::rules::{
     IdleChoice, IdleNow, IdleOffer, NewWeekly, QuietNotSent, QuietOf, QuietRead, RuleSetting,
 };
@@ -173,6 +174,8 @@ use crate::launcher::spawn_worker;
 use crate::ledger::resume::{lifter, Lifter, ResumeElsewhere};
 use crate::report;
 use crate::ui::{self, Ui};
+
+pub mod rest_member;
 
 /// The presets of the Runtime's defaults file, which have words here, in the order
 /// they are shown: from least to most held back, not the table's order by name. Any
@@ -238,6 +241,8 @@ pub enum RuleItem {
     Idle,
     /// How long it has no task before it rests at home.
     RestGap,
+    /// The one application a shared device rests on, or follow its foreground.
+    RestMember,
     /// Whether the Runtime starts and watches its emulator.
     Start,
 }
@@ -770,6 +775,7 @@ pub struct Actions {
     quiet_form: QuietForm,
     /// The instance id of the account whose first press of "delete all" its quiet times asked.
     rules_confirm: Option<String>,
+    rest_review: Option<rest_member::Review>,
     /// The first press of "delete all" of every account's quiet times asked (UI-3e1-c), on the
     /// same terms as `rules_confirm`: it counts only while "delete all" can be pressed, and goes
     /// for good once a read leaves it not pressable (`Model::rules_reviewed`).
@@ -807,6 +813,7 @@ impl Actions {
             }
             Write::Configure { field, .. } => {
                 self.flow = ConfigFlow::InFlight(field);
+                self.rest_review = None;
                 // Whatever change goes out, "delete all" asked about quiet times as they were,
                 // an account's own or every account's.
                 self.rules_confirm = None;
@@ -846,7 +853,9 @@ impl Actions {
             }
             // Taken, the rows read before it are behind, whatever its field, and whether or not
             // its answer named a version (a Runtime before 0.12.36 names none, and checks none).
-            if matches!(said, Said::ConfigApplied | Said::BackToFile) {
+            if matches!(said, Said::ConfigApplied | Said::BackToFile)
+                || field == Field::Rules(RuleItem::RestMember)
+            {
                 self.rows_behind = true;
             }
             if matches!(field, Field::Rules(RuleItem::Quiet) | Field::HostQuiet) {
@@ -1061,6 +1070,7 @@ impl Actions {
         self.backend_out = None;
         self.switch = None;
         self.said = said;
+        self.rest_review = None;
         self.quiet_form = QuietForm::default();
         self.rules_confirm = None;
         self.host_confirm = false;
@@ -1081,6 +1091,7 @@ impl Actions {
     /// was typed of how long an account has no task before it rests, and the confirmations "delete
     /// all" asked, an account's and every account's (UI-3e1-c).
     pub fn rules_reset(&mut self) {
+        self.rest_review = None;
         self.quiet_form = QuietForm::default();
         self.gap_undraft();
         self.rules_confirm = None;
@@ -1091,6 +1102,9 @@ impl Actions {
     /// form, a draft or a confirmation of another account goes, as when another is picked. A form
     /// of every account's quiet times, which is of no account, stays.
     pub fn rules_follow(&mut self, instance: Option<&str>) {
+        if self.rest_review.as_ref().is_some_and(|review| Some(review.owner.as_str()) != instance) {
+            self.rest_review = None;
+        }
         if self.gap_draft.as_ref().is_some_and(|held| Some(held.owner.as_str()) != instance) {
             self.gap_undraft();
         }
@@ -1498,6 +1512,7 @@ impl Actions {
     /// No `Status` answers: nothing to confirm against, and no rules panel to press; nor is
     /// "delete all" of every account's quiet times confirmed against what holds now.
     pub fn status_lost(&mut self) {
+        self.rest_review = None;
         self.confirming = None;
         self.rules_confirm = None;
         self.host_confirm = false;
@@ -2690,6 +2705,7 @@ enum Written {
     Pause(PauseOutcome),
     Resume(ResumeOutcome),
     Config(ConfigOutcome),
+    Rest(RestOutcome),
     /// The write panicked: whether it got out is not known.
     Panicked(String),
     NoThread(String),
@@ -2698,6 +2714,12 @@ enum Written {
 impl Written {
     fn said(self, write: Write) -> Said {
         match self {
+            Self::Rest(RestOutcome::Confirmed { .. }) => Said::ConfigApplied,
+            Self::Rest(RestOutcome::Unverified(_)) => Said::UnconfirmedSeeNow,
+            Self::Rest(RestOutcome::Changed(_)) => Said::NotSent { not_this_root: false },
+            Self::Rest(RestOutcome::Unchanged) => Said::NotApplied,
+            Self::Rest(RestOutcome::Rejected(ConfigOutcome::Unconfirmed(_))) => Said::Unconfirmed,
+            Self::Rest(RestOutcome::Rejected(outcome)) => Self::Config(outcome).said(write),
             // A global pause has no stages: 0.12.73 and 0.12.74 answer it with no cause, and one
             // still on its way or kept at a shutdown would hold all the same.
             Self::Pause(
@@ -2754,6 +2776,7 @@ impl Written {
             // A switch may still go on: only a `Status` that shows it over lets a snapshot
             // judge it. The thread's panic too, which brings no answer at all.
             Self::Config(ConfigOutcome::Unconfirmed(_)) | Self::Panicked(_) => match write {
+                Write::Configure { field: Field::Rules(RuleItem::RestMember), .. } => Said::Unconfirmed,
                 Write::Configure { field: Field::Backends, .. } => Said::Rereading(Reread::Switch),
                 Write::Configure { based_on, .. } => {
                     Said::Rereading(Reread::Unconfirmed { based_on })
@@ -2767,6 +2790,7 @@ impl Written {
     /// The settings' version a change of them answered with.
     fn applied_version(&self) -> Option<u64> {
         match self {
+            Self::Rest(RestOutcome::Confirmed { version }) => Some(*version),
             Self::Config(ConfigOutcome::Applied { version }) => *version,
             _ => None,
         }
@@ -2778,6 +2802,23 @@ impl Written {
     fn log(&self, write: Write, ticket: Ticket) {
         let prefix = format!("ticket {}", ticket.0);
         match self {
+            Self::Rest(RestOutcome::Confirmed { version }) => report::log_quiet(
+                write.thread(),
+                &format!("{prefix}: rest member confirmed by snapshot at version {version}"),
+            ),
+            Self::Rest(RestOutcome::Unchanged) => {
+                report::log_quiet(write.thread(), &format!("{prefix}: same rest member; not sent"));
+            }
+            Self::Rest(RestOutcome::Changed(why)) => {
+                report::log(write.thread(), &format!("{prefix}: rest member not sent: {}", why.line()));
+            }
+            Self::Rest(RestOutcome::Unverified(why)) => report::log(
+                write.thread(),
+                &format!("{prefix}: rest member not verified, not sent again: {}", why.line()),
+            ),
+            Self::Rest(RestOutcome::Rejected(outcome)) => {
+                Self::Config(outcome.clone()).log(write, ticket);
+            }
             Self::Pause(
                 outcome @ (PauseOutcome::Applied { .. }
                 | PauseOutcome::Standing { .. }
@@ -3804,7 +3845,12 @@ fn rules_shown(ui: &Ui) -> Option<AccountRules> {
 /// A press on the rules panel other than the confirmation's: that confirmation goes first,
 /// whatever this press comes to. Then the rules as `rules_shown` has them.
 fn rules_pressed(ui: &Ui) -> Option<AccountRules> {
-    ui.model.borrow_mut().actions_mut().rules_confirm = None;
+    {
+        let mut model = ui.model.borrow_mut();
+        let actions = model.actions_mut();
+        actions.rules_confirm = None;
+        actions.rest_review = None;
+    }
     rules_shown(ui)
 }
 

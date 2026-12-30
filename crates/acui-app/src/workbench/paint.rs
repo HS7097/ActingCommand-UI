@@ -926,6 +926,7 @@ pub fn rescue(ui: &Ui) {
     let rules = rules.filter(|_| bar.rules_shown);
     bar.rules_open = rules.is_some();
     rules_panel(ui, &window, labels, alias.as_deref().unwrap_or(""), rules.as_ref());
+    super::actions::rest_member::paint(ui, rules.as_ref());
     // Workflow #526 standby: under the rules it shows, while its Runtime declares the Lab's rows,
     // the section of the package the application rests by, which reads on its own.
     let standby = match (&rules, alias.as_deref()) {
@@ -2178,7 +2179,7 @@ fn form_problem_text(labels: &Labels, problem: FormProblem) -> &'static str {
 /// its game is closed, from either side too, and that setting's own range, in minutes; and the
 /// whole section's check of quiet times, which the console's own check of them passed, so the log
 /// hears of it as the problem it is. Anything else as any change of settings is said.
-fn rule_said_text(
+pub(super) fn rule_said_text(
     ui: &Ui,
     labels: &Labels,
     view: &ActionsView,
@@ -3534,7 +3535,7 @@ fn setting_item(ui: &Ui, labels: &Labels, line: &SettingLine) -> SettingItem {
 
 /// `line` into the log, the first time this run: a problem shows where the log is, a gap in
 /// the words here does not.
-fn tell_once(ui: &Ui, line: &str, problem: bool) {
+pub(super) fn tell_once(ui: &Ui, line: &str, problem: bool) {
     if !ui.model.borrow_mut().first_told(line) {
         return;
     }
@@ -3545,7 +3546,7 @@ fn tell_once(ui: &Ui, line: &str, problem: bool) {
     }
 }
 
-fn source_text(labels: &Labels, source: SettingSource) -> &'static str {
+pub(super) fn source_text(labels: &Labels, source: SettingSource) -> &'static str {
     match source {
         SettingSource::File => labels.setting_source_file,
         SettingSource::Default => labels.setting_source_default,

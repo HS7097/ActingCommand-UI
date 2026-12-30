@@ -2558,6 +2558,26 @@ impl Model {
         ))
     }
 
+    /// A settings edit must not use a cached or previous owner's device membership.
+    pub fn rest_group(
+        &self,
+        id: &str,
+    ) -> Result<
+        Option<acui_source::workbench::rest_member::Group>,
+        acui_source::workbench::rest_member::Problem,
+    > {
+        let Some(read) = self.config_read() else {
+            return Ok(None);
+        };
+        if self.actions.rows_behind()
+            || self.config_failed()
+            || self.online_epoch() != Some(read.epoch.as_str())
+        {
+            return Ok(None);
+        }
+        acui_source::workbench::rest_member::group(read, &self.instances, id)
+    }
+
     /// The rules panel's form and confirmation are of the account whose picture shows, which a
     /// `Status` may have changed: those of another go. The confirmation goes for good, too, once
     /// "delete all" cannot be pressed, as a read leaves it: one that came back later would ask

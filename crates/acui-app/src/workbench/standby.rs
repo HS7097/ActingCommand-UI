@@ -103,6 +103,12 @@ enum Came {
     Failed(String),
 }
 
+impl StandbyPanel {
+    pub(super) fn changing(&self) -> bool {
+        self.change_out.is_some()
+    }
+}
+
 /// A change out: its number, the application it is of, and since when.
 struct ChangeOut {
     seq: u64,
@@ -404,7 +410,8 @@ fn send(ui: &Ui, clear: bool) {
         panel.change_out = None;
         panel.change_came = Some(ChangeCame { clear, run: Err(thread_failed(&why)) });
     }
-    paint(ui);
+    // The same configuration version also protects the shared device's idle member.
+    super::paint::rescue(ui);
     ui.paint_log_notes();
 }
 
@@ -459,7 +466,7 @@ fn change_landed(seq: u64, clear: bool, run: Result<Result<RowRun<ChangeAnswer>,
     if read_again {
         ask(&ui);
     }
-    paint(&ui);
+    super::paint::rescue(&ui);
     ui.paint_log_notes();
 }
 
