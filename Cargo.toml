@@ -37,15 +37,15 @@ serde_json = "1"
 # through. The display adapter is the product's own conversion an effect intent's points are
 # put on the device frame by, for the picture and the ledger window alike; the console converts
 # nothing itself.
-actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "75bcaa3476ae0f9ad7f55d4325d85bdcc09261b3" }
-actingcommand-display-adapter = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "75bcaa3476ae0f9ad7f55d4325d85bdcc09261b3" }
-actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "75bcaa3476ae0f9ad7f55d4325d85bdcc09261b3" }
-actingcommand-ledger-forensics = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "75bcaa3476ae0f9ad7f55d4325d85bdcc09261b3" }
+actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a32c9b8db6a8ed82d6f4d9a20a6273c9cfa0936a" }
+actingcommand-display-adapter = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a32c9b8db6a8ed82d6f4d9a20a6273c9cfa0936a" }
+actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a32c9b8db6a8ed82d6f4d9a20a6273c9cfa0936a" }
+actingcommand-ledger-forensics = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a32c9b8db6a8ed82d6f4d9a20a6273c9cfa0936a" }
 # The console's live view (Runtime 0.12.182 on): the shared memory surface a view's frames come
 # through, mapped read-only by name. Windows only, as the crate is.
-actingcommand-live-view-surface = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "75bcaa3476ae0f9ad7f55d4325d85bdcc09261b3" }
-actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "75bcaa3476ae0f9ad7f55d4325d85bdcc09261b3" }
-actingcommand-runtime-config = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "75bcaa3476ae0f9ad7f55d4325d85bdcc09261b3" }
+actingcommand-live-view-surface = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a32c9b8db6a8ed82d6f4d9a20a6273c9cfa0936a" }
+actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a32c9b8db6a8ed82d6f4d9a20a6273c9cfa0936a" }
+actingcommand-runtime-config = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "a32c9b8db6a8ed82d6f4d9a20a6273c9cfa0936a" }
 # Only what the console needs: the trim drops the renderers and backends this
 # program never uses (software renderer, testing backend, Linux system tray).
 # It does not drop image decoding, and the console does decode: the capture
@@ -73,6 +73,8 @@ sha2 = "0.10"
 # umbrella's `zip -r -X` writes: no crypto, no bzip2, no zstd, no time. The 0.6
 # line is what the Runtime's artifact store already locks.
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
+# The wizard unpacks a verified game root for the Lab's offline standby list.
+tempfile = "3.27"
 # getrandom fills the 32-byte secret_fingerprint_salt and each new
 # instance_id from the OS RNG; nothing else in the wizard needs randomness.
 getrandom = "0.4"

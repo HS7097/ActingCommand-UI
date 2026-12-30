@@ -4,7 +4,8 @@
 //! workbench, which says what the launcher found in plain words; every ledger
 //! window shows the technical lines and holds the unlock entry (`paint`).
 //!
-//! Start spawns `actingcommand-actingd --config <actingd_config>` detached,
+//! Start asks a single-root installation's own Lab to start it (`installed_start`), once.
+//! Only for standalone paths it spawns `actingcommand-actingd --config <actingd_config>` detached,
 //! with its stdout and stderr in a log file under the console's own directory
 //! — never inside a state root. The child handle is kept only to notice an
 //! early exit through `try_wait`; it is never killed, never waited on, never
@@ -59,7 +60,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acui_source::{
-    probe_runtime, record_start, request_shutdown, ClientFailure, RuntimeFacts, SHUTDOWN_ATTEMPTS,
+    installed_start, probe_runtime, record_start, request_shutdown, Admission, ClientFailure,
+    RuntimeFacts, SHUTDOWN_ATTEMPTS,
 };
 use serde_json::Value;
 
@@ -67,7 +69,7 @@ use crate::identity;
 use crate::install::{self, InstallPaths, Origin, ToolIssue, ToolPaths};
 use crate::phrase::{phrase, verbatim, Line, Phrase};
 use crate::report;
-use crate::strings::{fill, outcome_short, Labels};
+use crate::strings::{fill, outcome_short, Labels, Language};
 use crate::ui::Ui;
 use crate::workbench::{self, model::Link};
 use crate::StatusTone;
@@ -120,8 +122,8 @@ pub struct Launcher {
     /// The installation folder the paths come from, when they come from one: shown
     /// on the settings page.
     pub root: Option<PathBuf>,
-    /// In root mode, that folder again: the one whose Runtime alone this console asks
-    /// anything (`identity`). `None` with acui.toml's paths.
+    /// The only installation whose Runtime may answer (`identity`). This also covers a
+    /// standard pair of installed paths named by acui.toml.
     pub checked_root: Option<PathBuf>,
     pub state_root: PathBuf,
     pub actingd_config: Option<PathBuf>,
@@ -141,7 +143,8 @@ impl Launcher {
         let InstallPaths { root, state_root, actingd_config, actingd_exe, origin } = paths;
         let checked_root = match origin {
             Origin::Root(_) => root.clone(),
-            Origin::Legacy { .. } => None,
+            Origin::Legacy { .. } => actingd_config.as_deref().zip(actingd_exe.as_deref())
+                .and_then(|(config, exe)| install::launcher_root(config, exe)),
         };
         Self {
             root,
@@ -183,6 +186,10 @@ pub enum LauncherKind {
     /// The start brought no Runtime up; the terminal outcome's code when the
     /// log held one.
     StartFailed { code: Option<String> },
+    /// An installation operation may have started the Runtime but its result is not confirmed.
+    StartUnconfirmed,
+    /// The Runtime answered, but a post-start check failed or the installer reported a caveat.
+    StartCheck,
     /// The last Runtime left its owner unconfirmed: the unlock entry is offered.
     NeedsUnlock,
     Stopping,
@@ -208,6 +215,8 @@ impl LauncherKind {
             Self::StartFailed { code } => {
                 because(labels, labels.launcher_start_failed, code.as_deref())
             }
+            Self::StartUnconfirmed => labels.start_unconfirmed.to_owned(),
+            Self::StartCheck => labels.start_check.to_owned(),
             Self::NeedsUnlock => labels.launcher_needs_unlock.to_owned(),
             Self::Stopping => labels.launcher_stopping.to_owned(),
             Self::StopRequested => labels.launcher_stop_requested.to_owned(),
@@ -225,6 +234,7 @@ impl LauncherKind {
         matches!(
             self,
             Self::StartFailed { .. }
+                | Self::StartUnconfirmed
                 | Self::NeedsUnlock
                 | Self::StopFailed { .. }
                 | Self::NotConfigured
@@ -451,7 +461,7 @@ impl LauncherView {
             return (String::new(), false);
         }
         let mut text = line.kind.human(labels);
-        if line.failed && !line.kind.failed() {
+        if line.failed && !line.kind.failed() && line.kind != LauncherKind::StartCheck {
             text.push_str(" · ");
             text.push_str(labels.launcher_see_ledger);
         }
@@ -639,20 +649,27 @@ fn run_start(job: StartJob) {
             view.unlock_offered = offer_unlock;
         });
     };
+    if let Some(root) = &checked_root {
+        if let Err(issue) = install::check_start_root(root, &state_root) {
+            let technical = phrase(move |labels| issue.log_text(labels));
+            finish(LauncherLine::new(LauncherKind::NotConfigured, technical, true), None, false);
+            return;
+        }
+    }
     let probe = probe_runtime(&state_root);
     let elsewhere = matches!(&probe, Err(failure) if identity::not_this_root(failure));
-    let running = probe.is_ok();
+    let running = probe.as_ref().ok().cloned();
     post("acui-start", move |view| view.probed(probe_seq, probe));
     if elsewhere {
         let technical = not_this_root_phrase(checked_root.as_deref());
         finish(LauncherLine::new(LauncherKind::NotThisRoot, technical, true), None, false);
         return;
     }
-    if running {
+    if let Some(owner) = running {
         let already = phrase(|labels| labels.already_running.to_owned());
         let line = LauncherLine::new(LauncherKind::Running, already, false);
         post("acui-start", move |view| view.line = Some(line));
-        let record = record_start(&state_root, false);
+        let record = record_start(&state_root, false, &owner);
         let failed = record.is_err();
         let record = record_phrase(record);
         let technical =
@@ -670,6 +687,16 @@ fn run_start(job: StartJob) {
     let failed_start = |technical: Phrase| {
         LauncherLine::new(LauncherKind::StartFailed { code: None }, technical, true)
     };
+    if let Some(root) = checked_root.as_deref() {
+        if !acui_source::tool_may_connect(&state_root) {
+            let technical = not_this_root_phrase(Some(root));
+            finish(LauncherLine::new(LauncherKind::NotThisRoot, technical, true), None, false);
+            return;
+        }
+        let (line, facts, unlock) = start_installed(root, &state_root);
+        finish(line, facts, unlock);
+        return;
+    }
     let log = match log_path() {
         Ok(log) => log,
         Err(technical) => {
@@ -745,7 +772,7 @@ fn run_start(job: StartJob) {
             }
             Ok(facts) => {
                 let (pid, epoch) = (facts.pid.to_string(), facts.owner_epoch.clone());
-                let record = record_start(&state_root, true);
+                let record = record_start(&state_root, true, &facts);
                 let failed = record.is_err();
                 let record = record_phrase(record);
                 let technical = phrase(move |labels| {
@@ -774,6 +801,76 @@ fn run_start(job: StartJob) {
     let line = if facts.is_none() { LauncherLine { log: Some(log), ..line } } else { line };
     finish(line, facts, offer_unlock);
     // `child` is dropped here: not killed, not waited on.
+}
+
+/// One Lab operation for an installation. A refused, unfinished or unreadable answer never
+/// falls through to the standalone spawn. A lamp saying online is not a successful check.
+fn start_installed(root: &Path, state: &Path) -> (LauncherLine, Option<RuntimeFacts>, bool) {
+    post("acui-start", |view| {
+        let technical = phrase(|labels| labels.launcher_starting.to_owned());
+        view.line = Some(LauncherLine::new(LauncherKind::Starting, technical, false));
+    });
+    let start = match installed_start::up(root) {
+        Ok(start) => start,
+        Err(error) => {
+            report::log("acui-start", &error.to_string());
+            let technical = phrase(move |labels| match labels.tongue {
+                Language::Zh => error.zh.clone(),
+                Language::En => error.en.clone(),
+            });
+            return (LauncherLine::new(LauncherKind::StartUnconfirmed, technical, true), None, false);
+        }
+    };
+    let probe = probe_runtime(state);
+    let elsewhere = match &probe {
+        Ok(facts) => identity::admit(root, facts) != Admission::Admitted,
+        Err(failure) => identity::not_this_root(failure),
+    };
+    if elsewhere {
+        report::log("acui-start", &start.detail);
+        let technical = not_this_root_phrase(Some(root));
+        return (LauncherLine::new(LauncherKind::NotThisRoot, technical, true), None, false);
+    }
+    let installed_start::Start { result, log, detail, checks_failed, caveat } = start;
+    let (kind, record) = match (result, &probe) {
+        (Ok(owner), Ok(facts)) if owner == *facts => {
+            let record = record_start(state, true, facts);
+            let kind = if checks_failed || caveat {
+                LauncherKind::StartCheck
+            } else {
+                LauncherKind::Running
+            };
+            (kind, Some(record))
+        }
+        (Err(installed_start::Failure::Refused { terminal }), Err(_)) => {
+            let kind = if terminal.as_deref() == Some(OWNER_RESOURCE_UNCONFIRMED) {
+                LauncherKind::NeedsUnlock
+            } else {
+                LauncherKind::StartFailed { code: terminal }
+            };
+            (kind, None)
+        }
+        _ => (LauncherKind::StartUnconfirmed, None),
+    };
+    let failed = kind.failed() || checks_failed || record.as_ref().is_some_and(Result::is_err);
+    if failed || caveat {
+        report::log("acui-start", &format!("{detail} · probe: {probe:?}"));
+    }
+    let facts = probe.clone().ok();
+    let record = record.map(record_phrase);
+    let technical = phrase(move |labels| {
+        let mut line = format!("{} · {detail}", probe_text(labels, &probe));
+        if let Some(record) = &record {
+            line.push_str(&format!(" · {}", record(labels)));
+        }
+        line
+    });
+    let unlock = kind == LauncherKind::NeedsUnlock;
+    let mut line = LauncherLine::new(kind, technical, failed);
+    if failed {
+        line.log = log;
+    }
+    (line, facts, unlock)
 }
 
 /// In root mode (`checked_root`), the technical words for a Runtime the probe did not

@@ -10,18 +10,18 @@
 
 <p>
   <a href="https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md">项目总览</a> ·
-  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.94">下载 UI v0.12.94（预发布）</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.95">下载 UI v0.12.95（预发布）</a> ·
   <a href="REFERENCE.zh-CN.md">使用参考</a> ·
   <a href="https://github.com/HS7097/ActingCommand-UI/issues">反馈问题</a>
 </p>
 
 </div>
 
-`acui.exe` 是 [Runtime](https://github.com/HS7097/ActingCommand-Runtime/blob/main/README.zh-CN.md) 的桌面客户端。Runtime 负责调度与设备操作；应用注册、报告导出调用 `tools\actinglab.exe`。退出 UI 不终止 `actingd`。
+`acui.exe` 是 [Runtime](https://github.com/HS7097/ActingCommand-Runtime/blob/main/README.zh-CN.md) 的桌面客户端。Runtime 负责调度与设备操作；单根安装的启动、应用注册和报告导出调用 `tools\actinglab.exe`。退出 UI 不终止 `actingd`。
 
 ## 交付与入口
 
-[v0.12.94](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.94) 发布 `acui-windows-<sha>.zip` 和 `SHA256SUMS`，`<sha>` 为 UI 完整提交 SHA。ZIP 含 `acui.exe`、`acsetup.exe`、`BUILD-MANIFEST.json`、许可及英文 README，不含 Runtime、完整安装集或建模工具。校验并解压至 `.\console` 后，各命令独立使用：
+[v0.12.95](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.95) 发布 `acui-windows-<sha>.zip` 和 `SHA256SUMS`，`<sha>` 为 UI 完整提交 SHA。ZIP 含 `acui.exe`、`acsetup.exe`、`BUILD-MANIFEST.json`、许可及英文 README，不含 Runtime、完整安装集或建模工具。校验并解压至 `.\console` 后，各命令独立使用：
 
 ```powershell
 .\console\acui.exe --root "$PWD\AC" --lang zh
@@ -32,9 +32,9 @@
 
 - **单根安装**：`--root` 指向含 `actingd.config.json`、`runtime\BUILD-MANIFEST.json` 和 `runtime\actingcommand-actingd.exe` 的绝对路径。根内 `ui\acui.exe` 自动定位；状态根取配置的 `state_root`。
 - **GlobalLedger**：`--source` 只选择账本读面：`auto` 联机失败时提示离线打开，`online` 经 Runtime IPC，`offline` 直接读状态根快照。副本用根外 UI 读取。`--tab` 支持 `events / observation / changes / errors / health / lab`。
-- **新装**：`acsetup.exe` 无参打开向导，`check-set` 只校验。需 [v0.12 安装集](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/tools/make_install_set.py)：`install-set.json`、Runtime / Tools / UI ZIP、标准包、视觉文件及许可。向导不下载；[伞仓 v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) 是旧套件。首次暂停需向导启动 Runtime；勾选开发者或智能体 harness 才会安装两个 MCP 程序（`actinglab-mcp.exe` 和 `actingcommand-mcp-entry-g2.exe`）。向导不注册 MCP 客户端。
+- **新装**：`acsetup.exe` 无参打开向导，`check-set` 只校验。需 [v0.12 安装集](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/tools/make_install_set.py)：`install-set.json`、Runtime / Tools / UI ZIP、标准包、视觉文件及许可。向导不下载；[伞仓 v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) 是旧套件。首次暂停需向导启动 Runtime；勾选开发者或智能体 harness 才会安装两个 MCP 程序（`actinglab-mcp.exe` 和 `actingcommand-mcp-entry-g2.exe`）。向导不注册 MCP 客户端。
 
-## v0.12.94 控制与观测
+## v0.12.95 控制与观测
 
 | 范围 | 能力与边界 |
 |---|---|
@@ -48,18 +48,18 @@
 
 ## 接口匹配
 
-[构建依赖](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/Cargo.toml) 固定在 [Runtime v0.12.198](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.198)。[Runtime v0.12.202](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202) 也满足[向导对单根安装的四项接口检查](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/crates/acui-wizard/src/manifest.rs)，不代表 UI 覆盖其全部新增能力。
+[构建依赖](Cargo.toml) 固定在 [Runtime v0.12.202](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202)。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
 
-| 接口 | [UI .94](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/component-interfaces.json) | [Runtime .198](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.198/distribution/windows/component-interfaces.json) | [Runtime .202](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.202/distribution/windows/component-interfaces.json) | 规则 |
+| 接口 | [UI .95](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/component-interfaces.json) | [Runtime .198](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.198/distribution/windows/component-interfaces.json) | [Runtime .202](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.202/distribution/windows/component-interfaces.json) | 规则 |
 |---|---|---|---|---|
-| `actingd-config` | 5–77 | 5–77 | 5–78 | 双方有交集 |
-| `runtime-client` | 12–45 | 18–45 | 18–46 | 双方有交集 |
+| `actingd-config` | 5–78 | 5–77 | 5–78 | 双方有交集 |
+| `runtime-client` | 12–46 | 18–45 | 18–46 | 双方有交集 |
 | `ledger` | 3–21 | 3–21 | 3–21 | UI 能读 Runtime 的最高修订 |
 | `runtime-outcomes` | 1 | 1 | 1 | UI 能读 Runtime 的最高修订 |
 
-以各自产物的 `BUILD-MANIFEST.json` 为准。标准包 `package` 最高修订须在 Runtime 范围内。`install-selection` 不参与单根检查；Runtime .202 已拒绝 A/B 根。
+以各自产物的 `BUILD-MANIFEST.json` 为准。标准包 `package` 最高修订须在 Runtime 范围内。两个 UI 程序都不再读取 A/B 安装选择，声明 `install-selection [0, 0]`；Runtime .202 拒绝 A/B 根。
 
-**[未发布主线 a976b059](https://github.com/HS7097/ActingCommand-UI/compare/v0.12.94...a976b05958536902bb723eff3475c57cacb2d33a)**：停止读取旧 A/B 选择；Lab 支持时可在添加应用后按目录挂接执行器；向导可借安装集内的宿主按应用登记本机 MAA。向导[待机包列表](crates/acui-wizard/src/standby.rs)仍为空，在线监控台可选符合条件的已登记包。
+添加应用后可以按目录挂接外部程序，安装向导也可用安装集内的宿主按应用登记本机程序。选定游戏和区服后，按「读取待机包」由安装集的 Lab 离线列出可用项（需 .200 或更新版本）。不选则不启用。普通重连不会接受模拟器改名。
 
 ## 离线建模
 

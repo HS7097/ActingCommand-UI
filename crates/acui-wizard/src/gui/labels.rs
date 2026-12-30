@@ -230,10 +230,17 @@ pub struct Labels {
     pub maa_failed: &'static str,
     pub maa_problem_line: &'static str,
     pub maa_wait: &'static str,
-    /// An application's optional standby package: the row's head, the choice of none, and the
-    /// line for a game whose package registers none.
+    /// The optional standby package, listed by the setup package's Lab for one game.
     pub standby_head: &'static str,
     pub standby_off: &'static str,
+    pub standby_read: &'static str,
+    pub standby_retry: &'static str,
+    pub standby_reading: &'static str,
+    pub standby_failed: &'static str,
+    pub standby_warnings: &'static str,
+    pub standby_no_server: &'static str,
+    pub standby_unfit: &'static str,
+    pub standby_selected: &'static str,
     pub standby_none: &'static str,
     /// The confirm page's key and line for each application: its name, its external program, its
     /// standby package.
@@ -566,7 +573,15 @@ pub const ZH: Labels = Labels {
     maa_wait: "还在查看 MAA 文件夹，查完才能继续。",
     standby_head: "待机包（可选）",
     standby_off: "不启用",
-    standby_none: "这个游戏的包里还没有登记待机包",
+    standby_read: "读取待机包",
+    standby_retry: "重新读取",
+    standby_reading: "正在临时解包，读取这个游戏的待机包……",
+    standby_failed: "未能读取待机包，可不启用直接继续。{}",
+    standby_warnings: "这个游戏有些包没有读到：{}",
+    standby_no_server: "列表里没有这个区服：{}",
+    standby_unfit: "以下包不能用来待机：{}",
+    standby_selected: "空闲时运行所选包，停在结束画面。离线列表不核对应用绑定和所需模型。",
+    standby_none: "这个区服还没有登记待机包",
     extras_head: "外部程序和待机包",
     extras_line: "{}：外部程序 {}；待机包 {}",
 
@@ -867,7 +882,15 @@ pub const EN: Labels = Labels {
     maa_wait: "Still looking at an MAA folder; wait until it is done.",
     standby_head: "Standby package (optional)",
     standby_off: "Not enabled",
-    standby_none: "This game's package registers no standby package yet",
+    standby_read: "List standby packages",
+    standby_retry: "Read again",
+    standby_reading: "Unpacking a temporary copy to list standby packages for this game…",
+    standby_failed: "Could not list standby packages. You can continue without one. {}",
+    standby_warnings: "Some packages for this game could not be read: {}",
+    standby_no_server: "The list has no entry for this server: {}",
+    standby_unfit: "Not suitable for standby: {}",
+    standby_selected: "When idle, run this package and stay on its last screen. The offline list does not check application bindings or required models.",
+    standby_none: "This server registers no standby packages",
     extras_head: "External programs and standby packages",
     extras_line: "{}: external program {}; standby package {}",
 

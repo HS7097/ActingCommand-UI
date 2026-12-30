@@ -1582,6 +1582,8 @@ fn rescue_own_words(labels: &Labels, code: &str) -> Option<&'static str> {
             labels.rescue_emulator_not_ready
         }
         EMULATOR_CONTROL_ADB_NOT_READY => labels.rescue_adb_not_ready,
+        "emulator_name_mismatch" => labels.rescue_name_mismatch,
+        "emulator_name_not_accepted" => labels.rescue_name_not_accepted,
         EMULATOR_RESTART_STOP_FAILED => labels.rescue_old_not_stopped,
         EMULATOR_RESTART_START_FAILED => labels.rescue_new_not_started,
         EMULATOR_RESTART_PREVIOUS_RUNNING => labels.rescue_old_still_running,

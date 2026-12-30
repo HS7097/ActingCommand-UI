@@ -8,7 +8,8 @@
 //! out when neither the developer declaration nor the agent harness is ticked
 //! (`acui_wizard::lab_entry`; a Lab that cannot keeps the confirm page shut, saying so), or that
 //! the instance page lays there to look at an application's MAA folder (and, for that look, two
-//! small files in the wizard's own folder under the system's temporary folder), and then
+//! small files in the wizard's own folder under the system's temporary folder). Reading standby
+//! packages on request uses a separate temporary copy of the game and Tools. Then
 //! `acui_wizard::install` does it all on a worker thread, step by step. What the usage page
 //! ticks decides the pages after the games: without MuMu, the emulator page is passed by and
 //! MuMu is not looked for; without Android phones, the phone page; with neither, the instance
@@ -22,7 +23,7 @@
 //! the copy is another's; one copy serves one application, so a copy two applications name stops
 //! the page. The install places the host the set carries and attaches each folder to its
 //! application ([`plan_runners`]; `acui_wizard::runners`). Nothing is downloaded. Each application
-//! may also name a standby package ([`standby_choices`]: none to choose from yet). The confirm and
+//! may also name a standby package ([`App::read_standby`], [`standby_choices`]). The confirm and
 //! finish pages list both for each application ([`confirm_extras`], [`finish_extras`]).
 //!
 //! Everything the window shows is painted from `State` in the language picked: a switch of
@@ -33,7 +34,7 @@
 mod labels;
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -60,7 +61,7 @@ use acui_wizard::root::{check_root, check_root_beside_tools, is_installation_roo
 use acui_wizard::runners::{self, Inspected};
 use acui_wizard::runtime::Answer;
 use acui_wizard::set::{self, InstallSet, SetError, SetFault, VerifiedSet, SET_FILE};
-use acui_wizard::standby::registered_standby_packages;
+use acui_wizard::standby::{registered_standby_packages, Listing, Package};
 use acui_wizard::winpath::strip_verbatim;
 use acui_wizard::{
     cleanup, install, pre_lay_tools, Done, Event, Failure, LaidFor, Lang, Left, PreLaid, PreLayFailure, Request, Said, Step,
@@ -294,6 +295,14 @@ enum Ask {
     Busy,
 }
 
+/// One read per game of the verified set, shared by all its applications. An unavailable
+/// list never prevents an install without a standby package.
+enum StandbyList {
+    Reading,
+    Ready(Listing),
+    Failed(Said),
+}
+
 struct State {
     lang: Lang,
     page: usize,
@@ -344,6 +353,7 @@ struct State {
     emu_generation: u64,
     emu_rows: Vec<EmuRow>,
     accounts: Vec<Account>,
+    standby_lists: BTreeMap<String, StandbyList>,
     options: PlanOptions,
     install: InstallState,
     marks: Vec<StepMark>,
@@ -416,10 +426,38 @@ impl State {
         dirs
     }
 
-    /// The phone page, or the options page's question to the set's Lab, is writing: it holds the
-    /// window until it is done.
+    fn reading_standby(&self) -> bool {
+        self.standby_lists.values().any(|list| matches!(list, StandbyList::Reading))
+    }
+
+    fn set_server(&mut self, row: usize, server: Option<String>) {
+        if let Some(account) = self.accounts.get_mut(row) {
+            if account.server != server {
+                account.standby = None;
+                account.server = server;
+            }
+        }
+    }
+
+    /// Index zero means off. Never carry an index over to another server's list.
+    fn select_standby(&mut self, row: usize, pick: i32) -> bool {
+        let Some(choices) = self.accounts.get(row).and_then(|account| standby_choices(self, account)) else {
+            return false;
+        };
+        let chosen = match usize::try_from(pick) {
+            Ok(0) => None,
+            Ok(index) if index <= choices.len() => Some(choices[index - 1].package_id.clone()),
+            _ => return false,
+        };
+        self.accounts[row].standby = chosen;
+        true
+    }
+
+    /// A page is writing files: it holds the window until done, including the removal of the
+    /// temporary copy used for the standby list.
     fn laying(&self) -> bool {
         matches!(self.phone, PhoneState::Laying { .. }) || matches!(self.entries, EntriesState::Laying { .. }) || self.maa_laying
+            || self.reading_standby()
     }
 
     /// The set's Lab said, for the folder in the box, that it can leave the Lab's entries out.
@@ -552,6 +590,7 @@ pub fn run() -> ExitCode {
         emu_generation: 0,
         emu_rows: Vec::new(),
         accounts: Vec::new(),
+        standby_lists: BTreeMap::new(),
         options: PlanOptions::default(),
         install: InstallState::NotStarted,
         marks: vec![StepMark::Waiting; Step::ALL.len()],
@@ -647,6 +686,7 @@ impl App {
                 })
             })
         });
+        wiz.on_read_standby(|row| with_app(|app| app.read_standby(row)));
         wiz.on_standby_picked(|row, pick| with_app(|app| app.standby_picked(row, pick)));
         wiz.on_option_toggled(|which| with_app(|app| app.option_toggled(which)));
         wiz.on_open_console(|| with_app(App::open_console));
@@ -796,6 +836,7 @@ impl App {
             EMULATORS => paint_emulators(&state, &wiz),
             PHONES => paint_phones(&state, &wiz),
             ACCOUNTS => {
+                wiz.set_standby_busy(state.reading_standby());
                 wiz.set_accounts_note(accounts_note(&state).into());
                 wiz.set_account_problems(shared(account_problems(&state)));
                 // An external program's folder picker that did not open stops nothing: the
@@ -1094,6 +1135,11 @@ impl App {
                 return;
             };
             state.set_generation += 1;
+            // Even the same game and server may now have a different bundle or Lab.
+            state.standby_lists.clear();
+            for account in &mut state.accounts {
+                account.standby = None;
+            }
             state.set = SetState::Checking { done: 0, total: 0, line: None };
             (dir, state.set_generation)
         };
@@ -1686,12 +1732,7 @@ impl App {
                         .and_then(|pick| game.servers.get(pick))
                         .map(|server| server.server.clone())
                 });
-            if let Some(account) = state.accounts.get_mut(row) {
-                if account.server != server {
-                    account.standby = None;
-                }
-                account.server = server;
-            }
+            state.set_server(row, server);
         }
         self.paint_account(row);
         self.paint();
@@ -1840,18 +1881,57 @@ impl App {
         self.paint();
     }
 
+    /// Only an explicit read writes a temporary copy. Until it has been removed the page
+    /// cannot change or close. Successful choices stay fixed until the set is checked again.
+    fn read_standby(&self, row: i32) {
+        let (set, game) = {
+            let mut state = self.state.borrow_mut();
+            if state.page != ACCOUNTS || state.reading_standby() || state.picking || state.ask.is_some() {
+                return;
+            }
+            let Some(account) = usize::try_from(row).ok().and_then(|row| state.accounts.get(row)) else {
+                return;
+            };
+            let (Some(game), Some(_)) = (account.game.clone(), &account.server) else {
+                return;
+            };
+            if matches!(state.standby_lists.get(&game), Some(StandbyList::Ready(_))) {
+                return;
+            }
+            let Some(set) = state.verified().cloned() else {
+                return;
+            };
+            state.standby_lists.insert(game.clone(), StandbyList::Reading);
+            (set, game)
+        };
+        self.paint_accounts();
+        self.paint();
+        let requested = game.clone();
+        if let Err(error) = spawn("acsetup-standby", move || {
+            let result = registered_standby_packages(&set, &requested);
+            post(move |app| app.standby_read(requested, result));
+        }) {
+            self.standby_read(game, Err(Said::new(fill(ZH.worker_failed, &[&error]), fill(EN.worker_failed, &[&error]))));
+        }
+    }
+
+    fn standby_read(&self, game: String, result: Result<Listing, Said>) {
+        let list = match result {
+            Ok(list) => StandbyList::Ready(list),
+            Err(problem) => StandbyList::Failed(problem),
+        };
+        self.state.borrow_mut().standby_lists.insert(game, list);
+        self.paint_accounts();
+        self.paint();
+    }
+
     /// The `pick`-th choice of the `row`-th application's standby package: the first, none.
     fn standby_picked(&self, row: i32, pick: i32) {
         let Ok(row) = usize::try_from(row) else {
             return;
         };
-        {
-            let mut state = self.state.borrow_mut();
-            let choices = state.accounts.get(row).and_then(|account| standby_choices(&state, account)).unwrap_or_default();
-            let chosen = usize::try_from(pick).ok().and_then(|pick| pick.checked_sub(1)).and_then(|pick| choices.get(pick)).cloned();
-            if let Some(account) = state.accounts.get_mut(row) {
-                account.standby = chosen;
-            }
+        if !self.state.borrow_mut().select_standby(row, pick) {
+            return;
         }
         self.paint_account(row);
         self.paint();
@@ -2133,7 +2213,7 @@ fn can_next(state: &State) -> bool {
         EMULATORS => matches!(state.emu, EmuState::Done { .. }),
         // Once listed, with any phones ticked or none; never while it works or after it failed.
         PHONES => matches!(state.phone, PhoneState::Listed { .. }),
-        ACCOUNTS => account_problems(state).is_empty(),
+        ACCOUNTS => !state.reading_standby() && account_problems(state).is_empty(),
         // The options have no rule among themselves (`acui_wizard::plan::plan_problems`); "Next"
         // waits only while the set's Lab is being laid or asked (`App::entries_work`).
         OPTIONS => !matches!(state.entries, EntriesState::Laying { .. } | EntriesState::Asking),
@@ -2623,6 +2703,7 @@ fn sync_accounts(state: &mut State) {
             if !chosen.iter().any(|game| game.game == *folder) {
                 account.game = None;
                 account.server = None;
+                account.standby = None;
             }
         }
         if account.game.is_none() {
@@ -2667,7 +2748,9 @@ fn row_of(state: &State, row: usize) -> Option<AccountRow> {
     let chosen = state.chosen_games();
     let taken = taken_here(&state.accounts, row);
     let choices = standby_choices(state, account);
-    Some(account_row(account, &chosen, taken.as_deref(), choices.as_deref(), state.labels(), state.lang))
+    let mut painted = account_row(account, &chosen, taken.as_deref(), choices, state.labels(), state.lang);
+    standby_words(state, account, &mut painted);
+    Some(painted)
 }
 
 /// The name of another application of the page whose external program's folder is the same copy
@@ -2687,15 +2770,54 @@ fn path_text(path: &Path) -> String {
     strip_verbatim(&path.to_string_lossy())
 }
 
-/// The standby packages an application may choose from: those its game's package registers for
-/// its server (`acui_wizard::standby::registered_standby_packages`, none yet); `None` while its
-/// game or server is not chosen, or the set not checked.
-fn standby_choices(state: &State, account: &Account) -> Option<Vec<String>> {
-    let bundle = state.verified()?.bundle(account.game.as_deref()?)?;
-    Some(registered_standby_packages(bundle, account.server.as_deref()?))
+/// Paint and selection both take the eligible rows for this game and server, in Lab order.
+fn standby_choices<'a>(state: &'a State, account: &Account) -> Option<&'a [Package]> {
+    let StandbyList::Ready(list) = state.standby_lists.get(account.game.as_deref()?)? else {
+        return None;
+    };
+    Some(&list.server(account.server.as_deref()?)?.packages)
 }
 
-fn account_row(account: &Account, chosen: &[Game], taken: Option<&str>, standby: Option<&[String]>, l: &Labels, lang: Lang) -> AccountRow {
+fn standby_words(state: &State, account: &Account, row: &mut AccountRow) {
+    let l = state.labels();
+    let (Some(game), Some(server)) = (&account.game, &account.server) else {
+        return;
+    };
+    match state.standby_lists.get(game) {
+        None => row.standby_read = l.standby_read.into(),
+        Some(StandbyList::Reading) => row.standby_note = l.standby_reading.into(),
+        Some(StandbyList::Failed(why)) => {
+            row.standby_read = l.standby_retry.into();
+            row.standby_note = fill(l.standby_failed, &[&said(why, state.lang)]).into();
+            row.standby_problem = true;
+        }
+        Some(StandbyList::Ready(list)) => {
+            let mut lines = Vec::new();
+            let warnings = list.warnings();
+            if !warnings.is_empty() {
+                lines.push(fill(l.standby_warnings, &[&warnings.join(l.list_separator)]));
+                row.standby_problem = true;
+            }
+            if let Some(listed) = list.server(server) {
+                let unavailable = listed.unavailable();
+                if !unavailable.is_empty() {
+                    lines.push(fill(l.standby_unfit, &[&unavailable.join(l.list_separator)]));
+                } else if listed.packages.is_empty() && warnings.is_empty() {
+                    lines.push(l.standby_none.to_owned());
+                }
+                if account.standby.is_some() {
+                    lines.push(l.standby_selected.to_owned());
+                }
+            } else {
+                lines.push(fill(l.standby_no_server, &[server]));
+                row.standby_problem = true;
+            }
+            row.standby_note = lines.join("\n").into();
+        }
+    }
+}
+
+fn account_row(account: &Account, chosen: &[Game], taken: Option<&str>, standby: Option<&[Package]>, l: &Labels, lang: Lang) -> AccountRow {
     let game = account.game.as_ref().and_then(|folder| chosen.iter().find(|game| game.game == *folder));
     let game_index = account
         .game
@@ -2729,11 +2851,13 @@ fn account_row(account: &Account, chosen: &[Game], taken: Option<&str>, standby:
         maa_chosen: account.maa_folder.is_some(),
         maa_seen: maa_seen_text(account, taken, l, lang).0.into(),
         maa_seen_problem: maa_seen_text(account, taken, l, lang).1,
-        standby_options: shared(std::iter::once(l.standby_off).chain(standby.unwrap_or_default().iter().map(String::as_str))),
+        standby_options: shared(std::iter::once(l.standby_off.to_owned()).chain(standby.unwrap_or_default().iter().map(|item| item.label(lang)))),
         standby_index: standby
-            .and_then(|choices| choices.iter().position(|choice| Some(choice) == account.standby.as_ref()))
+            .and_then(|choices| choices.iter().position(|choice| Some(&choice.package_id) == account.standby.as_ref()))
             .map_or(0, |at| at as i32 + 1),
-        standby_note: if standby.is_some_and(<[String]>::is_empty) { l.standby_none } else { "" }.into(),
+        standby_read: SharedString::default(),
+        standby_note: SharedString::default(),
+        standby_problem: false,
     }
 }
 
@@ -3600,6 +3724,7 @@ mod tests {
             emu_generation: 0,
             emu_rows: Vec::new(),
             accounts: Vec::new(),
+            standby_lists: BTreeMap::new(),
             options: PlanOptions::default(),
             install: InstallState::NotStarted,
             marks: Vec::new(),
@@ -3743,6 +3868,31 @@ mod tests {
     }
 
     #[test]
+    fn changing_server_drops_the_chosen_package_from_the_install_plan() {
+        let mut state = blank_state();
+        let mut row = account(1, "alpha", None);
+        row.game = Some("neutral".to_owned());
+        state.accounts.push(row);
+        let listing = serde_json::from_value(serde_json::json!({
+            "servers": [
+                {"game_id":"neutral", "server_id":"test", "unfit_total":0, "unfit":[],
+                 "packages":[{"package_id":"neutral.test.standby","title":{"en":"Rest"},"timeout_ms":8000}]},
+                {"game_id":"neutral", "server_id":"other", "unfit_total":0, "unfit":[], "packages":[]}
+            ],
+            "not_judged":["application_game","models_installed"]
+        })).expect("offline standby listing");
+        state.standby_lists.insert("neutral".to_owned(), StandbyList::Ready(listing));
+        state.set_server(0, Some("test".to_owned()));
+        assert!(state.select_standby(0, 1));
+        assert_eq!(plan_of(&state).instances[0].standby_package.as_deref(), Some("neutral.test.standby"));
+        state.set_server(0, Some("other".to_owned()));
+        assert!(!state.select_standby(0, 1));
+        assert!(plan_of(&state).instances[0].standby_package.is_none());
+        state.set_server(0, Some("test".to_owned()));
+        assert!(plan_of(&state).instances[0].standby_package.is_none());
+    }
+
+    #[test]
     fn a_folder_stays_with_its_application_and_goes_into_the_plan_with_its_standby_package() {
         let mut state = blank_state();
         state.emu_rows = vec![emulator(0), emulator(1)];
@@ -3764,6 +3914,6 @@ mod tests {
         assert_eq!(plan.runners, [PlanRunner { instance: alias, home: r"X:\MAA".to_owned() }]);
         assert_eq!(plan.instances[0].standby_package.as_deref(), Some("game.standby.dock"));
         // No standby package to choose from while the set is not checked.
-        assert_eq!(standby_choices(&state, &state.accounts[0]), None);
+        assert!(standby_choices(&state, &state.accounts[0]).is_none());
     }
 }

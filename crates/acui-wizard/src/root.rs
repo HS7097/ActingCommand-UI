@@ -6,7 +6,7 @@
 //! - an absolute drive path (a network or device path is refused: the Runtime's starts go
 //!   through WMI and `cmd.exe`);
 //! - not a drive's root, and its last name is not `A` or `B` in any case (Runtime
-//!   `crates/actingcommand-contract/src/installation.rs` `process_slot_lock` reads a program
+//!   `crates/actingcommand-contract/src/installation.rs` `ab_installation_of` reads a program
 //!   whose root's folder is named so as an A/B slot);
 //! - no `'` (the console's settings file holds paths as TOML literal strings) and no `%`
 //!   (`cmd.exe` expands it);
