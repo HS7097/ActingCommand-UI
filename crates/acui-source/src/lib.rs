@@ -108,7 +108,7 @@ pub mod installed_start;
 /// The console's live view (Runtime 0.12.182 on, `runtime-client` 34): a device's frames through
 /// a shared memory surface, never the disk.
 pub mod live_view;
-/// Workflow #518: handset status and explicit, confirmed changes through the root's Lab.
+/// Workflow #518: configured handsets and the root's on-demand USB listing.
 pub mod phone_devices;
 pub mod place;
 /// Runtime 0.12.198 (`runtime-client` 45): whether the reads of that revision are asked of the

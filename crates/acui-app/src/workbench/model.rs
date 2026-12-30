@@ -476,7 +476,7 @@ pub struct Model {
     /// the application it shows, the read and the change out, and what each came to
     /// (`super::standby`).
     standby: StandbyPanel,
-    /// Settings' phone page. Dropping it also drops the USB snapshot and its private salt.
+    /// Settings' phone page. Closing it discards its snapshot and any pending read.
     pub(super) phones: Option<super::phones::Panel>,
     /// #524 509r2: the device whose page the right column shows, its row on the left rail picked:
     /// the picture of the instance using it (`pick_device`) and a tile for each of its instances.

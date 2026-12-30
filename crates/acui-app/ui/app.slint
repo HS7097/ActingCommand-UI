@@ -666,7 +666,14 @@ export struct AddChoice {
     selected: bool,
 }
 
-// Settings → phone devices. No handles or device keys reach the window.
+// Read-only rows, without device keys, handles or interactive selection.
+export struct PhoneInfo {
+    title: string,
+    note: string,
+    why: string,
+    warning: bool,
+}
+
 export struct PhonesData {
     open: bool,
     busy: bool,
@@ -677,19 +684,12 @@ export struct PhonesData {
     refresh: string,
     scan: string,
     scan-enabled: bool,
-    find-devices: string,
-    find-hint: string,
-    find-enabled: bool,
+    read-only: string,
     status: string,
     failed: bool,
+    groups: string,
+    usb-hint: string,
     notes: string,
-    unbind: string,
-    unbind-off: string,
-    plan: string,
-    effect: string,
-    confirm: string,
-    confirm-off: string,
-    cancel: string,
 }
 
 // The panel "add an instance" (Workflow #492 C2), in words: whether it is open; whether a read is
@@ -5233,42 +5233,64 @@ component AddChoiceView inherits Rectangle {
     }
 }
 
-// Workflow #518. The left column is a Runtime snapshot. Only the explicit USB button asks
-// the device bridges. A review replaces the choices; a hold cannot move to another target.
+// Workflow #518. Application health comes from the Runtime. USB rows identify only
+// file associations and never act as controls, even to an accessibility client.
+component PhoneLine inherits Rectangle {
+    in property <PhoneInfo> item;
+    vertical-stretch: 0;
+    background: Look.control-background;
+    border-radius: Look.radius;
+    border-width: 1px;
+    border-color: Look.control-border;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 3px;
+        AddHeading { text: root.item.title; }
+        Notice { text: root.item.note; }
+        Notice {
+            text: root.item.why;
+            font-size: Scale.grey-font;
+            warning: root.item.warning;
+        }
+    }
+}
+
 component PhonesPage {
     in property <PhonesData> data;
-    in property <[AddChoice]> applications;
-    in property <[AddChoice]> devices;
+    in property <[PhoneInfo]> applications;
+    in property <[PhoneInfo]> devices;
     callback refresh();
     callback scan();
-    callback find-devices();
-    callback application-picked(string);
-    callback device-picked(string);
-    callback unbind();
-    callback cancel();
-    callback confirm();
     VerticalLayout {
         spacing: 8px;
         Card {
             vertical-stretch: 0;
-            HorizontalLayout {
+            VerticalLayout {
                 padding: 10px;
-                spacing: 8px;
-                CardTitle {
-                    text: root.data.title;
-                    vertical-alignment: center;
-                    min-width: 0px;
-                    horizontal-stretch: 1;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    CardTitle {
+                        text: root.data.title;
+                        vertical-alignment: center;
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                    }
+                    SkinButton {
+                        text: root.data.refresh;
+                        enabled: !root.data.busy;
+                        clicked => { root.refresh(); }
+                    }
+                    SkinButton {
+                        text: root.data.scan;
+                        enabled: root.data.scan-enabled;
+                        clicked => { root.scan(); }
+                    }
                 }
-                if root.data.plan == "": SkinButton {
-                    text: root.data.refresh;
-                    enabled: !root.data.busy;
-                    clicked => { root.refresh(); }
-                }
-                if root.data.plan == "" && root.data.scan != "": SkinButton {
-                    text: root.data.scan;
-                    enabled: root.data.scan-enabled;
-                    clicked => { root.scan(); }
+                Notice { text: root.data.read-only; }
+                if root.data.status != "": Notice {
+                    text: root.data.status;
+                    failed: root.data.failed;
                 }
             }
         }
@@ -5276,70 +5298,7 @@ component PhonesPage {
             viewport-width: self.visible-width;
             VerticalLayout {
                 alignment: LayoutAlignment.start;
-                spacing: 8px;
-                // An explicit, separate discovery. Never run it by opening the page or
-                // reading USB devices. Its wider scope is stated before the press.
-                if root.data.plan == "" && root.data.find-devices != "": Card {
-                    vertical-stretch: 0;
-                    HorizontalLayout {
-                        padding: 10px;
-                        spacing: 12px;
-                        Notice {
-                            text: root.data.find-hint;
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            vertical-alignment: center;
-                        }
-                        SkinButton {
-                            text: root.data.find-devices;
-                            enabled: root.data.find-enabled;
-                            clicked => { root.find-devices(); }
-                        }
-                    }
-                }
-                if root.data.status != "" || root.data.notes != "": Card {
-                    vertical-stretch: 0;
-                    VerticalLayout {
-                        padding: 10px;
-                        spacing: 6px;
-                        if root.data.status != "": Notice {
-                            text: root.data.status;
-                            failed: root.data.failed;
-                        }
-                        if root.data.notes != "": Notice {
-                            text: root.data.notes;
-                            warning: true;
-                        }
-                    }
-                }
-                if root.data.plan != "": Card {
-                    vertical-stretch: 0;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 10px;
-                        AddHeading { text: root.data.plan; }
-                        Notice { text: root.data.effect; warning: true; }
-                        if root.data.confirm-off != "": Notice {
-                            text: root.data.confirm-off;
-                            failed: true;
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            spacing: 8px;
-                            vertical-stretch: 0;
-                            SkinButton {
-                                text: root.data.cancel;
-                                clicked => { root.cancel(); }
-                            }
-                            HoldButton {
-                                text: root.data.confirm;
-                                enabled: !root.data.busy && root.data.confirm-off == "";
-                                held => { root.confirm(); }
-                            }
-                        }
-                    }
-                }
-                if root.data.plan == "" && root.applications.length > 0: HorizontalLayout {
+                if root.data.apps-title != "": HorizontalLayout {
                     spacing: 8px;
                     vertical-stretch: 0;
                     Card {
@@ -5349,10 +5308,8 @@ component PhonesPage {
                             padding: 10px;
                             spacing: 6px;
                             AddHeading { text: root.data.apps-title; }
-                            for row in root.applications: AddChoiceView {
-                                choice: row;
-                                picked => { root.application-picked(row.key); }
-                            }
+                            if root.data.groups != "": Notice { text: root.data.groups; }
+                            for row in root.applications: PhoneLine { item: row; }
                             Rectangle { vertical-stretch: 1; }
                         }
                     }
@@ -5363,19 +5320,9 @@ component PhonesPage {
                             padding: 10px;
                             spacing: 6px;
                             AddHeading { text: root.data.usb-title; }
-                            for row in root.devices: AddChoiceView {
-                                choice: row;
-                                picked => { root.device-picked(row.key); }
-                            }
-                            if root.data.unbind != "": SkinButton {
-                                text: root.data.unbind;
-                                enabled: !root.data.busy && root.data.unbind-off == "";
-                                clicked => { root.unbind(); }
-                            }
-                            if root.data.unbind-off != "": Notice {
-                                text: root.data.unbind-off;
-                                font-size: Scale.grey-font;
-                            }
+                            if root.data.usb-hint != "": Notice { text: root.data.usb-hint; }
+                            if root.data.notes != "": Notice { text: root.data.notes; warning: true; }
+                            for row in root.devices: PhoneLine { item: row; }
                             Rectangle { vertical-stretch: 1; }
                         }
                     }
@@ -6984,17 +6931,11 @@ export component WorkbenchWindow inherits Window {
     in property <string> runtime-settings-note;
     in property <bool> runtime-settings-failed;
     in property <PhonesData> phones;
-    in property <[AddChoice]> phone-applications;
-    in property <[AddChoice]> phone-devices;
+    in property <[PhoneInfo]> phone-applications;
+    in property <[PhoneInfo]> phone-devices;
     callback phones-open();
     callback phones-refresh();
     callback phones-scan();
-    callback phones-find-devices();
-    callback phones-application-picked(string);
-    callback phones-device-picked(string);
-    callback phones-unbind();
-    callback phones-cancel();
-    callback phones-confirm();
     // Among the advanced ones, while the Runtime takes a change of it: the field of the
     // evidence days, then the advanced rows after it. The field holds what is typed, else the
     // value in effect, both ways; what it says when empty; in grey the value while the field
@@ -7409,7 +7350,6 @@ export component WorkbenchWindow inherits Window {
                         SkinButton {
                             text: root.phones.open ? root.phones.back
                                 : root.page == WorkbenchPage.settings ? Strings.back-to-workbench : Strings.open-settings;
-                            enabled: !root.phones.busy;
                             clicked => {
                                 root.page-picked(root.page == WorkbenchPage.settings ? WorkbenchPage.main : WorkbenchPage.settings);
                             }
@@ -8550,12 +8490,6 @@ export component WorkbenchWindow inherits Window {
                     devices: root.phone-devices;
                     refresh => { root.phones-refresh(); }
                     scan => { root.phones-scan(); }
-                    find-devices => { root.phones-find-devices(); }
-                    application-picked(alias) => { root.phones-application-picked(alias); }
-                    device-picked(key) => { root.phones-device-picked(key); }
-                    unbind => { root.phones-unbind(); }
-                    cancel => { root.phones-cancel(); }
-                    confirm => { root.phones-confirm(); }
                 }
 
                 // the settings page: the Runtime's settings, the Runtime (Request Shutdown,
