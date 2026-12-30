@@ -19,12 +19,14 @@ pub const BUNDLE_FILE: &str = "bundle.json";
 pub const INTERFACES_FILE: &str = "interfaces.json";
 pub const APPLICATIONS_FILE: &str = "applications.json";
 pub const SCHEDULE_FILE: &str = "schedule.json";
+const REALTIME_FILE: &str = "realtime.json";
+const CALIBRATION_FILE: &str = "display-calibration.json";
 /// The root files a bundle zip may carry (Runtime `crates/lab-rescue/src/install/place.rs`
-/// `ROOT_FILES`, 210-222 at efbb67a5; `goals.json` since Runtime 0.12.60, Workflow #455 G-R1,
+/// `ROOT_FILES`, 236-250 at a32c9b8d; `goals.json` since Runtime 0.12.60, Workflow #455 G-R1,
 /// version 2 and `package` 14 since 0.12.61, Workflow #463 V1; `pack-catalog.json` in place of
 /// `ui.json` since 0.12.68, Workflow #477 PC-1; `goal-tables.json`, the tables the goal page's
 /// records entries name, since `package` 28, Workflow #455 RR1).
-pub const ROOT_FILES: [&str; 11] = [
+pub const ROOT_FILES: [&str; 13] = [
     "bundle.json",
     "pages.json",
     "interrupts.json",
@@ -35,6 +37,8 @@ pub const ROOT_FILES: [&str; 11] = [
     "schedule.json",
     "goal-tables.json",
     "goals.json",
+    REALTIME_FILE,
+    CALIBRATION_FILE,
     "pack-catalog.json",
 ];
 /// The root file `pack-catalog.json` replaced (Runtime `STANDARD_PACK_RETIRED_UI_FILE`): no
@@ -187,13 +191,26 @@ fn takes_folder(pack_ids: &BTreeSet<String>, folder: &str) -> bool {
 /// the game root, sorted by entry; `bundle.json` and `interfaces.json` must be there, each pack
 /// must carry its `control.json`, and no two entries may land on one path (Windows paths fold
 /// case).
-pub fn plan_layout(names: &[String], index: &BundleIndex) -> Result<Vec<(String, String)>, Said> {
+pub fn plan_layout(names: &[String], index: &BundleIndex, package_max: u64) -> Result<Vec<(String, String)>, Said> {
     let pack_ids: BTreeSet<String> = index.packs.iter().map(|pack| pack.package_id.clone()).collect();
     let tables: BTreeSet<String> = index.tables.clone().unwrap_or_default().into_iter().collect();
     let mut laid = Vec::new();
     let mut targets: BTreeMap<String, String> = BTreeMap::new();
     let mut interfaces = false;
     for name in names {
+        // The bundle's own maximum, not the Runtime's, declares these root files
+        // (a32c9b8d crates/actingcommand-contract/src/standard_pack.rs:1487-1527).
+        let required = match name.as_str() {
+            REALTIME_FILE => 53,
+            CALIBRATION_FILE => 56,
+            _ => 0,
+        };
+        if package_max < required {
+            return Err(Said::new(
+                format!("{name} 需要 package 修订 {required} 或更高，标准包只声明到 {package_max}"),
+                format!("{name} needs package revision {required} or later, but the bundle declares up to {package_max}"),
+            ));
+        }
         match place_of(name, &pack_ids, &tables)? {
             Placement::CheckOnly => interfaces = true,
             Placement::Lay(target) => {
@@ -265,6 +282,8 @@ mod tests {
             "schedule.json",
             "goal-tables.json",
             "goals.json",
+            "realtime.json",
+            "display-calibration.json",
             "loading.json",
             "loading/title.png",
             "tables/drops.json",
@@ -274,7 +293,7 @@ mod tests {
             "packs/azurlane.daily/resources/a.png",
             "packs/azurlane.home/control.json",
         ]);
-        let laid = plan_layout(&zip, &index(&["drops"])).expect("a layout");
+        let laid = plan_layout(&zip, &index(&["drops"]), 56).expect("a layout");
         let laid: BTreeMap<&str, &str> =
             laid.iter().map(|(name, target)| (name.as_str(), target.as_str())).collect();
         assert_eq!(laid.get("interfaces.json"), None);
@@ -283,6 +302,8 @@ mod tests {
         // The goal page's tables (Runtime `package` 28, Workflow #455 RR1) and its declaration.
         assert_eq!(laid["goal-tables.json"], "goal-tables.json");
         assert_eq!(laid["goals.json"], "goals.json");
+        assert_eq!(laid["realtime.json"], "realtime.json");
+        assert_eq!(laid["display-calibration.json"], "display-calibration.json");
         assert_eq!(laid["loading/title.png"], "loading/title.png");
         assert_eq!(laid["tables/drops.json"], "tables/drops.json");
         assert_eq!(laid["notices/licenses/assets.txt"], "notices/licenses/assets.txt");
@@ -307,12 +328,21 @@ mod tests {
             "tables/unlisted.json",
             "loading/deep/x.png",
             "declaration-exclusions.json",
+            "realtime-extra.json",
+            "nested/display-calibration.json",
         ] {
             let mut zip = names(&base);
             zip.push(extra.to_owned());
-            assert!(plan_layout(&zip, &index).is_err(), "{extra}");
+            assert!(plan_layout(&zip, &index, 59).is_err(), "{extra}");
         }
-        assert!(plan_layout(&names(&base), &index).is_ok());
+        assert!(plan_layout(&names(&base), &index, 3).is_ok());
+        for (name, needed) in [("realtime.json", 53), ("display-calibration.json", 56)] {
+            let mut zip = names(&base);
+            zip.push(name.to_owned());
+            assert!(plan_layout(&zip, &index, needed).is_ok());
+            let problem = plan_layout(&zip, &index, needed - 1).expect_err("under-declared");
+            assert!(problem.en.contains(name) && problem.en.contains(&needed.to_string()));
+        }
         // bundle.json, interfaces.json and each pack's control.json are required.
         for missing in base {
             let zip: Vec<String> = base
@@ -320,7 +350,7 @@ mod tests {
                 .filter(|name| **name != missing)
                 .map(|name| (*name).to_owned())
                 .collect();
-            assert!(plan_layout(&zip, &index).is_err(), "{missing}");
+            assert!(plan_layout(&zip, &index, 59).is_err(), "{missing}");
         }
     }
 
@@ -342,7 +372,7 @@ mod tests {
             "packs/Tables/control.json",
             "packs/Tables/drops.json",
         ]);
-        let refused = plan_layout(&zip, &index).expect_err("one path twice");
+        let refused = plan_layout(&zip, &index, 59).expect_err("one path twice");
         assert!(refused.en.contains("land on one path"), "{refused}");
     }
 

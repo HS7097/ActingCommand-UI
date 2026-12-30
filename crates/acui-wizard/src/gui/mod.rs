@@ -430,6 +430,29 @@ impl State {
         self.standby_lists.values().any(|list| matches!(list, StandbyList::Reading))
     }
 
+    fn set_server(&mut self, row: usize, server: Option<String>) {
+        if let Some(account) = self.accounts.get_mut(row) {
+            if account.server != server {
+                account.standby = None;
+                account.server = server;
+            }
+        }
+    }
+
+    /// Index zero means off. Never carry an index over to another server's list.
+    fn select_standby(&mut self, row: usize, pick: i32) -> bool {
+        let Some(choices) = self.accounts.get(row).and_then(|account| standby_choices(self, account)) else {
+            return false;
+        };
+        let chosen = match usize::try_from(pick) {
+            Ok(0) => None,
+            Ok(index) if index <= choices.len() => Some(choices[index - 1].package_id.clone()),
+            _ => return false,
+        };
+        self.accounts[row].standby = chosen;
+        true
+    }
+
     /// A page is writing files: it holds the window until done, including the removal of the
     /// temporary copy used for the standby list.
     fn laying(&self) -> bool {
@@ -1709,12 +1732,7 @@ impl App {
                         .and_then(|pick| game.servers.get(pick))
                         .map(|server| server.server.clone())
                 });
-            if let Some(account) = state.accounts.get_mut(row) {
-                if account.server != server {
-                    account.standby = None;
-                }
-                account.server = server;
-            }
+            state.set_server(row, server);
         }
         self.paint_account(row);
         self.paint();
@@ -1912,19 +1930,8 @@ impl App {
         let Ok(row) = usize::try_from(row) else {
             return;
         };
-        {
-            let mut state = self.state.borrow_mut();
-            let Some(choices) = state.accounts.get(row).and_then(|account| standby_choices(&state, account)) else {
-                return;
-            };
-            let chosen = match usize::try_from(pick) {
-                Ok(0) => None,
-                Ok(index) if index <= choices.len() => Some(choices[index - 1].package_id.clone()),
-                _ => return,
-            };
-            if let Some(account) = state.accounts.get_mut(row) {
-                account.standby = chosen;
-            }
+        if !self.state.borrow_mut().select_standby(row, pick) {
+            return;
         }
         self.paint_account(row);
         self.paint();
@@ -3858,6 +3865,31 @@ mod tests {
         assert!(account_problems(&state).contains(&EN.maa_wait.to_owned()));
         state.accounts[1].maa_seen = MaaSeen::Failed(Said::new("认不出", "not recognised"));
         assert!(account_problems(&state).iter().any(|problem| problem.starts_with("MAA folder of \"b\": ")));
+    }
+
+    #[test]
+    fn changing_server_drops_the_chosen_package_from_the_install_plan() {
+        let mut state = blank_state();
+        let mut row = account(1, "alpha", None);
+        row.game = Some("neutral".to_owned());
+        state.accounts.push(row);
+        let listing = serde_json::from_value(serde_json::json!({
+            "servers": [
+                {"game_id":"neutral", "server_id":"test", "unfit_total":0, "unfit":[],
+                 "packages":[{"package_id":"neutral.test.standby","title":{"en":"Rest"},"timeout_ms":8000}]},
+                {"game_id":"neutral", "server_id":"other", "unfit_total":0, "unfit":[], "packages":[]}
+            ],
+            "not_judged":["application_game","models_installed"]
+        })).expect("offline standby listing");
+        state.standby_lists.insert("neutral".to_owned(), StandbyList::Ready(listing));
+        state.set_server(0, Some("test".to_owned()));
+        assert!(state.select_standby(0, 1));
+        assert_eq!(plan_of(&state).instances[0].standby_package.as_deref(), Some("neutral.test.standby"));
+        state.set_server(0, Some("other".to_owned()));
+        assert!(!state.select_standby(0, 1));
+        assert!(plan_of(&state).instances[0].standby_package.is_none());
+        state.set_server(0, Some("test".to_owned()));
+        assert!(plan_of(&state).instances[0].standby_package.is_none());
     }
 
     #[test]

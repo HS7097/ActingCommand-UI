@@ -9,7 +9,6 @@ use std::time::Duration;
 use acui_host::child::OnTimeout;
 use acui_host::lab::{actinglab, lab, words, Answer};
 use acui_host::Said;
-use serde_json::Value;
 
 use crate::RuntimeFacts;
 
@@ -137,7 +136,7 @@ fn read(reply: Answer) -> Start {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     fn answer(line: Value, code: i32) -> Start {
         read(Answer {

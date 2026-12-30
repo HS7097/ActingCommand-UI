@@ -982,7 +982,7 @@ fn verify_bundle(entry: &BundleEntry, zip: &Path, package_range: [u64; 2]) -> Re
             ));
         }
     }
-    let layout = plan_layout(&archive.names(), &index).map_err(damaged)?;
+    let layout = plan_layout(&archive.names(), &index, package[1]).map_err(damaged)?;
     let bytes = layout
         .iter()
         .map(|(name, _)| archive.size_of(name).unwrap_or(0))

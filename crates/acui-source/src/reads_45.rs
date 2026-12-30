@@ -82,17 +82,14 @@ mod tests {
         assert!(judged.asks("epoch-f", counted(&manifest_reads, Ok(45))));
     }
 
-    /// The console's own declaration (`component-interfaces.json` at the repository root) speaks
-    /// `runtime-client` up to the revision of these reads, and still from 12: of a Runtime below
-    /// 45 every read of it falls back to the one before, and nothing else moved.
+    /// Revision 46 adds optional device and name members. It is not the minimum for the
+    /// four reads: a revision 45 Runtime still answers them.
     #[test]
-    fn the_declaration_speaks_runtime_client_up_to_45() {
+    fn the_declaration_speaks_46_and_keeps_the_reads_of_45() {
         let declared: serde_json::Value =
             serde_json::from_str(include_str!("../../../component-interfaces.json"))
                 .expect("the declaration parses");
-        assert_eq!(
-            declared["speaks"]["runtime-client"],
-            serde_json::json!([12, READS_45_REVISION])
-        );
+        assert_eq!(declared["speaks"]["runtime-client"], serde_json::json!([12, 46]));
+        assert!(Reads45::default().asks("previous", || Ok(45)));
     }
 }
