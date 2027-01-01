@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Workflow #518. Phone Devices only displays what the Runtime reported. A separate,
-//! explicit USB read names associations from the binding file, never live ownership.
+//! Workflow #518. Only an explicit USB read may also compare the running
+//! registrations with the file. The list itself never proves ownership.
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use acui_rows::format_second;
-use acui_source::phone_devices::{self, Lang, Listing, Phone, Said, System, Target};
+use acui_source::phone_devices::{
+    self, Binding, Lang, Listing, Pair, Phone, ReadTime, Said, ScanSource, System, Target, Usb,
+};
 
 use super::model::{Model, Page};
 use super::paint::{now_ms, sync, takeover_text};
@@ -25,20 +29,82 @@ enum Read {
     Usb,
 }
 
+struct Request {
+    read: Read,
+    source: ScanSource,
+    started: ReadTime,
+    active: AtomicBool,
+}
+
+impl Request {
+    fn live(&self, now: ReadTime) -> bool {
+        self.active.load(Ordering::Acquire) && self.started.fresh(now, limit())
+    }
+}
+
 enum Snapshot {
     Configured(Vec<Target>),
     Usb(Listing),
 }
 
+// Neither a timestamp nor a list (even an empty one) can outlive its source.
+struct Report {
+    request: Arc<Request>,
+    completed: ReadTime,
+    snapshot: Snapshot,
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
-    // A new identity per request: opening the page again cannot accept an older answer.
-    pending: Option<(Read, Arc<()>)>,
-    targets: Option<Vec<Target>>,
-    read_at: u64,
-    usb: Option<Vec<Phone>>,
-    warnings: Vec<Said>,
+    pending: Option<Arc<Request>>,
+    report: Option<Report>,
+    expired: bool,
     error: Option<Said>,
+}
+
+fn read_time() -> ReadTime {
+    ReadTime { at: Instant::now(), unix_ms: now_ms() }
+}
+
+fn limit() -> Duration {
+    super::read::STATUS_INTERVAL * 2
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        if let Some(request) = &self.pending {
+            request.active.store(false, Ordering::Release);
+        }
+    }
+}
+
+impl Panel {
+    /// A reconnect to the same owner cannot revive either kind of read.
+    pub(super) fn expire_read(&mut self) {
+        if let Some(request) = &self.pending {
+            request.active.store(false, Ordering::Release);
+        }
+        if self.report.take().is_some() || self.pending.is_some() {
+            self.expired = true;
+        }
+    }
+
+    // A paint or a click can notice a gap before the timer does. Withdraw
+    // the ticket immediately, even if the next status or clock looks normal.
+    fn invalidate_if_stale(&self, current: Option<&ScanSource>, now: ReadTime) -> bool {
+        let (request, timely) = if let Some(request) = &self.pending {
+            (request, request.started.fresh(now, limit()))
+        } else if let Some(report) = &self.report {
+            // Keep a timely, dated snapshot while status corroborates it.
+            (&report.request, report.completed.elapsed(now, limit()).is_some())
+        } else {
+            return false;
+        };
+        if !timely || current != Some(&request.source) {
+            request.active.store(false, Ordering::Release);
+        }
+        !request.active.load(Ordering::Acquire)
+    }
 }
 
 pub fn install(window: &WorkbenchWindow) {
@@ -69,21 +135,49 @@ pub fn back(ui: &Ui) {
     paint(ui);
 }
 
-fn refresh(ui: &Ui, read: Read) {
+/// Losing evidence only withdraws a result. Never schedule a replacement.
+pub(super) fn check_freshness(ui: &Ui) {
     let mut model = ui.model.borrow_mut();
-    let online = model.online_epoch().is_some();
-    let Some(panel) = &mut model.phones else { return };
-    if panel.pending.is_some() || (read == Read::Usb && (!online || panel.targets.is_none())) {
+    if model.phones.is_none() {
         return;
     }
-    let token = Arc::new(());
-    panel.pending = Some((read, Arc::clone(&token)));
-    panel.usb = None;
-    panel.warnings.clear();
-    panel.error = None;
-    if read == Read::Configured {
-        panel.targets = None;
+    let source = model.phone_source();
+    let Some(panel) = &mut model.phones else { return };
+    if !panel.expired && panel.invalidate_if_stale(source.as_ref(), read_time()) {
+        panel.expire_read();
     }
+    if !panel.expired {
+        return;
+    }
+    drop(model);
+    if ui.workbench().is_some_and(|window| !window.get_phones().failed) {
+        paint(ui);
+    }
+}
+
+fn refresh(ui: &Ui, read: Read) {
+    let mut model = ui.model.borrow_mut();
+    let source = model.phone_source();
+    let Some(panel) = &mut model.phones else { return };
+    if panel.pending.is_some() {
+        return;
+    }
+    panel.error = None;
+    let started = read_time();
+    let Some(source) = source.filter(|source| {
+        started.valid() && (read == Read::Configured
+            || (!panel.expired && panel.report.is_some() && !panel.invalidate_if_stale(Some(source), started)))
+    }) else {
+        panel.expire_read();
+        panel.expired = true;
+        drop(model);
+        paint(ui);
+        return;
+    };
+    let token = Arc::new(Request { read, source, started, active: AtomicBool::new(true) });
+    panel.pending = Some(Arc::clone(&token));
+    panel.report = None;
+    panel.expired = false;
     drop(model);
     let Ok(launcher) = &ui.launcher else {
         settle(ui, &token, Err(Said::new(ZH.runners_no_settings, EN.runners_no_settings)));
@@ -94,8 +188,11 @@ fn refresh(ui: &Ui, read: Read) {
     let request = Arc::clone(&token);
     let spawned = spawn_worker(THREAD, move || {
         let result = catch_unwind(AssertUnwindSafe(|| {
+            if !request.live(read_time()) {
+                return Err(Said::new(ZH.phones_expired, EN.phones_expired));
+            }
             if read == Read::Configured {
-                return phone_devices::configured(&state).map(Snapshot::Configured);
+                return phone_devices::configured(&state, &request.source).map(Snapshot::Configured);
             }
             let (Some(root), Ok(paths)) = place else {
                 return Err(Said::new(ZH.phones_no_lab, EN.phones_no_lab));
@@ -105,9 +202,11 @@ fn refresh(ui: &Ui, read: Read) {
             }
             crate::install::check_start_root(&root, &state)
                 .map_err(|_| Said::new(ZH.phones_wrong_root, EN.phones_wrong_root))?;
-            phone_devices::list(&root, &state).map(Snapshot::Usb)
+            phone_devices::list(&root, &state, &request.source, || request.live(read_time()))
+                .map(Snapshot::Usb)
         }))
-        .unwrap_or_else(|_| Err(Said::new(ZH.phones_interrupted, EN.phones_interrupted)));
+        .unwrap_or_else(|_| Err(Said::new(ZH.phones_interrupted, EN.phones_interrupted)))
+        .map(|snapshot| (snapshot, read_time()));
         report::post(THREAD, move || {
             if let Some(ui) = current() {
                 settle(&ui, &request, result);
@@ -122,27 +221,24 @@ fn refresh(ui: &Ui, read: Read) {
     }
 }
 
-fn settle(ui: &Ui, token: &Arc<()>, result: Result<Snapshot, Said>) {
+fn settle(ui: &Ui, token: &Arc<Request>, result: Result<(Snapshot, ReadTime), Said>) {
     if result.is_err() {
         report::log(THREAD, "phone read failed");
     }
     let mut model = ui.model.borrow_mut();
+    let source = model.phone_source();
     let Some(panel) = &mut model.phones else { return };
-    if !panel.pending.as_ref().is_some_and(|(_, active)| Arc::ptr_eq(active, token)) {
+    if !panel.pending.as_ref().is_some_and(|pending| Arc::ptr_eq(pending, token)) {
         return;
     }
     panel.pending = None;
     match result {
-        Ok(Snapshot::Configured(targets)) => {
-            panel.targets = Some(targets);
-            panel.read_at = now_ms();
+        Ok((snapshot, completed)) if !panel.expired && token.active.load(Ordering::Acquire)
+            && token.source.accepts(source.as_ref(), token.started, completed, read_time(), limit()) =>
+        {
+            panel.report = Some(Report { request: Arc::clone(token), completed, snapshot });
         }
-        Ok(Snapshot::Usb(list)) => {
-            panel.targets = Some(list.targets().to_vec());
-            panel.usb = Some(list.rows().to_vec());
-            panel.warnings = list.warnings().to_vec();
-            panel.read_at = now_ms();
-        }
+        Ok(_) => panel.expired = true,
         Err(why) => panel.error = Some(why),
     }
     drop(model);
@@ -165,9 +261,32 @@ fn phone_name(phone: &Phone) -> String {
     }
 }
 
+fn usb_label(index: usize, labels: &Labels) -> String {
+    fill(labels.phones_usb_entry, &[&(index + 1).to_string()])
+}
+
+fn binding(value: Binding, labels: &Labels) -> String {
+    match value {
+        Binding::Unbound => labels.phones_unbound.to_owned(),
+        Binding::NotListed => labels.phones_not_listed.to_owned(),
+        Binding::Listed(index) => usb_label(index, labels),
+    }
+}
+
+fn both(active: &str, file: Option<&str>, same: bool, labels: &Labels) -> String {
+    let saved = file.unwrap_or(labels.phones_absent);
+    let mut text = format!("{}\n{}", fill(labels.phones_active, &[active]), fill(labels.phones_saved, &[saved]));
+    if !same {
+        text.push_str(" · ");
+        text.push_str(labels.phones_differs);
+    }
+    text
+}
+
 fn application(
     model: &Model,
     target: &Target,
+    comparison: Option<(&Pair, bool)>,
     globally_paused: bool,
     labels: &Labels,
     lang: Lang,
@@ -178,7 +297,7 @@ fn application(
         title.push_str(&fill(labels.phones_group, &[group]));
     }
     let live = model.phone_instance(&target.alias, &target.instance_id)
-        .filter(|_| model.online_epoch() == Some(target.epoch.as_str()));
+        .filter(|_| model.phone_status_current() && model.online_epoch() == Some(target.epoch.as_str()));
     let takeover = takeover_text(labels, live.and_then(|item| item.takeover));
     let mut states = Vec::new();
     if let Some(item) = live {
@@ -199,27 +318,48 @@ fn application(
     } else {
         states.push(labels.phones_stale);
     }
+    let mut details = states.join(" · ");
+    if let Some((pair, file_present)) = comparison {
+        details.push('\n');
+        let saved = binding(pair.file, labels);
+        details.push_str(&both(
+            &binding(pair.effective, labels),
+            file_present.then_some(saved.as_str()),
+            pair.same,
+            labels,
+        ));
+    }
     PhoneInfo {
         title: title.into(),
         note: format!("{} · {}", target.backend.in_lang(lang), target.health.in_lang(lang)).into(),
-        why: states.join(" · ").into(),
-        warning: live.is_none(),
+        why: details.into(),
+        warning: live.is_none() || comparison.is_some_and(|(pair, _)| !pair.same),
     }
 }
 
-fn usb_row(phone: &Phone, labels: &Labels) -> PhoneInfo {
+fn usb_row(phone: &Phone, index: usize, comparison: Option<(&Usb, bool)>, labels: &Labels) -> PhoneInfo {
     let state = labels.phones_state.iter().find(|(key, _)| *key == phone.state.as_str())
         .map(|(_, text)| *text).unwrap_or(labels.phones_state[5].1);
-    let file = if phone.bound_aliases.is_empty() {
+    let mut title = phone_name(phone);
+    let details = if let Some((row, file_present)) = comparison {
+        title = format!("{} · {title}", usb_label(index, labels));
+        let aliases = |names: &[String]| if names.is_empty() {
+            labels.phones_none.to_owned()
+        } else {
+            names.join(labels.goals_list_separator)
+        };
+        let saved = aliases(&phone.bound_aliases);
+        both(&aliases(&row.effective_aliases), file_present.then_some(saved.as_str()), row.same, labels)
+    } else if phone.bound_aliases.is_empty() {
         labels.phones_file_unlisted.to_owned()
     } else {
         fill(labels.phones_file, &[&phone.bound_aliases.join(labels.goals_list_separator)])
     };
     PhoneInfo {
-        title: phone_name(phone).into(),
+        title: title.into(),
         note: state.into(),
-        why: file.into(),
-        warning: false,
+        why: details.into(),
+        warning: comparison.is_some_and(|(row, _)| !row.same),
     }
 }
 
@@ -260,23 +400,45 @@ fn view(
     data.scan = labels.phones_scan.into();
     data.read_only = labels.phones_read_only.into();
     data.busy = panel.pending.is_some();
-    data.scan_enabled = !data.busy && panel.targets.is_some() && model.online_epoch().is_some();
-    if let Some((job, _)) = &panel.pending {
-        data.status = match job {
-            Read::Configured => labels.phones_reading.into(),
-            Read::Usb => labels.phones_scanning.into(),
-        };
-    } else if let Some(why) = &panel.error {
+    if let Some(why) = &panel.error {
         data.status = why.in_lang(lang).into();
         data.failed = true;
     } else if model.online_epoch().is_none() {
         data.status = labels.phones_offline.into();
         data.failed = true;
+    } else if panel.expired || panel.invalidate_if_stale(model.phone_source().as_ref(), read_time()) {
+        data.status = labels.phones_expired.into();
+        data.failed = true;
+    } else if let Some(request) = &panel.pending {
+        data.status = match request.read {
+            Read::Configured => labels.phones_reading.into(),
+            Read::Usb => labels.phones_scanning.into(),
+        };
     }
-    let Some(targets) = &panel.targets else { return };
-    let at = fill(labels.phones_read_at, &[&format_second(panel.read_at)]);
+    if data.failed || data.busy {
+        return;
+    }
+    let Some(report) = &panel.report else { return };
+    let (targets, listing) = match &report.snapshot {
+        Snapshot::Configured(targets) => (targets.as_slice(), None),
+        Snapshot::Usb(list) => (list.targets(), Some(list)),
+    };
+    data.scan_enabled = true;
+    let at = fill(labels.phones_read_at, &[&format_second(report.completed.unix_ms)]);
     data.apps_title = format!("{} · {at}", labels.phones_configured).into();
     data.usb_title = labels.phones_usb.into();
+    let comparison = listing.and_then(Listing::comparison).filter(|(epoch, _)| {
+        model.online_epoch() == Some(epoch.as_str())
+    }).map(|(_, result)| {
+        let mut message = if result.same { labels.phones_matching } else { labels.phones_different }.to_owned();
+        if !result.file_present {
+            message.push(' ');
+            message.push_str(labels.phones_no_file);
+        }
+        data.comparison = message.into();
+        data.different = !result.same;
+        result
+    });
     let global = model.pauses_seen().iter().any(|pause| pause.alias.is_none());
     let mut groups = BTreeSet::new();
     let mut members = Vec::new();
@@ -286,18 +448,28 @@ fn view(
                 members.push(fill(labels.phones_group_members, &[group, &target.members.join(labels.goals_list_separator)]));
             }
         }
-        apps.push(application(model, target, global, labels, lang));
+        let pair = comparison.and_then(|checked| {
+            checked.instances.get(&target.alias).map(|pair| (pair, checked.file_present))
+        });
+        apps.push(application(model, target, pair, global, labels, lang));
     }
     if targets.is_empty() {
         members.push(labels.phones_empty.to_owned());
     }
     data.groups = members.join("\n").into();
-    data.notes = panel.warnings.iter().map(|why| why.in_lang(lang)).collect::<Vec<_>>().join("\n").into();
-    match &panel.usb {
+    if let Some(list) = listing {
+        data.notes = list.warnings().iter().map(|why| why.in_lang(lang)).collect::<Vec<_>>().join("\n").into();
+    }
+    match listing.map(Listing::rows) {
         Some(rows) if rows.is_empty() => data.usb_hint = labels.phones_no_usb.into(),
         Some(rows) => {
             data.usb_title = format!("{} · {at}", labels.phones_usb).into();
-            devices.extend(rows.iter().map(|phone| usb_row(phone, labels)));
+            devices.extend(rows.iter().enumerate().map(|(index, phone)| {
+                let row = comparison.and_then(|checked| {
+                    checked.usb.get(index).map(|row| (row, checked.file_present))
+                });
+                usb_row(phone, index, row, labels)
+            }));
         }
         None if !data.busy && !data.failed => data.usb_hint = labels.phones_scan_hint.into(),
         None => {}

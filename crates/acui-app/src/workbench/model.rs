@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use acui_rows::outcome::Tongue;
 use acui_source::live_view::{window_device, TTL_MS};
+use acui_source::phone_devices::ScanSource;
 use acui_source::workbench::device::DeviceOp;
 use acui_source::workbench::goal_records::{
     key_matches, records_key, Came, ItemsLoaded, LinesLoaded, NeedsLoaded, PartAnswer,
@@ -860,6 +861,30 @@ impl Model {
         self.instances.iter().find(|item| item.alias == alias && item.instance_id == id)
     }
 
+    pub(super) fn phone_status_current(&self) -> bool {
+        self.shown && !self.config_failed() && self.rules_config().is_some()
+            && self.status_at.and_then(|at| Instant::now().checked_duration_since(at))
+                .is_some_and(|age| age < super::read::STATUS_INTERVAL * 2)
+    }
+
+    pub(super) fn phone_source(&self) -> Option<ScanSource> {
+        let Link::Online { pid, epoch } = &self.link else { return None };
+        if !self.phone_status_current() {
+            return None;
+        }
+        let config = self.rules_config()?;
+        let instances = self.instances.iter().map(|i| {
+            let drives = config.drives(&i.instance_id).ok()?;
+            Some((i.instance_id.clone(), i.alias.clone(), drives))
+        }).collect::<Option<Vec<_>>>()?;
+        Some(ScanSource {
+            owner: acui_source::RuntimeFacts { pid: *pid, owner_epoch: epoch.clone() },
+            instances,
+            groups: config.device_groups.clone(),
+            version: config.version,
+        })
+    }
+
     /// Drop the display proof only; a stale countdown never changes a pause or
     /// who is allowed to resume it.
     pub(super) fn clear_takeovers(&mut self) -> bool {
@@ -942,6 +967,11 @@ impl Model {
     /// A change of settings answered with this version.
     pub fn config_applied(&mut self, version: u64) {
         if let Some(read) = &mut self.config.value {
+            if read.version != Some(version) {
+                if let Some(phones) = &mut self.phones {
+                    phones.expire_read();
+                }
+            }
             read.version = Some(version);
         }
     }
@@ -2875,6 +2905,7 @@ impl Model {
 
     fn online(&mut self, snapshot: LiveSnapshot, fault_cleared: bool) -> LiveLanded {
         let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head, started } = snapshot;
+        let was_current = self.phone_status_current();
         self.status_at = Some(started);
         self.ledger_head = ledger_head;
         let epoch_changed = self.epoch.as_deref() != Some(epoch.as_str());
@@ -2913,6 +2944,14 @@ impl Model {
         for instance in &instances {
             if !self.seen_aliases.contains(&instance.alias) {
                 self.seen_aliases.push(instance.alias.clone());
+            }
+        }
+        if let Some(phones) = &mut self.phones {
+            if owner_changed || !was_current || started.elapsed() >= super::read::STATUS_INTERVAL * 2
+                || !self.instances.iter().map(|i| (&i.instance_id, &i.alias))
+                    .eq(instances.iter().map(|i| (&i.instance_id, &i.alias)))
+            {
+                phones.expire_read();
             }
         }
         self.instances = instances;
@@ -2987,6 +3026,18 @@ impl Model {
         };
         let before = preset_problem(self.config.value.as_ref());
         let counts = matches!(&read, Ok(read) if read.epoch == *epoch);
+        if let Some(phones) = &mut self.phones {
+            let changed = match (&self.config.value, &read) {
+                (_, Err(_)) => true,
+                (Some(old), Ok(new)) => old.epoch != new.epoch || old.version != new.version
+                    || old.device_groups != new.device_groups
+                    || self.instances.iter().any(|i| old.drives(&i.instance_id) != new.drives(&i.instance_id)),
+                _ => false,
+            };
+            if changed {
+                phones.expire_read();
+            }
+        }
         let lost_focus = match &read {
             Ok(snapshot) => counts && !self.keeps_focus(&self.instances, Some(snapshot)),
             Err(_) => self.device_page.is_some(),
@@ -3029,6 +3080,9 @@ impl Model {
             self.clear_takeovers();
         }
         if matches!(read, Read::Status | Read::Config) {
+            if let Some(phones) = &mut self.phones {
+                phones.expire_read();
+            }
             self.withdraw_focus();
             self.config.read_at = None;
         }
@@ -3057,6 +3111,9 @@ impl Model {
             self.leave_online();
             self.link = Link::ThreadFailed;
         } else if lane == Lane::Slow {
+            if let Some(phones) = &mut self.phones {
+                phones.expire_read();
+            }
             self.withdraw_focus();
         }
     }
@@ -3074,6 +3131,9 @@ impl Model {
     /// confirmation asked goes; each account's stop of its run stays, for the next read online
     /// to judge (`stops_reviewed`).
     fn leave_online(&mut self) {
+        if let Some(phones) = &mut self.phones {
+            phones.expire_read();
+        }
         self.withdraw_focus();
         self.pictures.forget_pick();
         self.status_at = None;

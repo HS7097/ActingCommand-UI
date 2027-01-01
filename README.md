@@ -48,7 +48,9 @@
 
 ## Interface compatibility
 
-[Build dependencies](Cargo.toml) pin [Runtime 676d868a](https://github.com/HS7097/ActingCommand-Runtime/commit/676d868aca228eb12b1a1f5f7efbafc3f4927b80). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .95. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+[Build dependencies](Cargo.toml) pin [Runtime 3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .95. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+
+On the phone devices page, **Read USB Devices** can compare active registrations and the binding file with one USB listing on [client revision 50 and a compatible Lab](https://github.com/HS7097/ActingCommand-Runtime/blob/3376f11006e43ea1fc7dcd927a51bee6b5afc022/contracts/device-binding.md#L507-L535). Refreshing application status does not scan USB. An unlisted phone may still be bound. This comparison does not change any binding.
 
 With [client revision 49](https://github.com/HS7097/ActingCommand-Runtime/blob/676d868aca228eb12b1a1f5f7efbafc3f4927b80/contracts/scheduling-pause.md#L1033-L1056) on the connected Runtime, the console can show the time left on a takeover and distinguish a battle finishing after hand-back. Reaching a deadline does not confirm that scheduling resumed. A pause reason alone does not identify a takeover.
 

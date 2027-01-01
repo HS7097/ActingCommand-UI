@@ -629,6 +629,7 @@ fn check_shown() {
     };
     let shown = !window.window().is_minimized();
     let changed = ui.model.borrow_mut().set_shown(shown);
+    phones::check_freshness(&ui);
     if ui.model.borrow_mut().tick_takeovers() {
         paint_takeovers(&ui);
     }
