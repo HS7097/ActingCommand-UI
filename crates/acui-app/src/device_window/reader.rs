@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use acui_source::live_view::{
     Beat, ControlError, ControlState, LiveFrameRead, LivePause, LiveState, LiveView, Tick,
-    HEARTBEAT_STALE,
+    WindowFailure, HEARTBEAT_STALE,
 };
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
@@ -30,6 +30,7 @@ fn terminal(id: u64, state: State) {
             if let Some(panel) = panel {
                 panel.update(&ui, state, None);
             }
+            ui.device_windows.paint_empty(&ui);
         }
     });
 }
@@ -65,41 +66,56 @@ fn reply(id: u64, answer: Reply) {
     });
 }
 
+pub(super) enum Finish {
+    Done,
+    OpenFailed(WindowFailure),
+    CloseUnknown,
+}
+
 pub(super) fn run(
     id: u64, root: PathBuf, target: Target, commands: Receiver<Command>, closing: Arc<AtomicBool>,
-) {
+) -> Finish {
     // A failed worker must not leave a live-looking surface or a pending
     // control on the UI. Unwinding drops the dedicated connection.
     let result = catch_unwind(AssertUnwindSafe(|| {
         follow(id, root, target, commands, &closing)
     }));
-    if let Err(panic) = result {
+    result.unwrap_or_else(|panic| {
         let why = crate::workbench::read::panic_message(&*panic);
         report::log(THREAD, &format!("window {id} interrupted: {why}"));
         terminal(id, State::Lost);
-        close_unconfirmed();
-    }
+        Finish::CloseUnknown
+    })
 }
 
 fn follow(
     id: u64, root: PathBuf, target: Target, commands: Receiver<Command>, closing: &AtomicBool,
-) {
+) -> Finish {
     let pending = Pending::default();
     if closing.load(Ordering::Acquire) {
-        return;
+        return Finish::Done;
     }
     let mut view = match LiveView::open_window(
         &root, &target.alias, target.key, &target.epoch, || !closing.load(Ordering::Acquire),
     ) {
         Ok(Some(view)) => view,
-        Ok(None) => return,
+        Ok(None) => return Finish::Done,
         Err(why) => {
-            report::log(THREAD, &format!("window {id} could not open: {why:?}"));
-            terminal(id, State::Failed(why));
-            return;
+            report::log(THREAD, &format!("window {id} start failed: {why:?}"));
+            return Finish::OpenFailed(why);
         }
     };
     let view_id = view.opened().view_id;
+    // A mapped view can still be waiting for its first picture. This also
+    // applies to view-only clients that never advertise control.
+    report::post(THREAD, move || {
+        if let Some(ui) = ui::current() {
+            if let Some(panel) = ui.device_windows.open.borrow().get(&id) {
+                panel.mapped.set(true);
+            }
+            ui.device_windows.paint_empty(&ui);
+        }
+    });
     report::log_quiet(THREAD, &format!("window {id} opened view {view_id}"));
     if view.control_supported() {
         reply(id, Reply::Available);
@@ -122,19 +138,11 @@ fn follow(
             ),
             Err(error) => {
                 report::log(THREAD, &format!("view {view_id} close not confirmed: {error:?}"));
-                close_unconfirmed();
+                return Finish::CloseUnknown;
             }
         }
     }
-}
-
-fn close_unconfirmed() {
-    report::post(THREAD, || {
-        if let Some(ui) = ui::current() {
-            ui.device_windows.close_unconfirmed.set(true);
-            ui.paint_notices();
-        }
-    });
+    Finish::Done
 }
 
 enum Reason {

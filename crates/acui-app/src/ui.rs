@@ -843,6 +843,9 @@ impl Ui {
             if let Some(error) = &notices.window {
                 own.push(fill(labels.window_failed, &[error]));
             }
+            if let Some(warning) = self.device_windows.open_warning(labels) {
+                own.push(warning);
+            }
             if self.device_windows.close_unconfirmed.get() {
                 own.push(labels.device_close_unknown.to_owned());
             }
@@ -897,6 +900,7 @@ impl Ui {
         };
         let labels = self.labels();
         window.set_open_device_label(labels.device_open.into());
+        window.set_open_empty_label(labels.device_open_empty.into());
         let issue = match &self.launcher {
             Ok(_) => String::new(),
             Err(issue) => fill(labels.install_issue, &[&issue.text(labels)]),
@@ -1054,9 +1058,9 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::device_resume_pressed(&ui, &name);
         }
     });
-    window.on_open_device(|event| {
+    window.on_open_device(|event, from_empty| {
         if let Some(ui) = current() {
-            ui.device_windows.open(&ui, event);
+            ui.device_windows.open(&ui, event, from_empty);
         }
     });
     window.on_open_cancelled(|| {

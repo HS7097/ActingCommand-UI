@@ -95,7 +95,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::Spelling;
 use acui_rows::{code, EventActor, EventSource};
@@ -424,9 +424,10 @@ impl ReadLane {
         let info = client.runtime_info();
         let (pid, epoch) = (info.pid(), code(&info.owner_epoch()));
         let asks = self.asks_pending_move(&epoch);
+        let started = Instant::now();
         let read = if asks { client.status_with_pending_move() } else { client.status() };
         match read {
-            Ok(status) => LiveRead::Read(Box::new(live_snapshot(pid, epoch, &status))),
+            Ok(status) => LiveRead::Read(Box::new(live_snapshot(pid, epoch, &status, started))),
             // A Runtime that has no such member after all (runtime-client `client.rs` 1193-1206
             // at 04b2c8ce): not asked again in its epoch, and read now without, on a new
             // connection when it ended this one.
@@ -2825,6 +2826,8 @@ fn receipt_integer(answer: Option<&Outcome>, key: &str) -> Option<i64> {
 /// `runtime-info.json`, `epoch` as the wire spells it.
 #[derive(Debug, Clone)]
 pub struct LiveSnapshot {
+    /// When the request for this ledger head began, not when the UI received it.
+    pub started: Instant,
     pub pid: u32,
     pub epoch: String,
     pub global_pause: Option<PauseFact>,
@@ -2913,6 +2916,70 @@ impl InstanceKey {
     /// The exact instance the selected row's status named, for a video window.
     pub(crate) const fn instance_id(self) -> InstanceId {
         self.0
+    }
+}
+
+/// Evidence for the empty window button only. A normal lookup uses a head from
+/// Status; even a new lookup can be reading a snapshot from before a refresh.
+#[derive(Default)]
+pub struct EmptyLookup {
+    through: Option<(InstanceKey, u64)>,
+    refresh: RefreshBarrier,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum RefreshBarrier {
+    #[default]
+    Clear,
+    Refreshing,
+    After(Instant),
+    Unresolved,
+}
+
+impl EmptyLookup {
+    pub fn permits(&self, key: InstanceKey) -> bool {
+        self.refresh == RefreshBarrier::Clear && self.through.is_some_and(|(id, _)| id == key)
+    }
+
+    pub fn refreshing(&mut self) {
+        if self.refresh != RefreshBarrier::Unresolved {
+            self.refresh = RefreshBarrier::Refreshing;
+        }
+    }
+
+    pub fn settled(&mut self, at: Instant, not_executed: bool) {
+        // Neither a later miss nor a later denial can settle a capture, a failure
+        // or a lost answer. Actual pictures still use the regular image path.
+        if !not_executed {
+            self.refresh = RefreshBarrier::Unresolved;
+        } else if self.refresh != RefreshBarrier::Unresolved {
+            self.refresh = RefreshBarrier::After(at);
+        }
+    }
+
+    pub fn missed(&mut self, key: InstanceKey, status_started: Instant, head: u64) {
+        match self.refresh {
+            RefreshBarrier::Refreshing | RefreshBarrier::Unresolved => return,
+            RefreshBarrier::After(at) if status_started <= at => return,
+            _ => {}
+        }
+        self.through = Some((key, head));
+        self.refresh = RefreshBarrier::Clear;
+    }
+
+    /// Only a complete, empty interval of the ordinary poll is passed here.
+    /// It can extend, but never replace, the original lookup of this instance.
+    pub fn polled(&mut self, key: InstanceKey, started: Instant, after: u64, head: u64) -> bool {
+        let Some((id, through)) = self.through else { return false };
+        if key != id || after > through || head < through {
+            return false;
+        }
+        self.through = Some((key, head));
+        if matches!(self.refresh, RefreshBarrier::After(at) if started > at) {
+            self.refresh = RefreshBarrier::Clear;
+            return true;
+        }
+        false
     }
 }
 
@@ -4039,9 +4106,12 @@ fn servers_by_alias(read: &BTreeMap<String, Option<String>>) -> BTreeMap<String,
         .collect()
 }
 
-fn live_snapshot(pid: u32, epoch: String, status: &RuntimeControlPlaneStatus) -> LiveSnapshot {
+fn live_snapshot(
+    pid: u32, epoch: String, status: &RuntimeControlPlaneStatus, started: Instant,
+) -> LiveSnapshot {
     let owner_epoch = status.owner_epoch();
     LiveSnapshot {
+        started,
         pid,
         epoch,
         global_pause: status.scheduling_pause().map(|pause| global_pause_fact(pause, owner_epoch)),
@@ -4255,6 +4325,54 @@ mod tests {
         RuntimeFactScope, RuntimeNotice, ACCOUNT_PAUSE_SETTLES, GLOBAL_PAUSE_SETTLES,
         PAUSE_WATCH_LIMIT, PAUSE_WATCH_READS,
     };
+
+    #[test]
+    fn refreshing_invalidates_the_old_miss_even_if_the_lookup_lands_later() {
+        use super::{EmptyLookup, InstanceKey};
+        let item = InstanceKey(serde_json::from_value(serde_json::json!(
+            "instance_0123456789abcdef0123456789abcdef"
+        )).expect("instance"));
+        let other = InstanceKey(serde_json::from_value(serde_json::json!(
+            "instance_0123456789abcdef0123456789abcdee"
+        )).expect("replacement instance"));
+        let old = std::time::Instant::now();
+        let settled = old + Duration::from_secs(1);
+        let fresh = settled + Duration::from_secs(1);
+        let mut lookup = EmptyLookup::default();
+        lookup.missed(item, old, 10);
+        assert!(lookup.permits(item));
+        lookup.refreshing();
+        lookup.missed(item, old, 11);
+        assert!(!lookup.permits(item));
+        lookup.settled(settled, true);
+        for started in [old, settled] {
+            lookup.missed(item, started, 13);
+            assert!(!lookup.permits(item));
+        }
+        assert!(!lookup.polled(item, old, 10, 12));
+        assert!(!lookup.polled(other, fresh, 12, 15));
+        assert!(!lookup.permits(other));
+        assert!(!lookup.polled(item, fresh, 13, 15)); // gap
+        assert!(!lookup.permits(item));
+        assert!(lookup.polled(item, fresh, 12, 15));
+        assert!(lookup.permits(item));
+        lookup.refreshing();
+        lookup.settled(settled, true);
+        lookup.missed(item, fresh, 16);
+        assert!(lookup.permits(item));
+
+        // A capture pending readback or an unknown result needs more than
+        // a later miss. Even a second, refused refresh cannot settle the first.
+        lookup.refreshing();
+        lookup.settled(fresh, false);
+        lookup.missed(item, fresh + Duration::from_secs(1), 17);
+        assert!(!lookup.permits(item));
+        lookup.refreshing();
+        lookup.settled(fresh + Duration::from_secs(2), true);
+        lookup.missed(item, fresh + Duration::from_secs(3), 18);
+        assert!(!lookup.polled(item, fresh + Duration::from_secs(4), 16, 19));
+        assert!(!lookup.permits(item));
+    }
 
     /// #524 509k: the cards name the server an instance is bound to; one bound to none, or to an
     /// empty one, names none.

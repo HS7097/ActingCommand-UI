@@ -5,6 +5,7 @@
 
 use std::convert::Infallible;
 use std::path::Path;
+use std::sync::Weak;
 use std::time::Instant;
 
 use super::{
@@ -28,6 +29,10 @@ pub enum Tick {
 }
 
 impl LiveView {
+    pub fn watch_empty(&mut self, _status: LiveStatus) -> Result<Option<Weak<super::EmptyPreview>>, String> {
+        match self.never {}
+    }
+
     pub fn open(
         _root: &Path,
         _alias: &str,
@@ -43,8 +48,8 @@ impl LiveView {
         _key: InstanceKey,
         _epoch: &str,
         _still_open: impl FnOnce() -> bool,
-    ) -> Result<Option<Self>, NotOpened> {
-        Err(NotOpened::Platform)
+    ) -> Result<Option<Self>, super::WindowFailure> {
+        Err(super::WindowFailure::NotSent(NotOpened::Platform))
     }
 
     pub fn opened(&self) -> &Opened {

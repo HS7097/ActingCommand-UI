@@ -343,6 +343,7 @@ pub fn picture(ui: &Ui) {
     };
     window.set_picture_empty(empty.into());
     window.set_picture_empty_failed(empty_failed);
+    ui.device_windows.paint_empty(ui);
     if let PictureView::Live { status, frame, age } = &view {
         live_picture(ui, &window, labels, status.as_ref(), frame, *age);
         return;
@@ -605,6 +606,7 @@ pub fn picture_pixels(ui: &Ui, pixels: SharedPixelBuffer<Rgba8Pixel>) {
 /// Every second the main page shows: the frame's corner says how old it is once it is an old
 /// picture. Set only when its words change.
 pub fn picture_age(ui: &Ui) {
+    ui.device_windows.paint_empty(ui);
     let Some(window) = ui.workbench() else {
         return;
     };
@@ -820,7 +822,7 @@ fn refreshed_text(ui: &Ui, labels: &Labels, said: &Refreshed) -> (String, bool) 
             (fill(labels.refresh_observed, &[&format_second(*at_ms)]), false)
         }
         Refreshed::Unread => (labels.refresh_unread.to_owned(), false),
-        Refreshed::Refused { host, class } => {
+        Refreshed::Refused { host, class, .. } => {
             let words = refusal_words(ui, labels, host.as_deref(), class.as_deref());
             (fill(labels.refresh_refused, &[&words]), true)
         }

@@ -57,9 +57,9 @@ impl Landing {
                 (Refreshed::Observed { at_ms }, frame, Some(request))
             }
             Self::Answer(ObserveOutcome::ObservedUnread(_)) => (Refreshed::Unread, None, None),
-            Self::Answer(ObserveOutcome::Refused(failure)) => {
+            Self::Answer(ObserveOutcome::Refused { failure, denied }) => {
                 let host = failure.host.map(|(code, _)| code);
-                (Refreshed::Refused { host, class: failure.runtime_code }, None, None)
+                (Refreshed::Refused { host, class: failure.runtime_code, denied }, None, None)
             }
             Self::Answer(ObserveOutcome::NotSent(failure)) => {
                 let not_this_root = identity::not_this_root(&failure);
@@ -76,7 +76,7 @@ impl Landing {
         match self {
             Self::Answer(ObserveOutcome::Observed { .. }) => RefreshCount::Observed,
             Self::Answer(ObserveOutcome::ObservedUnread(_)) => RefreshCount::Unread,
-            Self::Answer(ObserveOutcome::Refused(_)) => RefreshCount::Refused,
+            Self::Answer(ObserveOutcome::Refused { .. }) => RefreshCount::Refused,
             Self::Answer(ObserveOutcome::NotSent(_)) | Self::NoThread(_) => RefreshCount::NotSent,
             Self::Answer(ObserveOutcome::Unconfirmed(_)) | Self::Panicked(_) => {
                 RefreshCount::Unconfirmed
@@ -104,8 +104,9 @@ impl Landing {
             Self::Answer(ObserveOutcome::ObservedUnread(failure)) => {
                 format!("{prefix}: captured, its records not read back: {}", failure_line(failure))
             }
-            Self::Answer(ObserveOutcome::Refused(failure)) => {
-                format!("{prefix}: refused: {}", failure_line(failure))
+            Self::Answer(ObserveOutcome::Refused { failure, denied }) => {
+                let what = if *denied { "refused" } else { "capture failed" };
+                format!("{prefix}: {what}: {}", failure_line(failure))
             }
             Self::Answer(ObserveOutcome::NotSent(failure)) => {
                 format!("{prefix}: not sent: {}", failure_line(failure))
@@ -149,6 +150,7 @@ pub fn pressed(ui: &Ui) {
     let Some((alias, ticket)) = begun else {
         return;
     };
+    ui.device_windows.paint_empty(ui);
     let root = launcher.state_root.clone();
     let (worker_alias, worker_tally) = (alias.clone(), Arc::clone(&tally));
     let spawned = spawn_worker(THREAD, move || {

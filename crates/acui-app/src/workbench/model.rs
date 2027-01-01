@@ -12,6 +12,7 @@ use std::mem;
 use std::time::Instant;
 
 use acui_rows::outcome::Tongue;
+use acui_source::live_view::{window_device, TTL_MS};
 use acui_source::workbench::device::DeviceOp;
 use acui_source::workbench::goal_records::{
     key_matches, records_key, Came, ItemsLoaded, LinesLoaded, NeedsLoaded, PartAnswer,
@@ -399,6 +400,7 @@ pub struct Model {
     /// has not restarted, so what was read of it stands.
     epoch: Option<String>,
     live_fault: Option<Fault>,
+    status_at: Option<Instant>,
     /// The schedule explanation read's, and the thread's.
     slow_fault: Option<Fault>,
     /// The fact snapshot read's. It shares a thread with the explanation and fails on
@@ -622,6 +624,7 @@ impl Model {
             shown: true,
             epoch: None,
             live_fault: None,
+            status_at: None,
             slow_fault: None,
             config_fault: None,
             tasks_fault: None,
@@ -1094,11 +1097,12 @@ impl Model {
     /// panel itself stays open or closed.
     pub fn pick_account(&mut self, alias: &str) -> bool {
         // A press left over from a removed card is not a pick of the first remaining card.
-        if self.online_epoch().is_some() && !self.instances.iter().any(|i| i.alias == alias) {
+        let key = self.instances.iter().find(|i| i.alias == alias).map(|i| i.key);
+        if self.online_epoch().is_some() && key.is_none() {
             return false;
         }
         let before = self.picture_account().map(str::to_owned);
-        self.pictures.pick(alias);
+        self.pictures.pick(alias, key);
         let changed = self.picture_account() != before.as_deref();
         if changed {
             self.rescue.unconfirm();
@@ -1131,6 +1135,7 @@ impl Model {
             return false;
         };
         let changed = self.pick_account(&shown);
+        self.pictures.forget_pick();
         let tab = self.pick_tab(RightTab::Picture);
         let was = self.device_page.replace(name.to_owned());
         changed || tab || was.as_deref() != Some(name)
@@ -2344,6 +2349,7 @@ impl Model {
             instance_id: instance.instance_id.clone(),
             epoch: epoch.clone(),
             head: self.ledger_head,
+            status_started: self.status_at,
             fast,
         })
     }
@@ -2373,6 +2379,35 @@ impl Model {
             key: instance.key,
             epoch: self.online_epoch()?.to_owned(),
         })
+    }
+
+    /// The empty button is for one explicitly selected, currently known device.
+    /// A status that has not been refreshed for a whole preview lease cannot qualify it.
+    pub(crate) fn empty_window(
+        &self,
+    ) -> Option<(crate::device_window::Target, super::picture::EmptyStamp)> {
+        let Link::Online { pid, .. } = &self.link else { return None };
+        let target = self.window_target()?;
+        if self.rules_open || self.device_page.is_some() || self.config_failed()
+            || self.status_at?.elapsed().as_millis() >= u128::from(TTL_MS)
+            || self.device_busy(&target.alias).is_some()
+        {
+            return None;
+        }
+        let mut matches = self.instances.iter()
+            .filter(|item| item.alias == target.alias || item.key == target.key);
+        let item = matches.next()?;
+        if matches.next().is_some() || item.fence.is_some() || item.ladder_busy
+            || item.emulator_off.is_some() || item.unstated.provenance || item.activity.is_some()
+        {
+            return None;
+        }
+        let backends = self.rules_config()?.backends.get(&item.instance_id)?;
+        if !window_device(*backends.kind.as_ref().ok()?, item.physical, item.emulator_on.is_some()) {
+            return None;
+        }
+        let stamp = self.pictures.empty_stamp(&target, *pid)?;
+        Some((target, stamp))
     }
 
     /// What the picture thread is to do now (`preview::sync`).
@@ -2815,13 +2850,16 @@ impl Model {
     }
 
     fn online(&mut self, snapshot: LiveSnapshot, fault_cleared: bool) -> LiveLanded {
-        let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head } = snapshot;
+        let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head, started } = snapshot;
+        self.status_at = Some(started);
         self.ledger_head = ledger_head;
         let epoch_changed = self.epoch.as_deref() != Some(epoch.as_str());
-        if epoch_changed
-            || matches!(&self.link, Link::Online { pid: old, .. } if *old != pid)
-            || !self.keeps_focus(&instances, self.rules_config())
-        {
+        let owner_changed = epoch_changed
+            || matches!(&self.link, Link::Online { pid: old, .. } if *old != pid);
+        if owner_changed {
+            self.pictures.forget_pick();
+        }
+        if owner_changed || !self.keeps_focus(&instances, self.rules_config()) {
             self.withdraw_focus();
             // Do not reopen a group on the old identities during the gap between lanes.
             self.config.read_at = None;
@@ -2854,9 +2892,7 @@ impl Model {
             }
         }
         self.instances = instances;
-        let aliases: Vec<&str> =
-            self.instances.iter().map(|instance| instance.alias.as_str()).collect();
-        let unknown_account = self.pictures.settle(&aliases);
+        let unknown_account = self.pictures.settle(&self.instances);
         self.global_pause = global_pause;
         self.host = host;
         let switch_over =
@@ -3011,6 +3047,8 @@ impl Model {
     /// to judge (`stops_reviewed`).
     fn leave_online(&mut self) {
         self.withdraw_focus();
+        self.pictures.forget_pick();
+        self.status_at = None;
         self.instances.clear();
         self.global_pause = None;
         self.host = None;

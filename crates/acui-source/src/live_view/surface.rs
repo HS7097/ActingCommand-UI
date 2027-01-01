@@ -4,11 +4,12 @@
 //! `SurfaceReader`), its lease and the watch on its heartbeat.
 
 use std::path::Path;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use acui_rows::code;
 use acui_rows::outcome::CONSOLE_RUNTIME_OWNER_CHANGED;
-use actingcommand_contract::LiveViewRequest;
+use actingcommand_contract::{LiveViewOpened, LiveViewRequest};
 use actingcommand_live_view_surface::{
     EndWord, FpsCapReason, FrameRead, FrameSource, HeaderRead, LiveFrame, PauseWord, SurfaceName,
     SurfaceReader, ViewState, ViewStatus,
@@ -17,8 +18,8 @@ use actingcommand_runtime_client::RuntimeClient;
 
 use super::{
     connect, request, runtime_takes_views, state_read, window_request, Beat,
-    CapReason, HeartbeatWatch, LeaseClock, LiveEnd, LiveFrameRead, LivePause, LiveSource,
-    LiveState, LiveStatus, NotOpened, Opened,
+    CapReason, EmptyPreview, HeartbeatWatch, LeaseClock, LiveEnd, LiveFrameRead, LivePause, LiveSource,
+    LiveState, LiveStatus, MapFailure, NotOpened, Opened, WindowFailure,
 };
 use crate::reads_45::Reads45;
 use crate::workbench::InstanceKey;
@@ -35,6 +36,7 @@ pub struct LiveView {
     opened: Opened,
     lease: LeaseClock,
     heartbeat: HeartbeatWatch,
+    empty: Option<Arc<EmptyPreview>>,
     shown: Option<u64>,
     /// Runtime 0.12.198: the Runtime of this view's owner epoch declares `runtime-client` 45, so
     /// the run a frame is of and the deadline of the run the view follows are read.
@@ -69,7 +71,16 @@ impl LiveView {
         let client = connect(root)?;
         let epoch = code(&client.runtime_info().owner_epoch());
         let reads_45 = reads_45.asks(&epoch, runtime_client_revision);
-        Self::open_on(client, alias, request(), now, reads_45, None)
+        let request = request();
+        let opened = client.open_live_view(alias, request)
+            .map_err(|error| NotOpened::Refused(ClientFailure::from(error)))?;
+        Self::map_view(client, opened, request, now, reads_45, None).map_err(|failure| {
+            let closed = match failure.closed {
+                Ok(()) => String::from("closed"),
+                Err(close) => format!("close unconfirmed: {close:?}"),
+            };
+            NotOpened::Surface(format!("{}; the view {closed}", failure.reason))
+        })
     }
 
     /// A video window starts in watch mode on a fresh connection, bound to the application
@@ -80,35 +91,49 @@ impl LiveView {
         key: InstanceKey,
         epoch: &str,
         still_open: impl FnOnce() -> bool,
-    ) -> Result<Option<Self>, NotOpened> {
-        let client = connect(root)?;
+    ) -> Result<Option<Self>, WindowFailure> {
+        let client = connect(root).map_err(WindowFailure::NotSent)?;
         if epoch.is_empty() || code(&client.runtime_info().owner_epoch()) != epoch {
-            return Err(NotOpened::NoConnection(CONSOLE_RUNTIME_OWNER_CHANGED.to_owned()));
+            return Err(WindowFailure::NotSent(NotOpened::NoConnection(
+                CONSOLE_RUNTIME_OWNER_CHANGED.to_owned(),
+            )));
         }
         // A legacy state root can point somewhere other than the configured
         // executable. Never probe that Runtime with a newer window request.
         let id = key.instance_id();
         let revision = crate::connected_build::ConnectedBuild::verify(&client, None)
             .map(|build| build.client);
-        let (request, supports_control) = window_request(id, revision)?;
+        let (request, supports_control) = window_request(id, revision).map_err(WindowFailure::NotSent)?;
         let control = supports_control.then(|| Window::new(alias, id));
         if !still_open() {
             return Ok(None);
         }
-        Self::open_on(client, alias, request, Instant::now(), true, control).map(Some)
+        let now = Instant::now();
+        let opened = client.open_live_view(alias, request).map_err(|error| {
+            let receipt = error.received_receipt();
+            let request_id = receipt.map(|r| r.request_id())
+                .or_else(|| error.receipt_header_io()?.request_id().copied());
+            // Keep the original header failure when the client wraps it. The code
+            // is diagnostic only; only the matched receipt can establish denial.
+            let related = error.outcome().causes().first()
+                .map(|link| link.outcome().code().as_str().to_owned());
+            WindowFailure::submitted(
+                receipt, request_id.as_ref().map(code), ClientFailure::from(error.clone()), related,
+            )
+        })?;
+        Self::map_view(client, opened, request, now, true, control)
+            .map(Some)
+            .map_err(WindowFailure::Mapping)
     }
 
-    fn open_on(
+    fn map_view(
         client: RuntimeClient,
-        alias: &str,
+        opened: LiveViewOpened,
         request: LiveViewRequest,
         now: Instant,
         reads_45: bool,
         control: Option<Window>,
-    ) -> Result<Self, NotOpened> {
-        let opened = client
-            .open_live_view(alias, request)
-            .map_err(|error| NotOpened::Refused(ClientFailure::from(error)))?;
+    ) -> Result<Self, MapFailure> {
         let video_only = request.window_for.is_some();
         let reader = match SurfaceName::parse(&opened.surface.name)
             .map_err(|error| format!("name: {error:?}"))
@@ -118,11 +143,8 @@ impl LiveView {
             Err(error) => {
                 // The view stays the Runtime's until its connection closes: close it now, and say
                 // so when even that fails (the connection's end ends it then).
-                let closed = match close_view(&client, opened.view_id, video_only) {
-                    Ok(_) => String::from("closed"),
-                    Err(close) => format!("close unconfirmed: {close:?}"),
-                };
-                return Err(NotOpened::Surface(format!("{error}; the view {closed}")));
+                let closed = close_view(&client, opened.view_id, video_only).map(|_| ());
+                return Err(MapFailure { view_id: opened.view_id, reason: error, closed });
             }
         };
         let opened = Opened {
@@ -139,6 +161,7 @@ impl LiveView {
             opened,
             lease: LeaseClock::new(request.ttl_ms, now),
             heartbeat: HeartbeatWatch::new(now),
+            empty: None,
             shown: None,
             reads_45,
             video_only,
@@ -149,6 +172,22 @@ impl LiveView {
     /// The view as its open answered it.
     pub fn opened(&self) -> &Opened {
         &self.opened
+    }
+
+    /// Only on a change to idle in an ordinary preview. Verify its actual connection
+    /// locally; opening a window still checks its own, independent connection.
+    pub fn watch_empty(&mut self, status: LiveStatus) -> Result<Option<Weak<EmptyPreview>>, String> {
+        if self.video_only || self.shown.is_some() || !status.idle_without_frames()
+            || crate::CONNECTION_GUARD.get().is_none()
+        {
+            return Ok(None);
+        }
+        if self.empty.is_none() {
+            let build = crate::connected_build::ConnectedBuild::verify(&self.client, None)?;
+            let owner = crate::RuntimeFacts::of(self.client.runtime_info());
+            self.empty = EmptyPreview::new(owner, build.client).map(Arc::new);
+        }
+        Ok(self.empty.as_ref().map(Arc::downgrade))
     }
 
     /// Renews the lease when a third of it has passed: the Runtime's refusal (a view it no longer
@@ -167,13 +206,22 @@ impl LiveView {
     pub fn tick(&mut self, now: Instant) -> Result<Tick, NotOpened> {
         let header = match self.reader.read_header() {
             Ok(HeaderRead::Read(header)) => header,
-            Ok(HeaderRead::NotRead) => return Ok(Tick::NotRead),
+            Ok(HeaderRead::NotRead) => {
+                if let Some(empty) = &self.empty {
+                    empty.observe(None, now);
+                }
+                return Ok(Tick::NotRead);
+            }
             Err(error) => return Err(NotOpened::Surface(format!("header: {error:?}"))),
         };
         let mut status =
             status_of(&header.status, header.frames_delivered, header.frames_dropped);
         status.state = state_read(status.state, self.reads_45);
         let beat = self.heartbeat.see(header.heartbeat_unix_ms, now);
+        if let Some(empty) = &self.empty {
+            let vacant = beat == Beat::Moving && header.latest_frame_seq.is_none() && self.shown.is_none();
+            empty.observe(vacant.then_some((status, header.heartbeat_unix_ms)), now);
+        }
         // A grant switches this window alone to explicit captures. Only refresh_control can
         // deliver one for input. Watching and waiting still accept only video pictures.
         if self.control.as_ref().is_some_and(Window::held) {
@@ -220,6 +268,7 @@ fn close_view(
     // Only the preview may use the legacy compatibility path. A window's original
     // connection is dropped by the caller even when handback was not confirmed.
     let closed = if device_window {
+        // This API requires a Completed close receipt for this exact view id.
         client.close_device_window(view_id)
     } else {
         client.close_live_view(view_id)
