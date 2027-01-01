@@ -997,12 +997,14 @@ impl Model {
 
     /// The left rail (#524 509d): the cards `cards` makes, the accounts of a device group of
     /// several under their device's row, at the place of its first member
-    /// ([`groups::places`]). While no Runtime answers no configuration is known, and the
-    /// cards stand alone.
+    /// ([`groups::places`]). Until a configuration answers on this connection the
+    /// cards stand alone: no device row from a previous connection is selectable.
     pub fn rail(&self, now: Instant) -> Vec<RailItem> {
         let cards = self.cards(now);
-        let named = match (Down::of(&self.link), self.config.value.as_ref()) {
-            (None, Some(read)) if cards.len() == self.instances.len() => &read.device_groups,
+        let named = match self.rules_config() {
+            Some(read) if !self.config_failed() && cards.len() == self.instances.len() => {
+                &read.device_groups
+            }
             _ => {
                 return cards
                     .into_iter()
@@ -1091,6 +1093,10 @@ impl Model {
     /// asked goes when it did (`rescue`), and so do the rules panel's form and confirmation; the
     /// panel itself stays open or closed.
     pub fn pick_account(&mut self, alias: &str) -> bool {
+        // A press left over from a removed card is not a pick of the first remaining card.
+        if self.online_epoch().is_some() && !self.instances.iter().any(|i| i.alias == alias) {
+            return false;
+        }
         let before = self.picture_account().map(str::to_owned);
         self.pictures.pick(alias);
         let changed = self.picture_account() != before.as_deref();
@@ -1105,10 +1111,17 @@ impl Model {
     /// #524 509r2: the row of the device `name` picked on the left rail: the right column shows
     /// its page, the live view under its own tab with the picture of the instance using the device
     /// now (the first the newest `Status` names an activity of, as its row says), else of its
-    /// first, and under it a tile for each of its instances. Whether that changed what shows;
-    /// nothing changes for a device no `Status` lists an instance of.
+    /// first, and under it a tile for each of its instances. A click left over from an older
+    /// list cannot open a device that is no longer shared or whose membership is incomplete.
     pub fn pick_device(&mut self, name: &str) -> bool {
+        let Some(read) = self.rules_config().filter(|_| !self.config_failed()) else {
+            return false;
+        };
         let members = self.device_members(name);
+        let named = read.device_groups.values().filter(|group| group.as_str() == name).count();
+        if members.len() < 2 || members.len() != named {
+            return false;
+        }
         let busy = members.iter().find(|alias| {
             self.instances.iter().any(|instance| {
                 instance.alias == **alias && instance.activity.is_some()
@@ -1126,6 +1139,47 @@ impl Model {
     /// The device whose page the right column shows (#524 509r2).
     pub fn device_page(&self) -> Option<&str> {
         self.device_page.as_deref()
+    }
+
+    /// The last configuration may still be useful for display after a brief disconnect.
+    /// Opening a device or editing rules needs a read since the connection came back.
+    fn rules_config(&self) -> Option<&ConfigRead> {
+        let epoch = self.online_epoch()?;
+        self.config_read().filter(|read| {
+            self.live_fault.is_none() && self.config.read_at.is_some() && read.epoch == epoch
+        })
+    }
+
+    /// Check before replacing Status or the configuration. Pictures can fall back to the
+    /// first alias, but an open device page and an unfinished edit must never follow it.
+    /// A group keeps its identity only while all its ids and aliases still match.
+    fn keeps_focus(&self, next: &[InstanceLive], config: Option<&ConfigRead>) -> bool {
+        if self.device_page.is_none() && !self.rules_open {
+            return true;
+        }
+        let Some(alias) = self.picture_account() else {
+            return false;
+        };
+        fn identities(items: &[InstanceLive]) -> impl Iterator<Item = (&str, &str)> + Clone {
+            items.iter().map(|item| (item.instance_id.as_str(), item.alias.as_str()))
+        }
+        groups::keeps_focus(
+            alias,
+            self.device_page(),
+            identities(&self.instances),
+            identities(next),
+            self.rules_config().map(|read| &read.device_groups),
+            config.map(|read| &read.device_groups),
+        )
+    }
+
+    /// No replacement member is selected here. Keep any write already out on its ticket.
+    fn withdraw_focus(&mut self) {
+        if self.device_page.take().is_some() || self.rules_open {
+            self.rescue.unconfirm();
+            self.rules_open = false;
+            self.actions.rules_follow(None);
+        }
     }
 
     /// Whether the newest `Status` names an activity of the account whose picture shows: it uses
@@ -2549,7 +2603,7 @@ impl Model {
         let instance = self.instances.iter().find(|instance| instance.alias == alias)?;
         let paused = instance.pause.is_some() || self.global_pause.is_some();
         Some(actions::rules_view(
-            self.config.value.as_ref(),
+            self.rules_config(),
             self.config_failed(),
             instance,
             &self.instances,
@@ -2566,13 +2620,10 @@ impl Model {
         Option<acui_source::workbench::rest_member::Group>,
         acui_source::workbench::rest_member::Problem,
     > {
-        let Some(read) = self.config_read() else {
+        let Some(read) = self.rules_config() else {
             return Ok(None);
         };
-        if self.actions.rows_behind()
-            || self.config_failed()
-            || self.online_epoch() != Some(read.epoch.as_str())
-        {
+        if self.actions.rows_behind() || self.config_failed() {
             return Ok(None);
         }
         acui_source::workbench::rest_member::group(read, &self.instances, id)
@@ -2755,6 +2806,14 @@ impl Model {
         let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head } = snapshot;
         self.ledger_head = ledger_head;
         let epoch_changed = self.epoch.as_deref() != Some(epoch.as_str());
+        if epoch_changed
+            || matches!(&self.link, Link::Online { pid: old, .. } if *old != pid)
+            || !self.keeps_focus(&instances, self.rules_config())
+        {
+            self.withdraw_focus();
+            // Do not reopen a group on the old identities during the gap between lanes.
+            self.config.read_at = None;
+        }
         if epoch_changed {
             // Started again, not for the first time this run: what the watchdog said is of
             // before, and a run out now answers for before too. Nothing reads it again until
@@ -2855,7 +2914,14 @@ impl Model {
         };
         let before = preset_problem(self.config.value.as_ref());
         let counts = matches!(&read, Ok(read) if read.epoch == *epoch);
+        let lost_focus = match &read {
+            Ok(snapshot) => counts && !self.keeps_focus(&self.instances, Some(snapshot)),
+            Err(_) => self.device_page.is_some(),
+        };
         let news = self.config.take(read, |read| read.epoch.as_str(), epoch, now);
+        if lost_focus {
+            self.withdraw_focus();
+        }
         let mut servers = News::Nothing;
         if let (true, Some(read)) = (counts, &self.config.value) {
             self.actions.snapshot_read(read);
@@ -2886,6 +2952,10 @@ impl Model {
 
     /// `read` panicked; whether that is news for the log and the window.
     pub fn read_panicked(&mut self, read: Read, message: String) -> bool {
+        if matches!(read, Read::Status | Read::Config) {
+            self.withdraw_focus();
+            self.config.read_at = None;
+        }
         let fault = Some(Fault::Panicked(message));
         let slot = match read {
             Read::Status => &mut self.live_fault,
@@ -2910,6 +2980,8 @@ impl Model {
         if lane == Lane::Live {
             self.leave_online();
             self.link = Link::ThreadFailed;
+        } else if lane == Lane::Slow {
+            self.withdraw_focus();
         }
     }
 
@@ -2926,11 +2998,13 @@ impl Model {
     /// confirmation asked goes; each account's stop of its run stays, for the next read online
     /// to judge (`stops_reviewed`).
     fn leave_online(&mut self) {
+        self.withdraw_focus();
         self.instances.clear();
         self.global_pause = None;
         self.host = None;
         self.ledger_head = None;
         self.explain.error = None;
+        self.config.read_at = None;
         self.config.error = None;
         self.actions.status_lost();
         self.rescue.unconfirm();
