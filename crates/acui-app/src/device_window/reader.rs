@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! A worker owns both the IPC connection and the mapping. Only the most recent unpainted
+//! frame may wait for the event loop, and only a frame from this particular video window.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use acui_source::live_view::{
+    Beat, ControlError, ControlState, LiveFrameRead, LivePause, LiveState, LiveView, Tick,
+    HEARTBEAT_STALE,
+};
+use slint::{Rgba8Pixel, SharedPixelBuffer};
+
+use super::control::{deadline, now_ms, Command, Reply};
+use super::{Picture, State, Target, THREAD};
+use crate::{report, ui};
+
+type Pending = Arc<Mutex<Option<(State, Option<Picture>)>>>;
+
+// A previous frame may already have posted its wake before a grant. Replacing the frame
+// with the final status would deliver that status *before* the intervening grant.
+fn terminal(id: u64, state: State) {
+    report::post(THREAD, move || {
+        if let Some(ui) = ui::current() {
+            let panel = ui.device_windows.open.borrow().get(&id).cloned();
+            if let Some(panel) = panel {
+                panel.update(&ui, state, None);
+            }
+        }
+    });
+}
+
+fn send(id: u64, pending: &Pending, state: State, picture: Option<Picture>) {
+    let previous = pending.lock().unwrap_or_else(PoisonError::into_inner).replace((state, picture));
+    if previous.is_none() {
+        let pending = Arc::clone(pending);
+        report::post(THREAD, move || {
+            let next = pending.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let (Some(ui), Some((state, picture))) = (ui::current(), next) {
+                let panel = ui.device_windows.open.borrow().get(&id).cloned();
+                if let Some(panel) = panel {
+                    panel.update(&ui, state, picture);
+                }
+            }
+        });
+    }
+}
+
+// Unlike video, an instruction's answer may not be replaced by a newer picture.
+fn reply(id: u64, answer: Reply) {
+    report::post(THREAD, move || {
+        if let Some(ui) = ui::current() {
+            let panel = ui.device_windows.open.borrow().get(&id).cloned();
+            if let Some(panel) = panel.filter(|panel| !panel.closing.get()) {
+                panel.replied(answer);
+            } else if matches!(answer, Reply::Failed(error) if error.unknown) {
+                ui.device_windows.control_unconfirmed.set(true);
+                ui.paint_notices();
+            }
+        }
+    });
+}
+
+pub(super) fn run(
+    id: u64, root: PathBuf, target: Target, commands: Receiver<Command>, closing: Arc<AtomicBool>,
+) {
+    // A failed worker must not leave a live-looking surface or a pending
+    // control on the UI. Unwinding drops the dedicated connection.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        follow(id, root, target, commands, &closing)
+    }));
+    if let Err(panic) = result {
+        let why = crate::workbench::read::panic_message(&*panic);
+        report::log(THREAD, &format!("window {id} interrupted: {why}"));
+        terminal(id, State::Lost);
+        close_unconfirmed();
+    }
+}
+
+fn follow(
+    id: u64, root: PathBuf, target: Target, commands: Receiver<Command>, closing: &AtomicBool,
+) {
+    let pending = Pending::default();
+    if closing.load(Ordering::Acquire) {
+        return;
+    }
+    let mut view = match LiveView::open_window(
+        &root, &target.alias, target.key, &target.epoch, || !closing.load(Ordering::Acquire),
+    ) {
+        Ok(Some(view)) => view,
+        Ok(None) => return,
+        Err(why) => {
+            report::log(THREAD, &format!("window {id} could not open: {why:?}"));
+            terminal(id, State::Failed(why));
+            return;
+        }
+    };
+    let view_id = view.opened().view_id;
+    report::log_quiet(THREAD, &format!("window {id} opened view {view_id}"));
+    if view.control_supported() {
+        reply(id, Reply::Available);
+    }
+    let ended = match read(id, &mut view, commands, closing, &pending) {
+        Ok(()) => false,
+        Err(reason) => {
+            report::log(THREAD, &format!("view {view_id} ended: {reason}"));
+            pending.lock().unwrap_or_else(PoisonError::into_inner).take();
+            terminal(id, State::Lost);
+            matches!(reason, Reason::Ended(_))
+        }
+    };
+    // Close alone returns this window's claim and withdraws its stream demand.
+    // Do not Release first: that would ask for video again. A terminal header already ended it.
+    if !ended {
+        match view.close() {
+            Ok((sent, skipped)) => report::log_quiet(
+                THREAD, &format!("view {view_id} closed: {sent} delivered, {skipped} dropped"),
+            ),
+            Err(error) => {
+                report::log(THREAD, &format!("view {view_id} close not confirmed: {error:?}"));
+                close_unconfirmed();
+            }
+        }
+    }
+}
+
+fn close_unconfirmed() {
+    report::post(THREAD, || {
+        if let Some(ui) = ui::current() {
+            ui.device_windows.close_unconfirmed.set(true);
+            ui.paint_notices();
+        }
+    });
+}
+
+enum Reason {
+    Ended(acui_source::live_view::LiveEnd),
+    Failed(String),
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ended(end) => write!(f, "{end:?}"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+fn picture(mut frame: LiveFrameRead) -> Result<Picture, Reason> {
+    let expected = u64::from(frame.width) * u64::from(frame.height) * 4;
+    if expected == 0 || frame.pixels.len() as u64 != expected {
+        return Err(Reason::Failed("invalid window frame".to_owned()));
+    }
+    let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &frame.pixels, frame.width, frame.height,
+    );
+    frame.pixels = Vec::new();
+    Ok(Picture { frame, pixels })
+}
+
+/// Service at most one instruction at a time. Waiting is not a grant. The source holds the
+/// actual ticket and validates the frame reference and original terminal on this connection.
+fn instruction(
+    id: u64, view: &mut LiveView, order: Option<Command>, claim: &mut Option<ControlState>,
+    closing: &AtomicBool,
+) -> Result<(), Reason> {
+    let keep_view_on_denial = matches!(order, Some(Command::Take));
+    let result: Result<Reply, ControlError> = match order {
+        None => view.poll_control().map(Reply::Claim),
+        Some(Command::Take) => view.take_over().map(Reply::Claim),
+        Some(Command::Release) => view.release_control().map(|()| Reply::Released),
+        Some(Command::Refresh) => match view.refresh_control(|| !closing.load(Ordering::Acquire)) {
+            Ok(Some(capture)) => Ok(Reply::Capture(picture(capture.frame)?, capture.expires_at_unix_ms)),
+            Ok(None) => return Ok(()),
+            Err(error) => Err(error),
+        },
+        Some(Command::Input(basis, gesture)) => view
+            .send_input(basis.sequence, basis.geometry, gesture)
+            .map(|()| Reply::Committed),
+        Some(Command::Close) => return Ok(()),
+    };
+    match result {
+        Ok(answer) => {
+            match &answer {
+                Reply::Claim(state) => *claim = Some(*state),
+                Reply::Released => *claim = None,
+                _ => {}
+            }
+            reply(id, answer);
+            Ok(())
+        }
+        Err(error) => {
+            let recoverable = !error.unknown && (keep_view_on_denial
+                || (matches!(order, Some(Command::Refresh | Command::Input(..)))
+                    && matches!(error.code.as_str(),
+                        "live_view_control_frame_stale" | "live_view_control_point_outside"
+                        | "live_view_control_busy" | "live_view_control_unsupported")));
+            report::log(THREAD, &format!("control: {}: {}", error.code, error.detail));
+            reply(id, Reply::Failed(error));
+            if recoverable { Ok(()) } else { Err(Reason::Failed("control ended".to_owned())) }
+        }
+    }
+}
+
+fn read(
+    id: u64, view: &mut LiveView, commands: Receiver<Command>, closing: &AtomicBool, pending: &Pending,
+) -> Result<(), Reason> {
+    let mut unreadable_for = Duration::ZERO;
+    let mut waiting_since = Instant::now();
+    let mut last_frame = None;
+    let mut state = State::Opening;
+    let mut claim: Option<ControlState> = None;
+    let mut poll_at = waiting_since;
+    loop {
+        let interval = if state == State::Video && !matches!(claim, Some(ControlState::Held { .. })) { 8 } else { 40 };
+        let started = Instant::now();
+        let order = match commands.recv_timeout(Duration::from_millis(interval)) {
+            Ok(Command::Close) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            Ok(command) => Some(command),
+            Err(RecvTimeoutError::Timeout) => None,
+        };
+        let watching = started.elapsed();
+        if closing.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        // Cancellation raced a poll that obtained control. The person never accepted
+        // that grant: withdraw the window, never refresh it or send a second request.
+        if matches!(order, Some(Command::Release)) && matches!(claim, Some(ControlState::Held { .. })) {
+            reply(id, Reply::Dismiss);
+            return Ok(());
+        }
+        let now = Instant::now();
+        if claim.is_some_and(|state| now_ms() >= deadline(state)) {
+            reply(id, Reply::Expired);
+            return Err(Reason::Failed("control expired".to_owned()));
+        }
+        // Refresh always renews immediately before capture, even if the regular
+        // heartbeat is not due yet.
+        if !matches!(order, Some(Command::Refresh)) {
+            view.renew_if_due(now).map_err(|why| Reason::Failed(format!("renew: {why:?}")))?;
+        }
+        if closing.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let poll = matches!(claim, Some(ControlState::Waiting { .. })) && now >= poll_at;
+        if order.is_some() || poll {
+            instruction(id, view, order, &mut claim, closing)?;
+            if closing.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            poll_at = Instant::now() + Duration::from_millis(750);
+            if matches!(order, Some(Command::Release)) {
+                state = State::Opening;
+                waiting_since = Instant::now();
+                last_frame = None;
+            }
+            continue;
+        }
+        let tick = view.tick(now).map_err(|why| Reason::Failed(format!("read: {why:?}")))?;
+        let Tick::Read { status, beat, frame } = tick else {
+            // Count consecutive unsuccessful probes, not time spent blocked on an
+            // IPC request. A collision just after a slow capture is not a dead writer.
+            unreadable_for += watching;
+            if unreadable_for >= HEARTBEAT_STALE {
+                return Err(Reason::Failed("no stable header".to_owned()));
+            }
+            continue;
+        };
+        unreadable_for = Duration::ZERO;
+        if let LiveState::Ended { end } = status.state {
+            return Err(Reason::Ended(end));
+        }
+        if beat == Beat::Stopped {
+            return Err(Reason::Failed("writer heartbeat stopped".to_owned()));
+        }
+        if matches!(claim, Some(ControlState::Held { .. })) {
+            // A grant is not a video stream. Only a verified refresh reaches the window.
+            continue;
+        }
+        if let LiveState::Paused { pause, .. } = status.state {
+            if last_frame.take().is_some() {
+                waiting_since = now;
+            }
+            if pause == LivePause::BackendNotStreaming {
+                waiting(id, pending, &mut state, waiting_since, now);
+            } else if state != State::Paused(pause) {
+                state = State::Paused(pause);
+                send(id, pending, State::Paused(pause), None);
+            }
+            continue;
+        }
+        if let Some(frame) = frame {
+            if !frame.from_stream {
+                return Err(Reason::Failed("not a video frame".to_owned()));
+            }
+            last_frame = Some(now);
+            state = State::Video;
+            send(id, pending, State::Video, Some(picture(frame)?));
+        } else if state == State::Video
+            && last_frame.is_some_and(|then| now.saturating_duration_since(then) >= HEARTBEAT_STALE)
+        {
+            state = State::Stale;
+            send(id, pending, State::Stale, None);
+        } else if last_frame.is_none() {
+            waiting(id, pending, &mut state, waiting_since, now);
+        }
+    }
+}
+
+// A live connection can have a healthy heartbeat while its first picture is still pending.
+// Surface the delay without launching another stream or falling back to a stored frame.
+fn waiting(id: u64, pending: &Pending, state: &mut State, since: Instant, now: Instant) {
+    if now.saturating_duration_since(since) >= Duration::from_secs(10) {
+        if *state != State::Waiting {
+            *state = State::Waiting;
+            send(id, pending, State::Waiting, None);
+        }
+    } else if *state != State::Opening {
+        *state = State::Opening;
+        send(id, pending, State::Opening, None);
+    }
+}

@@ -106,6 +106,7 @@ pub struct Ui {
     pub reading: RefCell<Option<Reading>>,
     /// The main window, from just before it shows until the event loop is over.
     workbench: RefCell<Option<WorkbenchWindow>>,
+    pub device_windows: crate::device_window::Windows,
     /// The ledger windows open now, by id.
     ledgers: RefCell<BTreeMap<u64, Rc<LedgerHandle>>>,
     /// The id the next ledger window gets.
@@ -176,6 +177,7 @@ impl Ui {
             model: RefCell::new(Model::new(stored.resume_elsewhere.clone())),
             reading: RefCell::new(None),
             workbench: RefCell::new(None),
+            device_windows: crate::device_window::Windows::default(),
             ledgers: RefCell::new(BTreeMap::new()),
             next_id: Cell::new(1),
             close_refused: Cell::new(false),
@@ -297,7 +299,7 @@ impl Ui {
 
     /// What became of a ledger window asked for: a failure stays on the
     /// workbench until one shows, and goes to the log.
-    fn window_shown(&self, shown: Result<(), PlatformError>) {
+    pub(crate) fn window_shown(&self, shown: Result<(), PlatformError>) {
         let failure = shown.err().map(|error| error.to_string());
         if let Some(error) = &failure {
             report::log("acui-window", &fill(self.labels().window_failed, &[error]));
@@ -359,6 +361,7 @@ impl Ui {
     /// goes. A window that does not hide is said in the log.
     pub fn close_all(&self) {
         workbench::stop(self);
+        self.device_windows.close_all();
         self.skins.detach_all();
         let ledgers = std::mem::take(&mut *self.ledgers.borrow_mut());
         for handle in ledgers.values() {
@@ -384,6 +387,7 @@ impl Ui {
     pub fn set_language(&self, language: Language) {
         let saved = self.settings.save_language(language);
         self.language.set(language);
+        self.device_windows.refresh(self);
         let labels = self.labels();
         let index = language_index(language);
         if let Some(window) = self.workbench() {
@@ -412,6 +416,7 @@ impl Ui {
     pub fn set_text_size(&self, size: TextSize) {
         let saved = self.settings.save_text_size(size);
         self.text_size.set(size);
+        self.device_windows.refresh(self);
         if let Some(window) = self.workbench() {
             window.global::<Scale>().set_factor(size.factor());
             window.set_text_size_index(size.index());
@@ -745,6 +750,7 @@ impl Ui {
     /// card marks and the background is dimmed by.
     pub fn refresh_shown(&self) {
         let shown = self.color_scheme.get().shown(system_dark());
+        self.device_windows.refresh(self);
         if let Some(window) = self.workbench() {
             window.global::<Look>().set_shown(shown.index());
         }
@@ -837,6 +843,12 @@ impl Ui {
             if let Some(error) = &notices.window {
                 own.push(fill(labels.window_failed, &[error]));
             }
+            if self.device_windows.close_unconfirmed.get() {
+                own.push(labels.device_close_unknown.to_owned());
+            }
+            if self.device_windows.control_unconfirmed.get() {
+                own.push(labels.device_control_unknown.to_owned());
+            }
             if self.close_refused.get() {
                 own.push(labels.close_unlock_busy.to_owned());
             }
@@ -884,6 +896,7 @@ impl Ui {
             return;
         };
         let labels = self.labels();
+        window.set_open_device_label(labels.device_open.into());
         let issue = match &self.launcher {
             Ok(_) => String::new(),
             Err(issue) => fill(labels.install_issue, &[&issue.text(labels)]),
@@ -1039,6 +1052,16 @@ fn install_workbench(window: &WorkbenchWindow) {
     window.on_device_resume(|name| {
         if let Some(ui) = current() {
             workbench::actions::device_resume_pressed(&ui, &name);
+        }
+    });
+    window.on_open_device(|event| {
+        if let Some(ui) = current() {
+            ui.device_windows.open(&ui, event);
+        }
+    });
+    window.on_open_cancelled(|| {
+        if let Some(ui) = current() {
+            ui.device_windows.cancel_open();
         }
     });
     window.on_picture_overlays_toggled(|on| {

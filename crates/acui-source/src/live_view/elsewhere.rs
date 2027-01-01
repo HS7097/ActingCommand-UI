@@ -7,8 +7,12 @@ use std::convert::Infallible;
 use std::path::Path;
 use std::time::Instant;
 
-use super::{Beat, LiveFrameRead, LiveStatus, NotOpened, Opened};
+use super::{
+    Beat, ControlError, ControlFrame, ControlState, Gesture, LiveFrameRead, LiveStatus, NotOpened,
+    Opened,
+};
 use crate::reads_45::Reads45;
+use crate::workbench::InstanceKey;
 use crate::ClientFailure;
 
 /// No view is ever open here.
@@ -33,7 +37,46 @@ impl LiveView {
         Err(NotOpened::Platform)
     }
 
+    pub fn open_window(
+        _root: &Path,
+        _alias: &str,
+        _key: InstanceKey,
+        _epoch: &str,
+        _still_open: impl FnOnce() -> bool,
+    ) -> Result<Option<Self>, NotOpened> {
+        Err(NotOpened::Platform)
+    }
+
     pub fn opened(&self) -> &Opened {
+        match self.never {}
+    }
+
+    pub fn control_supported(&self) -> bool {
+        false
+    }
+
+    pub fn take_over(&mut self) -> Result<ControlState, ControlError> {
+        match self.never {}
+    }
+
+    pub fn poll_control(&mut self) -> Result<ControlState, ControlError> {
+        match self.never {}
+    }
+
+    pub fn refresh_control(&mut self, _still_open: impl FnOnce() -> bool) -> Result<Option<ControlFrame>, ControlError> {
+        match self.never {}
+    }
+
+    pub fn send_input(
+        &mut self,
+        _frame_seq: u64,
+        _geometry_seq: u64,
+        _gesture: Gesture,
+    ) -> Result<(), ControlError> {
+        match self.never {}
+    }
+
+    pub fn release_control(&mut self) -> Result<(), ControlError> {
         match self.never {}
     }
 

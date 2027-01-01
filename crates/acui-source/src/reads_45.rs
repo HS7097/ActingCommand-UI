@@ -85,11 +85,11 @@ mod tests {
     /// Revision 46 adds optional device and name members. It is not the minimum for the
     /// four reads: a revision 45 Runtime still answers them.
     #[test]
-    fn the_declaration_speaks_46_and_keeps_the_reads_of_45() {
+    fn the_declaration_includes_device_windows_and_keeps_the_reads_of_45() {
         let declared: serde_json::Value =
             serde_json::from_str(include_str!("../../../component-interfaces.json"))
                 .expect("the declaration parses");
-        assert_eq!(declared["speaks"]["runtime-client"], serde_json::json!([12, 46]));
+        assert_eq!(declared["speaks"]["runtime-client"], serde_json::json!([12, 48]));
         assert!(Reads45::default().asks("previous", || Ok(45)));
     }
 }

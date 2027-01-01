@@ -20,6 +20,30 @@ fn the_request_is_the_largest_scaled_view_at_sixty_frames_and_the_default_lease(
 }
 
 #[test]
+fn only_a_video_window_sends_the_selected_instance() {
+    let id = serde_json::json!("instance_0123456789abcdef0123456789abcdef");
+    let instance = serde_json::from_value(id.clone()).expect("instance id");
+    assert!(matches!(window_request(instance, Ok(46)), Err(NotOpened::RuntimeTooOld(46))));
+    assert!(matches!(window_request(instance, Err("unknown".into())), Err(NotOpened::RevisionUnread(_))));
+    let (window, control) = window_request(instance, Ok(47)).expect("video");
+    assert!(!control);
+    assert_eq!(window.validate(), Ok(()));
+    let preview = serde_json::to_value(request()).expect("preview request");
+    assert!(preview.get("window_for").is_none());
+    let mut sent = serde_json::to_value(window).expect("video window request");
+    assert_eq!(sent.as_object_mut().expect("object").remove("window_for"), Some(id));
+    assert_eq!(sent, preview);
+    let (window, control) = window_request(instance, Ok(48)).expect("control capable");
+    assert!(control);
+    assert_eq!(window.window_for, Some(instance));
+    assert_eq!(window.validate(), Ok(()));
+    let now = Instant::now();
+    let lease = LeaseClock::new(window.ttl_ms, now);
+    assert!(!lease.due(now + Duration::from_millis(9_999)));
+    assert!(lease.due(now + Duration::from_secs(10)));
+}
+
+#[test]
 fn a_lease_is_renewed_every_third_of_it() {
     let opened = Instant::now();
     let mut lease = LeaseClock::new(6_000, opened);
