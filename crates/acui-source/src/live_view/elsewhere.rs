@@ -48,8 +48,8 @@ impl LiveView {
         _key: InstanceKey,
         _epoch: &str,
         _still_open: impl FnOnce() -> bool,
-    ) -> Result<Option<Self>, NotOpened> {
-        Err(NotOpened::Platform)
+    ) -> Result<Option<Self>, super::WindowFailure> {
+        Err(super::WindowFailure::NotSent(NotOpened::Platform))
     }
 
     pub fn opened(&self) -> &Opened {

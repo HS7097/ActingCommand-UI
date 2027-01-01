@@ -2349,6 +2349,7 @@ impl Model {
             instance_id: instance.instance_id.clone(),
             epoch: epoch.clone(),
             head: self.ledger_head,
+            status_started: self.status_at,
             fast,
         })
     }
@@ -2849,8 +2850,8 @@ impl Model {
     }
 
     fn online(&mut self, snapshot: LiveSnapshot, fault_cleared: bool) -> LiveLanded {
-        let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head } = snapshot;
-        self.status_at = Some(Instant::now());
+        let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head, started } = snapshot;
+        self.status_at = Some(started);
         self.ledger_head = ledger_head;
         let epoch_changed = self.epoch.as_deref() != Some(epoch.as_str());
         let owner_changed = epoch_changed

@@ -6,14 +6,14 @@ mod reader;
 mod control;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use acui_source::live_view::{LiveFrameRead, LivePause, NotOpened};
+use acui_source::live_view::{LiveFrameRead, LivePause, NotOpened, WindowFailure};
 use acui_source::workbench::InstanceKey;
 use slint::language::{PointerEvent, PointerEventButton, PointerEventKind};
 use slint::{CloseRequestResponse, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer};
@@ -46,8 +46,9 @@ pub(crate) struct Windows {
     opening: Cell<Option<(Entry, ())>>,
     open: RefCell<BTreeMap<u64, Rc<Panel>>>,
     // A dismissed panel can still be waiting for its one close receipt.
-    reading: RefCell<BTreeMap<u64, Target>>,
+    reading: RefCell<BTreeSet<u64>>,
     readers: RefCell<Vec<JoinHandle<()>>>,
+    open_unconfirmed: RefCell<Option<WindowFailure>>,
     pub close_unconfirmed: Cell<bool>,
     pub control_unconfirmed: Cell<bool>,
 }
@@ -56,6 +57,7 @@ struct Panel {
     id: u64,
     window: DeviceWindow,
     target: Target,
+    mapped: Cell<bool>,
     closing: Cell<bool>,
     stop: Arc<AtomicBool>,
     control: control::Controls,
@@ -71,7 +73,7 @@ enum State {
     Video,
     Stale,
     Paused(LivePause),
-    Failed(NotOpened),
+    Failed(WindowFailure),
     Lost,
 }
 
@@ -100,6 +102,24 @@ impl Windows {
         self.opening.set(None);
     }
 
+    pub fn open_warning(&self, labels: &Labels) -> Option<String> {
+        self.open_unconfirmed.borrow().as_ref().map(|why| open_error(labels, why))
+    }
+
+    // Neither the image nor a different selection can bypass an unresolved window.
+    // Include the gap between hiding its panel and receiving its reader's conclusion.
+    fn opening_blocked(&self) -> bool {
+        if self.open_unconfirmed.borrow().is_some() || self.close_unconfirmed.get() {
+            return true;
+        }
+        let open = self.open.borrow();
+        self.reading.borrow().iter().any(|id| {
+            open.get(id).is_none_or(|panel| {
+                !panel.mapped.get() || panel.closing.get() || *panel.state.borrow() == State::Lost
+            })
+        })
+    }
+
     fn empty_entry(&self, ui: &Ui) -> Option<Entry> {
         let launcher = ui.launcher.as_ref().ok()?;
         if launcher.root.as_ref()? != launcher.checked_root.as_ref()? {
@@ -111,14 +131,13 @@ impl Windows {
             || window.get_right_tab() != crate::WorkbenchTab::Picture
             || window.get_rescue().rules_open || window.get_device_page()
             || window.get_picture_withdrawn()
-            || self.close_unconfirmed.get() || self.control_unconfirmed.get()
+            || self.control_unconfirmed.get()
         {
             return None;
         }
         let (target, stamp) = ui.model.borrow().empty_window()?;
         if window.get_picture_account() != target.alias.as_str()
             || self.open.borrow().values().any(|panel| panel.target == target)
-            || self.reading.borrow().values().any(|reading| *reading == target)
         {
             return None;
         }
@@ -128,7 +147,12 @@ impl Windows {
     /// Refresh from local evidence only, including as a heartbeat ages out.
     pub fn paint_empty(&self, ui: &Ui) {
         let Some(window) = ui.workbench() else { return };
-        let entry = self.empty_entry(ui);
+        let blocked = self.opening_blocked();
+        if window.get_device_open_blocked() != blocked {
+            self.cancel_open();
+            window.set_device_open_blocked(blocked);
+        }
+        let entry = if blocked { None } else { self.empty_entry(ui) };
         if *self.offered.borrow() != entry {
             self.cancel_open();
             let visible = entry.is_some();
@@ -138,6 +162,11 @@ impl Windows {
     }
 
     pub fn open(&self, ui: &Ui, event: PointerEvent, from_empty: bool) {
+        if self.opening_blocked() {
+            self.cancel_open();
+            self.paint_empty(ui);
+            return;
+        }
         let current = if from_empty {
             self.empty_entry(ui).filter(|entry| self.offered.borrow().as_ref() == Some(entry))
         } else {
@@ -185,6 +214,7 @@ impl Windows {
             id,
             window,
             target: target.clone(),
+            mapped: Cell::new(false),
             closing: Cell::new(false),
             stop: Arc::clone(&stop),
             control: control::Controls::new(sender),
@@ -206,22 +236,19 @@ impl Windows {
         }
         ui.window_shown(Ok(()));
         self.open.borrow_mut().insert(id, Rc::clone(&panel));
-        self.paint_empty(ui);
         self.reap(false);
         let root = launcher.state_root.clone();
         let start = thread::Builder::new().name(THREAD.to_owned()).spawn(move || {
-            reader::run(id, root, target, receiver, stop);
-            // Queued after any unconfirmed-close notice on this same reader.
+            let finish = reader::run(id, root, target, receiver, stop);
             report::post(THREAD, move || {
                 if let Some(ui) = ui::current() {
-                    ui.device_windows.reading.borrow_mut().remove(&id);
-                    ui.device_windows.paint_empty(&ui);
+                    ui.device_windows.finished(&ui, id, finish);
                 }
             });
         });
         match start {
             Ok(worker) => {
-                self.reading.borrow_mut().insert(id, panel.target.clone());
+                self.reading.borrow_mut().insert(id);
                 self.readers.borrow_mut().push(worker);
             }
             Err(error) => {
@@ -229,6 +256,30 @@ impl Windows {
                 panel.update(ui, State::Lost, None);
             }
         }
+        self.paint_empty(ui);
+    }
+
+    fn finished(&self, ui: &Ui, id: u64, finish: reader::Finish) {
+        // Latch the result before retiring this reader, even if the panel is gone.
+        match finish {
+            reader::Finish::Done => {}
+            reader::Finish::OpenFailed(why) => {
+                if why.unconfirmed() {
+                    self.open_unconfirmed.borrow_mut().get_or_insert_with(|| why.clone());
+                    ui.paint_notices();
+                }
+                let panel = self.open.borrow().get(&id).cloned();
+                if let Some(panel) = panel {
+                    panel.update(ui, State::Failed(why), None);
+                }
+            }
+            reader::Finish::CloseUnknown => {
+                self.close_unconfirmed.set(true);
+                ui.paint_notices();
+            }
+        }
+        self.reading.borrow_mut().remove(&id);
+        self.paint_empty(ui);
     }
 
     pub fn refresh(&self, ui: &Ui) {
@@ -353,14 +404,18 @@ impl Panel {
     }
 }
 
-fn open_error(labels: &Labels, why: &NotOpened) -> String {
+fn open_error(labels: &Labels, why: &WindowFailure) -> String {
     match why {
-        NotOpened::RuntimeTooOld(_) => labels.device_old.to_owned(),
-        NotOpened::RevisionUnread(_) => labels.device_unverified.to_owned(),
-        NotOpened::Platform => labels.live_down_platform.to_owned(),
-        NotOpened::NoConnection(_) => labels.device_lost.to_owned(),
-        NotOpened::Surface(_) => labels.live_down_surface.to_owned(),
-        NotOpened::Refused(failure) => match failure.runtime_code.as_deref().unwrap_or(failure.code) {
+        WindowFailure::NotSent(reason) => match reason {
+            NotOpened::RuntimeTooOld(_) => labels.device_old,
+            NotOpened::RevisionUnread(_) => labels.device_unverified,
+            NotOpened::Platform => labels.live_down_platform,
+            _ => labels.device_open_not_sent,
+        }.to_owned(),
+        WindowFailure::OpenUnknown { .. } => labels.device_open_unknown.to_owned(),
+        WindowFailure::Mapping(map) if map.closed.is_ok() => labels.device_map_closed.to_owned(),
+        WindowFailure::Mapping(_) => labels.device_map_unknown.to_owned(),
+        WindowFailure::Denied { code, .. } => match code.as_str() {
             "live_view_streams_exhausted" => labels.live_down_exhausted.to_owned(),
             "live_view_unsupported" => labels.device_window_unsupported.to_owned(),
             code => fill(labels.live_down_refused, &[code]),

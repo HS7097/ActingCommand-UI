@@ -2689,6 +2689,7 @@ component FrameCanvas inherits Rectangle {
     in property <string> open-label;
     in property <string> open-empty-label;
     in property <bool> offer-empty;
+    in property <bool> open-blocked;
     callback open-device(PointerEvent, bool);
     callback open-cancelled();
     // What is drawn on it, in the frame's pixels, while it is.
@@ -2816,7 +2817,7 @@ component FrameCanvas inherits Rectangle {
         width: min(root.width - 24px, 204px * Scale.factor);
         x: (root.width - self.width) / 2;
         y: root.height / 2;
-        enabled: root.offer-empty && !root.ready;
+        enabled: root.offer-empty && !root.ready && !root.open-blocked;
         text: root.open-empty-label;
         edge(event) => { root.open-device(event, true); }
         cancelled => { root.open-cancelled(); }
@@ -2824,6 +2825,7 @@ component FrameCanvas inherits Rectangle {
     // Opening a view is the only action on the workbench's picture, stored or live.
     // Above the marks and captions, but never over the space beside a narrow frame.
     if root.ready: DeviceMouseArea {
+        enabled: !root.open-blocked;
         x: root.frame-x;
         y: root.frame-y;
         width: root.frame-width;
@@ -7148,6 +7150,7 @@ export component WorkbenchWindow inherits Window {
     in property <string> open-device-label;
     in property <string> open-empty-label;
     in property <bool> offer-empty-window;
+    in property <bool> device-open-blocked;
     in property <image> picture-image;
     in property <bool> picture-ready;
     in property <float> picture-width;
@@ -8581,6 +8584,7 @@ export component WorkbenchWindow inherits Window {
                                         open-label: root.open-device-label + " " + root.picture-account;
                                         open-empty-label: root.open-empty-label;
                                         offer-empty: root.offer-empty-window;
+                                        open-blocked: root.device-open-blocked;
                                         open-device(event, from-empty) => { root.open-device(event, from-empty); }
                                         open-cancelled => { root.open-cancelled(); }
                                         source: root.picture-image;

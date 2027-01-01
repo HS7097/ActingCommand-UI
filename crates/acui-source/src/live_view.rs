@@ -437,6 +437,49 @@ impl NotOpened {
     }
 }
 
+/// A device window has no automatic retry. Retain the point of failure even
+/// if its panel has already been dismissed when the reader finishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowFailure {
+    NotSent(NotOpened),
+    Denied { code: String, failure: ClientFailure },
+    OpenUnknown { request: Option<String>, failure: ClientFailure, related: Option<String> },
+    Mapping(MapFailure),
+}
+
+/// Opening succeeded. The original mapping error and the result of the one
+/// close on that connection are independent facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapFailure {
+    pub view_id: u64,
+    pub reason: String,
+    pub closed: Result<(), ClientFailure>,
+}
+
+impl WindowFailure {
+    // RuntimeClient validates the receipt and matches its request and correlation.
+    // No error code alone proves denial, including Unsupported after a lost header.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn submitted(
+        receipt: Option<&actingcommand_contract::RuntimeReceipt>,
+        request: Option<String>,
+        failure: ClientFailure,
+        related: Option<String>,
+    ) -> Self {
+        use actingcommand_contract::RuntimeReceiptState;
+        match receipt {
+            Some(r) if r.state() == RuntimeReceiptState::Denied && r.result().is_none() => {
+                Self::Denied { code: r.outcome().code().as_str().to_owned(), failure }
+            }
+            _ => Self::OpenUnknown { request, failure, related },
+        }
+    }
+
+    pub fn unconfirmed(&self) -> bool {
+        matches!(self, Self::OpenUnknown { .. } | Self::Mapping(MapFailure { closed: Err(_), .. }))
+    }
+}
+
 /// Whether the Runtime may be asked for a view, by its declared `runtime-client` revision.
 pub fn runtime_takes_views() -> Result<(), NotOpened> {
     require_revision(LIVE_VIEW_REVISION).map(|_| ())

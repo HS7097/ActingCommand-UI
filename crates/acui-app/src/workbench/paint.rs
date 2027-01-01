@@ -822,7 +822,7 @@ fn refreshed_text(ui: &Ui, labels: &Labels, said: &Refreshed) -> (String, bool) 
             (fill(labels.refresh_observed, &[&format_second(*at_ms)]), false)
         }
         Refreshed::Unread => (labels.refresh_unread.to_owned(), false),
-        Refreshed::Refused { host, class } => {
+        Refreshed::Refused { host, class, .. } => {
             let words = refusal_words(ui, labels, host.as_deref(), class.as_deref());
             (fill(labels.refresh_refused, &[&words]), true)
         }

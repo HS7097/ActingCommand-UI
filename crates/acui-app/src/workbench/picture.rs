@@ -39,7 +39,7 @@ use acui_source::live_view::{EmptyPreview, LiveEnd, LivePause, LiveState, LiveSt
 use acui_source::workbench::preview::{
     CaptureFailure, FrameFailure, FrameKey, FrameOrigin, FrameSeen, Overlay,
 };
-use acui_source::workbench::{InstanceKey, InstanceLive, Unreached};
+use acui_source::workbench::{EmptyLookup, InstanceKey, InstanceLive, Unreached};
 use crate::device_window::Target as WindowTarget;
 
 use super::model::Fault;
@@ -179,7 +179,7 @@ struct Known {
     /// The last lookup found no frame.
     none_recent: bool,
     /// An alias can be reused while the lookup cache is still warm.
-    looked_for: Option<InstanceKey>,
+    empty_lookup: EmptyLookup,
     /// The newest frame seen of it, read or not.
     newest: Option<FrameSeen>,
     /// The newest frame of it that could not be read, by its position, and why.
@@ -226,7 +226,7 @@ pub enum Refreshed {
     /// It captured one, and its records were not read back: the polls find it.
     Unread,
     /// It captured none: the host's code and the Runtime's, for their words.
-    Refused { host: Option<String>, class: Option<String> },
+    Refused { host: Option<String>, class: Option<String>, denied: bool },
     /// Nothing says what became of it: it may have captured one. It is not sent again.
     Unconfirmed,
     /// No connection: nothing was sent. In root mode, because the Runtime up is not the
@@ -298,7 +298,7 @@ impl Known {
         self.looked_up = None;
         self.after = None;
         self.none_recent = false;
-        self.looked_for = None;
+        self.empty_lookup = EmptyLookup::default();
     }
 
     fn saw(&mut self, frame: &FrameSeen) {
@@ -642,11 +642,24 @@ impl Pictures {
         known.looked_up = Some(now);
         known.after = Some(after);
         known.none_recent = found.is_none();
-        known.looked_for = self.sent.as_ref().filter(|sent| sent.alias == alias).map(|sent| sent.key);
         if let Some(frame) = &found {
             known.saw(frame);
+        } else if let Some(sent) = self.sent.as_ref()
+            .filter(|sent| sent.alias == alias && sent.head == Some(after))
+        {
+            if let Some(started) = sent.status_started {
+                known.empty_lookup.missed(sent.key, started, after);
+            }
         }
         self.resume()
+    }
+
+    /// An existing poll can extend a continuous, verified miss on the same instance.
+    pub fn empty_page(&mut self, alias: &str, started: Instant, after: u64, head: u64) -> bool {
+        let Some(sent) = self.sent.as_ref().filter(|sent| sent.alias == alias) else { return false };
+        let Some(known) = self.known.get_mut(alias) else { return false };
+        known.none_recent && known.epoch.as_ref() == Some(&sent.epoch)
+            && known.empty_lookup.polled(sent.key, started, after, head)
     }
 
     /// A poll of `alias` found a new frame, a failed capture, or only that following goes on.
@@ -797,12 +810,14 @@ impl Pictures {
     /// out or cools down. What it came to is, for now, that it is being sent.
     pub fn refresh_begin(&mut self, alias: &str) -> Option<RefreshTicket> {
         let generation = self.generation_now();
-        let slot = &mut self.known.entry(alias.to_owned()).or_default().refresh;
+        let known = self.known.entry(alias.to_owned()).or_default();
+        let slot = &mut known.refresh;
         if slot.out.is_some() || slot.cooling.is_some() {
             return None;
         }
         self.refreshes_issued += 1;
         let ticket = RefreshTicket(self.refreshes_issued);
+        known.empty_lookup.refreshing();
         slot.out = Some((ticket, generation));
         slot.said = Some(Refreshed::Sending);
         Some(ticket)
@@ -824,6 +839,11 @@ impl Pictures {
         if out != ticket {
             return None;
         }
+        let not_executed = matches!(said,
+            Refreshed::NotSent { .. } | Refreshed::NoThread { .. }
+                | Refreshed::Refused { denied: true, .. }
+        );
+        known.empty_lookup.settled(Instant::now(), not_executed);
         known.refresh = RefreshSlot { out: None, said: Some(said), cooling: Some(ticket) };
         if request.is_some() {
             known.refreshed = request;
@@ -948,7 +968,8 @@ impl Pictures {
         if self.picked != Some(target.key) || self.live.bound.as_ref() != Some(target)
             || sent.alias != target.alias || sent.key != target.key || sent.epoch != target.epoch
             || !matches!(self.follow, Follow::Following)
-            || known.epoch.as_deref() != Some(target.epoch.as_str()) || known.looked_for != Some(target.key)
+            || known.epoch.as_deref() != Some(target.epoch.as_str())
+            || !known.empty_lookup.permits(target.key)
             || !known.none_recent || known.capture_failed.is_some() || known.unreadable.is_some()
             || known.newest.is_some() || self.shown.is_some()
         {

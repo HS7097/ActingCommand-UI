@@ -47,7 +47,7 @@ use acui_rows::{
     RuntimeMaterialReadState as State, MAX_RUNTIME_EVENT_QUERY_EVENTS,
 };
 use actingcommand_contract::outcome::Code;
-use actingcommand_contract::{EventType, FrameId, RunId, RuntimeResult};
+use actingcommand_contract::{EventType, FrameId, RunId, RuntimeReceiptState, RuntimeResult};
 use actingcommand_runtime_client::{RuntimeClientError, RuntimeFlowOutput};
 
 use super::{connection_ended, InstanceKey, ReadLane, Unreached};
@@ -769,7 +769,7 @@ pub enum ObserveOutcome {
     /// The Runtime answered that the observation did not succeed: its code in
     /// `runtime_code`, the host's behind it in `host`. A capture that failed has taken its
     /// records; a request refused at the door, as a fixture instance's is, none.
-    Refused(ClientFailure),
+    Refused { failure: ClientFailure, denied: bool },
     /// No connection, so nothing was sent.
     NotSent(ClientFailure),
     /// Sent, or perhaps sent, and nothing says what became of it. It is not sent again.
@@ -824,11 +824,14 @@ fn observe_failed(error: RuntimeClientError) -> ObserveOutcome {
     let captured = error.committed_receipt().is_some_and(|receipt| {
         matches!(receipt.result(), Some(RuntimeResult::ReadonlyObservationCompleted { .. }))
     });
+    let denied = error.received_receipt().is_some_and(|receipt| {
+        receipt.state() == RuntimeReceiptState::Denied && receipt.result().is_none()
+    });
     let failure = ClientFailure::from(error);
-    if failure.runtime_code.is_some() {
-        ObserveOutcome::Refused(failure)
-    } else if captured {
+    if captured {
         ObserveOutcome::ObservedUnread(failure)
+    } else if failure.runtime_code.is_some() {
+        ObserveOutcome::Refused { failure, denied }
     } else {
         ObserveOutcome::Unconfirmed(failure)
     }

@@ -222,6 +222,54 @@ fn the_open_answers_words_map_one_to_one() {
 }
 
 #[test]
+fn only_a_denial_or_a_confirmed_close_settles_a_submitted_window_failure() {
+    let error = ClientFailure {
+        code: "runtime_operation_unsupported",
+        operation: "live_view_open",
+        runtime_code: None,
+        host: None,
+    };
+    assert!(!WindowFailure::NotSent(NotOpened::RuntimeTooOld(46)).unconfirmed());
+    // A disconnect before the reply can be reported as unsupported by the client.
+    let dropped = WindowFailure::submitted(
+        None, None, error.clone(), Some("runtime_receipt_header_failed".into()),
+    );
+    assert!(dropped.unconfirmed());
+    assert!(matches!(dropped, WindowFailure::OpenUnknown { related: Some(code), .. }
+        if code == "runtime_receipt_header_failed"));
+    let receipt = |state: &str| {
+        let receipt: actingcommand_contract::RuntimeReceipt = serde_json::from_value(serde_json::json!({
+            "schema_version": "actingcommand.runtime.receipt.v2",
+            "request_id": "request_0000000000000001000000000000002a",
+            "correlation_id": "correlation_0000000000000001000000000000002b",
+            "state": state,
+            "outcome": {
+                "schema_version": "actingcommand.outcome.v1",
+                "code": "live_view_unsupported", "category": "error",
+                "values": {"runtime_code": "invalid_request", "host_halted": false}
+            }
+        })).expect("typed receipt");
+        receipt.validate().expect("valid receipt");
+        receipt
+    };
+    let denial = WindowFailure::submitted(Some(&receipt("denied")), None, error.clone(), None);
+    assert!(!denial.unconfirmed());
+    assert!(matches!(denial, WindowFailure::Denied { code, .. } if code == "live_view_unsupported"));
+    assert!(WindowFailure::submitted(Some(&receipt("failed")), None, error.clone(), None).unconfirmed());
+
+    let mapping = |closed| WindowFailure::Mapping(MapFailure {
+        view_id: 3, reason: "could not map".to_owned(), closed,
+    });
+    assert!(!mapping(Ok(())).unconfirmed());
+    let unknown = mapping(Err(ClientFailure {
+        code: "runtime_receipt_read_failed", operation: "live_view_close", ..error
+    }));
+    assert!(unknown.unconfirmed());
+    assert!(matches!(unknown, WindowFailure::Mapping(MapFailure { reason, closed: Err(close), .. })
+        if reason == "could not map" && close.code == "runtime_receipt_read_failed"));
+}
+
+#[test]
 fn a_refusal_keeps_the_runtime_s_code() {
     let refused = NotOpened::Refused(ClientFailure {
         code: "runtime_request_rejected",

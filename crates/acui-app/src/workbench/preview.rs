@@ -136,6 +136,7 @@ pub struct Target {
     pub epoch: String,
     /// The ledger's head as the last `Status` stated it: where a lookup starts down from.
     pub head: Option<u64>,
+    pub status_started: Option<Instant>,
     /// It runs a task, or its recovery ladder climbs: poll fast.
     pub fast: bool,
 }
@@ -178,6 +179,7 @@ pub enum Order {
 pub enum Seen {
     /// A lookup's newest frame, if it found one; the next poll asks after `after`.
     Looked { alias: String, epoch: String, found: Option<FrameSeen>, after: u64 },
+    EmptyPage { alias: String, epoch: String, started: Instant, after: u64, head: u64 },
     /// A poll that found something: a new frame, a capture that failed, or that following
     /// goes on after rounds that failed.
     Polled {
@@ -946,6 +948,14 @@ impl Line {
         }
         // What the poll found is told whatever became of a run's display map read for it.
         let told = self.tell_marks(lane, tally);
+        // Share the coverage of a regular poll only. No new query or change to
+        // the preview cursor, cadence, or selection is needed after a refusal.
+        if complete && told.is_ok() && self.newest.is_none() && failure.is_none() {
+            post(self.generation, Seen::EmptyPage {
+                alias: self.target.alias.clone(), epoch: self.target.epoch.clone(),
+                started, after, head: snapshot,
+            });
+        }
         if fresh.is_some() || failure.is_some() || self.troubled {
             let seen = Seen::Polled {
                 alias: self.target.alias.clone(),
@@ -1204,6 +1214,12 @@ fn landed(generation: u64, seen: Seen) {
     let of_now = |epoch: &str| online.as_deref() == Some(epoch);
     let mut pixels = None;
     match seen {
+        Seen::EmptyPage { alias, epoch, started, after, head } => {
+            if of_now(&epoch) && ui.model.borrow_mut().pictures_mut().empty_page(&alias, started, after, head) {
+                ui.device_windows.paint_empty(&ui);
+            }
+            return;
+        }
         Seen::Looked { alias, epoch, found, after } if of_now(epoch.as_str()) => {
             let resumed =
                 ui.model.borrow_mut().pictures_mut().looked(&alias, found, after, Instant::now());

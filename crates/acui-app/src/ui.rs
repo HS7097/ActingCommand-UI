@@ -843,6 +843,9 @@ impl Ui {
             if let Some(error) = &notices.window {
                 own.push(fill(labels.window_failed, &[error]));
             }
+            if let Some(warning) = self.device_windows.open_warning(labels) {
+                own.push(warning);
+            }
             if self.device_windows.close_unconfirmed.get() {
                 own.push(labels.device_close_unknown.to_owned());
             }
