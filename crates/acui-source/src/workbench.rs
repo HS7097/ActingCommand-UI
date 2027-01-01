@@ -446,7 +446,8 @@ impl ReadLane {
                 if pack::view_unsupported(&error).is_some() {
                     self.expiry.unsupported(&client);
                 }
-                warn(&format!("Status with pause deadlines failed: {}", error.code().spelling()));
+                let codes = takeover::failure_codes(error.code().spelling(), &error.outcome());
+                warn(&format!("Status with pause deadlines failed: {codes}"));
                 live_failure(NoConnection::Failed(self.settled(error)))
             }
             // A Runtime that has no such member after all (runtime-client `client.rs` 1193-1206

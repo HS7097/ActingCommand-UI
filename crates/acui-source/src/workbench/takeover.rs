@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
+use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use actingcommand_contract::{OwnerEpoch, RuntimeControlPlaneStatus, RuntimeInstanceStatus};
 use actingcommand_runtime_client::RuntimeClient;
 
@@ -14,6 +15,19 @@ use crate::connected_build::ConnectedBuild;
 use crate::{pause_stage, PauseStage, RuntimeFacts};
 
 const EXPIRY_REVISION: u64 = 49;
+
+/// A same-owner handshake can wrap a lost receipt header as unsupported.
+/// Retain the original code, not the values or the transport's message.
+pub(super) fn failure_codes(top: &str, outcome: &Outcome) -> String {
+    match outcome
+        .causes()
+        .iter()
+        .find(|link| link.relation().as_str() == CauseRelation::Related.as_str())
+    {
+        Some(link) => format!("{top} [related {}]", link.outcome().code().as_str()),
+        None => top.to_owned(),
+    }
+}
 
 /// Kept by the Status lane. A cached digest is reusable only after verifying
 /// the listener, running image and manifest again on the current connection.
@@ -193,6 +207,28 @@ impl Takeover {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unsupported_status_keeps_the_original_lost_header_code_only() {
+        let top = "runtime_operation_unsupported";
+        let outcome: Outcome = serde_json::from_value(serde_json::json!({
+            "code": top, "category": "error", "values": {},
+            "causes": [{
+                "relation": "related", "code": "runtime_receipt_header_failed",
+                "category": "error", "values": {"detail": "not for display"}
+            }]
+        }))
+        .unwrap();
+        assert_eq!(
+            failure_codes(top, &outcome),
+            "runtime_operation_unsupported [related runtime_receipt_header_failed]"
+        );
+        let plain = outcome.causes()[0].outcome();
+        assert_eq!(
+            failure_codes(plain.code().as_str(), plain),
+            "runtime_receipt_header_failed"
+        );
+    }
 
     #[test]
     fn a_borrowed_pause_a_lookalike_and_an_unverified_read_show_no_operator() {
