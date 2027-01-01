@@ -23,6 +23,7 @@
 //! ([`LiveEnd::after`]) and how soon a view is opened again ([`ReopenPace`]).
 
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use acui_rows::{EventActor, EventSource};
@@ -208,6 +209,96 @@ pub struct LiveStatus {
     pub cap_reason: CapReason,
     pub frames_delivered: u64,
     pub frames_dropped: u64,
+}
+
+impl LiveStatus {
+    fn idle_without_frames(self) -> bool {
+        self.frames_delivered == 0
+            && self.frames_dropped == 0
+            && self.fps_cap > 0
+            && matches!(
+                self.state,
+                LiveState::Paused {
+                    pause: LivePause::SessionClosed | LivePause::BackendNotStreaming,
+                    until_unix_ms: None,
+                }
+            )
+    }
+}
+
+/// Both real emulators and handsets have physical provenance. A fixture does not.
+/// The Runtime still decides whether the binding can supply a window stream.
+pub fn window_device(
+    kind: crate::workbench::backends::DeviceKind, physical: bool, emulator_on: bool,
+) -> bool {
+    use crate::workbench::backends::DeviceKind;
+    physical && match kind {
+        DeviceKind::Handset => true,
+        DeviceKind::Emulator => emulator_on,
+        DeviceKind::IosHandset => false,
+    }
+}
+
+/// Evidence from the ordinary preview, not a grant to open or control a device.
+/// The workbench holds only a weak reference: queued UI updates cannot outlive the view.
+#[derive(Debug)]
+pub struct EmptyPreview {
+    owner: crate::RuntimeFacts,
+    idle: Mutex<Option<Idle>>,
+}
+
+#[derive(Debug)]
+struct Idle {
+    status: LiveStatus,
+    since: Instant,
+    moved: Instant,
+    heartbeat: u64,
+}
+
+impl EmptyPreview {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn new(owner: crate::RuntimeFacts, revision: u64) -> Option<Self> {
+        (revision >= WINDOW_REVISION && owner.pid != 0 && !owner.owner_epoch.is_empty())
+            .then(|| Self { owner, idle: Mutex::new(None) })
+    }
+
+    // A repeated read is not a fresh heartbeat. A gap, even between two identical
+    // statuses, ends the interval against which a mouse press was armed.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn observe(&self, sample: Option<(LiveStatus, u64)>, now: Instant) {
+        let mut idle = self.idle.lock().expect("preview observation");
+        let Some((status, heartbeat)) =
+            sample.filter(|(status, beat)| status.idle_without_frames() && *beat != 0)
+        else {
+            *idle = None;
+            return;
+        };
+        if let Some(span) = idle.as_mut().filter(|span| {
+            span.status == status && heartbeat >= span.heartbeat
+                && now.saturating_duration_since(span.moved) < HEARTBEAT_STALE
+        }) {
+            if heartbeat > span.heartbeat {
+                span.heartbeat = heartbeat;
+                span.moved = now;
+            }
+        } else {
+            *idle = Some(Idle { status, since: now, moved: now, heartbeat });
+        }
+    }
+
+    /// A continuous idle interval with a moving writer and the same connected owner.
+    pub fn idle_since(
+        &self, pid: u32, epoch: &str, status: LiveStatus, now: Instant,
+    ) -> Option<Instant> {
+        if self.owner.pid != pid || self.owner.owner_epoch != epoch {
+            return None;
+        }
+        let idle = self.idle.lock().expect("preview observation");
+        let span = idle.as_ref()?;
+        (span.status == status && span.moved > span.since
+            && now.saturating_duration_since(span.moved) < HEARTBEAT_STALE)
+            .then_some(span.since)
+    }
 }
 
 /// A view as its open answered it.

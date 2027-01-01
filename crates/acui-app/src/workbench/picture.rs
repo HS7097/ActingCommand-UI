@@ -32,14 +32,15 @@
 use std::collections::BTreeMap;
 use std::mem;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-use acui_source::live_view::{LiveEnd, LivePause, LiveState, LiveStatus, NotOpened, Opened};
+use acui_source::live_view::{EmptyPreview, LiveEnd, LivePause, LiveState, LiveStatus, NotOpened, Opened};
 use acui_source::workbench::preview::{
     CaptureFailure, FrameFailure, FrameKey, FrameOrigin, FrameSeen, Overlay,
 };
-use acui_source::workbench::Unreached;
+use acui_source::workbench::{InstanceKey, InstanceLive, Unreached};
+use crate::device_window::Target as WindowTarget;
 
 use super::model::Fault;
 use super::preview::{Order, Start, Target, LOOKUP_AGAIN, STALE_AFTER};
@@ -57,6 +58,9 @@ pub struct Pictures {
     selected: Option<String>,
     /// `--account` named `selected`, and no `Status` has listed any account since.
     named: bool,
+    /// A named account actually found, or an individual card the user picked.
+    /// The automatic first card and the representative of a group are not picks.
+    picked: Option<InstanceKey>,
     /// The frame the window shows, of the account picked.
     shown: Option<Shown>,
     /// How following the account goes.
@@ -84,8 +88,18 @@ pub struct Pictures {
 struct Live {
     /// The application it was asked for: any application of a device shows that device.
     alias: Option<String>,
+    bound: Option<WindowTarget>,
     generation: u64,
     now: LiveNow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EmptyStamp {
+    pid: u32,
+    view: u64,
+    live: u64,
+    lookup: u64,
+    since: Instant,
 }
 
 /// How the live view goes.
@@ -95,7 +109,12 @@ pub enum LiveNow {
     Off,
     Opening,
     /// Open, as its open answered; the latest status its surface said, and the frame shown.
-    Showing { opened: Opened, status: Option<LiveStatus>, frame: Option<LiveFrameSeen> },
+    Showing {
+        opened: Opened,
+        status: Option<LiveStatus>,
+        frame: Option<LiveFrameSeen>,
+        empty: Option<Weak<EmptyPreview>>,
+    },
     Down(LiveDown),
 }
 
@@ -159,6 +178,8 @@ struct Known {
     after: Option<u64>,
     /// The last lookup found no frame.
     none_recent: bool,
+    /// An alias can be reused while the lookup cache is still warm.
+    looked_for: Option<InstanceKey>,
     /// The newest frame seen of it, read or not.
     newest: Option<FrameSeen>,
     /// The newest frame of it that could not be read, by its position, and why.
@@ -277,6 +298,7 @@ impl Known {
         self.looked_up = None;
         self.after = None;
         self.none_recent = false;
+        self.looked_for = None;
     }
 
     fn saw(&mut self, frame: &FrameSeen) {
@@ -480,11 +502,16 @@ impl Pictures {
     }
 
     /// `alias` picked on its card.
-    pub fn pick(&mut self, alias: &str) {
+    pub fn pick(&mut self, alias: &str, key: Option<InstanceKey>) {
         self.named = false;
+        self.picked = key;
         if self.selected.as_deref() != Some(alias) {
             self.selected = Some(alias.to_owned());
         }
+    }
+
+    pub fn forget_pick(&mut self) {
+        self.picked = None;
     }
 
     /// The account shown of the cards' `aliases`, in their order: the one picked while it
@@ -499,14 +526,19 @@ impl Pictures {
     /// A `Status` listed the accounts `aliases`: a pick that is none of them, or no pick,
     /// goes to the first, which stays picked from then on. With no account listed nothing
     /// changes. What `--account` named, when no account listed has that alias, for the log.
-    pub fn settle(&mut self, aliases: &[&str]) -> Option<String> {
-        let first = *aliases.first()?;
+    pub fn settle(&mut self, instances: &[InstanceLive]) -> Option<String> {
+        let Some(first) = instances.first() else {
+            self.forget_pick();
+            return None;
+        };
         let named = mem::take(&mut self.named);
         let picked = self.selected.as_deref();
-        if picked.is_some_and(|picked| aliases.iter().any(|alias| *alias == picked)) {
+        if let Some(item) = instances.iter().find(|item| Some(item.alias.as_str()) == picked) {
+            self.picked = (named || self.picked == Some(item.key)).then_some(item.key);
             return None;
         }
-        let missed = self.selected.replace(first.to_owned());
+        self.forget_pick();
+        let missed = self.selected.replace(first.alias.clone());
         missed.filter(|_| named)
     }
 
@@ -610,6 +642,7 @@ impl Pictures {
         known.looked_up = Some(now);
         known.after = Some(after);
         known.none_recent = found.is_none();
+        known.looked_for = self.sent.as_ref().filter(|sent| sent.alias == alias).map(|sent| sent.key);
         if let Some(frame) = &found {
             known.saw(frame);
         }
@@ -858,13 +891,20 @@ impl Pictures {
     /// The live view to follow now that the window would show `target`'s live view, if anything:
     /// another application, or none, is a new generation, and a view that is down for the same one
     /// is not asked again (it is when the device is picked again). `None` when nothing changes.
-    pub fn live_sync(&mut self, target: Option<&str>) -> Option<(u64, Option<String>)> {
-        if self.live.alias.as_deref() == target {
+    pub fn live_sync(&mut self, target: Option<WindowTarget>) -> Option<(u64, Option<String>)> {
+        let alias = target.as_ref().map(|target| target.alias.as_str());
+        if self.live.alias.as_deref() == alias {
+            // Ordinary subscriptions still follow aliases. Never reassign an existing
+            // subscription's evidence to a replacement with the same name.
+            if self.live.bound != target {
+                self.live.bound = None;
+            }
             return None;
         }
         self.live.generation += 1;
-        self.live.alias = target.map(str::to_owned);
+        self.live.alias = alias.map(str::to_owned);
         self.live.now = if target.is_some() { LiveNow::Opening } else { LiveNow::Off };
+        self.live.bound = target;
         Some((self.live.generation, self.live.alias.clone()))
     }
 
@@ -879,22 +919,47 @@ impl Pictures {
         if !self.live_is(alias, generation) {
             return false;
         }
-        self.live.now = LiveNow::Showing { opened, status: None, frame: None };
+        self.live.now = LiveNow::Showing { opened, status: None, frame: None, empty: None };
         true
     }
 
     /// The latest status of the view: whether it is another than the one held.
-    pub fn live_status(&mut self, alias: &str, generation: u64, status: LiveStatus) -> bool {
+    pub fn live_status(
+        &mut self, alias: &str, generation: u64, status: LiveStatus, watch: Option<Weak<EmptyPreview>>,
+    ) -> bool {
         if !self.live_is(alias, generation) {
             return false;
         }
         match &mut self.live.now {
-            LiveNow::Showing { status: held, .. } if *held != Some(status) => {
+            LiveNow::Showing { status: held, empty, .. } if *held != Some(status) => {
                 *held = Some(status);
+                *empty = watch;
                 true
             }
             _ => false,
         }
+    }
+
+    /// Both readers must still be following this exact card. A missing stored picture
+    /// on its own says nothing about the live surface or even whether it opened.
+    pub fn empty_stamp(&self, target: &WindowTarget, pid: u32) -> Option<EmptyStamp> {
+        let sent = self.sent.as_ref()?;
+        let known = self.known.get(&target.alias)?;
+        if self.picked != Some(target.key) || self.live.bound.as_ref() != Some(target)
+            || sent.alias != target.alias || sent.key != target.key || sent.epoch != target.epoch
+            || !matches!(self.follow, Follow::Following)
+            || known.epoch.as_deref() != Some(target.epoch.as_str()) || known.looked_for != Some(target.key)
+            || !known.none_recent || known.capture_failed.is_some() || known.unreadable.is_some()
+            || known.newest.is_some() || self.shown.is_some()
+        {
+            return None;
+        }
+        let LiveNow::Showing { opened, status: Some(status), frame: None, empty: Some(watch) } =
+            &self.live.now else { return None };
+        let since = watch.upgrade()?.idle_since(pid, &target.epoch, *status, Instant::now())?;
+        Some(EmptyStamp {
+            pid, view: opened.view_id, live: self.live.generation, lookup: self.generation_now(), since,
+        })
     }
 
     /// A frame of the view landed: `Some(first)` when it is to be shown, `first` when no frame

@@ -3182,6 +3182,7 @@ pub struct Labels {
     /// frame is being looked for; there is no account to show the picture of.
     pub picture_title: &'static str,
     pub device_open: &'static str,
+    pub device_open_empty: &'static str,
     pub device_title: &'static str,
     pub device_watch: &'static str,
     pub device_wait: &'static str,
@@ -6397,6 +6398,7 @@ pub const ZH: Labels = Labels {
     picture_from_observation: "观察截图",
     picture_from_refresh: "你刚刷新的画面",
     device_open: "打开独立设备窗口",
+    device_open_empty: "打开实时窗（仅观看）",
     device_title: "实时画面 · {}",
     device_watch: "仅观看",
     device_wait: "正在等待视频画面…",
@@ -9400,6 +9402,7 @@ pub const EN: Labels = Labels {
     picture_from_observation: "From an observation",
     picture_from_refresh: "From your refresh",
     device_open: "Open device in a separate window",
+    device_open_empty: "Open live view (view only)",
     device_title: "Live View · {}",
     device_watch: "View only",
     device_wait: "Waiting for video…",

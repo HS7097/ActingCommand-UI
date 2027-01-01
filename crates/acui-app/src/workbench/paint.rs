@@ -343,6 +343,7 @@ pub fn picture(ui: &Ui) {
     };
     window.set_picture_empty(empty.into());
     window.set_picture_empty_failed(empty_failed);
+    ui.device_windows.paint_empty(ui);
     if let PictureView::Live { status, frame, age } = &view {
         live_picture(ui, &window, labels, status.as_ref(), frame, *age);
         return;
@@ -605,6 +606,7 @@ pub fn picture_pixels(ui: &Ui, pixels: SharedPixelBuffer<Rgba8Pixel>) {
 /// Every second the main page shows: the frame's corner says how old it is once it is an old
 /// picture. Set only when its words change.
 pub fn picture_age(ui: &Ui) {
+    ui.device_windows.paint_empty(ui);
     let Some(window) = ui.workbench() else {
         return;
     };

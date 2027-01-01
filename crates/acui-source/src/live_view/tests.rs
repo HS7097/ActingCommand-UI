@@ -69,6 +69,97 @@ fn a_heartbeat_that_moves_is_a_writer_at_work_and_one_still_past_two_seconds_is_
 }
 
 #[test]
+fn an_idle_preview_needs_the_connected_owner_and_a_continuously_moving_writer() {
+    use crate::workbench::backends::DeviceKind;
+    assert!(window_device(DeviceKind::Emulator, true, true));
+    assert!(window_device(DeviceKind::Handset, true, false));
+    assert!(!window_device(DeviceKind::IosHandset, true, false));
+    assert!(!window_device(DeviceKind::Emulator, false, true));
+    assert!(!window_device(DeviceKind::Emulator, true, false));
+
+    let owner = crate::RuntimeFacts { pid: 7, owner_epoch: "owner".into() };
+    assert!(EmptyPreview::new(owner.clone(), 46).is_none());
+    assert!(EmptyPreview::new(crate::RuntimeFacts { pid: 0, ..owner.clone() }, 48).is_none());
+    let start = Instant::now();
+    let later = start + Duration::from_millis(250);
+    let status = LiveStatus {
+        state: LiveState::Paused { pause: LivePause::SessionClosed, until_unix_ms: None },
+        fps_cap: 30,
+        cap_reason: CapReason::Requested,
+        frames_delivered: 0,
+        frames_dropped: 0,
+    };
+    let preview = EmptyPreview::new(owner, 47).expect("window support");
+    let offer = |now| preview.idle_since(7, "owner", status, now);
+    preview.observe(Some((status, 1)), start);
+    preview.observe(Some((status, 1)), later);
+    assert_eq!(offer(later), None);
+    preview.observe(Some((status, 2)), later);
+    assert_eq!(offer(later), Some(start));
+    assert_eq!(preview.idle_since(8, "owner", status, later), None);
+    assert_eq!(preview.idle_since(7, "other", status, later), None);
+    let stale = later + HEARTBEAT_STALE;
+    assert_eq!(offer(stale), None);
+    preview.observe(Some((status, 3)), stale);
+    assert_eq!(offer(stale), None);
+    preview.observe(Some((status, 4)), stale + Duration::from_millis(250));
+    assert_eq!(offer(stale + Duration::from_millis(250)), Some(stale));
+}
+
+#[test]
+fn a_view_only_click_cannot_cross_a_fault_a_frame_or_an_interrupted_preview() {
+    use acui_model::window_gesture::mouse_edge;
+
+    let owner = crate::RuntimeFacts { pid: 7, owner_epoch: "owner".into() };
+    let preview = EmptyPreview::new(owner, 48).expect("window support");
+    let paused = |pause| LiveState::Paused { pause, until_unix_ms: None };
+    let idle = LiveStatus {
+        state: paused(LivePause::BackendNotStreaming),
+        fps_cap: 30,
+        cap_reason: CapReason::Requested,
+        frames_delivered: 0,
+        frames_dropped: 0,
+    };
+    let start = Instant::now();
+    let at = |step: u64| start + Duration::from_millis(step * 100);
+    let key = |step| preview.idle_since(7, "owner", idle, at(step));
+    let mut pending = None;
+    preview.observe(Some((idle, 1)), at(0));
+    preview.observe(Some((idle, 2)), at(1));
+    assert_eq!(mouse_edge(&mut pending, 0, true, true, key(1), ()), None);
+    assert_eq!(mouse_edge(&mut pending, 0, true, false, key(1), ()), Some((start, ())));
+    assert_eq!(mouse_edge(&mut pending, 0, true, false, key(1), ()), None);
+    for (finger, left) in [(1, true), (0, false)] {
+        assert_eq!(mouse_edge(&mut pending, finger, left, true, key(1), ()), None);
+        assert_eq!(mouse_edge(&mut pending, 0, true, false, key(1), ()), None);
+    }
+    for state in [
+        LiveState::Live,
+        LiveState::FollowingWork { until_unix_ms: None },
+        paused(LivePause::HostBusy),
+        paused(LivePause::DeviceLent),
+        paused(LivePause::InstanceFenced),
+        paused(LivePause::CaptureFailed),
+        LiveState::Ended { end: LiveEnd::Expired },
+    ] {
+        assert!(!LiveStatus { state, ..idle }.idle_without_frames());
+    }
+    assert!(!LiveStatus { fps_cap: 0, ..idle }.idle_without_frames());
+    assert!(!LiveStatus { frames_dropped: 1, ..idle }.idle_without_frames());
+    assert_eq!(mouse_edge(&mut pending, 0, true, true, key(1), ()), None);
+    preview.observe(None, at(2));
+    assert_eq!(key(2), None);
+    preview.observe(Some((idle, 3)), at(3));
+    preview.observe(Some((idle, 4)), at(4));
+    assert_eq!(key(4), Some(at(3)));
+    assert_eq!(mouse_edge(&mut pending, 0, true, false, key(4), ()), None);
+    assert_eq!(mouse_edge(&mut pending, 0, true, true, key(4), ()), None);
+    preview.observe(Some((LiveStatus { frames_delivered: 1, ..idle }, 5)), at(5));
+    assert_eq!(key(5), None);
+    assert_eq!(mouse_edge(&mut pending, 0, true, false, key(5), ()), None);
+}
+
+#[test]
 fn only_a_frame_newer_than_the_one_shown_is_read() {
     assert!(!wants_frame(None, None));
     assert!(wants_frame(Some(1), None));

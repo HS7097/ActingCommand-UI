@@ -4,6 +4,7 @@
 //! `SurfaceReader`), its lease and the watch on its heartbeat.
 
 use std::path::Path;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use acui_rows::code;
@@ -17,7 +18,7 @@ use actingcommand_runtime_client::RuntimeClient;
 
 use super::{
     connect, request, runtime_takes_views, state_read, window_request, Beat,
-    CapReason, HeartbeatWatch, LeaseClock, LiveEnd, LiveFrameRead, LivePause, LiveSource,
+    CapReason, EmptyPreview, HeartbeatWatch, LeaseClock, LiveEnd, LiveFrameRead, LivePause, LiveSource,
     LiveState, LiveStatus, NotOpened, Opened,
 };
 use crate::reads_45::Reads45;
@@ -35,6 +36,7 @@ pub struct LiveView {
     opened: Opened,
     lease: LeaseClock,
     heartbeat: HeartbeatWatch,
+    empty: Option<Arc<EmptyPreview>>,
     shown: Option<u64>,
     /// Runtime 0.12.198: the Runtime of this view's owner epoch declares `runtime-client` 45, so
     /// the run a frame is of and the deadline of the run the view follows are read.
@@ -139,6 +141,7 @@ impl LiveView {
             opened,
             lease: LeaseClock::new(request.ttl_ms, now),
             heartbeat: HeartbeatWatch::new(now),
+            empty: None,
             shown: None,
             reads_45,
             video_only,
@@ -149,6 +152,22 @@ impl LiveView {
     /// The view as its open answered it.
     pub fn opened(&self) -> &Opened {
         &self.opened
+    }
+
+    /// Only on a change to idle in an ordinary preview. Verify its actual connection
+    /// locally; opening a window still checks its own, independent connection.
+    pub fn watch_empty(&mut self, status: LiveStatus) -> Result<Option<Weak<EmptyPreview>>, String> {
+        if self.video_only || self.shown.is_some() || !status.idle_without_frames()
+            || crate::CONNECTION_GUARD.get().is_none()
+        {
+            return Ok(None);
+        }
+        if self.empty.is_none() {
+            let build = crate::connected_build::ConnectedBuild::verify(&self.client, None)?;
+            let owner = crate::RuntimeFacts::of(self.client.runtime_info());
+            self.empty = EmptyPreview::new(owner, build.client).map(Arc::new);
+        }
+        Ok(self.empty.as_ref().map(Arc::downgrade))
     }
 
     /// Renews the lease when a third of it has passed: the Runtime's refusal (a view it no longer
@@ -167,13 +186,22 @@ impl LiveView {
     pub fn tick(&mut self, now: Instant) -> Result<Tick, NotOpened> {
         let header = match self.reader.read_header() {
             Ok(HeaderRead::Read(header)) => header,
-            Ok(HeaderRead::NotRead) => return Ok(Tick::NotRead),
+            Ok(HeaderRead::NotRead) => {
+                if let Some(empty) = &self.empty {
+                    empty.observe(None, now);
+                }
+                return Ok(Tick::NotRead);
+            }
             Err(error) => return Err(NotOpened::Surface(format!("header: {error:?}"))),
         };
         let mut status =
             status_of(&header.status, header.frames_delivered, header.frames_dropped);
         status.state = state_read(status.state, self.reads_45);
         let beat = self.heartbeat.see(header.heartbeat_unix_ms, now);
+        if let Some(empty) = &self.empty {
+            let vacant = beat == Beat::Moving && header.latest_frame_seq.is_none() && self.shown.is_none();
+            empty.observe(vacant.then_some((status, header.heartbeat_unix_ms)), now);
+        }
         // A grant switches this window alone to explicit captures. Only refresh_control can
         // deliver one for input. Watching and waiting still accept only video pictures.
         if self.control.as_ref().is_some_and(Window::held) {

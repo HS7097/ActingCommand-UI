@@ -2687,7 +2687,9 @@ component FrameCanvas inherits Rectangle {
     in property <float> extent-width;
     in property <float> extent-height;
     in property <string> open-label;
-    callback open-device(PointerEvent);
+    in property <string> open-empty-label;
+    in property <bool> offer-empty;
+    callback open-device(PointerEvent, bool);
     callback open-cancelled();
     // What is drawn on it, in the frame's pixels, while it is.
     in property <[TargetItem]> targets;
@@ -2801,7 +2803,7 @@ component FrameCanvas inherits Rectangle {
         x: 12px;
         y: 0;
         width: root.width - 24px;
-        height: root.height;
+        height: root.height - (root.offer-empty ? 48px * Scale.factor : 0px);
         text: root.empty;
         wrap: word-wrap;
         horizontal-alignment: center;
@@ -2809,6 +2811,15 @@ component FrameCanvas inherits Rectangle {
         font-size: Scale.body-font;
         // On the card itself now, no box under it: the skin's grey, as every caption's.
         color: root.empty-failed ? Severity.error : Look.text-caption;
+    }
+    if !root.ready && root.offer-empty: DeviceMouseButton {
+        width: min(root.width - 24px, 204px * Scale.factor);
+        x: (root.width - self.width) / 2;
+        y: root.height / 2;
+        enabled: root.offer-empty && !root.ready;
+        text: root.open-empty-label;
+        edge(event) => { root.open-device(event, true); }
+        cancelled => { root.open-cancelled(); }
     }
     // Opening a view is the only action on the workbench's picture, stored or live.
     // Above the marks and captions, but never over the space beside a narrow frame.
@@ -2821,7 +2832,7 @@ component FrameCanvas inherits Rectangle {
         accessible-label: root.open-label + " " + root.corner + " " + root.banner;
         intent: root.open-label;
         mouse-cursor: pointer;
-        edge(event) => { root.open-device(event); }
+        edge(event) => { root.open-device(event, false); }
         cancelled => { root.open-cancelled(); }
     }
 }
@@ -7135,6 +7146,8 @@ export component WorkbenchWindow inherits Window {
     // line.
     in property <string> picture-account;
     in property <string> open-device-label;
+    in property <string> open-empty-label;
+    in property <bool> offer-empty-window;
     in property <image> picture-image;
     in property <bool> picture-ready;
     in property <float> picture-width;
@@ -7410,7 +7423,7 @@ export component WorkbenchWindow inherits Window {
     callback goal-picker-cancelled();
     // The box beside the picture's title, as it is now.
     callback picture-overlays-toggled(bool);
-    callback open-device(PointerEvent);
+    callback open-device(PointerEvent, bool);
     callback open-cancelled();
     // The button under the picture that refreshes it.
     callback refresh-frame();
@@ -8566,7 +8579,9 @@ export component WorkbenchWindow inherits Window {
                                         height: right-card.frame-height;
                                         vertical-stretch: 0;
                                         open-label: root.open-device-label + " " + root.picture-account;
-                                        open-device(event) => { root.open-device(event); }
+                                        open-empty-label: root.open-empty-label;
+                                        offer-empty: root.offer-empty-window;
+                                        open-device(event, from-empty) => { root.open-device(event, from-empty); }
                                         open-cancelled => { root.open-cancelled(); }
                                         source: root.picture-image;
                                         ready: root.picture-ready;

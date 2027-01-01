@@ -17,12 +17,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use std::io;
 
 use acui_source::live_view::{
-    AfterEnd, Beat, LiveFrameRead, LiveState, LiveStatus, LiveView, NotOpened, Opened, Reopen,
+    AfterEnd, Beat, EmptyPreview, LiveFrameRead, LiveState, LiveStatus, LiveView, NotOpened, Opened, Reopen,
     ReopenPace, Tick, REOPEN_WINDOW,
 };
 use acui_source::reads_45::Reads45;
@@ -53,7 +53,7 @@ pub enum Order {
 /// What the thread hands to the event loop, under the generation it was for.
 enum Seen {
     Opened { alias: String, opened: Opened },
-    Status { alias: String, status: LiveStatus },
+    Status { alias: String, status: LiveStatus, empty: Option<Weak<EmptyPreview>> },
     Frame { alias: String, seen: LiveFrameSeen, pixels: SharedPixelBuffer<Rgba8Pixel> },
     Down { alias: String, why: LiveDown },
 }
@@ -175,6 +175,18 @@ fn beat(root: &Path, following: &mut Following, waiting: &Waiting, reads_45: &mu
     match view.tick(now) {
         Ok(Tick::NotRead) => {}
         Ok(Tick::Read { status, beat, frame }) => {
+            let changed = following.status != Some(status);
+            let empty = if changed {
+                match view.watch_empty(status) {
+                    Ok(watch) => watch,
+                    Err(why) => {
+                        report::log(THREAD, &format!("empty preview window unavailable: {why}"));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             if let Some(frame) = frame {
                 hand_frame(following, frame, waiting);
                 let since = *following.showing_since.get_or_insert(now);
@@ -182,9 +194,9 @@ fn beat(root: &Path, following: &mut Following, waiting: &Waiting, reads_45: &mu
                     following.pace.settled();
                 }
             }
-            if following.status != Some(status) {
+            if changed {
                 following.status = Some(status);
-                post(following.generation, Seen::Status { alias: following.alias.clone(), status });
+                post(following.generation, Seen::Status { alias: following.alias.clone(), status, empty });
             }
             if let LiveState::Ended { end } = status.state {
                 let line = format!("view of {} ended: {end:?}", following.alias);
@@ -337,8 +349,8 @@ fn post(generation: u64, seen: Seen) {
 /// `preview::sync`, the one way an order goes to the picture thread, so the two follow one
 /// application.
 pub fn sync(ui: &Ui) {
-    let target = ui.model.borrow().live_target();
-    let changed = ui.model.borrow_mut().pictures_mut().live_sync(target.as_deref());
+    let target = ui.model.borrow().window_target();
+    let changed = ui.model.borrow_mut().pictures_mut().live_sync(target);
     let Some((generation, alias)) = changed else {
         return;
     };
@@ -367,8 +379,8 @@ fn landed(generation: u64, seen: Seen) {
                 paint::picture(&ui);
             }
         }
-        Seen::Status { alias, status } => {
-            if ui.model.borrow_mut().pictures_mut().live_status(&alias, generation, status) {
+        Seen::Status { alias, status, empty } => {
+            if ui.model.borrow_mut().pictures_mut().live_status(&alias, generation, status, empty) {
                 // Into or out of `host_busy` the live frame or the stored picture shows
                 // (`Pictures::live_frame_of`): the picture thread follows by it now, not at the
                 // next `Status` read's landing, which syncs it too, every 3 s.

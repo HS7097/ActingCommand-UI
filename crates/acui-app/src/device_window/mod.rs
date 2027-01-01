@@ -21,6 +21,7 @@ use slint::{CloseRequestResponse, ComponentHandle, Image, Rgba8Pixel, SharedPixe
 use crate::report;
 use crate::strings::{fill, Labels};
 use crate::ui::{self, Ui};
+use crate::workbench::picture::EmptyStamp;
 use crate::{DeviceWindow, Look, Scale};
 
 const THREAD: &str = "acui-device-window";
@@ -32,11 +33,20 @@ pub(crate) struct Target {
     pub epoch: String,
 }
 
+#[derive(PartialEq, Eq)]
+struct Entry {
+    target: Target,
+    empty: Option<EmptyStamp>,
+}
+
 #[derive(Default)]
 pub(crate) struct Windows {
     next: Cell<u64>,
-    opening: Cell<Option<(Target, ())>>,
+    offered: RefCell<Option<Entry>>,
+    opening: Cell<Option<(Entry, ())>>,
     open: RefCell<BTreeMap<u64, Rc<Panel>>>,
+    // A dismissed panel can still be waiting for its one close receipt.
+    reading: RefCell<BTreeMap<u64, Target>>,
     readers: RefCell<Vec<JoinHandle<()>>>,
     pub close_unconfirmed: Cell<bool>,
     pub control_unconfirmed: Cell<bool>,
@@ -90,21 +100,68 @@ impl Windows {
         self.opening.set(None);
     }
 
-    pub fn open(&self, ui: &Ui, event: PointerEvent) {
-        let current = ui.model.borrow().window_target();
-        let unavailable = current.is_none() && event.kind == PointerEventKind::Up;
-        let Some((target, ())) = mouse(&self.opening, event, current, ()) else {
-            if unavailable {
+    fn empty_entry(&self, ui: &Ui) -> Option<Entry> {
+        let launcher = ui.launcher.as_ref().ok()?;
+        if launcher.root.as_ref()? != launcher.checked_root.as_ref()? {
+            return None;
+        }
+        let window = ui.workbench()?;
+        if window.get_picture_ready() || !window.window().is_visible() || window.window().is_minimized()
+            || window.get_page() != crate::WorkbenchPage::Main
+            || window.get_right_tab() != crate::WorkbenchTab::Picture
+            || window.get_rescue().rules_open || window.get_device_page()
+            || window.get_picture_withdrawn()
+            || self.close_unconfirmed.get() || self.control_unconfirmed.get()
+        {
+            return None;
+        }
+        let (target, stamp) = ui.model.borrow().empty_window()?;
+        if window.get_picture_account() != target.alias.as_str()
+            || self.open.borrow().values().any(|panel| panel.target == target)
+            || self.reading.borrow().values().any(|reading| *reading == target)
+        {
+            return None;
+        }
+        Some(Entry { target, empty: Some(stamp) })
+    }
+
+    /// Refresh from local evidence only, including as a heartbeat ages out.
+    pub fn paint_empty(&self, ui: &Ui) {
+        let Some(window) = ui.workbench() else { return };
+        let entry = self.empty_entry(ui);
+        if *self.offered.borrow() != entry {
+            self.cancel_open();
+            let visible = entry.is_some();
+            self.offered.replace(entry);
+            window.set_offer_empty_window(visible);
+        }
+    }
+
+    pub fn open(&self, ui: &Ui, event: PointerEvent, from_empty: bool) {
+        let current = if from_empty {
+            self.empty_entry(ui).filter(|entry| self.offered.borrow().as_ref() == Some(entry))
+        } else {
+            ui.model.borrow().window_target().map(|target| Entry { target, empty: None })
+        };
+        let unavailable = !from_empty && current.is_none() && event.kind == PointerEventKind::Up;
+        let Some((entry, ())) = mouse(&self.opening, event, current, ()) else {
+            if from_empty {
+                self.paint_empty(ui);
+            } else if unavailable {
                 ui.notices.borrow_mut().window = Some(ui.labels().device_unavailable.to_owned());
                 ui.paint_notices();
             }
             return;
         };
+        let target = entry.target;
         let existing = self.open.borrow().values().find(|panel| {
             !panel.closing.get() && panel.target == target
                 && !matches!(*panel.state.borrow(), State::Failed(_) | State::Lost)
         }).cloned();
         if let Some(panel) = existing {
+            if from_empty {
+                return;
+            }
             panel.window.window().set_minimized(false);
             ui.window_shown(panel.window.show());
             return;
@@ -149,12 +206,24 @@ impl Windows {
         }
         ui.window_shown(Ok(()));
         self.open.borrow_mut().insert(id, Rc::clone(&panel));
+        self.paint_empty(ui);
         self.reap(false);
         let root = launcher.state_root.clone();
-        let start = thread::Builder::new().name(THREAD.to_owned())
-            .spawn(move || reader::run(id, root, target, receiver, stop));
+        let start = thread::Builder::new().name(THREAD.to_owned()).spawn(move || {
+            reader::run(id, root, target, receiver, stop);
+            // Queued after any unconfirmed-close notice on this same reader.
+            report::post(THREAD, move || {
+                if let Some(ui) = ui::current() {
+                    ui.device_windows.reading.borrow_mut().remove(&id);
+                    ui.device_windows.paint_empty(&ui);
+                }
+            });
+        });
         match start {
-            Ok(worker) => self.readers.borrow_mut().push(worker),
+            Ok(worker) => {
+                self.reading.borrow_mut().insert(id, panel.target.clone());
+                self.readers.borrow_mut().push(worker);
+            }
             Err(error) => {
                 report::log(THREAD, &format!("reader thread: {error}"));
                 panel.update(ui, State::Lost, None);
@@ -202,6 +271,7 @@ impl Panel {
                     ui.window_shown(panel.window.hide());
                 }
                 ui.device_windows.reap(false);
+                ui.device_windows.paint_empty(&ui);
             }
         });
     }
