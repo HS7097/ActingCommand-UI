@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use acui_source::workbench::takeover::Takeover;
 use acui_source::workbench::{
     ActivityFact, ActivityKind, FenceFact, InstanceExplain, InstanceLive, Obstacle,
     CONSOLE_PAUSE_ACCOUNT,
@@ -28,6 +29,7 @@ use crate::ledger::resume::{lifter, Lifter, ResumeElsewhere};
 
 pub struct CardView {
     pub alias: String,
+    pub takeover: Option<Takeover>,
     /// Absent when the host runs without policy inputs, and for an account no
     /// Runtime answers about.
     pub game: Option<String>,
@@ -787,6 +789,7 @@ fn pause_did_not_take(said: &AccountSaid) -> bool {
 pub fn down_view(alias: &str, down: Down, selected: bool, account: AccountView) -> CardView {
     CardView {
         alias: alias.to_owned(),
+        takeover: None,
         game: None,
         server: None,
         band: Band::Offline,
@@ -812,6 +815,7 @@ pub fn card_view(
     let (band, main, notes) = said(instance, global, schedule, elsewhere);
     CardView {
         alias: instance.alias.clone(),
+        takeover: instance.takeover,
         game: instance.game_id.clone(),
         server: server.map(str::to_owned),
         band,

@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 
 use acui_source::workbench::lift::{self as pause_lift, HeldTasks};
 use acui_source::workbench::pack::{self, PackState, PackStates};
+use acui_source::workbench::takeover::Takeover;
 use acui_source::workbench::{
     ActivityKind, DispatchStage, InstanceLive, RecordNotes, TaskRow, TasksEntry, TasksRead,
 };
@@ -89,6 +90,7 @@ pub enum Unreadable {
 
 /// One answer's list.
 pub struct TaskList {
+    pub takeover: Option<Takeover>,
     /// The account's pause or fence, as its card says it: none of its tasks starts meanwhile.
     pub held: Option<Line>,
     /// When the evaluation the rows are of ran, in unix ms.
@@ -345,6 +347,7 @@ pub fn view(listing: Listing<'_>) -> TasksView {
         SwitchesNow::Read { .. } => SwitchesNote::Read,
     };
     TasksView::Listed(TaskList {
+        takeover: listing.instance.takeover,
         held: listing.held,
         evaluated_at,
         names_unreadable: listing.names_unreadable,

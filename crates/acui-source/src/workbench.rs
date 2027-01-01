@@ -164,6 +164,7 @@ pub mod rest_gap;
 pub mod rest_member;
 pub mod rules;
 pub mod stop;
+pub mod takeover;
 
 /// The reason this console's "pause all" gives, a free name of the pause, no outcome
 /// code. A pause of this reason is one a person pressed here, so lifting it asks for
@@ -199,15 +200,9 @@ pub use actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON;
 /// here. Another tool's pause in who lifts it and where; only the words for it are its own.
 pub const INSTANCE_DEVICE_CHANGED_PAUSE_REASON: &str = "instance.device_changed";
 
-/// The reason of the Runtime's own pause of an application whose realtime takeover was handed
-/// over with its battle still on (Runtime 0.12.196, `runtime-client` 44; 51426808
-/// `crates/actingcommand-contract/src/runtime/realtime.rs:64-68`,
-/// `contracts/scheduling-pause.md:1277-1319`): the takeover's holds on every application of its
-/// device are replaced by it, stage `released` and mode `stand`, until the battle is seen over or
-/// a deadline, `scheduling.realtime.run_out_within_ms` from the hand-over (20 minutes by default,
-/// `distribution/windows/actingd.defaults.json:429-433`). A person's resume lifts it. Its deadline
-/// is answered on no connection bound to `ui` (contract `runtime.rs:2677-2681`), so the console
-/// says none. Only the words for it are its own.
+/// A pause after hand-back can also cover companion applications. A reason
+/// alone does not establish it: see the opt-in deadline read in [`takeover`]
+/// and Runtime 676d868a, `contracts/scheduling-pause.md:1033-1056,1310-1335`.
 pub use actingcommand_contract::TAKEOVER_RUNNING_OUT_PAUSE_REASON;
 
 /// Whether `reason` is a name the Runtime takes as a pause's reason, by the contract's own
@@ -346,6 +341,7 @@ pub struct ReadLane {
     /// owner epoch: the manifest beside the Runtime's programs declares `runtime-client` 25 or
     /// later, and the Runtime of that epoch did not say it has no such member.
     pending_move: Option<(String, bool)>,
+    expiry: takeover::ExpiryRead,
     /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
     /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
     config_revision: Option<(String, u64)>,
@@ -408,6 +404,7 @@ impl ReadLane {
             needs_book: goal_records::NeedsBook::default(),
             fact_prefixes: None,
             pending_move: None,
+            expiry: takeover::ExpiryRead::default(),
             config_revision: None,
             rest_build: None,
             paused_tasks: crate::reads_45::Reads45::default(),
@@ -416,25 +413,49 @@ impl ReadLane {
     }
 
     /// One `Status`. See [`LiveRead`] for how a failure is told apart.
-    pub fn read_live(&mut self) -> LiveRead {
+    pub fn read_live(&mut self, rooted: bool, warn: &mut dyn FnMut(&str)) -> LiveRead {
         let client = match self.connection() {
             Ok(client) => client,
             Err(not) => return live_failure(not),
         };
         let info = client.runtime_info();
-        let (pid, epoch) = (info.pid(), code(&info.owner_epoch()));
+        let owner = info.owner_epoch();
+        let (pid, epoch) = (info.pid(), code(&owner));
         let asks = self.asks_pending_move(&epoch);
+        let expiry = self.expiry.asks(&client, rooted, warn);
         let started = Instant::now();
-        let read = if asks { client.status_with_pending_move() } else { client.status() };
+        let read = if expiry {
+            client.status_with_pause_expiry(asks)
+        } else if asks {
+            client.status_with_pending_move()
+        } else {
+            client.status()
+        };
         match read {
-            Ok(status) => LiveRead::Read(Box::new(live_snapshot(pid, epoch, &status, started))),
+            Ok(status) if expiry && status.owner_epoch() != owner => {
+                self.client = None;
+                self.expiry.lost();
+                LiveRead::Trouble(crate::RebuildFailed::OwnerEpochChanged.into_failure())
+            }
+            Ok(status) => LiveRead::Read(Box::new(live_snapshot(
+                pid, epoch, &status, started, expiry.then_some(owner),
+            ))),
+            // Do not replay the combined request or treat its failure as a read
+            // without a deadline. Only a later scheduled read may use the old path.
+            Err(error) if expiry => {
+                if pack::view_unsupported(&error).is_some() {
+                    self.expiry.unsupported(&client);
+                }
+                warn(&format!("Status with pause deadlines failed: {}", error.code().spelling()));
+                live_failure(NoConnection::Failed(self.settled(error)))
+            }
             // A Runtime that has no such member after all (runtime-client `client.rs` 1193-1206
             // at 04b2c8ce): not asked again in its epoch, and read now without, on a new
             // connection when it ended this one.
             Err(error) if asks && pack::view_unsupported(&error).is_some() => {
                 self.settled(error);
                 self.pending_move = Some((epoch, false));
-                self.read_live()
+                self.read_live(false, warn)
             }
             Err(error) => live_failure(NoConnection::Failed(self.settled(error))),
         }
@@ -878,6 +899,7 @@ impl ReadLane {
     fn settled(&mut self, error: RuntimeClientError) -> RuntimeClientError {
         if error.is_fatal() {
             self.client = None;
+            self.expiry.lost();
         }
         error
     }
@@ -2854,6 +2876,8 @@ pub struct InstanceLive {
     /// Absent when the host runs without policy inputs.
     pub game_id: Option<String>,
     pub pause: Option<PauseFact>,
+    /// Read-only evidence tied to this exact Status row, never a resume target.
+    pub takeover: Option<takeover::Takeover>,
     pub fence: Option<FenceFact>,
     /// The instance's recovery ladder holds instead of climbing.
     pub ladder_busy: bool,
@@ -4108,6 +4132,7 @@ fn servers_by_alias(read: &BTreeMap<String, Option<String>>) -> BTreeMap<String,
 
 fn live_snapshot(
     pid: u32, epoch: String, status: &RuntimeControlPlaneStatus, started: Instant,
+    requested_owner: Option<OwnerEpoch>,
 ) -> LiveSnapshot {
     let owner_epoch = status.owner_epoch();
     LiveSnapshot {
@@ -4116,16 +4141,16 @@ fn live_snapshot(
         epoch,
         global_pause: status.scheduling_pause().map(|pause| global_pause_fact(pause, owner_epoch)),
         host: status.emulator_host().map(crate::host_desk::host_desk),
-        instances: status
-            .instances()
-            .iter()
-            .map(|instance| instance_live(instance, owner_epoch))
+        instances: takeover::instances(status, requested_owner)
+            .map(|(instance, hold)| instance_live(instance, owner_epoch, hold))
             .collect(),
         ledger_head: status.source().map(|source| source.ledger_committed_head),
     }
 }
 
-fn instance_live(instance: &RuntimeInstanceStatus, owner_epoch: OwnerEpoch) -> InstanceLive {
+fn instance_live(
+    instance: &RuntimeInstanceStatus, owner_epoch: OwnerEpoch, takeover: Option<takeover::Takeover>,
+) -> InstanceLive {
     let alias = instance.instance_alias();
     let (emulator_on, emulator_off) = match instance.emulator_state() {
         EmulatorRunningState::On { observed_at_unix_ms } => (Some(observed_at_unix_ms), None),
@@ -4139,6 +4164,7 @@ fn instance_live(instance: &RuntimeInstanceStatus, owner_epoch: OwnerEpoch) -> I
         key: InstanceKey(instance.instance_id()),
         game_id: instance.game_id().map(str::to_owned),
         pause: instance.pause().map(|pause| instance_pause_fact(alias, pause, owner_epoch)),
+        takeover,
         fence: instance.resource_fence().map(|fence| FenceFact {
             cause: fence.cause.as_str().to_owned(),
             awaiting_person: fence.awaiting_person,

@@ -48,7 +48,9 @@
 
 ## Interface compatibility
 
-[Build dependencies](Cargo.toml) pin [Runtime f099952d](https://github.com/HS7097/ActingCommand-Runtime/commit/f099952d7d7c93f0cc8cb0e6c032edffaf75511c). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .95. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+[Build dependencies](Cargo.toml) pin [Runtime 676d868a](https://github.com/HS7097/ActingCommand-Runtime/commit/676d868aca228eb12b1a1f5f7efbafc3f4927b80). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .95. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+
+With [client revision 49](https://github.com/HS7097/ActingCommand-Runtime/blob/676d868aca228eb12b1a1f5f7efbafc3f4927b80/contracts/scheduling-pause.md#L1033-L1056) on the connected Runtime, the console can show the time left on a takeover and distinguish a battle finishing after hand-back. Reaching a deadline does not confirm that scheduling resumed. A pause reason alone does not identify a takeover.
 
 **Device windows in this source build.** Click the picture in Live View to open a resizable window for that device. [Viewing](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L24-L60) requires Runtime client revision 47 or later and a running emulator or bound Android phone. It does not pause tasks. Selecting another app in the console leaves the window on its original device.
 

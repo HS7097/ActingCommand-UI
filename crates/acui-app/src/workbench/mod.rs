@@ -249,6 +249,7 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
     let spawned = |lane: Lane| {
         let root = launcher.state_root.clone();
         let shared = Shared {
+            rooted: launcher.root.is_some() && launcher.root == launcher.checked_root,
             shown: Arc::clone(&shown),
             tasks_for: Arc::clone(&tasks_for),
             panel_for: Arc::clone(&panel_for),
@@ -509,6 +510,9 @@ pub fn wrote(ui: &Ui) {
     if let Some(reading) = ui.reading.borrow().as_ref() {
         reading.write_gen.fetch_add(1, Ordering::SeqCst);
     }
+    if ui.model.borrow_mut().clear_takeovers() {
+        paint_takeovers(ui);
+    }
     poke(ui, Lane::Live);
     poke(ui, Lane::Slow);
 }
@@ -602,6 +606,17 @@ fn lane_failed(ui: &Ui, lane: Lane, error: String) {
     launcher::paint(ui);
 }
 
+/// Update the countdown from the existing snapshot, without polling the Runtime.
+fn paint_takeovers(ui: &Ui) {
+    paint::cards(ui);
+    if ui.model.borrow().right_tab() == RightTab::Tasks {
+        paint::tasks(ui);
+    }
+    if ui.model.borrow().phones.is_some() {
+        phones::paint(ui);
+    }
+}
+
 /// A minimized workbench reads less (`read`), and the picture and the task list nothing; one
 /// that comes back reads at once. Each second the picture shows, its corner says how old the
 /// frame is.
@@ -614,6 +629,9 @@ fn check_shown() {
     };
     let shown = !window.window().is_minimized();
     let changed = ui.model.borrow_mut().set_shown(shown);
+    if ui.model.borrow_mut().tick_takeovers() {
+        paint_takeovers(&ui);
+    }
     let mut list_fresh = false;
     if changed {
         preview::sync(&ui);

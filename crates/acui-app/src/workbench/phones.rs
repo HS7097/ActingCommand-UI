@@ -8,10 +8,9 @@ use std::sync::Arc;
 
 use acui_rows::format_second;
 use acui_source::phone_devices::{self, Lang, Listing, Phone, Said, System, Target};
-use acui_source::workbench::TAKEOVER_RUNNING_OUT_PAUSE_REASON;
 
 use super::model::{Model, Page};
-use super::paint::{now_ms, sync};
+use super::paint::{now_ms, sync, takeover_text};
 use crate::launcher::spawn_worker;
 use crate::report;
 use crate::strings::{fill, Labels, Language, EN, ZH};
@@ -180,17 +179,14 @@ fn application(
     }
     let live = model.phone_instance(&target.alias, &target.instance_id)
         .filter(|_| model.online_epoch() == Some(target.epoch.as_str()));
+    let takeover = takeover_text(labels, live.and_then(|item| item.takeover));
     let mut states = Vec::new();
     if let Some(item) = live {
         if globally_paused {
             states.push(labels.card_paused_all_short);
         }
-        if let Some(pause) = &item.pause {
-            states.push(if pause.reason == TAKEOVER_RUNNING_OUT_PAUSE_REASON {
-                labels.card_paused_running_out_short
-            } else {
-                labels.card_paused_short
-            });
+        if item.pause.is_some() {
+            states.push(takeover.as_deref().unwrap_or(labels.card_paused_short));
         } else if !globally_paused {
             states.push(labels.phones_scheduled);
         }

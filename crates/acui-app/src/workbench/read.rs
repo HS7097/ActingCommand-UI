@@ -74,10 +74,11 @@ use crate::report;
 
 /// `READS` has one row for each `Read`, in its order: `Tally` counts by it.
 const READ_KINDS: usize = 8;
+pub(super) const STATUS_INTERVAL: Duration = secs(3);
 
 #[rustfmt::skip]
 static READS: [Cadence; READ_KINDS] = [
-    Cadence { read: Read::Status,  lane: Lane::Live, every: Some(Every { shown: secs(3),  minimized: Some(secs(30)), failed: secs(5) }) },
+    Cadence { read: Read::Status,  lane: Lane::Live, every: Some(Every { shown: STATUS_INTERVAL, minimized: Some(secs(30)), failed: secs(5) }) },
     Cadence { read: Read::Explain, lane: Lane::Slow, every: Some(Every { shown: secs(15), minimized: None,           failed: secs(30) }) },
     Cadence { read: Read::Config,  lane: Lane::Slow, every: Some(Every { shown: secs(30), minimized: None,           failed: secs(30) }) },
     // Once for each owner epoch, when the event loop names it.
@@ -399,6 +400,7 @@ impl Due {
 /// What a reading thread is handed: whether the workbench shows, the slots the event loop names
 /// accounts in, the reads' tally and the count of writes landed.
 pub struct Shared {
+    pub rooted: bool,
     pub shown: Arc<AtomicBool>,
     pub tasks_for: TasksFor,
     pub panel_for: PanelFor,
@@ -413,7 +415,7 @@ pub fn spawn(lane: Lane, root: PathBuf, shared: Shared) -> io::Result<Sender<Pok
 }
 
 fn run(lane: Lane, root: PathBuf, commands: &Receiver<Poke>, shared: &Shared) {
-    let Shared { shown, tasks_for, panel_for, tally, write_gen } = shared;
+    let Shared { rooted, shown, tasks_for, panel_for, tally, write_gen } = shared;
     let mut connection = ReadLane::new(root.clone(), lane.io());
     let mut plan: Vec<Due> = READS
         .iter()
@@ -485,7 +487,7 @@ fn run(lane: Lane, root: PathBuf, commands: &Receiver<Poke>, shared: &Shared) {
             let generation = write_gen.load(Ordering::SeqCst);
             let asked = listed_now.as_ref().map(|listed| listed.alias.as_str());
             let landing = match catch_unwind(AssertUnwindSafe(|| {
-                read_on(read, &mut connection, asked, paneled_now.as_ref())
+                read_on(read, &mut connection, asked, paneled_now.as_ref(), *rooted)
             })) {
                 Ok(landing) => landing,
                 Err(panic) => {
@@ -528,9 +530,12 @@ fn read_on(
     connection: &mut ReadLane,
     listed: Option<&str>,
     paneled: Option<&Paneled>,
+    rooted: bool,
 ) -> Landing {
     match read {
-        Read::Status => Landing::Live(connection.read_live()),
+        Read::Status => Landing::Live(connection.read_live(rooted, &mut |why| {
+            report::log(Lane::Live.name(), why);
+        })),
         Read::Explain => Landing::Explain(connection.read_explain()),
         Read::Config => Landing::Config(connection.read_config()),
         Read::Start => Landing::Start(connection.read_start()),
