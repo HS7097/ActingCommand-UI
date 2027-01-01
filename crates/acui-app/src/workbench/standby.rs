@@ -271,7 +271,7 @@ fn landed(seq: u64, read: Result<Result<RowRun<Result<Listed, NotAnswered>>, Not
 
 /// The read `seq` came to `came`: the section shows it, unless another read was asked since or the
 /// section shows another application. The package picked stays while the application may name it;
-/// otherwise the one in use is, when it may name that.
+/// otherwise the configured one may be preselected, except after an unconfirmed submission.
 fn settle(ui: &Ui, seq: u64, came: Came) {
     {
         let mut model = ui.model.borrow_mut();
@@ -290,10 +290,15 @@ fn settle(ui: &Ui, seq: u64, came: Came) {
         if let Some(application) = application {
             let kept = panel.picked.as_deref().is_some_and(|picked| application.package(picked).is_some());
             if !kept {
+                // A reread reports the current value. After a conflict or lost receipt
+                // it must not turn that reading back into a pending user selection.
+                let preset = matches!(&panel.change_came, None | Some(ChangeCame {
+                    run: Ok(Ok(RowRun { answer: ChangeAnswer::Changed(_), .. })), ..
+                }));
                 panel.picked = application
                     .standby_package
                     .clone()
-                    .filter(|current| application.package(current).is_some());
+                    .filter(|current| preset && application.package(current).is_some());
             }
         } else {
             panel.picked = None;

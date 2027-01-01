@@ -42,6 +42,7 @@ use std::time::Duration;
 use acui_host::child::{outcome_text, whole_line, OnHeld, OnTimeout, Spec};
 use acui_host::lab::{self, Answer, INITIATOR_VARIABLE, RESCUE_INITIATOR};
 use acui_rows::outcome::Tongue;
+use actingcommand_contract::{RuntimeReceipt, RuntimeReceiptState};
 use actingcommand_runtime_config::{idle, instance_key};
 use serde_json::Value;
 
@@ -80,6 +81,7 @@ const GUARD_LOOKS_APART: Duration = Duration::from_millis(500);
 const VALUE_INVALID: &str = "config_value_invalid";
 const UNFIT: &str = "standby_package_unfit";
 const VERSION_CONFLICT: &str = "fact_observation_version_conflict";
+const CHANGED: &str = "request_configure_settings_completed";
 
 /// Whether a Runtime whose manifest declares `declared` at most (`None` when it does not read)
 /// offers the rows: [`STANDBY_REVISION`] or later.
@@ -205,7 +207,7 @@ impl Context {
     fn checked(&self, change: &Change, answer: ChangeAnswer) -> ChangeAnswer {
         match answer {
             ChangeAnswer::Changed(ref result) if !self.confirms(change, result) => {
-                ChangeAnswer::Unknown("the receipt did not confirm this app, package and settings version".to_owned())
+                ChangeAnswer::Unknown(format!("{CHANGED}: the receipt did not confirm this app, package and settings version"))
             }
             other => other,
         }
@@ -584,15 +586,22 @@ fn any_value<'a>(outcome: &'a Value, name: &str) -> Option<&'a Value> {
 ///
 /// - Exit 0: the change done, with every member the contract gives (`lab-operations.json:650`),
 ///   each key named as the application's package or idle action, else as written; else not known.
-/// - Exit not 0: `config_value_invalid` with `config_value_problem` `standby_package_unfit`, the rule
-///   the package breaks; `fact_observation_version_conflict`, settings at another version; any other
-///   refusal by its code.
+/// - A matching denial receipt: `config_value_invalid` with `config_value_problem` `standby_package_unfit`,
+///   the rule the package breaks; `fact_observation_version_conflict`, settings at another
+///   version; any other refusal by its code. The Lab can also exit nonzero with a complete
+///   outcome when the reply was lost after sending (`lab-ops/src/core_ops.rs:2213-2229`).
 /// - Anything else: not known.
 pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
     let line = match answered(code, line) {
-        Ok(line) => line,
+        Ok(line) if line["outcome"]["code"] == CHANGED && line["outcome"]["category"] == "success"
+            && line.get("receipt").is_none() => line,
+        Ok(line) => return ChangeAnswer::Unknown(outcome_text(&line["outcome"])),
         Err(NotAnswered::Unknown(why)) => return ChangeAnswer::Unknown(why),
         Err(NotAnswered::Refused { code, outcome, message }) => {
+            if let Err(why) = denial(line, &code) {
+                let detail = message.as_deref().map_or_else(String::new, |text| format!("; {text}"));
+                return ChangeAnswer::Unknown(format!("{outcome}{detail}; {why}"));
+            }
             let top = line.map(|line| &line["outcome"]);
             let value = |name: &str| top.and_then(|top| any_value(top, name));
             let value_text = |name: &str| value(name).and_then(Value::as_str).map(str::to_owned);
@@ -641,6 +650,17 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
         Ok(changed) => ChangeAnswer::Changed(changed),
         Err(why) => ChangeAnswer::Unknown(format!("{why}: {}", outcome_text(&line["outcome"]))),
     }
+}
+
+/// Only the Runtime's denial, not a Lab exit status, establishes that nothing changed.
+fn denial(line: Option<&Value>, code: &str) -> Result<(), String> {
+    let value = line.and_then(|line| line.get("receipt")).ok_or("no denial receipt")?;
+    let receipt: RuntimeReceipt = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+    receipt.validate().map_err(|error| error.to_string())?;
+    if receipt.state() != RuntimeReceiptState::Denied || receipt.result().is_some() || receipt.outcome().code().as_str() != code {
+        return Err("no matching denial".to_owned());
+    }
+    Ok(())
 }
 
 /// Where the Lab is run, once nothing stops it: the root's Lab, after the guards.
@@ -737,10 +757,17 @@ fn run(
     }
     // A settings snapshot can already reflect our own write. Check the owner here;
     // the panel compares the receipt with the version that actually reached it.
-    match owner(state_root) {
-        Ok(now) if now == epoch => {}
-        Ok(_) => return Err(NotRun::NoAnswer { command, why: expired() }),
-        Err(why) => return Err(NotRun::NoAnswer { command, why }),
+    let owner_issue = match owner(state_root) {
+        Ok(now) if now == epoch => None,
+        Ok(_) => Some(expired()),
+        Err(why) => Some(why),
+    };
+    if let Some(mut why) = owner_issue {
+        if let Some(outcome) = line.as_ref().and_then(|line| line.get("outcome")) {
+            let first = outcome_text(outcome);
+            why = Said::new(&first, &first).with_said(&why);
+        }
+        return Err(NotRun::NoAnswer { command, why });
     }
     Ok((command, answer.code, line))
 }
@@ -1081,12 +1108,23 @@ mod tests {
 
     #[test]
     fn a_refusal_says_the_rule_the_package_breaks_a_version_that_moved_or_its_code() {
+        let denied = |code: &str, mut values: Value| {
+            values["runtime_code"] = json!("invalid_request");
+            values["host_halted"] = json!(false);
+            let outcome = envelope(code, "error", values);
+            json!({"outcome": outcome, "receipt": {
+                "schema_version": "actingcommand.runtime.receipt.v2",
+                "request_id": "request_0000000000000001000000000000002a",
+                "correlation_id": "correlation_0000000000000001000000000000002b",
+                "state": "denied", "outcome": outcome
+            }})
+        };
         // sb_l2's refused package, as the Runtime writes it (runtime-host gate_526_standby.rs sb_c2).
-        let unfit = json!({"outcome": envelope("config_value_invalid", "error", json!({
+        let unfit = denied("config_value_invalid", json!({
             "config_key": format!("instance.{ID}.idle.standby_package"),
             "config_value_problem": "standby_package_unfit",
             "standby_problem": "end_page_unlisted", "page_id": "lost", "blocking_package_id": SPENDING
-        })), "receipt": {"state": "denied"}});
+        }));
         match read_change(Some(1), Some(&unfit)) {
             ChangeAnswer::Unfit { problem, page_id, pool_id, blocking_package_id, outcome } => {
                 assert_eq!(problem.as_deref(), Some("end_page_unlisted"));
@@ -1096,18 +1134,26 @@ mod tests {
             other => panic!("unfit: {other:?}"),
         }
         // Another value that does not do is any other refusal.
-        let range = json!({"outcome": envelope("config_value_invalid", "error", json!({"config_value_problem": "out_of_range"}))});
+        let range = denied("config_value_invalid", json!({"config_value_problem": "out_of_range"}));
         assert!(matches!(read_change(Some(1), Some(&range)), ChangeAnswer::Refused { code, .. } if code == "config_value_invalid"));
         // Settings at another version: nothing changed.
-        let moved = json!({"outcome": envelope("fact_observation_version_conflict", "error", json!({"current_version": BIG}))});
+        let moved = denied("fact_observation_version_conflict", json!({"current_version": BIG}));
         assert!(matches!(read_change(Some(1), Some(&moved)), ChangeAnswer::VersionMoved { current: Some(BIG), .. }));
-        // Any other, by its code and its message.
-        let gone = json!({"outcome": envelope("runtime_unavailable", "error", json!({})), "message": "no Runtime"});
-        match read_change(Some(1), Some(&gone)) {
-            ChangeAnswer::Refused { code, message, .. } => {
-                assert_eq!((code.as_str(), message.as_deref()), ("runtime_unavailable", Some("no Runtime")));
-            }
-            other => panic!("refused: {other:?}"),
+        // The client can fail *after* sending. Even a full Lab outcome is not a denial.
+        for code in ["runtime_receipt_read_failed", "runtime_receipt_timeout", "runtime_result_unexpected",
+            "runtime_unavailable", "config_value_invalid", "fact_observation_version_conflict"] {
+            let lost = json!({"outcome": envelope(code, "error", json!({})), "message": "unconfirmed"});
+            assert!(matches!(read_change(Some(1), Some(&lost)), ChangeAnswer::Unknown(why)
+                if why.contains(code) && why.contains("unconfirmed")));
         }
+        let mut failed = unfit.clone();
+        failed["receipt"]["state"] = json!("failed");
+        assert!(matches!(read_change(Some(1), Some(&failed)), ChangeAnswer::Unknown(_)));
+        failed["receipt"] = json!({"state": "denied"});
+        assert!(matches!(read_change(Some(1), Some(&failed)), ChangeAnswer::Unknown(_)));
+        let mut mismatch = moved;
+        mismatch["receipt"] = unfit["receipt"].clone();
+        assert!(matches!(read_change(Some(1), Some(&mismatch)), ChangeAnswer::Unknown(why)
+            if why.contains("fact_observation_version_conflict")));
     }
 }
