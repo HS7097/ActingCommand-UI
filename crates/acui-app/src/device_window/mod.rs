@@ -3,11 +3,13 @@
 //! and of the worker that follows the preview. A dropped connection never reopens on a new owner.
 
 mod reader;
+mod control;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::mpsc::{self, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -35,13 +37,16 @@ pub(crate) struct Windows {
     open: RefCell<BTreeMap<u64, Rc<Panel>>>,
     readers: RefCell<Vec<JoinHandle<()>>>,
     pub close_unconfirmed: Cell<bool>,
+    pub control_unconfirmed: Cell<bool>,
 }
 
 struct Panel {
+    id: u64,
     window: DeviceWindow,
     target: Target,
     closing: Cell<bool>,
-    stop: Sender<()>,
+    stop: Arc<AtomicBool>,
+    control: control::Controls,
     state: RefCell<State>,
     // The identity, size and geometry of exactly what was painted, without a second pixel copy.
     shown: RefCell<Option<LiveFrameRead>>,
@@ -92,28 +97,25 @@ impl Windows {
         };
         let id = self.next.get();
         self.next.set(id + 1);
-        let (stop, receiver) = mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
         let panel = Rc::new(Panel {
+            id,
             window,
             target: target.clone(),
             closing: Cell::new(false),
-            stop,
+            stop: Arc::clone(&stop),
+            control: control::Controls::new(sender),
             state: RefCell::new(State::Opening),
             shown: RefCell::new(None),
         });
         panel.refresh(ui);
+        control::install(&panel);
         let weak = Rc::downgrade(&panel);
         panel.window.window().on_close_requested(move || {
             if let Some(panel) = weak.upgrade() {
-                panel.stop();
+                panel.dismiss(false);
             }
-            // Do not destroy a window while its close callback is running.
-            Timer::single_shot(Duration::ZERO, move || {
-                if let Some(ui) = ui::current() {
-                    ui.device_windows.open.borrow_mut().remove(&id);
-                    ui.device_windows.reap(false);
-                }
-            });
             CloseRequestResponse::HideWindow
         });
         if let Err(error) = panel.window.show() {
@@ -125,7 +127,7 @@ impl Windows {
         self.reap(false);
         let root = launcher.state_root.clone();
         let start = thread::Builder::new().name(THREAD.to_owned())
-            .spawn(move || reader::run(id, root, target, receiver));
+            .spawn(move || reader::run(id, root, target, receiver, stop));
         match start {
             Ok(worker) => self.readers.borrow_mut().push(worker),
             Err(error) => {
@@ -163,14 +165,28 @@ impl Windows {
 }
 
 impl Panel {
+    /// When held, returning the device also withdraws the window's stream demand.
+    /// Stop input synchronously, then leave the callback before hiding or dropping a window.
+    fn dismiss(&self, hide: bool) {
+        self.stop();
+        let id = self.id;
+        Timer::single_shot(Duration::ZERO, move || {
+            if let Some(ui) = ui::current() {
+                let removed = ui.device_windows.open.borrow_mut().remove(&id);
+                if let Some(panel) = removed.filter(|_| hide) {
+                    ui.window_shown(panel.window.hide());
+                }
+                ui.device_windows.reap(false);
+            }
+        });
+    }
+
     fn stop(&self) {
         if self.closing.replace(true) {
             return;
         }
-        // A disconnected receiver has already left its loop and released the view.
-        if self.stop.send(()).is_err() {
-            report::log_quiet(THREAD, "video reader already ended");
-        }
+        self.stop.store(true, Ordering::Release);
+        self.control.close(&self.window);
     }
 
     fn refresh(&self, ui: &Ui) {
@@ -196,7 +212,7 @@ impl Panel {
         let (message, error) = match &*state {
             State::Opening => (labels.device_wait.to_owned(), false),
             State::Waiting => (labels.device_delayed.to_owned(), true),
-            State::Video => (labels.device_live.to_owned(), false),
+            State::Video => (self.video_hint(labels).to_owned(), false),
             State::Stale => (labels.device_stale.to_owned(), true),
             State::Paused(pause) => (match pause {
                 LivePause::HostBusy => labels.live_pause_host_busy,
@@ -208,7 +224,9 @@ impl Panel {
             State::Failed(why) => (open_error(labels, why), true),
             State::Lost => (labels.device_lost.to_owned(), true),
         };
-        window.set_mode_text(labels.device_watch.into());
+        if self.paint_control(labels) {
+            return;
+        }
         window.set_status_error(error);
         let visible = *state == State::Video;
         window.set_status_text(if visible { message.as_str() } else { "" }.into());
@@ -217,7 +235,13 @@ impl Panel {
     }
 
     fn update(&self, ui: &Ui, state: State, picture: Option<Picture>) {
-        if self.closing.get() {
+        if self.closing.get() || matches!(*self.state.borrow(), State::Lost | State::Failed(_)) {
+            return;
+        }
+        if matches!(state, State::Lost | State::Failed(_)) {
+            self.control.end();
+        } else if self.control.held() {
+            // A video callback already queued as the grant arrived is not its input frame.
             return;
         }
         if let Some(Picture { frame, pixels }) = picture {
@@ -243,7 +267,7 @@ fn open_error(labels: &Labels, why: &NotOpened) -> String {
         NotOpened::Surface(_) => labels.live_down_surface.to_owned(),
         NotOpened::Refused(failure) => match failure.runtime_code.as_deref().unwrap_or(failure.code) {
             "live_view_streams_exhausted" => labels.live_down_exhausted.to_owned(),
-            "live_view_unsupported" => labels.live_down_unsupported.to_owned(),
+            "live_view_unsupported" => labels.device_window_unsupported.to_owned(),
             code => fill(labels.live_down_refused, &[code]),
         },
     }

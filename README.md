@@ -52,6 +52,8 @@
 
 **Device windows in this source build.** Click the picture in Live View to open a resizable window for that device. [Viewing](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L24-L60) requires Runtime client revision 47 or later and a running emulator or bound Android phone. It does not pause tasks. Selecting another app in the console leaves the window on its original device.
 
+Device windows start in **View only**. With [client revision 48](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L63-L112), select **Take control** and wait for a grant. On a supported MuMu or Android setup, click, press and hold, or drag once on the [fresh capture](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L131-L155). The window refreshes the capture after a confirmed action. If the result is uncertain, check the device and ledger before acting again. **Release and close** returns only this window's control.
+
 | Interface | [UI .95](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/component-interfaces.json) | [Runtime .198](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.198/distribution/windows/component-interfaces.json) | [Runtime .202](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.202/distribution/windows/component-interfaces.json) | Check |
 |---|---|---|---|---|
 | `actingd-config` | 5–78 | 5–77 | 5–78 | Ranges overlap |

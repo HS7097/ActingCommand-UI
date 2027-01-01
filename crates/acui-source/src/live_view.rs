@@ -13,7 +13,8 @@
 //! window reads those two records (`workbench::live_view_record`). The pixels never come through
 //! the door: the open names a shared memory surface the Runtime writes and this side maps
 //! read-only ([`LiveView`], Windows only, as the surface's crate is), the newest frame copied whole
-//! under the slot's seqlock or not at all. Nothing here writes, records, or touches a file.
+//! under the slot's seqlock or not at all. A separate, explicit window takeover (revision 48)
+//! is the only path to input. It consumes one fresh capture per gesture, never a video picture.
 //!
 //! What follows a view is the caller's: its pace, and what it does with a frame or a status. What
 //! this file decides, as plain functions the tests pin, is what a view's words mean to the
@@ -25,7 +26,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use acui_rows::{EventActor, EventSource};
-pub use actingcommand_contract::CaptureFrameTransform;
+pub use actingcommand_contract::{CaptureFrameTransform, CaptureRotation};
 use actingcommand_contract::{
     InstanceId, LiveViewEdge, LiveViewFpsCapReason, LiveViewRequest, LiveViewSource,
 };
@@ -40,6 +41,8 @@ pub const LIVE_VIEW_REVISION: u64 = 34;
 /// The first revision that knows `window_for` (Runtime `contracts/live-view.md`, "Read-only
 /// video windows"). An older Runtime drops the connection on that member.
 pub const WINDOW_REVISION: u64 = 47;
+/// The first revision with the separate `LiveViewControl` instruction.
+pub const CONTROL_REVISION: u64 = 48;
 /// The view's connection's io timeout and connect bound: one request and its receipt.
 pub const LIVE_VIEW_IO: Duration = Duration::from_secs(10);
 /// The pictures' longest edge, the most the contract allows of the scaled tier
@@ -62,17 +65,32 @@ pub const REOPEN_MOST: usize = 3;
 /// The view the console asks for: pictures of at most `MAX_EDGE` on their longest edge, at most
 /// `MAX_FPS` a second, leased `TTL_MS`.
 pub fn request() -> LiveViewRequest {
-    request_for(None)
-}
-
-/// Ordinary previews must omit `window_for` on the wire, even on a Runtime that knows it.
-fn request_for(window_for: Option<InstanceId>) -> LiveViewRequest {
     LiveViewRequest {
         edge: LiveViewEdge::Scaled { max_edge: MAX_EDGE },
         max_fps: MAX_FPS,
         ttl_ms: TTL_MS,
-        window_for,
+        window_for: None,
     }
+}
+
+/// Only a control-capable window needs time for the first emulator identity
+/// check (up to 22 s). The grant and the input frame keep separate deadlines.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn window_request(
+    instance: InstanceId,
+    revision: Result<u64, String>,
+) -> Result<(LiveViewRequest, bool), NotOpened> {
+    let revision = revision.map_err(NotOpened::RevisionUnread)?;
+    if revision < WINDOW_REVISION {
+        return Err(NotOpened::RuntimeTooOld(revision));
+    }
+    let control = revision >= CONTROL_REVISION;
+    let mut view = request();
+    view.window_for = Some(instance);
+    if control {
+        view.ttl_ms = actingcommand_contract::MAX_LIVE_VIEW_TTL_MS;
+    }
+    Ok((view, control))
 }
 
 /// Where a view's frames come from as it opened.
@@ -222,8 +240,12 @@ pub struct LiveFrameRead {
     pub device_height: u32,
     /// The logical display in the frame's geometry, in display pixels, when reported.
     pub logical_display: Option<(u32, u32)>,
+    /// The frame's own rotation, if reported. No orientation is inferred from the image size.
+    pub rotation: Option<CaptureRotation>,
     /// How the captured frame sits on that display. Missing is not identity.
     pub transform: Option<CaptureFrameTransform>,
+    /// The ledger identity, for linking a capture. The right to use it stays in the view.
+    pub frame_id: Option<String>,
     /// The application whose session took the frame, when the surface names it: any
     /// application of the device may have.
     pub session_alias: Option<String>,
@@ -233,6 +255,46 @@ pub struct LiveFrameRead {
     /// out of the slot's bytes 404 to 439 (all zero for none: a frame no run took, a stream's, one
     /// of a Runtime before 0.12.198). Read only of a Runtime whose manifest declares 45.
     pub run_id: Option<String>,
+}
+
+/// What the Runtime proved for this grant, not a guess from the video source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    pub tap: bool,
+    pub long_tap: bool,
+    pub swipe: bool,
+    pub back: bool,
+}
+
+/// The queue and the device grant have their own deadlines. Renewing the view extends neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlState {
+    Waiting { expires_at_unix_ms: u64 },
+    Held { expires_at_unix_ms: u64, capabilities: Capabilities },
+}
+
+/// A capture verified against the refresh receipt. Its deadline is for this one frame.
+pub struct ControlFrame {
+    pub frame: LiveFrameRead,
+    pub expires_at_unix_ms: u64,
+}
+
+/// Coordinates in the refreshed RGBA picture, after undoing the window's fit and padding.
+/// Only the Runtime maps these pixels to the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    Tap { x: u32, y: u32 },
+    LongTap { x: u32, y: u32, duration_ms: u64 },
+    Swipe { from_x: u32, from_y: u32, to_x: u32, to_y: u32, duration_ms: u64 },
+    Back,
+}
+
+/// An unknown result locks the window against further input. Never replay the operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlError {
+    pub unknown: bool,
+    pub code: String,
+    pub detail: String,
 }
 
 /// Runtime 0.12.198: of a view's state as its surface says it, what the console takes of the Runtime
@@ -286,12 +348,12 @@ impl NotOpened {
 
 /// Whether the Runtime may be asked for a view, by its declared `runtime-client` revision.
 pub fn runtime_takes_views() -> Result<(), NotOpened> {
-    require_revision(LIVE_VIEW_REVISION)
+    require_revision(LIVE_VIEW_REVISION).map(|_| ())
 }
 
-fn require_revision(minimum: u64) -> Result<(), NotOpened> {
+fn require_revision(minimum: u64) -> Result<u64, NotOpened> {
     match runtime_client_revision() {
-        Ok(revision) if revision >= minimum => Ok(()),
+        Ok(revision) if revision >= minimum => Ok(revision),
         Ok(revision) => Err(NotOpened::RuntimeTooOld(revision)),
         Err(why) => Err(NotOpened::RevisionUnread(why)),
     }

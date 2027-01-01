@@ -16,6 +16,8 @@
 pub mod agent_harness;
 /// The developer declaration: the settings file's `developer` key, a gate with no words.
 pub mod developer;
+/// A pointer gesture on the image of a device window, in surface pixels.
+pub mod window_gesture;
 /// A device row's "resume the whole instance" (#524 509x): its members one after another, and the
 /// lines of those it did not resume, with no words of its own.
 pub mod device_resume;

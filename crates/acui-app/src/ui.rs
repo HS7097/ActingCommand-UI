@@ -846,6 +846,9 @@ impl Ui {
             if self.device_windows.close_unconfirmed.get() {
                 own.push(labels.device_close_unknown.to_owned());
             }
+            if self.device_windows.control_unconfirmed.get() {
+                own.push(labels.device_control_unknown.to_owned());
+            }
             if self.close_refused.get() {
                 own.push(labels.close_unlock_busy.to_owned());
             }

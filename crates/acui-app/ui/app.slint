@@ -2750,21 +2750,69 @@ export component DeviceWindow inherits Window {
     in property <string> caption;
     in property <string> application;
     in property <string> mode-text;
+    in property <string> source-text;
+    in property <string> remaining-text;
     in property <string> status-text;
     in property <bool> status-error;
+    in property <string> result-text;
+    in property <bool> result-error;
+    in property <string> switch-text;
+    in property <bool> switch-enabled;
+    in property <string> refresh-text;
+    in property <bool> refresh-enabled;
+    in property <string> back-text;
+    in property <bool> back-visible;
+    in property <bool> controlled;
+    in property <bool> input-enabled;
+    in property <bool> touch-enabled: true;
     in property <image> frame;
     in property <bool> frame-ready;
     in property <string> empty-text;
+    callback refresh-frame();
+    callback switch-control();
+    callback go-back();
+    // Coordinates in the displayed image, and its width and height, in logical pixels.
+    callback press-began(float, float, float, float);
+    callback press-ended(float, float, float, float);
+    callback press-cancelled();
+    callback capture-hidden();
+
     title: root.caption;
     icon: @image-url("../assets/acui-256.png");
     preferred-width: 1080px;
     preferred-height: 516px;
     min-width: 500px;
-    min-height: 320px;
+    min-height: 320px * Scale.factor;
     default-font-size: Scale.body-font;
     background: Look.page;
 
     property <bool> showing: root.frame-ready && root.frame.width > 0 && root.frame.height > 0;
+    // A visible picture alone never grants input. Back also consumes one refreshed frame
+    // but may be available on a device without a supported pointer gesture.
+    property <bool> can-act: root.showing && root.controlled && root.input-enabled && !root.minimized;
+    property <bool> can-touch: root.can-act && root.touch-enabled;
+    property <bool> pressing;
+    property <int> finger;
+    function cancel-press() {
+        if (root.pressing) {
+            root.pressing = false;
+            root.press-cancelled();
+        }
+    }
+    changed can-touch => {
+        if (!root.can-touch) { root.cancel-press(); }
+    }
+    // Restoring the window cannot re-arm its old capture or a refresh in flight.
+    changed minimized => {
+        if (root.minimized) {
+            root.cancel-press();
+            root.capture-hidden();
+        }
+    }
+    changed result-text => {
+        if (root.result-text != "") { details.viewport-y = 0px; }
+    }
+
     WindowChrome {
         title: root.title;
         HorizontalLayout {
@@ -2776,18 +2824,59 @@ export component DeviceWindow inherits Window {
                 clip: true;
                 property <float> fit: min(self.width / 1px / max(root.frame.width, 1),
                                           self.height / 1px / max(root.frame.height, 1));
+                // The gesture and image share a single fitted rectangle. Mouse coordinates
+                // are already relative to it and use the same logical units at any DPI.
                 screen := Rectangle {
                     width: root.frame.width * stage.fit * 1px;
                     height: root.frame.height * stage.fit * 1px;
                     x: (stage.width - self.width) / 2;
                     y: (stage.height - self.height) / 2;
+                    changed width => { root.cancel-press(); }
+                    changed height => { root.cancel-press(); }
+                    changed x => { root.cancel-press(); }
+                    changed y => { root.cancel-press(); }
                     if root.showing: Image {
                         source: root.frame;
                         width: screen.width;
                         height: screen.height;
                         image-fit: fill;
                         accessible-role: image;
-                        accessible-label: root.application;
+                        accessible-label: root.application + " " + root.source-text;
+                    }
+                    screen-focus := FocusScope {
+                        focus-on-tab-navigation: false;
+                        focus-on-click: false;
+                        focus-lost => { root.cancel-press(); }
+                    }
+                    TouchArea {
+                        enabled: root.can-touch;
+                        mouse-cursor: crosshair;
+                        property <bool> inside: self.mouse-x >= 0px && self.mouse-x < self.width
+                            && self.mouse-y >= 0px && self.mouse-y < self.height;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.cancel || !self.enabled || !self.inside
+                                || (root.pressing && event.touch-finger-id != root.finger)) {
+                                root.cancel-press();
+                            } else if (event.kind == PointerEventKind.down) {
+                                if (event.button == PointerEventButton.left && !root.pressing) {
+                                    screen-focus.focus();
+                                    root.finger = event.touch-finger-id;
+                                    root.pressing = true;
+                                    root.press-began(self.mouse-x / 1px, self.mouse-y / 1px,
+                                                     self.width / 1px, self.height / 1px);
+                                } else {
+                                    root.cancel-press();
+                                }
+                            } else if (root.pressing && event.kind == PointerEventKind.up) {
+                                if (event.button == PointerEventButton.left && screen-focus.has-focus) {
+                                    root.pressing = false;
+                                    root.press-ended(self.mouse-x / 1px, self.mouse-y / 1px,
+                                                     self.width / 1px, self.height / 1px);
+                                } else {
+                                    root.cancel-press();
+                                }
+                            }
+                        }
                     }
                 }
                 if !root.showing: Text {
@@ -2803,38 +2892,83 @@ export component DeviceWindow inherits Window {
                 }
             }
             Card {
-                width: 176px * Scale.factor;
+                width: 192px * Scale.factor;
                 VerticalLayout {
                     padding: Look.pad;
-                    spacing: 10px;
-                    CardTitle {
-                        text: root.application;
-                        min-width: 0px;
-                        overflow: elide;
-                        vertical-stretch: 0;
-                    }
+                    spacing: Look.gap;
                     HorizontalLayout {
                         spacing: 6px;
                         vertical-stretch: 0;
                         StatusDot {
-                            tone: root.status-error ? StatusTone.fault : StatusTone.held;
+                            tone: root.status-error || root.result-error ? StatusTone.fault
+                                : root.controlled ? StatusTone.attention : StatusTone.held;
                         }
-                        Text {
+                        CardTitle {
                             text: root.mode-text;
-                            color: Look.text;
-                            font-weight: 600;
                             horizontal-stretch: 1;
                             wrap: word-wrap;
                             min-height: self.preferred-height;
                         }
                     }
+                    if root.source-text != "": Notice {
+                        text: root.source-text;
+                        color: Look.text;
+                    }
+                    if root.remaining-text != "": Notice {
+                        text: root.remaining-text;
+                        font-weight: 600;
+                    }
                     Rectangle { height: 1px; background: Look.card-border; }
+                    // Returning a grant or cancelling a wait must remain possible without
+                    // a usable frame, including after a refresh or input failure.
+                    if root.switch-text != "": SkinButton {
+                        text: root.switch-text;
+                        enabled: root.switch-enabled;
+                        vertical-stretch: 0;
+                        clicked => {
+                            root.cancel-press();
+                            root.switch-control();
+                        }
+                    }
+                    if root.controlled && root.refresh-text != "": SkinButton {
+                        text: root.refresh-text;
+                        enabled: root.refresh-enabled;
+                        vertical-stretch: 0;
+                        clicked => {
+                            root.cancel-press();
+                            root.refresh-frame();
+                        }
+                    }
+                    if root.controlled && root.back-visible: SkinButton {
+                        text: root.back-text;
+                        enabled: root.can-act;
+                        vertical-stretch: 0;
+                        clicked => {
+                            root.cancel-press();
+                            root.go-back();
+                        }
+                    }
                     // Further tools belong here, outside the image and its input surface.
-                    ScrollView {
+                    // Long names and diagnostics scroll, not the mode or its controls.
+                    details := ScrollView {
                         viewport-width: self.visible-width;
                         vertical-stretch: 1;
                         VerticalLayout {
-                            Notice { text: root.status-text; failed: root.status-error; }
+                            spacing: Look.gap;
+                            padding-right: 8px;
+                            if root.result-text != "": Notice {
+                                text: root.result-text;
+                                failed: root.result-error;
+                            }
+                            Notice {
+                                text: root.application;
+                                color: Look.text;
+                                font-weight: 600;
+                            }
+                            if root.status-text != "": Notice {
+                                text: root.status-text;
+                                failed: root.status-error;
+                            }
                             Rectangle { vertical-stretch: 1; }
                         }
                     }

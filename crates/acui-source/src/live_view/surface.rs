@@ -10,19 +10,22 @@ use acui_rows::code;
 use acui_rows::outcome::CONSOLE_RUNTIME_OWNER_CHANGED;
 use actingcommand_contract::LiveViewRequest;
 use actingcommand_live_view_surface::{
-    EndWord, FpsCapReason, FrameRead, FrameSource, HeaderRead, PauseWord, SurfaceName,
+    EndWord, FpsCapReason, FrameRead, FrameSource, HeaderRead, LiveFrame, PauseWord, SurfaceName,
     SurfaceReader, ViewState, ViewStatus,
 };
 use actingcommand_runtime_client::RuntimeClient;
 
 use super::{
-    connect, request, request_for, runtime_takes_views, state_read, Beat,
+    connect, request, runtime_takes_views, state_read, window_request, Beat,
     CapReason, HeartbeatWatch, LeaseClock, LiveEnd, LiveFrameRead, LivePause, LiveSource,
-    LiveState, LiveStatus, NotOpened, Opened, TTL_MS, WINDOW_REVISION,
+    LiveState, LiveStatus, NotOpened, Opened,
 };
 use crate::reads_45::Reads45;
 use crate::workbench::InstanceKey;
 use crate::{runtime_client_revision, ClientFailure};
+
+mod control;
+use control::Window;
 
 /// One view the console opened and follows: dropped, its connection closes and the Runtime ends
 /// the view (`connection_closed`); [`LiveView::close`] ends it first.
@@ -36,8 +39,10 @@ pub struct LiveView {
     /// Runtime 0.12.198: the Runtime of this view's owner epoch declares `runtime-client` 45, so
     /// the run a frame is of and the deadline of the run the view follows are read.
     reads_45: bool,
-    /// A separate video window accepts only stream pictures, never a capture of a run.
+    /// Only stream pictures go through the video path of a separate window.
     video_only: bool,
+    /// Present only for a window opened on a Runtime that advertises control.
+    control: Option<Window>,
 }
 
 /// What one beat of a view found.
@@ -64,11 +69,11 @@ impl LiveView {
         let client = connect(root)?;
         let epoch = code(&client.runtime_info().owner_epoch());
         let reads_45 = reads_45.asks(&epoch, runtime_client_revision);
-        Self::open_on(client, alias, request(), now, reads_45)
+        Self::open_on(client, alias, request(), now, reads_45, None)
     }
 
-    /// A read-only video window on a fresh connection, bound to the application selected
-    /// in Status. Never follow an alias into a new Runtime or downgrade to a plain preview.
+    /// A video window starts in watch mode on a fresh connection, bound to the application
+    /// selected in Status. If the window closed during verification, request no video.
     pub fn open_window(
         root: &Path,
         alias: &str,
@@ -80,16 +85,17 @@ impl LiveView {
         if epoch.is_empty() || code(&client.runtime_info().owner_epoch()) != epoch {
             return Err(NotOpened::NoConnection(CONSOLE_RUNTIME_OWNER_CHANGED.to_owned()));
         }
-        let build = crate::connected_build::ConnectedBuild::verify(&client, None)
-            .map_err(NotOpened::RevisionUnread)?;
-        if build.client < WINDOW_REVISION {
-            return Err(NotOpened::RuntimeTooOld(build.client));
-        }
+        // A legacy state root can point somewhere other than the configured
+        // executable. Never probe that Runtime with a newer window request.
+        let id = key.instance_id();
+        let revision = crate::connected_build::ConnectedBuild::verify(&client, None)
+            .map(|build| build.client);
+        let (request, supports_control) = window_request(id, revision)?;
+        let control = supports_control.then(|| Window::new(alias, id));
         if !still_open() {
             return Ok(None);
         }
-        Self::open_on(client, alias, request_for(Some(key.instance_id())), Instant::now(), true)
-            .map(Some)
+        Self::open_on(client, alias, request, Instant::now(), true, control).map(Some)
     }
 
     fn open_on(
@@ -98,6 +104,7 @@ impl LiveView {
         request: LiveViewRequest,
         now: Instant,
         reads_45: bool,
+        control: Option<Window>,
     ) -> Result<Self, NotOpened> {
         let opened = client
             .open_live_view(alias, request)
@@ -130,11 +137,12 @@ impl LiveView {
             client,
             reader,
             opened,
-            lease: LeaseClock::new(TTL_MS, now),
+            lease: LeaseClock::new(request.ttl_ms, now),
             heartbeat: HeartbeatWatch::new(now),
             shown: None,
             reads_45,
             video_only,
+            control,
         })
     }
 
@@ -164,37 +172,31 @@ impl LiveView {
         };
         let mut status =
             status_of(&header.status, header.frames_delivered, header.frames_dropped);
+        status.state = state_read(status.state, self.reads_45);
+        let beat = self.heartbeat.see(header.heartbeat_unix_ms, now);
+        // A grant switches this window alone to explicit captures. Only refresh_control can
+        // deliver one for input. Watching and waiting still accept only video pictures.
+        if self.control.as_ref().is_some_and(Window::held) {
+            if matches!(
+                status.state,
+                LiveState::FollowingWork { until_unix_ms: None } | LiveState::Ended { .. }
+            ) {
+                return Ok(Tick::Read { status, beat, frame: None });
+            }
+            return Err(NotOpened::Surface("window no longer holds control".to_owned()));
+        }
         if self.video_only && matches!(status.state, LiveState::FollowingWork { .. }) {
             return Err(NotOpened::Surface("video window reported following_work".to_owned()));
         }
-        status.state = state_read(status.state, self.reads_45);
-        let beat = self.heartbeat.see(header.heartbeat_unix_ms, now);
         let mut frame = None;
         if super::wants_frame(header.latest_frame_seq, self.shown) {
             match self.reader.read_latest() {
                 Ok(FrameRead::Frame(read)) => {
-                    let from_stream = read.meta.source == FrameSource::Stream;
-                    if self.video_only && !from_stream {
+                    if self.video_only && read.meta.source != FrameSource::Stream {
                         return Err(NotOpened::Surface("non-stream frame in video window".to_owned()));
                     }
                     self.shown = Some(read.frame_seq);
-                    frame = Some(LiveFrameRead {
-                        frame_seq: read.frame_seq,
-                        geometry_seq: read.geometry_seq,
-                        width: read.meta.image.width(),
-                        height: read.meta.image.height(),
-                        captured_at_unix_ms: read.meta.captured_at_unix_ms,
-                        device_width: read.meta.device.width(),
-                        device_height: read.meta.device.height(),
-                        logical_display: read.meta.geometry.map(|geometry| {
-                            (geometry.logical_display.width(), geometry.logical_display.height())
-                        }),
-                        transform: read.meta.geometry.and_then(|geometry| geometry.transform),
-                        session_alias: read.meta.session_alias.clone(),
-                        from_stream,
-                        run_id: read.meta.run_id.filter(|_| self.reads_45).map(|run| run.text()),
-                        pixels: read.pixels,
-                    });
+                    frame = Some(frame_of(*read, self.reads_45));
                 }
                 Ok(FrameRead::NoFrameYet | FrameRead::NotRead(_)) => {}
                 Err(error) => return Err(NotOpened::Surface(format!("frame: {error:?}"))),
@@ -203,8 +205,8 @@ impl LiveView {
         Ok(Tick::Read { status, beat, frame })
     }
 
-    /// Ends the view: the Runtime's count of the frames it wrote and left out, or why the close
-    /// failed (the view ends all the same when the connection drops with this).
+    /// Ends the view and any grant in a single request (Runtime `host/requests.rs`,
+    /// `CloseLiveView`). Connection teardown owns cleanup even on a lost receipt.
     pub fn close(self) -> Result<(u64, u64), ClientFailure> {
         close_view(&self.client, self.opened.view_id, self.video_only)
     }
@@ -224,6 +226,27 @@ fn close_view(
     }
     .map_err(ClientFailure::from)?;
     Ok((closed.frames_delivered, closed.frames_dropped))
+}
+
+fn frame_of(read: LiveFrame, reads_45: bool) -> LiveFrameRead {
+    let meta = read.meta;
+    LiveFrameRead {
+        frame_seq: read.frame_seq,
+        geometry_seq: read.geometry_seq,
+        width: meta.image.width(),
+        height: meta.image.height(),
+        captured_at_unix_ms: meta.captured_at_unix_ms,
+        device_width: meta.device.width(),
+        device_height: meta.device.height(),
+        logical_display: meta.geometry.map(|g| (g.logical_display.width(), g.logical_display.height())),
+        rotation: meta.geometry.and_then(|g| g.rotation),
+        transform: meta.geometry.and_then(|g| g.transform),
+        frame_id: meta.frame_id.filter(|_| reads_45).map(|id| id.text()),
+        session_alias: meta.session_alias,
+        from_stream: meta.source == FrameSource::Stream,
+        run_id: meta.run_id.filter(|_| reads_45).map(|id| id.text()),
+        pixels: read.pixels,
+    }
 }
 
 /// The capture backend's word, as the wire spells it.
