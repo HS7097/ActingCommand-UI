@@ -25,7 +25,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use acui_rows::{EventActor, EventSource};
-use actingcommand_contract::{LiveViewEdge, LiveViewFpsCapReason, LiveViewRequest, LiveViewSource};
+pub use actingcommand_contract::CaptureFrameTransform;
+use actingcommand_contract::{
+    InstanceId, LiveViewEdge, LiveViewFpsCapReason, LiveViewRequest, LiveViewSource,
+};
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClientConfig};
 
 use crate::{runtime_client_revision, runtime_connection, ClientFailure, NoConnection};
@@ -34,6 +37,9 @@ use crate::{runtime_client_revision, runtime_connection, ClientFailure, NoConnec
 /// `contracts/live-view.md`, S0). A Runtime that declares less cannot decode them and drops the
 /// connection, so none is sent to it (`NotOpened::RuntimeTooOld`).
 pub const LIVE_VIEW_REVISION: u64 = 34;
+/// The first revision that knows `window_for` (Runtime `contracts/live-view.md`, "Read-only
+/// video windows"). An older Runtime drops the connection on that member.
+pub const WINDOW_REVISION: u64 = 47;
 /// The view's connection's io timeout and connect bound: one request and its receipt.
 pub const LIVE_VIEW_IO: Duration = Duration::from_secs(10);
 /// The pictures' longest edge, the most the contract allows of the scaled tier
@@ -56,10 +62,16 @@ pub const REOPEN_MOST: usize = 3;
 /// The view the console asks for: pictures of at most `MAX_EDGE` on their longest edge, at most
 /// `MAX_FPS` a second, leased `TTL_MS`.
 pub fn request() -> LiveViewRequest {
+    request_for(None)
+}
+
+/// Ordinary previews must omit `window_for` on the wire, even on a Runtime that knows it.
+fn request_for(window_for: Option<InstanceId>) -> LiveViewRequest {
     LiveViewRequest {
         edge: LiveViewEdge::Scaled { max_edge: MAX_EDGE },
         max_fps: MAX_FPS,
         ttl_ms: TTL_MS,
+        window_for,
     }
 }
 
@@ -208,6 +220,10 @@ pub struct LiveFrameRead {
     /// The frame the backend gave, device pixels.
     pub device_width: u32,
     pub device_height: u32,
+    /// The logical display in the frame's geometry, in display pixels, when reported.
+    pub logical_display: Option<(u32, u32)>,
+    /// How the captured frame sits on that display. Missing is not identity.
+    pub transform: Option<CaptureFrameTransform>,
     /// The application whose session took the frame, when the surface names it: any
     /// application of the device may have.
     pub session_alias: Option<String>,
@@ -244,7 +260,7 @@ pub fn following_until(state: LiveState) -> Option<u64> {
 /// and says why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotOpened {
-    /// The Runtime declares a `runtime-client` revision below `LIVE_VIEW_REVISION`: nothing sent.
+    /// The revision is below `LIVE_VIEW_REVISION` (preview) or `WINDOW_REVISION` (window).
     RuntimeTooOld(u64),
     /// The Runtime's declared revision could not be read: nothing sent.
     RevisionUnread(String),
@@ -270,8 +286,12 @@ impl NotOpened {
 
 /// Whether the Runtime may be asked for a view, by its declared `runtime-client` revision.
 pub fn runtime_takes_views() -> Result<(), NotOpened> {
+    require_revision(LIVE_VIEW_REVISION)
+}
+
+fn require_revision(minimum: u64) -> Result<(), NotOpened> {
     match runtime_client_revision() {
-        Ok(revision) if revision >= LIVE_VIEW_REVISION => Ok(()),
+        Ok(revision) if revision >= minimum => Ok(()),
         Ok(revision) => Err(NotOpened::RuntimeTooOld(revision)),
         Err(why) => Err(NotOpened::RevisionUnread(why)),
     }

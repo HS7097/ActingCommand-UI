@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use super::{Beat, LiveFrameRead, LiveStatus, NotOpened, Opened};
 use crate::reads_45::Reads45;
+use crate::workbench::InstanceKey;
 use crate::ClientFailure;
 
 /// No view is ever open here.
@@ -30,6 +31,16 @@ impl LiveView {
         _now: Instant,
         _reads_45: &mut Reads45,
     ) -> Result<Self, NotOpened> {
+        Err(NotOpened::Platform)
+    }
+
+    pub fn open_window(
+        _root: &Path,
+        _alias: &str,
+        _key: InstanceKey,
+        _epoch: &str,
+        _still_open: impl FnOnce() -> bool,
+    ) -> Result<Option<Self>, NotOpened> {
         Err(NotOpened::Platform)
     }
 

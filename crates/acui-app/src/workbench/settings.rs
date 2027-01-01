@@ -586,6 +586,7 @@ pub fn name_words(labels: &Labels, name: &SettingName) -> &'static str {
         SettingName::AdbServerPort => labels.setting_adb_server_port,
         SettingName::AdbGateMode => labels.setting_adb_gate_mode,
         SettingName::AdbGateAllow => labels.setting_adb_gate_allow,
+        SettingName::AdbGateCheckRegistration => labels.setting_adb_gate_registration,
         SettingName::Unnamed(_) => labels.setting_unnamed,
     }
 }
@@ -745,6 +746,7 @@ pub fn effect_words(labels: &Labels, name: &SettingName, settable: bool) -> Opti
         // The gate judges the next request by them, and only the file's hold across a restart
         // (`contracts/runtime-config.md:2586-2587, 2653-2659`).
         SettingName::AdbGateMode | SettingName::AdbGateAllow => Some(labels.setting_effect_gate),
+        SettingName::AdbGateCheckRegistration => Some(labels.setting_effect_registration),
         SettingName::Unnamed(_) => None,
     }
 }

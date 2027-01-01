@@ -48,7 +48,9 @@
 
 ## 接口匹配
 
-[构建依赖](Cargo.toml) 固定在 [Runtime v0.12.202](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202)。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+[构建依赖](Cargo.toml) 固定在 [Runtime f099952d](https://github.com/HS7097/ActingCommand-Runtime/commit/f099952d7d7c93f0cc8cb0e6c032edffaf75511c)。本次构建的[接口范围](component-interfaces.json)与下表列出的已发布 UI .95 有别。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+
+**本版源码的设备窗口**：点击「实时画面」里的图像，打开可缩放的独立窗口。[观看](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L24-L60)需要 Runtime 客户端接口修订 47 或更高，以及运行中的模拟器或已绑定的安卓手机。仅观看不会暂停任务，切换主窗口的应用也不会改变这个窗口的目标。
 
 | 接口 | [UI .95](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/component-interfaces.json) | [Runtime .198](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.198/distribution/windows/component-interfaces.json) | [Runtime .202](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.202/distribution/windows/component-interfaces.json) | 规则 |
 |---|---|---|---|---|

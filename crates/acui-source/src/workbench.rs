@@ -118,7 +118,8 @@ use actingcommand_runtime_client::{
     RuntimeChannel, RuntimeClient, RuntimeClientConfig, RuntimeClientError,
 };
 use actingcommand_runtime_config::adb_gate::{
-    ALLOW as GATE_ALLOW, MODE as GATE_MODE, SERVER_PORT as GATE_SERVER_PORT,
+    ALLOW as GATE_ALLOW, CHECK_DEVICE_REGISTRATION as GATE_CHECK_REGISTRATION,
+    MODE as GATE_MODE, SERVER_PORT as GATE_SERVER_PORT,
 };
 use actingcommand_runtime_config::emulator_host::NEXT_START as HOST_NEXT_START;
 use actingcommand_runtime_config::frame_retention::EVIDENCE_MAX_AGE_DAYS;
@@ -2907,6 +2908,14 @@ pub struct Unstated {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstanceKey(InstanceId);
 
+#[cfg(windows)]
+impl InstanceKey {
+    /// The exact instance the selected row's status named, for a video window.
+    pub(crate) const fn instance_id(self) -> InstanceId {
+        self.0
+    }
+}
+
 /// An instance's resource fence: the code of the failure behind it, and whether it
 /// now waits for a person. The backend open whose failure caused it, which a switch of the
 /// instance's backends remedies, is [`FenceFact::failed_open`] (`backends`, which spells the
@@ -3427,6 +3436,13 @@ impl SettingsRead {
             if backends::is_backend_name(name) {
                 continue;
             }
+            // Unlike an optional setting without a default, an absent registration
+            // check is not an unset switch: pre-79 builds do not report it at all.
+            if name == KeyName::Exact(GATE_CHECK_REGISTRATION)
+                && !self.parameters.contains_key(GATE_CHECK_REGISTRATION)
+            {
+                continue;
+            }
             let keys: Vec<(String, Option<&str>)> = match name {
                 KeyName::Exact(key) => vec![(key.to_owned(), None)],
                 KeyName::PerInstance(member) => instances
@@ -3633,6 +3649,7 @@ pub enum SettingName {
     AdbServerPort,
     AdbGateMode,
     AdbGateAllow,
+    AdbGateCheckRegistration,
     /// A key of the tiers this file has no name for: its key-table name (a per-instance
     /// one's member), for the log only. A start report's key the key table does not have is
     /// one too, by the key itself.
@@ -3701,6 +3718,7 @@ fn setting_name(name: KeyName) -> SettingName {
         KeyName::Exact(GATE_SERVER_PORT) => SettingName::AdbServerPort,
         KeyName::Exact(GATE_MODE) => SettingName::AdbGateMode,
         KeyName::Exact(GATE_ALLOW) => SettingName::AdbGateAllow,
+        KeyName::Exact(GATE_CHECK_REGISTRATION) => SettingName::AdbGateCheckRegistration,
         KeyName::Exact(other) | KeyName::PerInstance(other) => {
             SettingName::Unnamed(other.to_owned())
         }
@@ -5936,7 +5954,9 @@ mod tests {
     #[test]
     fn the_adb_gates_keys_are_developer_rows() {
         use super::{shown_tier, SettingName, SettingTier, ShownValue};
-        for key in ["adb_gate.server_port", "adb_gate.mode", "adb_gate.allow"] {
+        for key in [
+            "adb_gate.server_port", "adb_gate.mode", "adb_gate.allow", super::GATE_CHECK_REGISTRATION,
+        ] {
             assert_eq!(shown_tier(key), Some(SettingTier::Developer), "{key}");
         }
         assert_eq!(shown_tier("mumu_root"), Some(SettingTier::Advanced));
@@ -5972,6 +5992,18 @@ mod tests {
         );
         // No record of the gate: the adb server on adb's own port keeps none.
         assert_eq!(read_of(records).adb_gate, super::adb_gate::GateRead::NoRecord);
+        for on in [false, true] {
+            let records = vec![parameters("adb_gate", vec![parameter(
+                super::GATE_CHECK_REGISTRATION, FactScalar::Boolean(on),
+            )])];
+            let settings = super::settings_read(&records).expect("registration setting");
+            let rows = settings.rows(&[]);
+            let check = rows.iter().find(|row| row.name == SettingName::AdbGateCheckRegistration)
+                .expect("the reported registration check");
+            assert_eq!(check.tier, SettingTier::Developer);
+            assert_eq!(check.value, ShownValue::Flag(on));
+            assert_eq!(read_of(records).adb_gate, super::adb_gate::GateRead::NoRecord);
+        }
     }
 
     #[test]

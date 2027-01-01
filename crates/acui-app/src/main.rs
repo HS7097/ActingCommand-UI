@@ -30,6 +30,7 @@
 
 #[allow(unsafe_code)]
 mod identity;
+mod device_window;
 mod install;
 mod launcher;
 mod backdrop;

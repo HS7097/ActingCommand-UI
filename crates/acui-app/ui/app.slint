@@ -2593,6 +2593,8 @@ component FrameCanvas inherits Rectangle {
     in property <bool> ready;
     in property <float> extent-width;
     in property <float> extent-height;
+    in property <string> open-label;
+    callback open-device();
     // What is drawn on it, in the frame's pixels, while it is.
     in property <[TargetItem]> targets;
     in property <[OverlayItem]> points;
@@ -2615,9 +2617,6 @@ component FrameCanvas inherits Rectangle {
     background: transparent;
     border-radius: 3px;
     clip: true;
-    accessible-role: image;
-    accessible-label: !root.ready ? root.empty
-        : root.banner == "" ? root.corner : root.corner + " " + root.banner;
     if root.ready: Image {
         x: root.frame-x;
         y: root.frame-y;
@@ -2716,7 +2715,132 @@ component FrameCanvas inherits Rectangle {
         font-size: Scale.body-font;
         // On the card itself now, no box under it: the skin's grey, as every caption's.
         color: root.empty-failed ? Severity.error : Look.text-caption;
-        accessible-role: none;
+    }
+    // Opening a view is the only action on the workbench's picture, stored or live.
+    // Above the marks and captions, but never over the space beside a narrow frame.
+    if root.ready: Rectangle {
+        x: root.frame-x;
+        y: root.frame-y;
+        width: root.frame-width;
+        height: root.frame-height;
+        accessible-role: button;
+        accessible-label: root.open-label + " " + root.corner + " " + root.banner;
+        accessible-action-default => { root.open-device(); }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open-device(); }
+        }
+        keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                if (event.text == Key.Return || event.text == Key.Space) {
+                    root.open-device();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        if keys.has-focus: FocusRing { }
+    }
+}
+
+// Workflow #535: one device, even when the selection on the workbench changes. The
+// window keeps its native frame. The right-hand tools never cover the device picture.
+export component DeviceWindow inherits Window {
+    in property <string> caption;
+    in property <string> application;
+    in property <string> mode-text;
+    in property <string> status-text;
+    in property <bool> status-error;
+    in property <image> frame;
+    in property <bool> frame-ready;
+    in property <string> empty-text;
+    title: root.caption;
+    icon: @image-url("../assets/acui-256.png");
+    preferred-width: 1080px;
+    preferred-height: 516px;
+    min-width: 500px;
+    min-height: 320px;
+    default-font-size: Scale.body-font;
+    background: Look.page;
+
+    property <bool> showing: root.frame-ready && root.frame.width > 0 && root.frame.height > 0;
+    WindowChrome {
+        title: root.title;
+        HorizontalLayout {
+            padding: Look.gap;
+            spacing: Look.gap;
+            stage := Rectangle {
+                horizontal-stretch: 1;
+                background: #101216;
+                clip: true;
+                property <float> fit: min(self.width / 1px / max(root.frame.width, 1),
+                                          self.height / 1px / max(root.frame.height, 1));
+                screen := Rectangle {
+                    width: root.frame.width * stage.fit * 1px;
+                    height: root.frame.height * stage.fit * 1px;
+                    x: (stage.width - self.width) / 2;
+                    y: (stage.height - self.height) / 2;
+                    if root.showing: Image {
+                        source: root.frame;
+                        width: screen.width;
+                        height: screen.height;
+                        image-fit: fill;
+                        accessible-role: image;
+                        accessible-label: root.application;
+                    }
+                }
+                if !root.showing: Text {
+                    x: Look.pad;
+                    width: parent.width - 2 * Look.pad;
+                    height: parent.height;
+                    text: root.empty-text;
+                    font-size: Scale.body-font;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    color: #e2e6ed;
+                }
+            }
+            Card {
+                width: 176px * Scale.factor;
+                VerticalLayout {
+                    padding: Look.pad;
+                    spacing: 10px;
+                    CardTitle {
+                        text: root.application;
+                        min-width: 0px;
+                        overflow: elide;
+                        vertical-stretch: 0;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        vertical-stretch: 0;
+                        StatusDot {
+                            tone: root.status-error ? StatusTone.fault : StatusTone.held;
+                        }
+                        Text {
+                            text: root.mode-text;
+                            color: Look.text;
+                            font-weight: 600;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                            min-height: self.preferred-height;
+                        }
+                    }
+                    Rectangle { height: 1px; background: Look.card-border; }
+                    // Further tools belong here, outside the image and its input surface.
+                    ScrollView {
+                        viewport-width: self.visible-width;
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            Notice { text: root.status-text; failed: root.status-error; }
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -6843,6 +6967,7 @@ export component WorkbenchWindow inherits Window {
     // Else what it says, red when that is a failure. Taken down, in place of all that, UI-3d's
     // line.
     in property <string> picture-account;
+    in property <string> open-device-label;
     in property <image> picture-image;
     in property <bool> picture-ready;
     in property <float> picture-width;
@@ -7118,6 +7243,7 @@ export component WorkbenchWindow inherits Window {
     callback goal-picker-cancelled();
     // The box beside the picture's title, as it is now.
     callback picture-overlays-toggled(bool);
+    callback open-device();
     // The button under the picture that refreshes it.
     callback refresh-frame();
     // A button of the rescue bar; its confirmation's button, and "cancel"; its "stop this run" or
@@ -8271,6 +8397,8 @@ export component WorkbenchWindow inherits Window {
                                     if root.picture-tab && !root.rescue.rules-open && !root.picture-withdrawn: FrameCanvas {
                                         height: right-card.frame-height;
                                         vertical-stretch: 0;
+                                        open-label: root.open-device-label;
+                                        open-device => { root.open-device(); }
                                         source: root.picture-image;
                                         ready: root.picture-ready;
                                         extent-width: root.picture-width;

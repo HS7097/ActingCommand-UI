@@ -2363,6 +2363,18 @@ impl Model {
         (self.preview_gate(alias) == PreviewGate::Open).then(|| alias.to_owned())
     }
 
+    /// Pin the identity from the very Status whose picture is selected. Later card or
+    /// group selections change only the workbench's preview.
+    pub(crate) fn window_target(&self) -> Option<crate::device_window::Target> {
+        let alias = self.live_target()?;
+        let instance = self.instances.iter().find(|instance| instance.alias == alias)?;
+        Some(crate::device_window::Target {
+            alias,
+            key: instance.key,
+            epoch: self.online_epoch()?.to_owned(),
+        })
+    }
+
     /// What the picture thread is to do now (`preview::sync`).
     pub fn preview_sync(&mut self, now: Instant) -> Option<Order> {
         let target = self.preview_target();
