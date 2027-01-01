@@ -86,6 +86,7 @@ pub(crate) struct ConnectedBuild {
     manifest_hash: String,
     pub config: u64,
     pub client: u64,
+    client_min: Option<u64>,
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, String> {
@@ -100,7 +101,7 @@ fn verify_pair(folder: &Path, program: &Path, manifest: &Path) -> Result<(), Str
     Ok(())
 }
 
-fn capabilities(bytes: &[u8], hash: &str, size: u64) -> Result<(u64, u64), String> {
+fn capabilities(bytes: &[u8], hash: &str, size: u64) -> Result<(u64, u64, Option<u64>), String> {
     let manifest: serde_json::Value =
         serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
             .map_err(|error| error.to_string())?;
@@ -132,10 +133,17 @@ fn capabilities(bytes: &[u8], hash: &str, size: u64) -> Result<(u64, u64), Strin
     Ok((
         declared_max(bytes, "actingd-config")?,
         declared_max(bytes, "runtime-client")?,
+        manifest["interfaces"]["speaks"]["runtime-client"].as_array()
+            .filter(|range| range.len() == 2)
+            .and_then(|range| range[0].as_u64()),
     ))
 }
 
 impl ConnectedBuild {
+    pub fn includes_client(&self, revision: u64) -> bool {
+        self.client_min.is_some_and(|min| min <= revision && revision <= self.client)
+    }
+
     pub fn epoch(&self) -> &str {
         &self.owner.facts.owner_epoch
     }
@@ -174,7 +182,7 @@ impl ConnectedBuild {
             return Ok(known.clone());
         }
         let (hash, size) = sha256_file(&program, &mut |_| {}).map_err(|error| error.to_string())?;
-        let (config, client) = capabilities(&bytes, &hash, size)?;
+        let (config, client, client_min) = capabilities(&bytes, &hash, size)?;
         if size != initial.size
             || stamp(&program)? != initial
             || Owner::reached(info)? != owner
@@ -190,6 +198,7 @@ impl ConnectedBuild {
             manifest_hash,
             config,
             client,
+            client_min,
         })
     }
 
@@ -217,6 +226,7 @@ impl ConnectedBuild {
             manifest_hash: "test".into(),
             config,
             client: 46,
+            client_min: Some(18),
         }
     }
 }
@@ -273,9 +283,23 @@ mod tests {
             "files": [file], "interfaces": {"speaks": {"actingd-config": [5,70], "runtime-client": [18,41]}}
         });
         let bytes = manifest.to_string();
-        assert_eq!(capabilities(bytes.as_bytes(), &hash, 42), Ok((70, 41)));
+        assert_eq!(capabilities(bytes.as_bytes(), &hash, 42), Ok((70, 41, Some(18))));
         assert!(capabilities(bytes.as_bytes(), &"b".repeat(64), 42).is_err());
         assert!(capabilities(bytes.as_bytes(), &hash, 43).is_err());
+        let mut build = ConnectedBuild::sample("owner", 79);
+        for (range, allowed) in [
+            (serde_json::json!([18, 48]), false),
+            (serde_json::json!([18, 49]), true),
+            (serde_json::json!([50, 51]), false),
+            (serde_json::json!([null, 49]), false),
+            (serde_json::json!([18, 49, 50]), false),
+        ] {
+            manifest["interfaces"]["speaks"]["runtime-client"] = range;
+            let (_, max, min) = capabilities(manifest.to_string().as_bytes(), &hash, 42).unwrap();
+            build.client = max;
+            build.client_min = min;
+            assert_eq!(build.includes_client(49), allowed);
+        }
         manifest["files"].as_array_mut().unwrap().push(file);
         assert!(capabilities(manifest.to_string().as_bytes(), &hash, 42).is_err());
     }

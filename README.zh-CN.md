@@ -48,7 +48,9 @@
 
 ## 接口匹配
 
-[构建依赖](Cargo.toml) 固定在 [Runtime f099952d](https://github.com/HS7097/ActingCommand-Runtime/commit/f099952d7d7c93f0cc8cb0e6c032edffaf75511c)。本次构建的[接口范围](component-interfaces.json)与下表列出的已发布 UI .95 有别。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+[构建依赖](Cargo.toml) 固定在 [Runtime 676d868a](https://github.com/HS7097/ActingCommand-Runtime/commit/676d868aca228eb12b1a1f5f7efbafc3f4927b80)。本次构建的[接口范围](component-interfaces.json)与下表列出的已发布 UI .95 有别。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+
+当实连的 Runtime 支持[客户端接口 49](https://github.com/HS7097/ActingCommand-Runtime/blob/676d868aca228eb12b1a1f5f7efbafc3f4927b80/contracts/scheduling-pause.md#L1033-L1056) 时，监控台按读取到的暂停期限显示代打剩余时长。交还后等待设备战斗收尾会单独标明。到期时还需确认调度状态；只有暂停理由时不推断有人操控。
 
 **本版源码的设备窗口**：点击「实时画面」里的图像，打开可缩放的独立窗口。[观看](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L24-L60)需要 Runtime 客户端接口修订 47 或更高，以及运行中的模拟器或已绑定的安卓手机。仅观看不会暂停任务，切换主窗口的应用也不会改变这个窗口的目标。
 

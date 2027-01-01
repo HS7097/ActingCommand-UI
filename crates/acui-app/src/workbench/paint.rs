@@ -56,12 +56,13 @@ use acui_source::workbench::rules::{
     IdleChoice, IdleNow, QuietOf, QuietRead, QuietShown, RestOffer,
 };
 use acui_source::workbench::stop::{stop_time, Origin as RunOrigin, Refusal, Reset, StopTime};
+use acui_source::workbench::takeover::{Phase, Remaining, Takeover};
 use acui_source::workbench::{
     LimitRecord, Obstacle, PresetMember, PresetSetting, RecordNote, RecordNotes, RefusalWhy, ReportedName,
     SettingName, SettingSource, SettingValue, TasksRead, ValueProblem, WeighNote,
     CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL,
     INSTANCE_ADDED_PAUSE_REASON, INSTANCE_DEVICE_CHANGED_PAUSE_REASON, MODE_FULL, MODE_OBSERVE,
-    MODE_PACE, SETUP_FIRST_START, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+    MODE_PACE, SETUP_FIRST_START,
 };
 use acui_source::{resumed_device, ClientFailure, PauseStage, ResumedDevice};
 use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -5899,7 +5900,13 @@ fn task_list(
     labels: &Labels,
     list: &TaskList,
 ) -> (TaskListData, Vec<TaskRowData>, Vec<TaskRowData>) {
-    let held = list.held.as_ref().map_or_else(String::new, |line| held_text(ui, labels, line));
+    let mut held = list.held.as_ref().map_or_else(String::new, |line| held_text(ui, labels, line));
+    if let Some(text) = takeover_text(labels, list.takeover) {
+        if !held.is_empty() {
+            held.push_str(" · ");
+        }
+        held.push_str(&text);
+    }
     let (switches, switches_warning) = match list.switches {
         SwitchesNote::Reading => ("", false),
         SwitchesNote::Read => (labels.tasks_switches_read, false),
@@ -5976,7 +5983,6 @@ fn held_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
         (false, CONSOLE_PAUSE_ACCOUNT) => labels.tasks_paused_account,
         (false, INSTANCE_ADDED_PAUSE_REASON) => labels.tasks_paused_instance_added,
         (false, INSTANCE_DEVICE_CHANGED_PAUSE_REASON) => labels.tasks_paused_device_changed,
-        (false, TAKEOVER_RUNNING_OUT_PAUSE_REASON) => labels.tasks_paused_running_out,
         (false, _) => labels.tasks_paused_other,
     };
     if *everyone {
@@ -6584,6 +6590,22 @@ pub(super) fn sync<T: Clone + PartialEq + 'static>(
     }
 }
 
+/// A device-level wait says nothing about which member is in battle.
+pub(super) fn takeover_text(labels: &Labels, takeover: Option<Takeover>) -> Option<String> {
+    Some(match takeover?.remaining(Instant::now()) {
+        Remaining::Active { phase, seconds } => {
+            let words = match phase {
+                Phase::Preparing(_) => labels.takeover_preparing,
+                Phase::InControl => labels.takeover_active,
+                Phase::Finishing => labels.takeover_finishing,
+            };
+            fill(words, &[&seconds.to_string()])
+        }
+        Remaining::AwaitingStatus { finishing: true } => labels.takeover_finish_due.to_owned(),
+        Remaining::AwaitingStatus { finishing: false } => labels.takeover_due.to_owned(),
+    })
+}
+
 fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
     // A run in the small print (under a pause, or beside a fence) says its side word after it.
     let mut notes: Vec<String> = view
@@ -6597,20 +6619,22 @@ fn account_card(ui: &Ui, labels: &Labels, view: &CardView) -> AccountCard {
     // A pause in full effect is its main line in short (#524), and whose it is and what lifts it
     // the first of its small print.
     let main = match &view.main {
-        Line::Paused { everyone, reason, .. } => {
+        Line::Paused { everyone, .. } => {
             notes.insert(0, line_text(ui, labels, &view.main));
-            // An application under the Runtime's own pause of a realtime takeover handed over
-            // (Runtime 0.12.196) is being operated, whoever is to lift that pause.
-            let short = if *everyone {
-                labels.card_paused_all_short
-            } else if reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON {
-                labels.card_paused_running_out_short
+            if *everyone {
+                labels.card_paused_all_short.to_owned()
             } else {
-                labels.card_paused_short
-            };
-            short.to_owned()
+                takeover_text(labels, view.takeover)
+                    .unwrap_or_else(|| labels.card_paused_short.to_owned())
+            }
         }
-        main => line_text(ui, labels, main),
+        main => {
+            // Keep a drain, obstacle or fence first, including during handoff.
+            if let Some(text) = takeover_text(labels, view.takeover) {
+                notes.insert(0, text);
+            }
+            line_text(ui, labels, main)
+        }
     };
     let game_line: Vec<&str> =
         [view.game.as_deref(), view.server.as_deref()].into_iter().flatten().collect();
@@ -6863,13 +6887,6 @@ fn line_text(ui: &Ui, labels: &Labels, line: &Line) -> String {
                 // An instance whose device was changed, held the same way (Runtime 0.12.117 on).
                 Lifter::Window if reason.as_str() == INSTANCE_DEVICE_CHANGED_PAUSE_REASON => {
                     labels.card_paused_device_changed.to_owned()
-                }
-                // The Runtime's own pause of a realtime takeover handed over with its battle on
-                // (Runtime 0.12.196, `contracts/scheduling-pause.md:1277-1319` at 51426808): being
-                // operated until the battle is seen over or its deadline, which a `ui` connection
-                // is not told; a person's resume in the ledger window lifts it sooner.
-                Lifter::Window if reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON => {
-                    labels.card_paused_running_out.to_owned()
                 }
                 Lifter::Window => fill(labels.card_paused_other, &[reason.as_str()]),
             };

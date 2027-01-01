@@ -860,6 +860,30 @@ impl Model {
         self.instances.iter().find(|item| item.alias == alias && item.instance_id == id)
     }
 
+    /// Drop the display proof only; a stale countdown never changes a pause or
+    /// who is allowed to resume it.
+    pub(super) fn clear_takeovers(&mut self) -> bool {
+        let mut changed = false;
+        for instance in &mut self.instances {
+            changed |= instance.takeover.take().is_some();
+        }
+        changed
+    }
+
+    /// Repaint once more when the last projection ages out. A stalled reader
+    /// cannot keep a holder on screen beyond two normal status intervals.
+    pub(super) fn tick_takeovers(&mut self) -> bool {
+        if !self.instances.iter().any(|instance| instance.takeover.is_some()) {
+            return false;
+        }
+        if !self.shown || self.live_fault.is_some()
+            || self.status_at.is_none_or(|at| at.elapsed() >= super::read::STATUS_INTERVAL * 2)
+        {
+            self.clear_takeovers();
+        }
+        true
+    }
+
     /// Every scheduling pause the newest `Status` shows, the global one without an alias and each
     /// instance's by its alias, with its reason; none while it is not online. What the panel "add
     /// an instance" is told of the Runtime's pauses (Workflow #492, `super::add`).
@@ -2892,6 +2916,7 @@ impl Model {
             }
         }
         self.instances = instances;
+        self.tick_takeovers();
         let unknown_account = self.pictures.settle(&self.instances);
         self.global_pause = global_pause;
         self.host = host;
@@ -3000,6 +3025,9 @@ impl Model {
 
     /// `read` panicked; whether that is news for the log and the window.
     pub fn read_panicked(&mut self, read: Read, message: String) -> bool {
+        if matches!(read, Read::Status) {
+            self.clear_takeovers();
+        }
         if matches!(read, Read::Status | Read::Config) {
             self.withdraw_focus();
             self.config.read_at = None;
