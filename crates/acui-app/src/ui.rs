@@ -1054,9 +1054,14 @@ fn install_workbench(window: &WorkbenchWindow) {
             workbench::actions::device_resume_pressed(&ui, &name);
         }
     });
-    window.on_open_device(|| {
+    window.on_open_device(|event| {
         if let Some(ui) = current() {
-            ui.device_windows.open(&ui);
+            ui.device_windows.open(&ui, event);
+        }
+    });
+    window.on_open_cancelled(|| {
+        if let Some(ui) = current() {
+            ui.device_windows.cancel_open();
         }
     });
     window.on_picture_overlays_toggled(|on| {

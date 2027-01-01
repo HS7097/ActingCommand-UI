@@ -5,6 +5,28 @@
 
 use std::time::Duration;
 
+/// A click needs two mouse edges on the same target. Slint also synthesizes left
+/// button edges for touch, including a new down when a second finger leaves.
+/// An invalid edge consumes the old press; a bare up can never activate a target.
+pub fn mouse_edge<K: Eq, P>(
+    pending: &mut Option<(K, P)>,
+    finger: i32,
+    left: bool,
+    down: bool,
+    target: Option<K>,
+    origin: P,
+) -> Option<(K, P)> {
+    let previous = pending.take();
+    let key = target.filter(|_| finger == 0 && left)?;
+    if down {
+        if previous.is_none() {
+            *pending = Some((key, origin));
+        }
+        return None;
+    }
+    previous.filter(|(old, _)| *old == key)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Point {
     pub x: u32,
@@ -61,6 +83,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn releasing_either_finger_never_arms_a_mouse_action() {
+        // The first contact becomes a left press, the second synthesizes a release,
+        // and the remaining finger becomes another left press, even without a pinch.
+        for last in [1, 2] {
+            let mut pending = None;
+            for (id, down) in [(1, true), (2, false), (last, true), (last, false), (0, false)] {
+                assert_eq!(mouse_edge(&mut pending, id, true, down, Some(7), ()), None);
+            }
+        }
+        let mut pending = None;
+        for (finger, left, target) in [(1, true, Some(7)), (0, false, Some(7)), (0, true, None), (0, true, Some(8))] {
+            assert_eq!(mouse_edge(&mut pending, 0, true, true, Some(7), 12), None);
+            assert_eq!(mouse_edge(&mut pending, finger, left, false, target, 30), None);
+            assert_eq!(mouse_edge(&mut pending, 0, true, false, Some(7), 30), None);
+        }
+        // A second button down interrupts the press, even if the mouse then comes up.
+        assert!(mouse_edge(&mut pending, 0, true, true, Some(7), 12).is_none());
+        assert!(mouse_edge(&mut pending, 0, false, true, Some(7), 14).is_none());
+        assert!(mouse_edge(&mut pending, 0, true, false, Some(7), 30).is_none());
+        assert_eq!(mouse_edge(&mut pending, 0, true, true, Some(7), 12), None);
+        assert_eq!(mouse_edge(&mut pending, 0, true, false, Some(7), 30), Some((7, 12)));
+        assert_eq!(mouse_edge(&mut pending, 0, true, false, Some(7), 30), None);
+    }
+
+    #[test]
     fn portrait_zoom_uses_the_two_fitted_axes_and_half_open_edges() {
         let pos = Position { x: 150.25, y: 70.0, width: 300.5, height: 700.0 };
         let image = (535, 1248);
@@ -83,8 +130,17 @@ mod tests {
         let short = Duration::from_millis(80);
         assert_eq!(finish(down, Position { width: 481.0, ..down }, image, short), None);
         assert_eq!(finish(down, Position { x: 5.0, ..down }, image, short), Some(Gesture::Tap(from)));
-        assert_eq!(finish(down, down, image, Duration::from_millis(675)), Some(Gesture::LongTap(from, 675)));
-        assert_eq!(finish(down, Position { y: 211.0, ..down }, image, short),
-            Some(Gesture::Swipe(from, Point { x: 8, y: 422 }, 80)));
+        for (up, elapsed, expected) in [
+            (down, short, Gesture::Tap(from)),
+            (down, Duration::from_millis(675), Gesture::LongTap(from, 675)),
+            (Position { y: 211.0, ..down }, short, Gesture::Swipe(from, Point { x: 8, y: 422 }, 80)),
+        ] {
+            let mut held = None;
+            let frame = Some((8, 3));
+            assert!(mouse_edge(&mut held, 0, true, true, frame, down).is_none());
+            let (_, start) = mouse_edge(&mut held, 0, true, false, frame, up).expect("paired mouse edges");
+            assert_eq!(finish(start, up, image, elapsed), Some(expected));
+            assert!(mouse_edge(&mut held, 0, true, false, frame, up).is_none());
+        }
     }
 }

@@ -2579,6 +2579,99 @@ component AccountCardView {
     }
 }
 
+// TouchArea.clicked fires before the button-up pointer event. A touch gesture can
+// also synthesize a fresh left press for the remaining finger (Slint 1.17.1,
+// core/input.rs:2013-2053,2162-2232). Only forward complete mouse-only edges.
+component DeviceMouseArea inherits TouchArea {
+    in property <string> intent;
+    out property <bool> armed;
+    callback edge(PointerEvent);
+    callback cancelled();
+    property <bool> inside: self.mouse-x >= 0px && self.mouse-x < self.width
+        && self.mouse-y >= 0px && self.mouse-y < self.height;
+    function disarm() {
+        if (root.armed) {
+            root.armed = false;
+            root.cancelled();
+        }
+    }
+    changed enabled => { if (!self.enabled) { self.disarm(); } }
+    changed intent => { self.disarm(); }
+    changed width => { self.disarm(); }
+    changed height => { self.disarm(); }
+    changed x => { self.disarm(); }
+    changed y => { self.disarm(); }
+    guard := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        focus-lost => { root.disarm(); }
+    }
+    scroll-event(event) => {
+        self.disarm();
+        return reject;
+    }
+    pointer-event(event) => {
+        if (!self.enabled || !self.inside || event.touch-finger-id != 0
+            || event.kind == PointerEventKind.cancel
+            || (event.kind != PointerEventKind.move && event.button != PointerEventButton.left)) {
+            self.disarm();
+        } else if (event.kind == PointerEventKind.down) {
+            if (self.armed) {
+                self.disarm();
+            } else {
+                guard.focus();
+                if (guard.has-focus) {
+                    self.armed = true;
+                    self.edge(event);
+                }
+            }
+        } else if (event.kind == PointerEventKind.up) {
+            if (self.armed && guard.has-focus) {
+                self.armed = false;
+                self.edge(event);
+            } else {
+                self.disarm();
+            }
+        }
+    }
+}
+
+export enum DeviceTool { control, refresh, back }
+
+// No keyboard, accessibility-default or native button callback bypasses the mouse guard.
+component DeviceMouseButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled;
+    callback edge(PointerEvent);
+    callback cancelled();
+    height: 30px * Scale.factor;
+    vertical-stretch: 0;
+    border-radius: Look.radius;
+    border-width: 1px;
+    border-color: self.enabled && mouse.has-hover ? Look.accent : Look.control-border;
+    background: mouse.armed ? Look.accent : Look.control-background;
+    opacity: self.enabled ? 1 : 0.55;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    Text {
+        text: root.text;
+        color: mouse.armed ? Look.accent-text : Look.control-text;
+        font-size: Scale.body-font;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    mouse := DeviceMouseArea {
+        width: root.width;
+        height: root.height;
+        intent: root.text;
+        mouse-cursor: pointer;
+        enabled: root.enabled;
+        edge(event) => { root.edge(event); }
+        cancelled => { root.cancelled(); }
+    }
+}
+
 // The live view's frame on the workbench, in its right column; the ledger window's frame
 // viewer is its own. The frame keeps its proportions: it is scaled by the smaller of the
 // two ratios and centred, on a dark ground that suits either theme. On it, in its own
@@ -2594,7 +2687,8 @@ component FrameCanvas inherits Rectangle {
     in property <float> extent-width;
     in property <float> extent-height;
     in property <string> open-label;
-    callback open-device();
+    callback open-device(PointerEvent);
+    callback open-cancelled();
     // What is drawn on it, in the frame's pixels, while it is.
     in property <[TargetItem]> targets;
     in property <[OverlayItem]> points;
@@ -2718,29 +2812,17 @@ component FrameCanvas inherits Rectangle {
     }
     // Opening a view is the only action on the workbench's picture, stored or live.
     // Above the marks and captions, but never over the space beside a narrow frame.
-    if root.ready: Rectangle {
+    if root.ready: DeviceMouseArea {
         x: root.frame-x;
         y: root.frame-y;
         width: root.frame-width;
         height: root.frame-height;
         accessible-role: button;
         accessible-label: root.open-label + " " + root.corner + " " + root.banner;
-        accessible-action-default => { root.open-device(); }
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.open-device(); }
-        }
-        keys := FocusScope {
-            focus-on-click: false;
-            key-pressed(event) => {
-                if (event.text == Key.Return || event.text == Key.Space) {
-                    root.open-device();
-                    return accept;
-                }
-                return reject;
-            }
-        }
-        if keys.has-focus: FocusRing { }
+        intent: root.open-label;
+        mouse-cursor: pointer;
+        edge(event) => { root.open-device(event); }
+        cancelled => { root.open-cancelled(); }
     }
 }
 
@@ -2768,12 +2850,9 @@ export component DeviceWindow inherits Window {
     in property <image> frame;
     in property <bool> frame-ready;
     in property <string> empty-text;
-    callback refresh-frame();
-    callback switch-control();
-    callback go-back();
+    callback tool-press(DeviceTool, PointerEvent);
     // Coordinates in the displayed image, and its width and height, in logical pixels.
-    callback press-began(float, float, float, float);
-    callback press-ended(float, float, float, float);
+    callback picture-press(PointerEvent, float, float, float, float);
     callback press-cancelled();
     callback capture-hidden();
 
@@ -2791,21 +2870,10 @@ export component DeviceWindow inherits Window {
     // but may be available on a device without a supported pointer gesture.
     property <bool> can-act: root.showing && root.controlled && root.input-enabled && !root.minimized;
     property <bool> can-touch: root.can-act && root.touch-enabled;
-    property <bool> pressing;
-    property <int> finger;
-    function cancel-press() {
-        if (root.pressing) {
-            root.pressing = false;
-            root.press-cancelled();
-        }
-    }
-    changed can-touch => {
-        if (!root.can-touch) { root.cancel-press(); }
-    }
     // Restoring the window cannot re-arm its old capture or a refresh in flight.
     changed minimized => {
         if (root.minimized) {
-            root.cancel-press();
+            root.press-cancelled();
             root.capture-hidden();
         }
     }
@@ -2831,10 +2899,8 @@ export component DeviceWindow inherits Window {
                     height: root.frame.height * stage.fit * 1px;
                     x: (stage.width - self.width) / 2;
                     y: (stage.height - self.height) / 2;
-                    changed width => { root.cancel-press(); }
-                    changed height => { root.cancel-press(); }
-                    changed x => { root.cancel-press(); }
-                    changed y => { root.cancel-press(); }
+                    changed x => { root.press-cancelled(); }
+                    changed y => { root.press-cancelled(); }
                     if root.showing: Image {
                         source: root.frame;
                         width: screen.width;
@@ -2843,39 +2909,15 @@ export component DeviceWindow inherits Window {
                         accessible-role: image;
                         accessible-label: root.application + " " + root.source-text;
                     }
-                    screen-focus := FocusScope {
-                        focus-on-tab-navigation: false;
-                        focus-on-click: false;
-                        focus-lost => { root.cancel-press(); }
-                    }
-                    TouchArea {
+                    DeviceMouseArea {
+                        width: screen.width;
+                        height: screen.height;
                         enabled: root.can-touch;
                         mouse-cursor: crosshair;
-                        property <bool> inside: self.mouse-x >= 0px && self.mouse-x < self.width
-                            && self.mouse-y >= 0px && self.mouse-y < self.height;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.cancel || !self.enabled || !self.inside
-                                || (root.pressing && event.touch-finger-id != root.finger)) {
-                                root.cancel-press();
-                            } else if (event.kind == PointerEventKind.down) {
-                                if (event.button == PointerEventButton.left && !root.pressing) {
-                                    screen-focus.focus();
-                                    root.finger = event.touch-finger-id;
-                                    root.pressing = true;
-                                    root.press-began(self.mouse-x / 1px, self.mouse-y / 1px,
-                                                     self.width / 1px, self.height / 1px);
-                                } else {
-                                    root.cancel-press();
-                                }
-                            } else if (root.pressing && event.kind == PointerEventKind.up) {
-                                if (event.button == PointerEventButton.left && screen-focus.has-focus) {
-                                    root.pressing = false;
-                                    root.press-ended(self.mouse-x / 1px, self.mouse-y / 1px,
-                                                     self.width / 1px, self.height / 1px);
-                                } else {
-                                    root.cancel-press();
-                                }
-                            }
+                        cancelled => { root.press-cancelled(); }
+                        edge(event) => {
+                            root.picture-press(event, self.mouse-x / 1px, self.mouse-y / 1px,
+                                               self.width / 1px, self.height / 1px);
                         }
                     }
                 }
@@ -2921,32 +2963,23 @@ export component DeviceWindow inherits Window {
                     Rectangle { height: 1px; background: Look.card-border; }
                     // Returning a grant or cancelling a wait must remain possible without
                     // a usable frame, including after a refresh or input failure.
-                    if root.switch-text != "": SkinButton {
+                    if root.switch-text != "": DeviceMouseButton {
                         text: root.switch-text;
-                        enabled: root.switch-enabled;
-                        vertical-stretch: 0;
-                        clicked => {
-                            root.cancel-press();
-                            root.switch-control();
-                        }
+                        enabled: root.switch-enabled && !root.minimized;
+                        edge(event) => { root.tool-press(DeviceTool.control, event); }
+                        cancelled => { root.press-cancelled(); }
                     }
-                    if root.controlled && root.refresh-text != "": SkinButton {
+                    if root.controlled && root.refresh-text != "": DeviceMouseButton {
                         text: root.refresh-text;
-                        enabled: root.refresh-enabled;
-                        vertical-stretch: 0;
-                        clicked => {
-                            root.cancel-press();
-                            root.refresh-frame();
-                        }
+                        enabled: root.refresh-enabled && !root.minimized;
+                        edge(event) => { root.tool-press(DeviceTool.refresh, event); }
+                        cancelled => { root.press-cancelled(); }
                     }
-                    if root.controlled && root.back-visible: SkinButton {
+                    if root.controlled && root.back-visible: DeviceMouseButton {
                         text: root.back-text;
                         enabled: root.can-act;
-                        vertical-stretch: 0;
-                        clicked => {
-                            root.cancel-press();
-                            root.go-back();
-                        }
+                        edge(event) => { root.tool-press(DeviceTool.back, event); }
+                        cancelled => { root.press-cancelled(); }
                     }
                     // Further tools belong here, outside the image and its input surface.
                     // Long names and diagnostics scroll, not the mode or its controls.
@@ -7377,7 +7410,8 @@ export component WorkbenchWindow inherits Window {
     callback goal-picker-cancelled();
     // The box beside the picture's title, as it is now.
     callback picture-overlays-toggled(bool);
-    callback open-device();
+    callback open-device(PointerEvent);
+    callback open-cancelled();
     // The button under the picture that refreshes it.
     callback refresh-frame();
     // A button of the rescue bar; its confirmation's button, and "cancel"; its "stop this run" or
@@ -8531,8 +8565,9 @@ export component WorkbenchWindow inherits Window {
                                     if root.picture-tab && !root.rescue.rules-open && !root.picture-withdrawn: FrameCanvas {
                                         height: right-card.frame-height;
                                         vertical-stretch: 0;
-                                        open-label: root.open-device-label;
-                                        open-device => { root.open-device(); }
+                                        open-label: root.open-device-label + " " + root.picture-account;
+                                        open-device(event) => { root.open-device(event); }
+                                        open-cancelled => { root.open-cancelled(); }
                                         source: root.picture-image;
                                         ready: root.picture-ready;
                                         extent-width: root.picture-width;

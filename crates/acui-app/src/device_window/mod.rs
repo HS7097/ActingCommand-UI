@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use acui_source::live_view::{LiveFrameRead, LivePause, NotOpened};
 use acui_source::workbench::InstanceKey;
+use slint::language::{PointerEvent, PointerEventButton, PointerEventKind};
 use slint::{CloseRequestResponse, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer};
 
 use crate::report;
@@ -34,6 +35,7 @@ pub(crate) struct Target {
 #[derive(Default)]
 pub(crate) struct Windows {
     next: Cell<u64>,
+    opening: Cell<Option<(Target, ())>>,
     open: RefCell<BTreeMap<u64, Rc<Panel>>>,
     readers: RefCell<Vec<JoinHandle<()>>>,
     pub close_unconfirmed: Cell<bool>,
@@ -68,11 +70,34 @@ struct Picture {
     pixels: SharedPixelBuffer<Rgba8Pixel>,
 }
 
+// Slint also synthesizes left-button edges for touch. Require the mouse marker on
+// both edges and compare the actual action, not a button label.
+fn mouse<K: Eq, P>(
+    pending: &Cell<Option<(K, P)>>, event: PointerEvent, target: Option<K>, origin: P,
+) -> Option<(K, P)> {
+    let mut held = pending.take();
+    let left = event.button == PointerEventButton::Left
+        && matches!(event.kind, PointerEventKind::Down | PointerEventKind::Up);
+    let finished = acui_model::window_gesture::mouse_edge(
+        &mut held, event.touch_finger_id, left, event.kind == PointerEventKind::Down, target, origin,
+    );
+    pending.set(held);
+    finished
+}
+
 impl Windows {
-    pub fn open(&self, ui: &Ui) {
-        let Some(target) = ui.model.borrow().window_target() else {
-            ui.notices.borrow_mut().window = Some(ui.labels().device_unavailable.to_owned());
-            ui.paint_notices();
+    pub fn cancel_open(&self) {
+        self.opening.set(None);
+    }
+
+    pub fn open(&self, ui: &Ui, event: PointerEvent) {
+        let current = ui.model.borrow().window_target();
+        let unavailable = current.is_none() && event.kind == PointerEventKind::Up;
+        let Some((target, ())) = mouse(&self.opening, event, current, ()) else {
+            if unavailable {
+                ui.notices.borrow_mut().window = Some(ui.labels().device_unavailable.to_owned());
+                ui.paint_notices();
+            }
             return;
         };
         let existing = self.open.borrow().values().find(|panel| {

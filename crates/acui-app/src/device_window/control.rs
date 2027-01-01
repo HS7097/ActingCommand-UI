@@ -12,10 +12,10 @@ use acui_model::window_gesture::{finish, Gesture as Motion, Position};
 use acui_source::live_view::{Capabilities, ControlError, ControlState, Gesture};
 use slint::{ComponentHandle, Image, RenderingState, Timer, TimerMode};
 
-use super::{Panel, Picture, State};
+use super::{mouse, Panel, Picture, State};
 use crate::strings::{fill, Labels};
 use crate::ui;
-use crate::DeviceWindow;
+use crate::{DeviceTool, DeviceWindow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Basis {
@@ -25,7 +25,7 @@ pub(super) struct Basis {
     pub expires: u64,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Command {
     Take,
     Release,
@@ -49,7 +49,6 @@ pub(super) enum Reply {
 struct Press {
     began: Instant,
     position: Position,
-    basis: Basis,
 }
 
 enum Note {
@@ -85,7 +84,8 @@ pub(super) struct Controls {
     busy: Cell<Option<Command>>,
     display: Cell<Display>,
     revision: Cell<u64>,
-    press: Cell<Option<Press>>,
+    press: Cell<Option<(Basis, Press)>>,
+    button: Cell<Option<(Command, ())>>,
     note: RefCell<Option<Note>>,
     timer: Timer,
 }
@@ -107,7 +107,7 @@ impl Controls {
         Self {
             tx, supported: Cell::new(false), claim: Cell::new(None), busy: Cell::new(None),
             display: Cell::new(Display::Probing), revision: Cell::new(0),
-            press: Cell::new(None), note: RefCell::new(None),
+            press: Cell::new(None), button: Cell::new(None), note: RefCell::new(None),
             timer: Timer::default(),
         }
     }
@@ -119,6 +119,7 @@ impl Controls {
     fn invalidate(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
         self.press.set(None);
+        self.button.set(None);
         if self.display.get().verified() {
             self.display.set(Display::Idle);
         }
@@ -208,28 +209,14 @@ pub(super) fn install(panel: &Rc<Panel>) {
         }
     });
     let weak = Rc::downgrade(panel);
-    panel.window.on_switch_control(move || {
-        if let Some(panel) = weak.upgrade() {
-            if panel.control.held() {
+    panel.window.on_tool_press(move |tool, event| {
+        let Some(panel) = weak.upgrade() else { return };
+        let command = panel.tool_command(tool);
+        if let Some((action, ())) = mouse(&panel.control.button, event, command, ()) {
+            if action == Command::Close {
                 panel.dismiss(true);
             } else {
-                panel.submit(if panel.control.claim.get().is_some() { Command::Release } else { Command::Take });
-            }
-        }
-    });
-    let weak = Rc::downgrade(panel);
-    panel.window.on_refresh_frame(move || {
-        if let Some(panel) = weak.upgrade() {
-            panel.submit(Command::Refresh);
-        }
-    });
-    let weak = Rc::downgrade(panel);
-    panel.window.on_go_back(move || {
-        if let Some(panel) = weak.upgrade() {
-            if let Some((frame, caps)) = panel.ready() {
-                if caps.back {
-                    panel.submit(Command::Input(frame, Gesture::Back));
-                }
+                panel.submit(action);
             }
         }
     });
@@ -237,29 +224,20 @@ pub(super) fn install(panel: &Rc<Panel>) {
     panel.window.on_press_cancelled(move || {
         if let Some(panel) = weak.upgrade() {
             panel.control.press.set(None);
+            panel.control.button.set(None);
         }
     });
     let weak = Rc::downgrade(panel);
-    panel.window.on_press_began(move |x, y, width, height| {
+    panel.window.on_picture_press(move |event, x, y, width, height| {
         let Some(panel) = weak.upgrade() else { return };
-        panel.control.press.set(None);
-        if let Some((basis, _)) = panel.ready() {
-            let position = Position { x, y, width, height };
-            if position.pixel(basis.size).is_some() {
-                panel.control.press.set(Some(Press { began: Instant::now(), position, basis }));
-            }
-        }
-    });
-    let weak = Rc::downgrade(panel);
-    panel.window.on_press_ended(move |x, y, width, height| {
-        let Some(panel) = weak.upgrade() else { return };
-        let Some(down) = panel.control.press.take() else { return };
-        let Some((frame, caps)) = panel.ready() else { return };
-        if frame != down.basis {
+        let position = Position { x, y, width, height };
+        let Some((frame, caps)) = panel.ready().filter(|(basis, _)| position.pixel(basis.size).is_some()) else {
+            panel.control.press.set(None);
             return;
-        }
-        let up = Position { x, y, width, height };
-        let gesture = match finish(down.position, up, frame.size, down.began.elapsed()) {
+        };
+        let origin = Press { began: Instant::now(), position };
+        let Some((_, down)) = mouse(&panel.control.press, event, Some(frame), origin) else { return };
+        let gesture = match finish(down.position, position, frame.size, down.began.elapsed()) {
             Some(Motion::Tap(p)) if caps.tap => Gesture::Tap { x: p.x, y: p.y },
             Some(Motion::LongTap(p, duration_ms)) if caps.long_tap =>
                 Gesture::LongTap { x: p.x, y: p.y, duration_ms },
@@ -277,6 +255,27 @@ pub(super) fn install(panel: &Rc<Panel>) {
 }
 
 impl Panel {
+    fn tool_command(&self, tool: DeviceTool) -> Option<Command> {
+        let c = &self.control;
+        if self.closing.get() || !self.visible() || !c.supported.get() {
+            return None;
+        }
+        match tool {
+            DeviceTool::Control if self.window.get_switch_enabled() => match c.claim.get() {
+                Some(ControlState::Held { .. }) => Some(Command::Close),
+                Some(state) if now_ms() < deadline(state) => Some(Command::Release),
+                None if *self.state.borrow() == State::Video => Some(Command::Take),
+                _ => None,
+            },
+            DeviceTool::Refresh if self.window.get_refresh_enabled() => Some(Command::Refresh),
+            DeviceTool::Back => {
+                let (frame, caps) = self.ready()?;
+                caps.back.then_some(Command::Input(frame, Gesture::Back))
+            }
+            _ => None,
+        }
+    }
+
     fn visible(&self) -> bool {
         let window = self.window.window();
         window.is_visible() && !window.is_minimized()
@@ -377,7 +376,11 @@ impl Panel {
                     return;
                 }
                 c.busy.set(None);
-                c.claim.set(Some(claim));
+                if c.claim.replace(Some(claim)) != Some(claim) {
+                    // A press on Cancel cannot become Hand back when a poll grants control.
+                    c.press.set(None);
+                    c.button.set(None);
+                }
                 if !c.timer.running() {
                     let weak = Rc::downgrade(self);
                     c.timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
