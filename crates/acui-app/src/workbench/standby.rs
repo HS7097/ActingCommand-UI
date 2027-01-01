@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The section 「歇着时跑的待机包」 of an application's rules panel (Workflow #526 standby, Runtime
+//! The standby section of an application's rules panel (Workflow #526 standby, Runtime
 //! 0.12.193): which package the application rests by in place of going home, through the root's own
 //! Lab (`acui_source::standby`: `standby`, `standby set`, `standby clear`, each as `Lab-救急`), as the
 //! Settings page's external runners are read and changed (`super::runners`). It shows under the
@@ -9,8 +9,8 @@
 //! **The read** runs on a thread of its own (`THREAD`) when the section first shows for an
 //! application, on its "Read Again", with the switch that lists the packages it may not name too
 //! (`--all`), and after every change the Lab answered; one at a time and never on a clock. The
-//! window's thread never waits for it. It shows the package in use, or that none is set and the
-//! application rests at home; whether the application ever rests under its idle action; the packages
+//! window's thread never waits for it. It shows the configured package, or that none is set;
+//! whether the application ever rests under its idle action; the packages
 //! it may name as a list to pick from, each by its title in the console's language (another's when
 //! it has none in it, its id when it has no title) with its id and the time one run may take; with
 //! the switch, those it may not in grey with the rule each breaks; that the game's packages register
@@ -18,7 +18,7 @@
 //! list.
 //!
 //! **The two buttons**, one press each and no hold: 「用这个待机包」 names the package picked
-//! (`standby set`), and 「不用了，回主页歇着」 clears it (`standby clear`), each with the settings'
+//! (`standby set`), and 「清除待机包设置」 clears it (`standby clear`), each with the settings'
 //! version the read answered (`--expected-version`, the exact integer). Before the first is pressed
 //! the section says in amber when it will change the idle action too: the action now, and that it
 //! becomes resting at home. One change at a time, none while a read is out, and none while another
@@ -29,12 +29,13 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use acui_source::external_runners::{max_time, MaxTime};
 use acui_source::install_guard::InstallState;
 use acui_source::standby::{
-    change_standby, read_standby, Application, Change, ChangeAnswer, ChangedKey, KeyChange, Lang,
+    change_standby, read_standby, Application, Change, ChangeAnswer, ChangedKey, Context, KeyChange, Lang,
     Listed, NotAnswered, NotRun, Package, RowRun, Said, Unfit, RESTS_AT_HOME,
 };
 use acui_source::workbench::{SettingName, ShownValue};
@@ -58,8 +59,7 @@ pub const THREAD: &str = "acui-standby";
 /// the panel's rules (`AccountRules::hold`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    pub instance_id: String,
-    pub alias: String,
+    pub context: Context,
     pub held: bool,
 }
 
@@ -68,7 +68,9 @@ pub struct Target {
 #[derive(Default)]
 pub struct StandbyPanel {
     /// The application the section shows now; `None` while it shows none.
-    target: Option<Target>,
+    target: Option<Arc<Context>>,
+    held: bool,
+    closing: bool,
     /// How many reads were asked this run: each is told by its number.
     asked: u64,
     /// The read out, by its number: at most one.
@@ -97,6 +99,7 @@ enum NoRoot {
 
 /// What the newest read came to.
 enum Came {
+    Stale,
     NoRoot(NoRoot),
     Read(Result<RowRun<Result<Listed, NotAnswered>>, NotRun>),
     /// The thread to read on did not start, or the read panicked.
@@ -112,7 +115,9 @@ impl StandbyPanel {
 /// A change out: its number, the application it is of, and since when.
 struct ChangeOut {
     seq: u64,
-    instance_id: String,
+    // None after leaving this editor. The weak version may expire earlier if
+    // the settings lane sees the resulting version before the Lab answers.
+    context: Option<Weak<Context>>,
     since_ms: u64,
 }
 
@@ -145,24 +150,37 @@ fn listed(panel: &StandbyPanel) -> Option<&Listed> {
 }
 
 /// The section of the application `target` names, as the rules panel shows it now (`None`: it shows
-/// none): a new application lets go of what the section held and reads its own; the same one keeps
-/// it. Then the section is painted. Called with each paint of the rescue bar and its panel.
+/// none). A different connection, application or settings version starts a new read.
+/// A temporary hold alone does not invalidate a read or authorize a change.
 pub fn follow(ui: &Ui, target: Option<Target>) {
     let read = {
         let mut model = ui.model.borrow_mut();
         let panel = model.standby_panel_mut();
-        let before = panel.target.as_ref().map(|target| target.instance_id.clone());
-        let now = target.as_ref().map(|target| target.instance_id.clone());
-        panel.target = target;
-        if before != now {
+        panel.held = target.as_ref().is_some_and(|target| target.held);
+        let next = target.filter(|_| !panel.closing).map(|target| target.context);
+        let changed = panel.target.as_deref() != next.as_ref();
+        if changed {
+            let same_app = matches!((panel.target.as_deref(), next.as_ref()), (Some(old), Some(new)) if old.same_app(new));
+            if !same_app {
+                if let Some(out) = &mut panel.change_out {
+                    out.context = None;
+                }
+            }
+            panel.target = next.map(Arc::new);
             // Another application, or none: a read out of the one before is let go when it lands.
             panel.out = None;
             panel.came = None;
             panel.all = false;
             panel.picked = None;
-            panel.change_came = None;
+            // Keep a refusal or an unconfirmed outcome visible through the ensuing reread.
+            // A success belongs only to the resulting version, never to a later change.
+            if !same_app || matches!(&panel.change_came, Some(ChangeCame {
+                run: Ok(Ok(RowRun { answer: ChangeAnswer::Changed(result), .. })), ..
+            }) if result.config_version != panel.target.as_ref().and_then(|app| app.version)) {
+                panel.change_came = None;
+            }
         }
-        now.is_some() && before != now
+        changed && panel.target.is_some() && panel.change_out.is_none()
     };
     if read {
         ask(ui);
@@ -171,13 +189,23 @@ pub fn follow(ui: &Ui, target: Option<Target>) {
     }
 }
 
+/// Invalidate a submission still waiting for the install guard, including during a fade.
+pub fn closing(ui: &Ui, closing: bool) {
+    ui.model.borrow_mut().standby_panel_mut().closing = closing;
+    if closing {
+        follow(ui, None);
+    } else {
+        super::paint::rescue(ui);
+    }
+}
+
 /// The section's "Read Again", or a read after a change or with the switch turned: a read of the
 /// application it shows, unless one is out or a change is.
 pub fn ask(ui: &Ui) {
-    let (seq, instance, alias, all) = {
+    let (seq, context, alias, all) = {
         let mut model = ui.model.borrow_mut();
         let panel = model.standby_panel_mut();
-        let Some(target) = panel.target.clone() else {
+        let Some(target) = &panel.target else {
             return;
         };
         if panel.out.is_some() || panel.change_out.is_some() {
@@ -185,7 +213,7 @@ pub fn ask(ui: &Ui) {
         }
         panel.asked += 1;
         panel.out = Some(panel.asked);
-        (panel.asked, target.instance_id, target.alias, panel.all)
+        (panel.asked, Arc::downgrade(target), target.alias.clone(), panel.all)
     };
     let (root, state_root) = match place(ui) {
         Ok(place) => place,
@@ -199,11 +227,11 @@ pub fn ask(ui: &Ui) {
             return;
         }
     };
-    report::log_quiet(THREAD, &format!("read {seq} of {alias} ({instance}) asked of {}, all {all}", root.display()));
+    report::log_quiet(THREAD, &format!("read {seq} of {alias} asked of {}, all {all}", root.display()));
     let spawned = spawn_worker(THREAD, move || {
         let started = Instant::now();
         let read = catch_unwind(AssertUnwindSafe(|| {
-            read_standby(&root, &state_root, &instance, all, &mut |said: Said| report::log_quiet(THREAD, &said.to_string()))
+            read_standby(&root, &state_root, &context, all, &mut |said: Said| report::log_quiet(THREAD, &said.to_string()))
         }))
         .map_err(|panic| panic_message(&*panic));
         let took = started.elapsed();
@@ -243,7 +271,7 @@ fn landed(seq: u64, read: Result<Result<RowRun<Result<Listed, NotAnswered>>, Not
 
 /// The read `seq` came to `came`: the section shows it, unless another read was asked since or the
 /// section shows another application. The package picked stays while the application may name it;
-/// otherwise the one in use is, when it may name that.
+/// otherwise the configured one may be preselected, except after an unconfirmed submission.
 fn settle(ui: &Ui, seq: u64, came: Came) {
     {
         let mut model = ui.model.borrow_mut();
@@ -254,15 +282,26 @@ fn settle(ui: &Ui, seq: u64, came: Came) {
         }
         panel.out = None;
         panel.came = Some(came);
+        if listed(panel).is_some_and(|read| !panel.target.as_ref().is_some_and(|target| target.matches(read))) {
+            report::log(THREAD, &format!("read {seq}: application or settings version not verified; no change enabled"));
+            panel.came = Some(Came::Stale);
+        }
         let application = listed(panel).map(|listed| listed.application.clone());
         if let Some(application) = application {
             let kept = panel.picked.as_deref().is_some_and(|picked| application.package(picked).is_some());
             if !kept {
+                // A reread reports the current value. After a conflict or lost receipt
+                // it must not turn that reading back into a pending user selection.
+                let preset = matches!(&panel.change_came, None | Some(ChangeCame {
+                    run: Ok(Ok(RowRun { answer: ChangeAnswer::Changed(_), .. })), ..
+                }));
                 panel.picked = application
                     .standby_package
                     .clone()
-                    .filter(|current| application.package(current).is_some());
+                    .filter(|current| preset && application.package(current).is_some());
             }
+        } else {
+            panel.picked = None;
         }
     }
     paint(ui);
@@ -330,7 +369,7 @@ fn ready(panel: &StandbyPanel, clear: bool) -> Option<Result<Change, Off>> {
     if panel.out.is_some() || panel.change_out.is_some() {
         return Some(Err(Off::Busy));
     }
-    if target.held {
+    if panel.held || !target.matches(listed) {
         return Some(Err(Off::Held));
     }
     let instance = target.instance_id.clone();
@@ -359,15 +398,18 @@ pub fn clear_pressed(ui: &Ui) {
 
 /// The change, sent when the section lets it (`ready`), once, on a thread of its own.
 fn send(ui: &Ui, clear: bool) {
-    let (seq, change) = {
+    let (seq, context, change) = {
         let mut model = ui.model.borrow_mut();
         let panel = model.standby_panel_mut();
         let Some(Ok(change)) = ready(panel, clear) else {
             report::log_quiet(THREAD, "a change pressed while it cannot be sent: nothing sent");
             return;
         };
+        let Some(target) = &panel.target else {
+            return;
+        };
         panel.changes_asked += 1;
-        (panel.changes_asked, change)
+        (panel.changes_asked, Arc::downgrade(target), change)
     };
     let (root, state_root) = match place(ui) {
         Ok(place) => place,
@@ -383,20 +425,17 @@ fn send(ui: &Ui, clear: bool) {
             return;
         }
     };
-    let instance_id = match &change {
-        Change::Set { instance, .. } | Change::Clear { instance, .. } => instance.clone(),
-    };
     {
         let mut model = ui.model.borrow_mut();
         let panel = model.standby_panel_mut();
-        panel.change_out = Some(ChangeOut { seq, instance_id, since_ms: now_ms() });
+        panel.change_out = Some(ChangeOut { seq, context: Some(context.clone()), since_ms: now_ms() });
         panel.change_came = None;
     }
     report::log(THREAD, &format!("change {seq} sent: {change:?}"));
     let spawned = spawn_worker(THREAD, move || {
         let started = Instant::now();
         let run = catch_unwind(AssertUnwindSafe(|| {
-            change_standby(&root, &state_root, &change, &mut |said: Said| report::log_quiet(THREAD, &said.to_string()))
+            change_standby(&root, &state_root, &context, &change, &mut |said: Said| report::log_quiet(THREAD, &said.to_string()))
         }))
         .map_err(|panic| panic_message(&*panic));
         let took = started.elapsed();
@@ -439,7 +478,10 @@ fn change_landed(seq: u64, clear: bool, run: Result<Result<RowRun<ChangeAnswer>,
     let Some(ui) = crate::ui::current() else {
         return;
     };
-    if done {
+    let uncertain = matches!(&run, Err(_) | Ok(Err(NotRun::NoAnswer { .. } | NotRun::LeftRunning { .. }))
+        | Ok(Ok(RowRun { answer: ChangeAnswer::Unknown(_), .. })));
+    let moved = matches!(&run, Ok(Ok(RowRun { answer: ChangeAnswer::VersionMoved { .. }, .. })));
+    if done || uncertain || moved {
         super::wrote(&ui);
     }
     let answered = matches!(&run, Ok(Ok(_)));
@@ -453,15 +495,29 @@ fn change_landed(seq: u64, clear: bool, run: Result<Result<RowRun<ChangeAnswer>,
         let Some(out) = panel.change_out.take() else {
             return;
         };
-        let ours = panel.target.as_ref().is_some_and(|target| target.instance_id == out.instance_id);
-        if ours {
-            panel.change_came = Some(ChangeCame { clear, run: run.map_err(|why| thread_failed(&why)) });
+        if let (Some(original), Some(current)) = (out.context, &panel.target) {
+            if done || uncertain || moved {
+                panel.came = None;
+                panel.picked = None;
+            }
+            let mut run = run.map_err(|why| thread_failed(&why));
+            if let Ok(Ok(RowRun { answer: ChangeAnswer::Changed(result), .. })) = &run {
+                if original.upgrade().is_none() && current.version != result.config_version {
+                    report::log(THREAD, &format!("change {seq}: the settings moved beyond this receipt"));
+                    run = Err(Said::new(
+                        "设置版本已变，上次提交的回执不能确认当前设置。请核对最新读数。",
+                        "The settings version changed. The previous receipt cannot confirm the current settings. Check the latest values.",
+                    ));
+                }
+            }
+            panel.change_came = Some(ChangeCame { clear, run });
         } else {
-            report::log_quiet(THREAD, &format!("change {seq} was of {}, which the section no longer shows", out.instance_id));
+            report::log(THREAD, &format!("change {seq}: the original editor is gone; its outcome does not confirm the current settings"));
         }
         // Read again after any answer of the Lab; and the application shown since, which no read
         // could be asked of while the change was out.
-        answered || panel.came.is_none()
+        panel.target.is_some() && (answered || panel.came.is_none()) && !matches!(&panel.change_came,
+            Some(ChangeCame { run: Ok(Err(NotRun::LeftRunning { .. })), .. }))
     };
     if read_again {
         ask(&ui);
@@ -565,6 +621,7 @@ fn unfit_row(unfit: &Unfit, labels: &Labels) -> AddChoice {
 /// What a read that did not run says, and whether it is red (`true`) or amber.
 fn not_run_said(not_run: &NotRun, labels: &Labels, lang: Lang) -> (String, bool) {
     match not_run {
+        NotRun::Context(why) => (why.in_lang(lang).to_owned(), true),
         NotRun::NotThisRoot => (labels.runners_not_this_root.to_owned(), false),
         NotRun::Install(InstallState::Unreadable(why)) => (fill(labels.runners_install_unreadable, &[why]), true),
         NotRun::Install(InstallState::Unfinished { .. }) => (labels.runners_install_unfinished.to_owned(), false),
@@ -580,6 +637,12 @@ fn not_run_said(not_run: &NotRun, labels: &Labels, lang: Lang) -> (String, bool)
 /// What a change that did not run says, and whether it is red (`true`) or amber.
 fn change_not_run_said(not_run: &NotRun, labels: &Labels, lang: Lang) -> (String, bool) {
     match not_run {
+        NotRun::Context(why) => (fill(labels.runners_change_words, &[why.in_lang(lang)]), true),
+        NotRun::NoAnswer { why, .. } => (fill(labels.standby_change_unknown, &[why.in_lang(lang)]), true),
+        NotRun::LeftRunning { why, .. } => {
+            let pending = Said::new("Lab 可能仍在写入，未将它停止", "The Lab may still be writing and was not stopped").with_said(why);
+            (fill(labels.standby_change_unknown, &[pending.in_lang(lang)]), true)
+        }
         NotRun::NotThisRoot => (labels.runners_change_not_this_root.to_owned(), false),
         NotRun::Install(InstallState::Unreadable(why)) => (fill(labels.runners_change_unreadable, &[why]), true),
         NotRun::Install(InstallState::Unfinished { .. }) => (labels.runners_change_unfinished.to_owned(), false),
@@ -682,7 +745,7 @@ fn view(panel: &StandbyPanel, labels: &Labels) -> (StandbyData, Vec<AddChoice>) 
     let busy = panel.out.is_some() || panel.change_out.is_some();
     let mut data = StandbyData {
         shown: true,
-        title: labels.standby_title.into(),
+        title: fill(labels.standby_title, &[&target.alias]).into(),
         reread_label: labels.runners_reread.into(),
         reread_enabled: !busy,
         all_label: labels.standby_all.into(),
@@ -695,6 +758,7 @@ fn view(panel: &StandbyPanel, labels: &Labels) -> (StandbyData, Vec<AddChoice>) 
     let mut rows = Vec::new();
     let status = match &panel.came {
         _ if panel.out.is_some() => Some((labels.standby_reading.to_owned(), false, false)),
+        Some(Came::Stale) => Some((labels.standby_stale.to_owned(), true, false)),
         None => None,
         Some(Came::NoRoot(NoRoot::Settings)) => Some((labels.runners_no_settings.to_owned(), true, false)),
         Some(Came::NoRoot(NoRoot::Tools(issue))) => Some((fill(labels.runners_no_root, &[issue]), true, false)),
@@ -729,8 +793,10 @@ fn view(panel: &StandbyPanel, labels: &Labels) -> (StandbyData, Vec<AddChoice>) 
         read_view(read, panel, labels, &mut data, &mut rows);
     }
     if let Some(out) = &panel.change_out {
-        if out.instance_id == target.instance_id {
+        if out.context.is_some() {
             data.progress = fill(labels.standby_writing, &[&acui_rows::format_minute(out.since_ms)]).into();
+        } else {
+            data.progress = labels.standby_previous.into();
         }
     }
     if let Some(came) = &panel.change_came {
@@ -807,7 +873,7 @@ fn read_view(read: &Listed, panel: &StandbyPanel, labels: &Labels, data: &mut St
         Some(Ok(Change::Set { package, .. })) => {
             data.set_enabled = true;
             let shown = application.package(&package).map_or_else(|| package.clone(), |package| named(package, labels));
-            data.set_after = fill(labels.standby_set_after, &[&shown]).into();
+            data.set_after = fill(labels.standby_set_after, &[&application.instance_alias, &shown]).into();
         }
         Some(Ok(Change::Clear { .. })) | None => {}
         Some(Err(off)) => data.set_off = off_said(off, labels).into(),
@@ -816,11 +882,11 @@ fn read_view(read: &Listed, panel: &StandbyPanel, labels: &Labels, data: &mut St
         Some(Ok(_)) => {
             data.clear_shown = true;
             data.clear_enabled = true;
-            data.clear_after = labels.standby_clear_after.into();
+            data.clear_after = fill(labels.standby_clear_after, &[&application.instance_alias]).into();
         }
         Some(Err(off)) => {
             data.clear_shown = true;
-            data.clear_after = labels.standby_clear_after.into();
+            data.clear_after = fill(labels.standby_clear_after, &[&application.instance_alias]).into();
             data.clear_off = off_said(off, labels).into();
         }
         None => {}

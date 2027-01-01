@@ -930,11 +930,18 @@ pub fn rescue(ui: &Ui) {
     // Workflow #526 standby: under the rules it shows, while its Runtime declares the Lab's rows,
     // the section of the package the application rests by, which reads on its own.
     let standby = match (&rules, alias.as_deref()) {
-        (Some(RulesView::Read(read)), Some(alias)) if read.standby => Some(super::standby::Target {
-            instance_id: read.instance_id.clone(),
-            alias: alias.to_owned(),
-            held: read.hold.is_some(),
-        }),
+        (Some(RulesView::Read(read)), Some(alias)) if read.standby => {
+            let model = ui.model.borrow();
+            model.online_epoch().map(|epoch| super::standby::Target {
+                context: acui_source::standby::Context {
+                    epoch: epoch.to_owned(),
+                    instance_id: read.instance_id.clone(),
+                    alias: alias.to_owned(),
+                    version: model.config_version(),
+                },
+                held: read.hold.is_some(),
+            })
+        }
         _ => None,
     };
     super::standby::follow(ui, standby);

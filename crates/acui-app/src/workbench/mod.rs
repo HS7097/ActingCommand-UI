@@ -312,6 +312,7 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
 /// reads this run made. A read still out ends on its own; what it hands over then
 /// goes nowhere, and the log says that too (`report::post`).
 pub fn stop(ui: &Ui) {
+    standby::closing(ui, true);
     let reading = ui.reading.borrow_mut().take();
     if let Some(reading) = reading {
         report::log_quiet("acui-reads", &reading.tally.line());
@@ -738,7 +739,16 @@ fn live_landed(ui: &Ui, read: LiveRead) {
     }
     // Before the cards: the explanation's clock starts here, and they go by it. Every read of the
     // slow thread, the task list's among them while it shows; and so does a write's (`wrote`).
-    if landed.connected || landed.epoch_changed {
+    let reconnected = link_changed && matches!(ui.model.borrow().link(), Link::Online { .. })
+        && landed.previous != Link::Unknown;
+    if reconnected {
+        // A slow snapshot started before a disconnect can arrive after reconnection to
+        // the very same owner. Do not let it reopen the old device or rules.
+        if let Some(reading) = ui.reading.borrow().as_ref() {
+            reading.write_gen.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    if landed.connected || landed.epoch_changed || reconnected {
         poke(ui, Lane::Slow);
         ask_start(ui);
     } else if list_fresh && !landed.switch_over {
@@ -1178,6 +1188,7 @@ fn record_problems(alias: &str, record: &RecordLine) -> Vec<String> {
 /// whether the emulator's watch starts an emulator again, on the rescue bar's question before
 /// a stop. A read that answers is no event for the log, only a change of how it went.
 fn config_landed(ui: &Ui, read: Result<ConfigRead, ClientFailure>) {
+    let was_device = ui.model.borrow().device_page().is_some();
     let landed = ui.model.borrow_mut().apply_config(read, Instant::now());
     let thread = Lane::Slow.name();
     match &landed.news {
@@ -1210,7 +1221,12 @@ fn config_landed(ui: &Ui, read: Result<ConfigRead, ClientFailure>) {
     paint::actions(ui);
     paint::preset(ui);
     paint::settings(ui);
-    paint::rescue(ui);
+    if was_device && ui.model.borrow().device_page().is_none() {
+        panel_sync(ui);
+        paint::picture(ui);
+    } else {
+        paint::rescue(ui);
+    }
 }
 
 fn panicked(ui: &Ui, read: Read, message: String) {
@@ -1223,6 +1239,10 @@ fn panicked(ui: &Ui, read: Read, message: String) {
         paint::actions(ui);
         paint::preset(ui);
         paint::settings(ui);
+    }
+    if matches!(read, Read::Status | Read::Config) {
+        panel_sync(ui);
+        paint::picture(ui);
     }
 }
 

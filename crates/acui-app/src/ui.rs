@@ -1797,6 +1797,7 @@ fn install_workbench(window: &WorkbenchWindow) {
             ui.paint_notices();
             return CloseRequestResponse::KeepWindowShown;
         }
+        workbench::standby::closing(&ui, true);
         match ui.skins.begin_close(&ui, WindowKey::Workbench) {
             Closing::AtOnce => {
                 // Its native frame comes off before it hides.
@@ -1824,6 +1825,7 @@ fn install_workbench(window: &WorkbenchWindow) {
 fn finish_workbench_close(ui: &Ui) {
     if ui.unlocking() {
         ui.skins.close_called_off(ui, WindowKey::Workbench);
+        workbench::standby::closing(ui, false);
         ui.close_refused.set(true);
         ui.paint_notices();
         return;

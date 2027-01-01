@@ -64,6 +64,53 @@ pub fn of_several(named: &BTreeMap<String, String>, instance_id: &str) -> bool {
         .is_some_and(|group| named.values().filter(|other| *other == group).count() >= 2)
 }
 
+/// A picture may fall back to another card. An open device page or a rules edit must
+/// keep its original (id, alias) and, for a shared device, every member of the group.
+pub fn keeps_focus<'a>(
+    alias: &str,
+    page: Option<&str>,
+    old: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    next: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    before: Option<&BTreeMap<String, String>>,
+    after: Option<&BTreeMap<String, String>>,
+) -> bool {
+    let Some(focus) = old.clone().find(|(_, name)| *name == alias) else {
+        return false;
+    };
+    let listed = |member| next.clone().any(|row| row == member);
+    if !listed(focus) {
+        return false;
+    }
+    let Some(before) = before else {
+        // An application's rules may still be waiting for their first snapshot.
+        return page.is_none();
+    };
+    let Some(after) = after else {
+        return false;
+    };
+    let group = before.get(focus.0);
+    if group != after.get(focus.0) {
+        return false;
+    }
+    let Some(name) = group else {
+        return page.is_none();
+    };
+    if page.is_some_and(|page| page != name.as_str()) {
+        return false;
+    }
+    let mut count = 0;
+    for (id, group) in before {
+        if group == name {
+            count += 1;
+            let member = old.clone().find(|(key, _)| *key == id.as_str());
+            if after.get(id) != Some(name) || !member.is_some_and(listed) {
+                return false;
+            }
+        }
+    }
+    (page.is_none() || count >= 2) && count == after.values().filter(|group| *group == name).count()
+}
+
 /// One place on the left rail: an instance on its own, or a device that serves several.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place<T> {
@@ -146,6 +193,23 @@ mod tests {
         for (instance, several) in [("i1", true), ("i2", true), ("i3", false), ("i4", false)] {
             assert_eq!(of_several(&named, instance), several, "{instance}");
         }
+        let [a, b, c] = [("i1", "first"), ("i2", "second"), ("i3", "third")];
+        let keeps = |next: &[(&str, &str)], groups: &BTreeMap<String, String>| {
+            keeps_focus(
+                "first", Some("phone"), [a, b, c].into_iter(), next.iter().copied(),
+                Some(&named), Some(groups),
+            )
+        };
+        assert!(keeps(&[c, b, a], &named));
+        assert!(!keeps(&[c], &named)); // the picture fell back to the only remaining app
+        assert!(!keeps(&[a, c], &named));
+        assert!(!keeps(&[a, ("i2", "renamed"), c], &named));
+        assert!(!keeps(&[("i4", "first"), b, c], &named));
+        let mut moved = named.clone();
+        moved.insert("i3".into(), "phone".into());
+        assert!(!keeps(&[a, b, c], &moved));
+        moved.remove("i2");
+        assert!(!keeps(&[a, b, c], &moved));
     }
 
     #[test]

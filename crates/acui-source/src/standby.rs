@@ -9,7 +9,7 @@
 //! `apps/actinglab/src/tests/gate_526_standby_lab.rs`, whose answers the tests here copy.
 //!
 //! - **The read** (`standby <instance> [--all]`, `lab-operations.json:622-640`): of the application
-//!   the package in effect (`standby_package`, `null` while it rests at home), its `idle_action`,
+//!   the configured package (`standby_package`, `null` if none), its `idle_action`,
 //!   whether it ever `rests` under it, the game and server it is bound to, the `packages` it may
 //!   name (`package_id`, `title` by language as `pack-catalog.json` writes it, `timeout_ms`), how many
 //!   registered ones it may not (`unfit_total`) and with `--all` those (`unfit`, each with its
@@ -36,11 +36,13 @@
 //!   said so.
 
 use std::path::Path;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use acui_host::child::{outcome_text, whole_line, OnHeld, OnTimeout, Spec};
 use acui_host::lab::{self, Answer, INITIATOR_VARIABLE, RESCUE_INITIATOR};
 use acui_rows::outcome::Tongue;
+use actingcommand_contract::{RuntimeReceipt, RuntimeReceiptState};
 use actingcommand_runtime_config::{idle, instance_key};
 use serde_json::Value;
 
@@ -79,6 +81,7 @@ const GUARD_LOOKS_APART: Duration = Duration::from_millis(500);
 const VALUE_INVALID: &str = "config_value_invalid";
 const UNFIT: &str = "standby_package_unfit";
 const VERSION_CONFLICT: &str = "fact_observation_version_conflict";
+const CHANGED: &str = "request_configure_settings_completed";
 
 /// Whether a Runtime whose manifest declares `declared` at most (`None` when it does not read)
 /// offers the rows: [`STANDBY_REVISION`] or later.
@@ -171,6 +174,75 @@ pub struct Listed {
     pub warnings: Vec<String>,
 }
 
+/// The application being edited, independent of which member will handle an idle device.
+/// The panel alone holds a strong reference. Closing, reconnecting or replacing a snapshot
+/// invalidates outstanding work even if the same application is subsequently opened again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Context {
+    pub epoch: String,
+    pub instance_id: String,
+    pub alias: String,
+    pub version: Option<u64>,
+}
+
+impl Context {
+    pub fn matches(&self, listed: &Listed) -> bool {
+        self.version.is_some()
+            && self.version == listed.config_version
+            && self.instance_id == listed.application.instance_id
+            && self.alias == listed.application.instance_alias
+    }
+
+    fn permits(&self, change: &Change) -> bool {
+        let (id, version) = match change {
+            Change::Set { instance, expected_version, .. } | Change::Clear { instance, expected_version } => (instance, *expected_version),
+        };
+        id == &self.instance_id && version.is_some() && version == self.version
+    }
+
+    pub fn same_app(&self, other: &Context) -> bool {
+        self.epoch == other.epoch && self.instance_id == other.instance_id && self.alias == other.alias
+    }
+
+    fn checked(&self, change: &Change, answer: ChangeAnswer) -> ChangeAnswer {
+        match answer {
+            ChangeAnswer::Changed(ref result) if !self.confirms(change, result) => {
+                ChangeAnswer::Unknown(format!("{CHANGED}: the receipt did not confirm this app, package and settings version"))
+            }
+            other => other,
+        }
+    }
+
+    fn confirms(&self, change: &Change, result: &Changed) -> bool {
+        if !self.permits(change) || result.instance_id != self.instance_id
+            || result.instance_alias != self.alias || result.config_version.is_none()
+        {
+            return false;
+        }
+        if let Change::Set { package, .. } = change {
+            if result.standby_package.as_ref() != Some(package) || !result.rests {
+                return false;
+            }
+        }
+        // A clear can restore a nonempty package from the file. Its resulting value is
+        // authoritative, but the only key it can touch is this app's package.
+        let mut package = false;
+        let mut action = false;
+        for row in &result.changes {
+            if row.from != row.to && result.config_version == self.version {
+                return false;
+            }
+            match row.key {
+                ChangedKey::Package if !package && row.to == result.standby_package => package = true,
+                ChangedKey::Action if !action && matches!(change, Change::Set { .. })
+                    && row.to.as_deref() == Some(RESTS_AT_HOME) && result.idle_action == RESTS_AT_HOME => action = true,
+                _ => return false,
+            }
+        }
+        package || result.changes.is_empty()
+    }
+}
+
 /// A row's answer that is none to show: refused (its top code; its outcome on one line with every
 /// value and link; its `message`), or not known (why).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,6 +316,8 @@ pub enum Change {
 /// Why a row was not run, or gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotRun {
+    /// The current editor or Runtime could not be verified before starting the Lab.
+    Context(Said),
     /// In root mode the Runtime the state root names is not the root's (`crate::tool_may_connect`).
     NotThisRoot,
     /// An installer operation is under way at the root, or its writer lock could not be tried.
@@ -469,6 +543,9 @@ pub fn read_listed(code: Option<i32>, line: Option<&Value>, instance: &str) -> R
         for (at, row) in rows.iter().enumerate() {
             let application = application_of(row, &format!("instances[{at}]."))?;
             if application.instance_id == instance {
+                if found.is_some() {
+                    return Err(format!("the answer repeats the application {instance}"));
+                }
                 found = Some(application);
             }
         }
@@ -509,15 +586,22 @@ fn any_value<'a>(outcome: &'a Value, name: &str) -> Option<&'a Value> {
 ///
 /// - Exit 0: the change done, with every member the contract gives (`lab-operations.json:650`),
 ///   each key named as the application's package or idle action, else as written; else not known.
-/// - Exit not 0: `config_value_invalid` with `config_value_problem` `standby_package_unfit`, the rule
-///   the package breaks; `fact_observation_version_conflict`, settings at another version; any other
-///   refusal by its code.
+/// - A matching denial receipt: `config_value_invalid` with `config_value_problem` `standby_package_unfit`,
+///   the rule the package breaks; `fact_observation_version_conflict`, settings at another
+///   version; any other refusal by its code. The Lab can also exit nonzero with a complete
+///   outcome when the reply was lost after sending (`lab-ops/src/core_ops.rs:2213-2229`).
 /// - Anything else: not known.
 pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
     let line = match answered(code, line) {
-        Ok(line) => line,
+        Ok(line) if line["outcome"]["code"] == CHANGED && line["outcome"]["category"] == "success"
+            && line.get("receipt").is_none() => line,
+        Ok(line) => return ChangeAnswer::Unknown(outcome_text(&line["outcome"])),
         Err(NotAnswered::Unknown(why)) => return ChangeAnswer::Unknown(why),
         Err(NotAnswered::Refused { code, outcome, message }) => {
+            if let Err(why) = denial(line, &code) {
+                let detail = message.as_deref().map_or_else(String::new, |text| format!("; {text}"));
+                return ChangeAnswer::Unknown(format!("{outcome}{detail}; {why}"));
+            }
             let top = line.map(|line| &line["outcome"]);
             let value = |name: &str| top.and_then(|top| any_value(top, name));
             let value_text = |name: &str| value(name).and_then(Value::as_str).map(str::to_owned);
@@ -568,6 +652,17 @@ pub fn read_change(code: Option<i32>, line: Option<&Value>) -> ChangeAnswer {
     }
 }
 
+/// Only the Runtime's denial, not a Lab exit status, establishes that nothing changed.
+fn denial(line: Option<&Value>, code: &str) -> Result<(), String> {
+    let value = line.and_then(|line| line.get("receipt")).ok_or("no denial receipt")?;
+    let receipt: RuntimeReceipt = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+    receipt.validate().map_err(|error| error.to_string())?;
+    if receipt.state() != RuntimeReceiptState::Denied || receipt.result().is_some() || receipt.outcome().code().as_str() != code {
+        return Err("no matching denial".to_owned());
+    }
+    Ok(())
+}
+
 /// Where the Lab is run, once nothing stops it: the root's Lab, after the guards.
 fn lab_of(root: &Path, state_root: &Path, log: &mut dyn FnMut(Said)) -> Result<std::path::PathBuf, NotRun> {
     if !crate::tool_may_connect(state_root) {
@@ -598,11 +693,26 @@ fn lab_of(root: &Path, state_root: &Path, log: &mut dyn FnMut(Said)) -> Result<s
     }
 }
 
+fn expired() -> Said {
+    Said::new("正在编辑的应用、连接或设置版本已变，请核对最新读数", "The app, connection or settings version changed. Check the latest reading.")
+}
+
+fn selected(context: &Weak<Context>) -> Result<Arc<Context>, NotRun> {
+    context.upgrade().ok_or_else(|| NotRun::Context(expired()))
+}
+
+fn owner(state_root: &Path) -> Result<String, Said> {
+    crate::probe_runtime(state_root).map(|runtime| runtime.owner_epoch).map_err(|failure| {
+        Said::new("未能核对当前 Runtime 连接", "The current Runtime connection could not be verified").with(format!("{failure:?}"))
+    })
+}
+
 /// `words` run through the root's Lab as `Lab-救急` in the root, a change never ended: its command
 /// line and its exit code and result line; why not, when it gave none. Every step goes to `log`.
 fn run(
     root: &Path,
     state_root: &Path,
+    context: &Weak<Context>,
     words: &[String],
     changes: bool,
     log: &mut dyn FnMut(Said),
@@ -613,6 +723,12 @@ fn run(
         spec = spec.arg(word.as_str());
     }
     let command = spec.text();
+    // Check after waiting for the installer guard. Only the original, still open editor
+    // may send this command. The Lab compares its exact expected version on a write.
+    let epoch = owner(state_root).map_err(NotRun::Context)?;
+    if selected(context)?.epoch != epoch {
+        return Err(NotRun::Context(expired()));
+    }
     log(Said::new("用 Lab 读改待机包", "reading or changing the standby package with the Lab").with(&command));
     let answered = if changes {
         lab::answer_or_left(&spec, CHANGE_TIMEOUT, OnTimeout::Leave, OnHeld::Take)
@@ -639,6 +755,20 @@ fn run(
     if answer.held && line.is_none() {
         return Err(NotRun::NoAnswer { command, why: not_whole(&answer) });
     }
+    // A settings snapshot can already reflect our own write. Check the owner here;
+    // the panel compares the receipt with the version that actually reached it.
+    let owner_issue = match owner(state_root) {
+        Ok(now) if now == epoch => None,
+        Ok(_) => Some(expired()),
+        Err(why) => Some(why),
+    };
+    if let Some(mut why) = owner_issue {
+        if let Some(outcome) = line.as_ref().and_then(|line| line.get("outcome")) {
+            let first = outcome_text(outcome);
+            why = Said::new(&first, &first).with_said(&why);
+        }
+        return Err(NotRun::NoAnswer { command, why });
+    }
     Ok((command, answer.code, line))
 }
 
@@ -649,16 +779,17 @@ fn run(
 pub fn read_standby(
     root: &Path,
     state_root: &Path,
-    instance: &str,
+    context: &Weak<Context>,
     all: bool,
     log: &mut dyn FnMut(Said),
 ) -> Result<RowRun<Result<Listed, NotAnswered>>, NotRun> {
-    let words = read_words(instance, all).map_err(|why| {
+    let instance = selected(context)?.instance_id.clone();
+    let words = read_words(&instance, all).map_err(|why| {
         log(Said::new("待机包没有读", "the standby package was not read").with_said(&why));
         NotRun::Words(why)
     })?;
-    let (command, code, line) = run(root, state_root, &words, false, log)?;
-    Ok(RowRun { command, answer: read_listed(code, line.as_ref(), instance) })
+    let (command, code, line) = run(root, state_root, context, &words, false, log)?;
+    Ok(RowRun { command, answer: read_listed(code, line.as_ref(), &instance) })
 }
 
 /// Runs `change` in the root `root` whose Runtime's state root is `state_root`: see the module's
@@ -667,15 +798,21 @@ pub fn read_standby(
 pub fn change_standby(
     root: &Path,
     state_root: &Path,
+    context: &Weak<Context>,
     change: &Change,
     log: &mut dyn FnMut(Said),
 ) -> Result<RowRun<ChangeAnswer>, NotRun> {
+    let original = selected(context)?.as_ref().clone();
+    if !original.permits(change) {
+        return Err(NotRun::Context(expired()));
+    }
     let words = change_words(change).map_err(|why| {
         log(Said::new("待机包的改动没有跑", "the change of the standby package was not run").with_said(&why));
         NotRun::Words(why)
     })?;
-    let (command, code, line) = run(root, state_root, &words, true, log)?;
-    Ok(RowRun { command, answer: read_change(code, line.as_ref()) })
+    let (command, code, line) = run(root, state_root, context, &words, true, log)?;
+    let answer = original.checked(change, read_change(code, line.as_ref()));
+    Ok(RowRun { command, answer })
 }
 
 #[cfg(test)]
@@ -693,6 +830,10 @@ mod tests {
     const STRAY: &str = "neutral.test.stray";
     /// A version above 2^53, which a double would not hold.
     const BIG: u64 = 9_007_199_254_740_993;
+
+    fn editor() -> Context {
+        Context { epoch: "owner".into(), instance_id: ID.into(), alias: A.into(), version: Some(7) }
+    }
 
     fn envelope(code: &str, category: &str, values: Value) -> Value {
         json!({"schema_version": "actingcommand.outcome.v1", "code": code, "category": category, "values": values})
@@ -734,6 +875,10 @@ mod tests {
         assert_eq!(change_words(&unversioned).expect("words"), ["standby", "set", ID, "--package", STANDBY]);
         let clear = Change::Clear { instance: ID.to_owned(), expected_version: Some(7) };
         assert_eq!(change_words(&clear).expect("words"), ["standby", "clear", ID, "--expected-version", "7"]);
+        assert!(editor().permits(&clear));
+        assert!(!editor().permits(&set));
+        assert!(!editor().permits(&unversioned));
+        assert!(!editor().permits(&Change::Clear { instance: "id-neutral.b".into(), expected_version: Some(7) }));
         // A value the Lab would read as an option, or as none, runs nothing.
         assert!(read_words("--all", false).is_err());
         assert!(read_words("", false).is_err());
@@ -747,6 +892,23 @@ mod tests {
         // sb_l1, `standby`.
         let listed = read_listed(Some(0), Some(&listed_line()), ID).expect("listed");
         assert_eq!(listed.config_version, Some(7));
+        let app = editor();
+        assert!(app.matches(&listed));
+        assert!(app.same_app(&Context { version: Some(8), ..app.clone() }));
+        assert!(!app.same_app(&Context { epoch: "other".into(), ..app.clone() }));
+        assert!(!app.same_app(&Context { alias: "renamed".into(), ..app.clone() }));
+        assert!(!app.same_app(&Context { instance_id: "id-neutral.b".into(), ..app.clone() }));
+        assert!(!Context { alias: "renamed".into(), ..app.clone() }.matches(&listed));
+        assert!(!Context { instance_id: "id-neutral.b".into(), ..app.clone() }.matches(&listed));
+        assert!(!Context { version: Some(8), ..app.clone() }.matches(&listed));
+        // Reopening the same editor, even on the same Runtime, never revives a pending request.
+        let old = Arc::new(app.clone());
+        let pending = Arc::downgrade(&old);
+        assert!(selected(&pending).is_ok());
+        drop(old);
+        let reopened = Arc::new(app);
+        assert!(matches!(selected(&pending), Err(NotRun::Context(_))));
+        assert!(selected(&Arc::downgrade(&reopened)).is_ok());
         assert!(listed.warnings.is_empty());
         let application = &listed.application;
         assert_eq!(application.instance_alias, A);
@@ -815,6 +977,8 @@ mod tests {
         let mut none = listed_line();
         none.as_object_mut().expect("an answer").remove("config_version");
         assert_eq!(read_listed(Some(0), Some(&none), ID).expect("listed").config_version, None);
+        let unverified = Context { version: None, ..editor() };
+        assert!(!unverified.matches(&read_listed(Some(0), Some(&none), ID).expect("listed")));
     }
 
     #[test]
@@ -847,6 +1011,10 @@ mod tests {
         assert!(matches!(read_listed(Some(0), Some(&no_package), ID), Err(NotAnswered::Unknown(_))));
         // The row of another application: not known, never this one without packages.
         assert!(matches!(read_listed(Some(0), Some(&listed_line()), "id-neutral.b"), Err(NotAnswered::Unknown(_))));
+        let mut duplicate = listed_line();
+        let row = duplicate["instances"][0].clone();
+        duplicate["instances"].as_array_mut().unwrap().push(row);
+        assert!(matches!(read_listed(Some(0), Some(&duplicate), ID), Err(NotAnswered::Unknown(_))));
         // No line, an exit that does not go with the outcome.
         assert!(matches!(read_listed(Some(0), None, ID), Err(NotAnswered::Unknown(_))));
         assert!(matches!(read_listed(Some(1), Some(&listed_line()), ID), Err(NotAnswered::Unknown(_))));
@@ -887,6 +1055,18 @@ mod tests {
         );
         assert_eq!((changed.standby_package.as_deref(), changed.idle_action.as_str(), changed.rests), (Some(STANDBY), "return_home", true));
         assert_eq!(changed.config_version, Some(BIG));
+        let set = Change::Set { instance: ID.into(), expected_version: Some(7), package: STANDBY.into() };
+        let check = |changed| editor().checked(&set, ChangeAnswer::Changed(changed));
+        assert!(matches!(check(changed.clone()), ChangeAnswer::Changed(_)));
+        for invalid in [
+            Changed { instance_alias: "renamed".into(), ..changed.clone() },
+            Changed { instance_id: "id-neutral.b".into(), ..changed.clone() },
+            Changed { standby_package: Some(STRAY.into()), ..changed.clone() },
+            Changed { config_version: Some(7), ..changed.clone() },
+            Changed { config_version: None, ..changed },
+        ] {
+            assert!(matches!(check(invalid), ChangeAnswer::Unknown(_)));
+        }
         // Under an action that rests, the package alone.
         let ChangeAnswer::Changed(changed) = read_change(Some(0), Some(&set_line("auto", "auto"))) else {
             panic!("changed");
@@ -905,6 +1085,8 @@ mod tests {
         };
         assert_eq!(changed.standby_package.as_deref(), Some("neutral.test.other"));
         assert_eq!(changed.changes[0].from.as_deref(), Some(STANDBY));
+        let reset = Change::Clear { instance: ID.into(), expected_version: Some(7) };
+        assert!(editor().confirms(&reset, &changed));
         // A key of another application or setting: as written.
         let mut other = clear.clone();
         other["changes"][0]["key"] = json!("instance.id-neutral.b.idle.standby_package");
@@ -912,6 +1094,7 @@ mod tests {
             panic!("changed");
         };
         assert_eq!(changed.changes[0].key, ChangedKey::Other("instance.id-neutral.b.idle.standby_package".to_owned()));
+        assert!(!editor().confirms(&reset, &changed));
         // Without its changes, or a change of another shape: not known.
         let mut lacking = clear.clone();
         lacking.as_object_mut().expect("an answer").remove("changes");
@@ -925,12 +1108,23 @@ mod tests {
 
     #[test]
     fn a_refusal_says_the_rule_the_package_breaks_a_version_that_moved_or_its_code() {
+        let denied = |code: &str, mut values: Value| {
+            values["runtime_code"] = json!("invalid_request");
+            values["host_halted"] = json!(false);
+            let outcome = envelope(code, "error", values);
+            json!({"outcome": outcome, "receipt": {
+                "schema_version": "actingcommand.runtime.receipt.v2",
+                "request_id": "request_0000000000000001000000000000002a",
+                "correlation_id": "correlation_0000000000000001000000000000002b",
+                "state": "denied", "outcome": outcome
+            }})
+        };
         // sb_l2's refused package, as the Runtime writes it (runtime-host gate_526_standby.rs sb_c2).
-        let unfit = json!({"outcome": envelope("config_value_invalid", "error", json!({
+        let unfit = denied("config_value_invalid", json!({
             "config_key": format!("instance.{ID}.idle.standby_package"),
             "config_value_problem": "standby_package_unfit",
             "standby_problem": "end_page_unlisted", "page_id": "lost", "blocking_package_id": SPENDING
-        })), "receipt": {"state": "denied"}});
+        }));
         match read_change(Some(1), Some(&unfit)) {
             ChangeAnswer::Unfit { problem, page_id, pool_id, blocking_package_id, outcome } => {
                 assert_eq!(problem.as_deref(), Some("end_page_unlisted"));
@@ -940,18 +1134,26 @@ mod tests {
             other => panic!("unfit: {other:?}"),
         }
         // Another value that does not do is any other refusal.
-        let range = json!({"outcome": envelope("config_value_invalid", "error", json!({"config_value_problem": "out_of_range"}))});
+        let range = denied("config_value_invalid", json!({"config_value_problem": "out_of_range"}));
         assert!(matches!(read_change(Some(1), Some(&range)), ChangeAnswer::Refused { code, .. } if code == "config_value_invalid"));
         // Settings at another version: nothing changed.
-        let moved = json!({"outcome": envelope("fact_observation_version_conflict", "error", json!({"current_version": BIG}))});
+        let moved = denied("fact_observation_version_conflict", json!({"current_version": BIG}));
         assert!(matches!(read_change(Some(1), Some(&moved)), ChangeAnswer::VersionMoved { current: Some(BIG), .. }));
-        // Any other, by its code and its message.
-        let gone = json!({"outcome": envelope("runtime_unavailable", "error", json!({})), "message": "no Runtime"});
-        match read_change(Some(1), Some(&gone)) {
-            ChangeAnswer::Refused { code, message, .. } => {
-                assert_eq!((code.as_str(), message.as_deref()), ("runtime_unavailable", Some("no Runtime")));
-            }
-            other => panic!("refused: {other:?}"),
+        // The client can fail *after* sending. Even a full Lab outcome is not a denial.
+        for code in ["runtime_receipt_read_failed", "runtime_receipt_timeout", "runtime_result_unexpected",
+            "runtime_unavailable", "config_value_invalid", "fact_observation_version_conflict"] {
+            let lost = json!({"outcome": envelope(code, "error", json!({})), "message": "unconfirmed"});
+            assert!(matches!(read_change(Some(1), Some(&lost)), ChangeAnswer::Unknown(why)
+                if why.contains(code) && why.contains("unconfirmed")));
         }
+        let mut failed = unfit.clone();
+        failed["receipt"]["state"] = json!("failed");
+        assert!(matches!(read_change(Some(1), Some(&failed)), ChangeAnswer::Unknown(_)));
+        failed["receipt"] = json!({"state": "denied"});
+        assert!(matches!(read_change(Some(1), Some(&failed)), ChangeAnswer::Unknown(_)));
+        let mut mismatch = moved;
+        mismatch["receipt"] = unfit["receipt"].clone();
+        assert!(matches!(read_change(Some(1), Some(&mismatch)), ChangeAnswer::Unknown(why)
+            if why.contains("fact_observation_version_conflict")));
     }
 }
