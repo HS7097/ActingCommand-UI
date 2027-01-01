@@ -11,15 +11,15 @@ license = "GPL-3.0-only"
 publish = false
 
 # One exact Runtime source for every Runtime crate, the one the console's
-# offline read pins (Runtime 676d868a).
+# offline read pins (Runtime 3376f110).
 # Without `fixture-backends`: the fake instances resolve as physical devices, as
 # the observe and lease paths require.
 [dependencies]
-actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "676d868aca228eb12b1a1f5f7efbafc3f4927b80" }
-actingcommand-device = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "676d868aca228eb12b1a1f5f7efbafc3f4927b80" }
-actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "676d868aca228eb12b1a1f5f7efbafc3f4927b80" }
-actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "676d868aca228eb12b1a1f5f7efbafc3f4927b80" }
+actingcommand-contract = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "3376f11006e43ea1fc7dcd927a51bee6b5afc022" }
+actingcommand-device = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "3376f11006e43ea1fc7dcd927a51bee6b5afc022" }
+actingcommand-ledger = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "3376f11006e43ea1fc7dcd927a51bee6b5afc022" }
+actingcommand-runtime-client = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "3376f11006e43ea1fc7dcd927a51bee6b5afc022" }
 # `test-hooks` for `with_frame_cleaner_held_for_test` (Runtime #513 A1 retired the switch the
 # configuration had). It turns on the ledger's test hooks too: this tool is outside the console's
 # workspace and builds on its own, and the build checks that no released crate has them.
-actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "676d868aca228eb12b1a1f5f7efbafc3f4927b80", features = ["test-hooks"] }
+actingcommand-runtime-host = { git = "https://github.com/HS7097/ActingCommand-Runtime.git", rev = "3376f11006e43ea1fc7dcd927a51bee6b5afc022", features = ["test-hooks"] }
