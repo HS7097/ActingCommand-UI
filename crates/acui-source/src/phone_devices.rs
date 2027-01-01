@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use acui_host::child::{whole_line, OnHeld, OnTimeout};
 use acui_host::key_salt::KeySalt;
@@ -30,6 +30,7 @@ use serde_json::Value;
 
 use crate::connected_build::ConnectedBuild;
 use crate::install_guard::{self, InstallState};
+use crate::workbench::backends::Drives;
 use crate::RuntimeFacts;
 
 mod comparison;
@@ -70,12 +71,50 @@ pub struct Phone {
     pub bound_aliases: Vec<String>,
 }
 
-/// The workbench status at the explicit press. Check the full roster, including
-/// an empty one, rather than trying to infer the owner from any USB row.
-#[derive(PartialEq, Eq)]
+/// Both reads start from the same workbench evidence, even if the phone
+/// subset is empty. A missing version on an old installation stays missing.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ScanSource {
     pub owner: RuntimeFacts,
-    pub instances: Vec<(String, String)>,
+    pub instances: Vec<(String, String, Drives)>,
+    pub groups: BTreeMap<String, String>,
+    pub version: Option<u64>,
+}
+
+/// A wall-clock label and its local monotonic observation travel together.
+#[derive(Clone, Copy)]
+pub struct ReadTime {
+    pub at: Instant,
+    pub unix_ms: u64,
+}
+
+impl ReadTime {
+    pub fn valid(self) -> bool {
+        self.unix_ms != 0 && self.unix_ms != u64::MAX
+    }
+
+    pub fn elapsed(self, now: Self, tolerance: Duration) -> Option<Duration> {
+        if !self.valid() || !now.valid() {
+            return None;
+        }
+        let age = now.at.checked_duration_since(self.at)?;
+        let wall = Duration::from_millis(now.unix_ms.checked_sub(self.unix_ms)?);
+        (age.abs_diff(wall) < tolerance).then_some(age.max(wall))
+    }
+
+    pub fn fresh(self, now: Self, limit: Duration) -> bool {
+        self.elapsed(now, limit).is_some_and(|age| age < limit)
+    }
+}
+
+impl ScanSource {
+    pub fn accepts(
+        &self, current: Option<&Self>, started: ReadTime, completed: ReadTime,
+        now: ReadTime, limit: Duration,
+    ) -> bool {
+        current == Some(self) && started.fresh(now, limit)
+            && started.elapsed(completed, limit).is_some() && completed.elapsed(now, limit).is_some()
+    }
 }
 
 pub struct Listing {
@@ -108,7 +147,10 @@ fn busy() -> Said {
 }
 
 fn stale() -> Said {
-    Said::new("Runtime 已更换，请重读手机配置", "The Runtime changed. Refresh phone status")
+    Said::new(
+        "运行实例、应用名单或配置与当前状态不符，请刷新应用状态",
+        "The Runtime, application list or configuration no longer matches. Refresh application status",
+    )
 }
 
 fn unknown() -> Said {
@@ -161,32 +203,37 @@ fn health(client: &RuntimeClient, alias: &str) -> Result<Said, Said> {
 }
 
 /// IPC only, including for phones with no backend rows (iOS). No discovery on opening the page.
-pub fn configured(state_root: &Path) -> Result<Vec<Target>, Said> {
-    read_config(state_root, None).map(|(_, targets, _)| targets)
+pub fn configured(state_root: &Path, expected: &ScanSource) -> Result<Vec<Target>, Said> {
+    let (_, targets, client) = read_config(state_root, expected)?;
+    client.verify_current_owner(state_root).map_err(ipc_error)?;
+    Ok(targets)
 }
 
 fn read_config(
-    state_root: &Path, expected: Option<&ScanSource>,
+    state_root: &Path, expected: &ScanSource,
 ) -> Result<(String, Vec<Target>, RuntimeClient), Said> {
     let config = RuntimeClientConfig::new(state_root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
         .with_io_timeout(Duration::from_secs(10));
     let client = crate::runtime_connection(config).map_err(ipc_error)?;
     let owner = RuntimeFacts::of(client.runtime_info());
-    if expected.is_some_and(|source| source.owner != owner) {
+    if expected.owner != owner {
         return Err(stale());
     }
     let epoch = owner.owner_epoch;
     let status = client.status().map_err(ipc_error)?;
-    if code(&status.owner_epoch()) != epoch || expected.is_some_and(|source| {
-        !status.instances().iter().map(|i| (code(&i.instance_id()), i.instance_alias().to_owned()))
-            .eq(source.instances.iter().cloned())
-    }) {
+    if code(&status.owner_epoch()) != epoch
+        || !status.instances().iter().map(|i| (code(&i.instance_id()), i.instance_alias()))
+            .eq(expected.instances.iter().map(|(id, alias, _)| (id.clone(), alias.as_str())))
+    {
         return Err(stale());
     }
     let read = client.runtime_fact_snapshot_kept(
         &[CONFIG_PARAMETERS_FACT_PREFIX],
         crate::asks_fact_prefixes().map_err(|_| bad_config())?,
     ).map_err(ipc_error)?;
+    if read.config_version != expected.version {
+        return Err(stale());
+    }
     let mut parameters = BTreeMap::new();
     // A missing instance fact must not make one member of a shared device look
     // independent. Older read-only installations can still have a combined fact.
@@ -204,7 +251,10 @@ fn read_config(
             }
             for row in rows {
                 let Some(FactScalar::String(key)) = row.get("key") else { return Err(bad_config()) };
-                if section != "instance" && config_parameter_fact_section(key) != section {
+                let actual = config_parameter_fact_section(key);
+                if section == "instance" {
+                    reported.insert(actual.strip_prefix("instance.").ok_or_else(bad_config)?);
+                } else if actual != section {
                     return Err(bad_config());
                 }
                 if parameters.insert(key.as_str(), row.get("value")).is_some() {
@@ -215,10 +265,10 @@ fn read_config(
     }
     let mut targets = Vec::new();
     let mut emulator_groups = BTreeSet::new();
-    let split = !reported.is_empty();
-    for instance in status.instances() {
+    let mut groups_seen = 0;
+    for (instance, (_, _, drives)) in status.instances().iter().zip(&expected.instances) {
         let instance_id = code(&instance.instance_id());
-        if split && !reported.remove(instance_id.as_str()) {
+        if !reported.remove(instance_id.as_str()) {
             return Err(bad_config());
         }
         let param = |name: &str| -> Result<Option<&str>, Said> {
@@ -228,10 +278,15 @@ fn read_config(
                 _ => Err(bad_config()),
             }
         };
-        match param(DEVICE_KIND)? {
-            Some("handset") => {}
-            Some("emulator") | None => {
-                if let Some(group) = param(DEVICE_GROUP)? {
+        let group = param(DEVICE_GROUP)?;
+        if group != expected.groups.get(&instance_id).map(String::as_str) {
+            return Err(stale());
+        }
+        groups_seen += usize::from(group.is_some());
+        match (param(DEVICE_KIND)?, *drives) {
+            (Some("handset"), Drives::Phone) => {}
+            (Some("emulator") | None, Drives::Emulator) => {
+                if let Some(group) = group {
                     emulator_groups.insert(group);
                 }
                 continue;
@@ -250,7 +305,7 @@ fn read_config(
             }
             _ => return Err(bad_config()),
         };
-        let group = param(DEVICE_GROUP)?.map(str::to_owned);
+        let group = group.map(str::to_owned);
         let alias = instance.instance_alias().to_owned();
         let health = health(&client, &alias)?;
         targets.push(Target {
@@ -270,7 +325,7 @@ fn read_config(
         }
     }
     let mut groups = BTreeMap::new();
-    if !reported.is_empty() {
+    if !reported.is_empty() || groups_seen != expected.groups.len() {
         return Err(bad_config());
     }
     for target in &targets {
@@ -427,7 +482,7 @@ pub fn list(
     if !still_requested() {
         return Err(Said::new("查询已失效，未列举设备", "The request expired before device discovery"));
     }
-    let (epoch, targets, client) = read_config(state_root, Some(expected))?;
+    let (epoch, targets, client) = read_config(state_root, expected)?;
     guard(root, state_root)?;
     let compare = check_list_command(root)?
         && crate::CONNECTION_GUARD.get().is_some()
@@ -493,6 +548,53 @@ fn reason(outcome: &Value) -> &str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn even_an_empty_read_needs_the_same_source_and_timely_delivery() {
+        let source = ScanSource {
+            owner: RuntimeFacts { pid: 1, owner_epoch: "first".into() },
+            instances: Vec::new(), groups: BTreeMap::new(), version: Some(7),
+        };
+        let limit = Duration::from_secs(6);
+        let started = ReadTime { at: Instant::now(), unix_ms: 9_000 };
+        let done = ReadTime { at: started.at + Duration::from_secs(1), unix_ms: 10_000 };
+        let now = ReadTime { at: done.at + Duration::from_secs(1), unix_ms: 11_000 };
+        let accepts = |current: Option<&ScanSource>| source.accepts(current, started, done, now, limit);
+        assert!(accepts(Some(&source)));
+        assert!(!accepts(None));
+        let mut changed = source.clone();
+        changed.owner.owner_epoch = "next".into();
+        assert!(!accepts(Some(&changed)));
+        let mut changed = source.clone();
+        changed.owner.pid += 1;
+        assert!(!accepts(Some(&changed)));
+        let mut changed = source.clone();
+        changed.version = Some(8);
+        assert!(!accepts(Some(&changed)));
+        changed.version = None;
+        assert!(!accepts(Some(&changed)));
+        assert!(changed.accepts(Some(&changed), started, done, now, limit));
+        let mut added = source.clone();
+        added.instances.push(("one".into(), "alpha".into(), Drives::Emulator));
+        assert!(!accepts(Some(&added)));
+        let mut grouped = added.clone();
+        grouped.groups.insert("one".into(), "pair".into());
+        assert!(!added.accepts(Some(&grouped), started, done, now, limit));
+        let mut phone = added.clone();
+        phone.instances[0].2 = Drives::Phone;
+        assert!(!added.accepts(Some(&phone), started, done, now, limit));
+
+        for late in [
+            ReadTime { at: started.at + limit, unix_ms: 15_000 },
+            ReadTime { unix_ms: 0, ..now },
+            ReadTime { unix_ms: 8_999, ..now },
+            ReadTime { unix_ms: 90_000, ..now },
+        ] {
+            assert!(!source.accepts(Some(&source), started, done, late, limit));
+            assert!(!source.accepts(Some(&source), started, late, late, limit));
+        }
+        assert!(!source.accepts(Some(&source), started, now, done, limit));
+    }
 
     #[test]
     fn a_list_command_needs_the_explicit_read_only_comparison_switch() {

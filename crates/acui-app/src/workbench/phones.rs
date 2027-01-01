@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use acui_rows::format_second;
 use acui_source::phone_devices::{
-    self, Binding, Comparison, Lang, Listing, Pair, Phone, Said, ScanSource, System, Target, Usb,
+    self, Binding, Lang, Listing, Pair, Phone, ReadTime, Said, ScanSource, System, Target, Usb,
 };
 
 use super::model::{Model, Page};
@@ -28,46 +29,81 @@ enum Read {
     Usb,
 }
 
+struct Request {
+    read: Read,
+    source: ScanSource,
+    started: ReadTime,
+    active: AtomicBool,
+}
+
+impl Request {
+    fn live(&self, now: ReadTime) -> bool {
+        self.active.load(Ordering::Acquire) && self.started.fresh(now, limit())
+    }
+}
+
 enum Snapshot {
     Configured(Vec<Target>),
-    Usb(ScanSource, Listing),
+    Usb(Listing),
+}
+
+// Neither a timestamp nor a list (even an empty one) can outlive its source.
+struct Report {
+    request: Arc<Request>,
+    completed: ReadTime,
+    snapshot: Snapshot,
 }
 
 #[derive(Default)]
 pub(super) struct Panel {
-    // A new identity per request: opening the page again cannot accept an older answer.
-    pending: Option<(Read, Arc<AtomicBool>)>,
-    targets: Option<Vec<Target>>,
-    read_at: u64,
-    usb: Option<Vec<Phone>>,
-    comparison: Option<(String, Comparison)>,
+    pending: Option<Arc<Request>>,
+    report: Option<Report>,
     expired: bool,
-    warnings: Vec<Said>,
     error: Option<Said>,
+}
+
+fn read_time() -> ReadTime {
+    ReadTime { at: Instant::now(), unix_ms: now_ms() }
+}
+
+fn limit() -> Duration {
+    super::read::STATUS_INTERVAL * 2
 }
 
 impl Drop for Panel {
     fn drop(&mut self) {
-        if let Some((Read::Usb, active)) = &self.pending {
-            active.store(false, Ordering::Release);
+        if let Some(request) = &self.pending {
+            request.active.store(false, Ordering::Release);
         }
     }
 }
 
 impl Panel {
-    /// Losing the status or changing the roster consumes this read, including
-    /// one still in flight. A reconnect to the same owner cannot revive it.
-    pub(super) fn expire_comparison(&mut self) -> bool {
-        if self.expired || (self.usb.is_none() && !matches!(self.pending, Some((Read::Usb, _)))) {
+    /// A reconnect to the same owner cannot revive either kind of read.
+    pub(super) fn expire_read(&mut self) {
+        if let Some(request) = &self.pending {
+            request.active.store(false, Ordering::Release);
+        }
+        if self.report.take().is_some() || self.pending.is_some() {
+            self.expired = true;
+        }
+    }
+
+    // A paint or a click can notice a gap before the timer does. Withdraw
+    // the ticket immediately, even if the next status or clock looks normal.
+    fn invalidate_if_stale(&self, current: Option<&ScanSource>, now: ReadTime) -> bool {
+        let (request, timely) = if let Some(request) = &self.pending {
+            (request, request.started.fresh(now, limit()))
+        } else if let Some(report) = &self.report {
+            // Keep a timely, dated snapshot while status corroborates it.
+            (&report.request, report.completed.elapsed(now, limit()).is_some())
+        } else {
             return false;
+        };
+        if !timely || current != Some(&request.source) {
+            request.active.store(false, Ordering::Release);
         }
-        if let Some((Read::Usb, active)) = &self.pending {
-            active.store(false, Ordering::Release);
-        }
-        self.comparison = None;
-        self.usb = None;
-        self.expired = true;
-        true
+        !request.active.load(Ordering::Acquire)
     }
 }
 
@@ -99,17 +135,22 @@ pub fn back(ui: &Ui) {
     paint(ui);
 }
 
-/// Only consume local evidence. A stale read never schedules another discovery.
+/// Losing evidence only withdraws a result. Never schedule a replacement.
 pub(super) fn check_freshness(ui: &Ui) {
     let mut model = ui.model.borrow_mut();
-    if model.phones.is_none() || model.phone_status_current() {
+    if model.phones.is_none() {
         return;
     }
-    let expired = model.phones.as_mut().is_some_and(Panel::expire_comparison);
+    let source = model.phone_source();
+    let Some(panel) = &mut model.phones else { return };
+    if !panel.expired && panel.invalidate_if_stale(source.as_ref(), read_time()) {
+        panel.expire_read();
+    }
+    if !panel.expired {
+        return;
+    }
     drop(model);
-    // Before the first scan there is no result to discard, but the old
-    // enabled button and application status must still be withdrawn.
-    if expired || ui.workbench().is_some_and(|window| window.get_phones().scan_enabled) {
+    if ui.workbench().is_some_and(|window| !window.get_phones().failed) {
         paint(ui);
     }
 }
@@ -121,22 +162,22 @@ fn refresh(ui: &Ui, read: Read) {
     if panel.pending.is_some() {
         return;
     }
-    if read == Read::Usb && (source.is_none() || panel.targets.is_none()) {
-        panel.expire_comparison();
+    panel.error = None;
+    let started = read_time();
+    let Some(source) = source.filter(|source| {
+        started.valid() && (read == Read::Configured
+            || (!panel.expired && panel.report.is_some() && !panel.invalidate_if_stale(Some(source), started)))
+    }) else {
+        panel.expire_read();
+        panel.expired = true;
         drop(model);
         paint(ui);
         return;
-    }
-    let token = Arc::new(AtomicBool::new(true));
-    panel.pending = Some((read, Arc::clone(&token)));
-    panel.usb = None;
-    panel.comparison = None;
+    };
+    let token = Arc::new(Request { read, source, started, active: AtomicBool::new(true) });
+    panel.pending = Some(Arc::clone(&token));
+    panel.report = None;
     panel.expired = false;
-    panel.warnings.clear();
-    panel.error = None;
-    if read == Read::Configured {
-        panel.targets = None;
-    }
     drop(model);
     let Ok(launcher) = &ui.launcher else {
         settle(ui, &token, Err(Said::new(ZH.runners_no_settings, EN.runners_no_settings)));
@@ -147,8 +188,11 @@ fn refresh(ui: &Ui, read: Read) {
     let request = Arc::clone(&token);
     let spawned = spawn_worker(THREAD, move || {
         let result = catch_unwind(AssertUnwindSafe(|| {
+            if !request.live(read_time()) {
+                return Err(Said::new(ZH.phones_expired, EN.phones_expired));
+            }
             if read == Read::Configured {
-                return phone_devices::configured(&state).map(Snapshot::Configured);
+                return phone_devices::configured(&state, &request.source).map(Snapshot::Configured);
             }
             let (Some(root), Ok(paths)) = place else {
                 return Err(Said::new(ZH.phones_no_lab, EN.phones_no_lab));
@@ -158,11 +202,11 @@ fn refresh(ui: &Ui, read: Read) {
             }
             crate::install::check_start_root(&root, &state)
                 .map_err(|_| Said::new(ZH.phones_wrong_root, EN.phones_wrong_root))?;
-            let source = source.ok_or_else(|| Said::new(ZH.phones_stale, EN.phones_stale))?;
-            phone_devices::list(&root, &state, &source, || request.load(Ordering::Acquire))
-                .map(|list| Snapshot::Usb(source, list))
+            phone_devices::list(&root, &state, &request.source, || request.live(read_time()))
+                .map(Snapshot::Usb)
         }))
-        .unwrap_or_else(|_| Err(Said::new(ZH.phones_interrupted, EN.phones_interrupted)));
+        .unwrap_or_else(|_| Err(Said::new(ZH.phones_interrupted, EN.phones_interrupted)))
+        .map(|snapshot| (snapshot, read_time()));
         report::post(THREAD, move || {
             if let Some(ui) = current() {
                 settle(&ui, &request, result);
@@ -177,33 +221,24 @@ fn refresh(ui: &Ui, read: Read) {
     }
 }
 
-fn settle(ui: &Ui, token: &Arc<AtomicBool>, result: Result<Snapshot, Said>) {
+fn settle(ui: &Ui, token: &Arc<Request>, result: Result<(Snapshot, ReadTime), Said>) {
     if result.is_err() {
         report::log(THREAD, "phone read failed");
     }
     let mut model = ui.model.borrow_mut();
-    let wrong_owner = matches!(&result, Ok(Snapshot::Usb(source, _))
-        if model.phone_source().as_ref() != Some(source));
+    let source = model.phone_source();
     let Some(panel) = &mut model.phones else { return };
-    if !panel.pending.as_ref().is_some_and(|(_, active)| Arc::ptr_eq(active, token)) {
+    if !panel.pending.as_ref().is_some_and(|pending| Arc::ptr_eq(pending, token)) {
         return;
     }
     panel.pending = None;
     match result {
-        Ok(Snapshot::Configured(targets)) => {
-            panel.targets = Some(targets);
-            panel.read_at = now_ms();
+        Ok((snapshot, completed)) if !panel.expired && token.active.load(Ordering::Acquire)
+            && token.source.accepts(source.as_ref(), token.started, completed, read_time(), limit()) =>
+        {
+            panel.report = Some(Report { request: Arc::clone(token), completed, snapshot });
         }
-        Ok(Snapshot::Usb(_, _)) if wrong_owner || panel.expired => {
-            panel.expired = true;
-        }
-        Ok(Snapshot::Usb(_, list)) => {
-            panel.targets = Some(list.targets().to_vec());
-            panel.usb = Some(list.rows().to_vec());
-            panel.comparison = list.comparison().cloned();
-            panel.warnings = list.warnings().to_vec();
-            panel.read_at = now_ms();
-        }
+        Ok(_) => panel.expired = true,
         Err(why) => panel.error = Some(why),
     }
     drop(model);
@@ -365,32 +400,35 @@ fn view(
     data.scan = labels.phones_scan.into();
     data.read_only = labels.phones_read_only.into();
     data.busy = panel.pending.is_some();
-    data.scan_enabled = !data.busy && panel.targets.is_some() && model.phone_status_current();
-    if let Some((job, _)) = &panel.pending {
-        data.status = match job {
-            Read::Configured => labels.phones_reading.into(),
-            Read::Usb => labels.phones_scanning.into(),
-        };
-    } else if let Some(why) = &panel.error {
+    if let Some(why) = &panel.error {
         data.status = why.in_lang(lang).into();
         data.failed = true;
     } else if model.online_epoch().is_none() {
         data.status = labels.phones_offline.into();
         data.failed = true;
-    } else if !model.phone_status_current() {
-        data.status = labels.phones_stale.into();
+    } else if panel.expired || panel.invalidate_if_stale(model.phone_source().as_ref(), read_time()) {
+        data.status = labels.phones_expired.into();
         data.failed = true;
+    } else if let Some(request) = &panel.pending {
+        data.status = match request.read {
+            Read::Configured => labels.phones_reading.into(),
+            Read::Usb => labels.phones_scanning.into(),
+        };
     }
-    let Some(targets) = &panel.targets else { return };
-    let at = fill(labels.phones_read_at, &[&format_second(panel.read_at)]);
+    if data.failed || data.busy {
+        return;
+    }
+    let Some(report) = &panel.report else { return };
+    let (targets, listing) = match &report.snapshot {
+        Snapshot::Configured(targets) => (targets.as_slice(), None),
+        Snapshot::Usb(list) => (list.targets(), Some(list)),
+    };
+    data.scan_enabled = true;
+    let at = fill(labels.phones_read_at, &[&format_second(report.completed.unix_ms)]);
     data.apps_title = format!("{} · {at}", labels.phones_configured).into();
     data.usb_title = labels.phones_usb.into();
-    if panel.expired {
-        data.comparison = labels.phones_expired.into();
-        data.different = true;
-    }
-    let comparison = panel.comparison.as_ref().filter(|(epoch, _)| {
-        !panel.expired && model.phone_status_current() && model.online_epoch() == Some(epoch.as_str())
+    let comparison = listing.and_then(Listing::comparison).filter(|(epoch, _)| {
+        model.online_epoch() == Some(epoch.as_str())
     }).map(|(_, result)| {
         let mut message = if result.same { labels.phones_matching } else { labels.phones_different }.to_owned();
         if !result.file_present {
@@ -419,8 +457,10 @@ fn view(
         members.push(labels.phones_empty.to_owned());
     }
     data.groups = members.join("\n").into();
-    data.notes = panel.warnings.iter().map(|why| why.in_lang(lang)).collect::<Vec<_>>().join("\n").into();
-    match &panel.usb {
+    if let Some(list) = listing {
+        data.notes = list.warnings().iter().map(|why| why.in_lang(lang)).collect::<Vec<_>>().join("\n").into();
+    }
+    match listing.map(Listing::rows) {
         Some(rows) if rows.is_empty() => data.usb_hint = labels.phones_no_usb.into(),
         Some(rows) => {
             data.usb_title = format!("{} · {at}", labels.phones_usb).into();
