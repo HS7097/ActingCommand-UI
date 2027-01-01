@@ -48,7 +48,9 @@
 
 ## 接口匹配
 
-[构建依赖](Cargo.toml) 固定在 [Runtime 676d868a](https://github.com/HS7097/ActingCommand-Runtime/commit/676d868aca228eb12b1a1f5f7efbafc3f4927b80)。本次构建的[接口范围](component-interfaces.json)与下表列出的已发布 UI .95 有别。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+[构建依赖](Cargo.toml) 固定在 [Runtime 3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022)。本次构建的[接口范围](component-interfaces.json)与下表列出的已发布 UI .95 有别。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+
+在「真机设备」页点击「读取 USB 设备」，可在[客户端接口 50 与配套 Lab](https://github.com/HS7097/ActingCommand-Runtime/blob/3376f11006e43ea1fc7dcd927a51bee6b5afc022/contracts/device-binding.md#L507-L535) 上对照这次读取的生效登记、绑定文件和 USB 列表。仅刷新应用状态不列举设备。USB 未列出不表示未绑定；核对不会更改绑定。
 
 当实连的 Runtime 支持[客户端接口 49](https://github.com/HS7097/ActingCommand-Runtime/blob/676d868aca228eb12b1a1f5f7efbafc3f4927b80/contracts/scheduling-pause.md#L1033-L1056) 时，监控台按读取到的暂停期限显示代打剩余时长。交还后等待设备战斗收尾会单独标明。到期时还需确认调度状态；只有暂停理由时不推断有人操控。
 

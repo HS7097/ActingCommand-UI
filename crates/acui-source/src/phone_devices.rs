@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! #518. The configured phones come from the UI connection only. Looking for plugged-in
 //! devices is a separate, explicit action: it can start the installation's device bridge.
-//! The Lab lists USB devices and associations in the binding file, not the
-//! Runtime's active bindings or ownership. No device key is kept or displayed.
-//! Runtime a32c9b8d contracts/device-binding.md:506-541,771-809 and
-//! crates/lab-ops/src/devices.rs:1305-1342,1362-1397.
+//! The ordinary Lab rows name only file associations. An explicit read with
+//! a verified revision 50 Runtime can compare those with effective bindings.
+//! Neither read grants write access. No device key is kept or displayed.
+//! Runtime 3376f110 contracts/device-binding.md:500-535 and
+//! crates/lab-ops/src/devices.rs:1655-1782,1846-1960.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -27,8 +28,14 @@ use actingcommand_runtime_config::{
 };
 use serde_json::Value;
 
+use crate::connected_build::ConnectedBuild;
 use crate::install_guard::{self, InstallState};
+use crate::RuntimeFacts;
 
+mod comparison;
+pub use comparison::{Binding, Comparison, Pair, Usb};
+
+const COMPARE_REVISION: u64 = 50;
 const SALT: &str = "ACUI_DEVICE_KEY_SALT";
 const TIMEOUT: Duration = Duration::from_secs(180);
 const AVAILABLE: &str = "session.instance.available";
@@ -63,10 +70,19 @@ pub struct Phone {
     pub bound_aliases: Vec<String>,
 }
 
+/// The workbench status at the explicit press. Check the full roster, including
+/// an empty one, rather than trying to infer the owner from any USB row.
+#[derive(PartialEq, Eq)]
+pub struct ScanSource {
+    pub owner: RuntimeFacts,
+    pub instances: Vec<(String, String)>,
+}
+
 pub struct Listing {
     targets: Vec<Target>,
     phones: Vec<Phone>,
     warnings: Vec<Said>,
+    comparison: Option<(String, Comparison)>,
 }
 
 impl Listing {
@@ -80,6 +96,10 @@ impl Listing {
 
     pub fn warnings(&self) -> &[Said] {
         &self.warnings
+    }
+
+    pub fn comparison(&self) -> Option<&(String, Comparison)> {
+        self.comparison.as_ref()
     }
 }
 
@@ -142,16 +162,25 @@ fn health(client: &RuntimeClient, alias: &str) -> Result<Said, Said> {
 
 /// IPC only, including for phones with no backend rows (iOS). No discovery on opening the page.
 pub fn configured(state_root: &Path) -> Result<Vec<Target>, Said> {
-    read_config(state_root).map(|(_, targets)| targets)
+    read_config(state_root, None).map(|(_, targets, _)| targets)
 }
 
-fn read_config(state_root: &Path) -> Result<(String, Vec<Target>), Said> {
+fn read_config(
+    state_root: &Path, expected: Option<&ScanSource>,
+) -> Result<(String, Vec<Target>, RuntimeClient), Said> {
     let config = RuntimeClientConfig::new(state_root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
         .with_io_timeout(Duration::from_secs(10));
     let client = crate::runtime_connection(config).map_err(ipc_error)?;
-    let epoch = code(&client.runtime_info().owner_epoch());
+    let owner = RuntimeFacts::of(client.runtime_info());
+    if expected.is_some_and(|source| source.owner != owner) {
+        return Err(stale());
+    }
+    let epoch = owner.owner_epoch;
     let status = client.status().map_err(ipc_error)?;
-    if code(&status.owner_epoch()) != epoch {
+    if code(&status.owner_epoch()) != epoch || expected.is_some_and(|source| {
+        !status.instances().iter().map(|i| (code(&i.instance_id()), i.instance_alias().to_owned()))
+            .eq(source.instances.iter().cloned())
+    }) {
         return Err(stale());
     }
     let read = client.runtime_fact_snapshot_kept(
@@ -262,7 +291,7 @@ fn read_config(state_root: &Path) -> Result<(String, Vec<Target>), Said> {
             None => vec![target.alias.clone()],
         };
     }
-    Ok((epoch, targets))
+    Ok((epoch, targets, client))
 }
 
 /// As in installed_start, a linked tools folder must not redirect a press to another root.
@@ -291,18 +320,31 @@ fn unsupported() -> Said {
     Said::new("此安装不支持读取手机列表", "This installation does not support listing phones")
 }
 
-fn check_list_command(root: &Path) -> Result<(), Said> {
+fn check_list_command(root: &Path) -> Result<bool, Said> {
     let args = lab::words(&["help", "devices"]);
     let reply = lab::lab(root, &args, Duration::from_secs(60), OnTimeout::End)
         .map_err(|_| Said::new("无法核实手机列举功能", "Could not verify phone listing support"))?;
-    let command = reply.member("command").ok_or_else(unsupported)?;
+    if !reply.ok() {
+        return Err(unsupported());
+    }
+    can_compare(reply.member("command").ok_or_else(unsupported)?)
+}
+
+fn can_compare(command: &Value) -> Result<bool, Said> {
     let params = command["params"].as_array().ok_or_else(unsupported)?;
-    if !reply.ok() || command["name"] != "devices" || command["writes"] != false
+    if command["name"] != "devices" || command["writes"] != false
         || !params.iter().any(|p| p["name"] == "key_salt_env" && p["form"] == "option")
     {
         return Err(unsupported());
     }
-    Ok(())
+    let mut flags = params.iter().filter(|p| p["name"] == "with_runtime");
+    match flags.next() {
+        None => Ok(false),
+        Some(p) if p["form"] == "switch" && p["type"] == "boolean"
+            && p["required"] == false && p["repeat"] == false
+            && p["written"] == "--with-runtime" && flags.next().is_none() => Ok(true),
+        Some(_) => Err(unsupported()),
+    }
 }
 
 fn bad_list() -> Said {
@@ -373,33 +415,58 @@ fn read_scan(line: &Value, targets: Vec<Target>) -> Result<Listing, Said> {
         }).map(str::to_owned);
         phones.push(Phone { system, model, state: state.to_owned(), bound_aliases });
     }
-    Ok(Listing { targets, phones, warnings })
+    Ok(Listing { targets, phones, warnings, comparison: None })
 }
 
-/// Only from the explicit USB lookup. A fresh salt prevents the Lab from returning
-/// persistent fingerprints. Neither it nor the program's raw output leaves this call.
-pub fn list(root: &Path, state_root: &Path) -> Result<Listing, Said> {
+/// Exactly one discovery. The ordinary read uses a fresh salt. The comparison
+/// requires the installation's own salt and accepts no caller-supplied one.
+pub fn list(
+    root: &Path, state_root: &Path, expected: &ScanSource, still_requested: impl Fn() -> bool,
+) -> Result<Listing, Said> {
     let _operation = OPERATION.try_lock().map_err(|_| busy())?;
-    let (epoch, targets) = read_config(state_root)?;
-    guard(root, state_root)?;
-    check_list_command(root)?;
-    guard(root, state_root)?;
-    if crate::probe_runtime(state_root).map_err(ipc_error)?.owner_epoch != epoch {
-        return Err(stale());
+    if !still_requested() {
+        return Err(Said::new("查询已失效，未列举设备", "The request expired before device discovery"));
     }
-    let salt = KeySalt::mint()?;
-    let args = lab::words(&["devices", "--key-salt-env", SALT]);
-    let reply = lab::lab_salted(root, &args, &salt, SALT, TIMEOUT, OnTimeout::End, OnHeld::Take)
-        .map_err(|_| Said::new("手机列表读取失败，请重试", "Reading the phone list failed. Please try again"))?;
-    let line = result_line(&reply).ok_or_else(bad_list)?;
+    let (epoch, targets, client) = read_config(state_root, Some(expected))?;
+    guard(root, state_root)?;
+    let compare = check_list_command(root)?
+        && crate::CONNECTION_GUARD.get().is_some()
+        && ConnectedBuild::verify(&client, None)
+            .map_err(|_| Said::new("无法核实运行中版本，未查询手机", "Cannot verify the running build. Phones were not queried"))?
+            .includes_client(COMPARE_REVISION);
+    guard(root, state_root)?;
+    client.verify_current_owner(state_root).map_err(ipc_error)?;
+    if !still_requested() {
+        return Err(Said::new("查询已失效，未列举设备", "The request expired before device discovery"));
+    }
+    let reply = if compare {
+        let args = lab::words(&["devices", "--with-runtime"]);
+        lab::lab_or_left(root, &args, TIMEOUT, OnTimeout::End, OnHeld::Take)
+    } else {
+        let salt = KeySalt::mint()?;
+        let args = lab::words(&["devices", "--key-salt-env", SALT]);
+        lab::lab_salted(root, &args, &salt, SALT, TIMEOUT, OnTimeout::End, OnHeld::Take)
+    }
+    .map_err(|_| Said::new("手机列表读取失败，请重试", "Reading the phone list failed. Please try again"))?;
+    let line = if compare { whole_line(&reply.stdout) } else { result_line(&reply) }
+        .ok_or_else(bad_list)?;
     if !reply.ok() || line["outcome"]["code"] != "device_list_reported"
         || line["outcome"]["category"] != "success"
     {
         return Err(Said::new("未能列出手机", "Could not list phones").with(reason(&line["outcome"])));
     }
     let mut scan = read_scan(&line, targets)?;
-    if crate::probe_runtime(state_root).map_err(ipc_error)?.owner_epoch != epoch {
-        return Err(stale());
+    client.verify_current_owner(state_root).map_err(ipc_error)?;
+    if compare {
+        match comparison::parse(&line, &epoch, &scan.targets, &scan.phones) {
+            Ok(checked) => scan.comparison = Some((epoch, checked)),
+            Err(why) => scan.warnings.push(why),
+        }
+    } else {
+        scan.warnings.push(Said::new(
+            "本次只列出 USB 设备和文件关联，未核对运行中的登记。",
+            "This list shows USB devices and file associations only. Active bindings were not checked.",
+        ));
     }
     if reply.held || !reply.stderr.trim().is_empty() {
         scan.warnings.push(Said::new("设备桥返回了诊断信息或输出管道仍被占用", "Bridge diagnostics or a pipe held open after the list"));
@@ -426,6 +493,30 @@ fn reason(outcome: &Value) -> &str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_list_command_needs_the_explicit_read_only_comparison_switch() {
+        let mut command = json!({"name":"devices", "writes":false, "params":[
+            {"name":"key_salt_env", "form":"option"}
+        ]});
+        assert_eq!(can_compare(&command), Ok(false));
+        command["params"].as_array_mut().unwrap().push(json!({
+            "name":"with_runtime", "form":"switch", "type":"boolean", "written":"--with-runtime",
+            "required":false, "repeat":false
+        }));
+        assert_eq!(can_compare(&command), Ok(true));
+        let mut duplicate = command.clone();
+        duplicate["params"].as_array_mut().unwrap().push(command["params"][1].clone());
+        assert!(can_compare(&duplicate).is_err());
+        command["params"][1]["repeat"] = json!(true);
+        assert!(can_compare(&command).is_err());
+        command["params"][1]["repeat"] = json!(false);
+        command["params"][1]["written"] = json!("--something-else");
+        assert!(can_compare(&command).is_err());
+        command["params"][1]["written"] = json!("--with-runtime");
+        command["writes"] = json!(true);
+        assert!(can_compare(&command).is_err());
+    }
 
     #[test]
     fn an_unread_file_or_an_inconsistent_mapping_is_not_an_empty_list() {
