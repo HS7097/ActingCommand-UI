@@ -148,8 +148,8 @@ pub fn answer(status: &RuntimeControlPlaneStatus, asked: bool) -> StandbyAnswer 
 /// A status whose idle check was busy keeps what was shown: each application of `after` without a
 /// standby takes the one its row of `before` had, matched by its id and alias, while both statuses
 /// are of the same Runtime (`same_owner`). Any other answer changes nothing.
-pub fn carry(answer: StandbyAnswer, same_owner: bool, before: &[InstanceLive], after: &mut [InstanceLive]) {
-    if answer != StandbyAnswer::Busy || !same_owner {
+pub fn carry(came: StandbyAnswer, same_owner: bool, before: &[InstanceLive], after: &mut [InstanceLive]) {
+    if came != StandbyAnswer::Busy || !same_owner {
         return;
     }
     for row in after.iter_mut().filter(|row| row.standby.is_none()) {
@@ -193,7 +193,7 @@ fn place(at: &Place, say: &Say<'_>) -> Said {
     match at {
         Place::Home => Said::new("主界面", "the home screen"),
         Place::Package(id) => {
-            let name = (say.package)(id);
+            let name = (say.package)(id.as_str());
             Said::new(format!("待机包「{name}」的最后一屏"), format!("the last screen of the standby package “{name}”"))
         }
     }
@@ -242,7 +242,7 @@ pub fn rest_line(rest: &Rest, set_aside: bool, beside: Beside, say: &Say<'_>) ->
 
 /// The standby package set aside, and until when.
 pub fn set_aside_line(aside: &SetAside, say: &Say<'_>) -> Said {
-    let name = (say.package)(&aside.package_id);
+    let name = (say.package)(aside.package_id.as_str());
     let until = (say.time)(aside.until_unix_ms);
     let failures = aside.failures;
     Said::new(
@@ -502,8 +502,8 @@ mod tests {
         RuntimeControlPlaneStatus::new(owner(epoch), vec![row("app-a", 1), row("app-b", 2)]).expect("a status")
     }
 
-    fn snapshot(status: &RuntimeControlPlaneStatus, asked: bool) -> super::super::LiveSnapshot {
-        super::super::live_snapshot(1, "epoch".into(), status, Instant::now(), None, asked)
+    fn snapshot(answered: &RuntimeControlPlaneStatus, asked: bool) -> super::super::LiveSnapshot {
+        super::super::live_snapshot(1, "epoch".into(), answered, Instant::now(), None, asked)
     }
 
     #[test]
