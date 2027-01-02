@@ -68,6 +68,36 @@ fn a_heartbeat_that_moves_is_a_writer_at_work_and_one_still_past_two_seconds_is_
     assert_eq!(watch.see(1_500, start + Duration::from_millis(2_300)), Beat::Moving);
 }
 
+/// The owner's everyday console opens from acui.toml with a standard pair: an empty preview
+/// offers its view-only window there as in root mode, on the basis the status read asks by. A
+/// pair that is no standard root's, or a run whose connections are not checked, offers none.
+#[test]
+fn an_empty_preview_offers_its_window_in_root_mode_and_for_a_standard_pair_only() {
+    use crate::place::{checked_root, PathsFrom};
+    use std::path::{Path, PathBuf};
+    let root = if cfg!(windows) { PathBuf::from(r"X:\Installs\Ours") } else { PathBuf::from("/installs/Ours") };
+    let config = root.join("actingd.config.json");
+    let exe = root.join("runtime").join("actingcommand-actingd.exe");
+    let same = |one: &Path, other: &Path| one == other;
+    let rooted = checked_root(PathsFrom::Root(root.as_path()), &same);
+    let paired = checked_root(PathsFrom::Legacy { config: Some(config.as_path()), exe: Some(exe.as_path()) }, &same);
+    for checked in [&rooted, &paired] {
+        assert!(empty_window_basis(checked.as_deref(), true), "{checked:?}");
+        assert!(!empty_window_basis(checked.as_deref(), false), "{checked:?} without the connection check");
+    }
+    let tools = root.join("tools").join("actingcommand-actingd.exe");
+    let other_config = root.join("other.config.json");
+    for (named, program) in [
+        (Some(config.as_path()), Some(tools.as_path())),
+        (Some(other_config.as_path()), Some(exe.as_path())),
+        (None, Some(exe.as_path())),
+    ] {
+        let checked = checked_root(PathsFrom::Legacy { config: named, exe: program }, &same);
+        assert_eq!(checked, None, "{named:?} {program:?}");
+        assert!(!empty_window_basis(checked.as_deref(), true), "{named:?} {program:?}");
+    }
+}
+
 #[test]
 fn an_idle_preview_needs_the_connected_owner_and_a_continuously_moving_writer() {
     use crate::workbench::backends::DeviceKind;
