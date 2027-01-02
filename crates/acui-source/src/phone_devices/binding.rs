@@ -521,7 +521,11 @@ fn codes_of(outcome: &Value) -> String {
         if depth > 8 || out.len() >= 32 {
             return;
         }
-        let word = |value: &Value| value.as_str().and_then(plain);
+        // A fn, not a closure: the word borrows from `value`, which a closure's inferred
+        // signature cannot say.
+        fn word(value: &Value) -> Option<&str> {
+            value.as_str().and_then(plain)
+        }
         let mut text = String::new();
         if let Some(relation) = word(&outcome["relation"]) {
             text.push_str(relation);
