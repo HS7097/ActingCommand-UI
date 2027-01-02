@@ -1517,7 +1517,7 @@ mod tests {
             let read = line(apps, usb, json!({"binding_ticket": ticket("b1:")}));
             review_of(apps, &read, &Ask::Single(alias.into())).expect("a review")
         }
-        let apps = [app("alpha", None, Some(1)), app("gamma", None, None), app("delta", None, None)];
+        let apps = [app("alpha", None, Some(1)), app("delta", None, None), app("gamma", None, None)];
         let (a, offline) = (System::Android, "offline");
         let first = single(&apps, &[(a, "device", 1), (a, "device", 2), (a, "device", 3)], "gamma");
         assert_eq!(offered(&first), [1, 2]);
@@ -1543,7 +1543,7 @@ mod tests {
         assert_eq!(offered(&other), [1, 2]);
         assert_eq!(other.again(&kept), None);
         // Bound to another application since: not free, so not in this read.
-        let taken = [app("alpha", None, Some(3)), app("gamma", None, None), app("delta", None, None)];
+        let taken = [app("alpha", None, Some(3)), app("delta", None, None), app("gamma", None, None)];
         assert_eq!(single(&taken, &[(a, "device", 1), (a, "device", 2), (a, "device", 3)], "gamma").again(&kept), None);
         // Unbinding is kept, and found again only where it is offered.
         let alpha = single(&apps, &[(a, "device", 1), (a, "device", 2)], "alpha");
