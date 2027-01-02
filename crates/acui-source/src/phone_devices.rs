@@ -4,7 +4,8 @@
 //! The ordinary Lab rows name only file associations. An explicit read with
 //! a verified revision 50 Runtime can compare those with effective bindings.
 //! Neither read grants write access. No device key is displayed; only a review
-//! (`binding`, G1a and G1b) keeps one, in memory, for its one write.
+//! (`binding`, G1a and G1b) keeps one, in memory, for its one write, and a pick kept for one
+//! new read of the same review (`Kept`), to find the same phone there.
 //! Runtime 3376f110 contracts/device-binding.md:500-535 and
 //! crates/lab-ops/src/devices.rs:1655-1782,1846-1960; the tickets and the writes at
 //! Runtime 70ec0553 (`binding`).
@@ -38,8 +39,9 @@ use crate::RuntimeFacts;
 mod binding;
 mod comparison;
 pub use binding::{
-    change, interrupted, read_reply, review_left, review_open, review_window, window_words, Ask, Choice,
-    Offers, ReadBack, Reply, Review, Shown, Subject, Written, GROUP_REVISION, SINGLE_REVISION,
+    change, interrupted, read_reply, reread_before, review_left, shared_models, review_open, review_window, window_words, Ask,
+    Candidate, Choice, Kept, Offers, ReadBack, Reply, Review, Shown, Subject, Written, GROUP_REVISION,
+    SINGLE_REVISION,
 };
 pub use comparison::{Binding, Comparison, Pair, Usb};
 

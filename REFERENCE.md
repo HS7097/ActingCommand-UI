@@ -1947,7 +1947,7 @@ default); the ledger window's busy line's "at most about N s" is worked out from
 `ledger_offline_read_seconds` and `ledger_facts_read_seconds` (by default: 161 for an online page, 30
 for an offline page, 90 for opening offline, 115 for opening online and 30 for the port map);
 Request Shutdown's "Busy, Retry n/5" and "Attempt n/5" say `shutdown_busy_tries`; and the background picture's lines
-on a file too large or too slow say `backdrop_max_mb` and `backdrop_load_seconds`; the phone page's review says how long it stays open and that it closed in `phones_review_seconds` ("a minute" by default).
+on a file too large or too slow say `backdrop_max_mb` and `backdrop_load_seconds`; the phone page's review says how long it stays open and that it closed in `phones_review_seconds` ("3 minutes" by default).
 
 Freshness:
 
@@ -1961,7 +1961,8 @@ Freshness:
 | `packs_probe_after_seconds` | 60 | 15–600 | How long after the Runtime said it has no switches the list shown anew asks once more |
 | `picture_lookup_again_seconds` | 10 | 0–120 | An application picked again within this long reads on from where it was, without looking for its frame anew |
 | `pause_watch_minutes` | 10 | 3–60 | How long a card says it is still watching whether a pause with no answer lands |
-| `phones_review_seconds` | 60 | 20–600 | How long after a ticketed USB read (Change Phone… or Move Group…) the review stays open for a phone to be picked and Confirm held. A change of status, a new read, a cancel or leaving the page closes it sooner, and the Lab checks the ticket again as it writes. Whether the read itself is accepted stays `status_fresh_seconds` |
+| `phones_review_seconds` | 180 | 20–600 | How long after a ticketed USB read (Change Phone… or Move Group…) the review stays open for a phone to be picked and Confirm held: three minutes, time to scroll the USB list to a row's Use This Phone. A change of status, a new read, a cancel or leaving the page closes it sooner. A longer review is safe: the Lab's ticket never expires by time, it is only evidence compared as the Lab writes, and a write whose baseline or USB list changed after the read is refused with `binding_ticket_changed` (Runtime 7cc0893a `crates/lab-ops/src/devices/guarded.rs:4, 133-138, 323-347`), so a longer review can at worst be refused, never write to the wrong phone. Whether the read itself is accepted stays `status_fresh_seconds` |
+| `phones_review_reread_seconds` | 60 | 0–600 | Once a phone or Unbind is picked, how many seconds before the review closes its card offers Read Again and Keep Selection; it is offered after the review closed too, and with 0 only then. That read asks a new ticket and sends nothing: the phone picked is selected again only when it is in the new list (found by the phone itself, not its place), and Confirm is still held on the new review |
 
 Read pace:
 

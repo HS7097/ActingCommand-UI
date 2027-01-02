@@ -1164,7 +1164,7 @@ backdrop_image = '<图片的路径>'
 state_root = '<install root>\state'
 actingd_config = '<install root>\actingd.config.json'
 actingd_exe = '<install root>\runtime\actingcommand-actingd.exe'
-# 可选，整数秒 2–60（缺省、越界、写错都用 5）：实时画面跟任务时，最快多久读一张帧。
+# 可选，整数秒 2–60（默认、越界、写错都用 5）：实时画面跟任务时，最快多久读一张帧。
 # 读帧由 Runtime 的读者池回答，不占账本写线程（v0.12.38）；默认 5；C7 联验实测前别调快。
 preview_frame_gap_seconds = 5
 # 可选，只写一行，默认一个都没有，例如 ["a-reason", "b.reason"]：监控台不给恢复的暂停理由，
@@ -1223,7 +1223,7 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 账本窗忙碌行的「最多约 N 秒」按 `ledger_page_io_seconds`、`ledger_page_retry_ms`、`ledger_offline_open_seconds`、
 `ledger_offline_read_seconds` 和 `ledger_facts_read_seconds` 算（默认：在线一页 161、离线一页 30、离线打开 90、
 在线打开 115、端口表 30）；「请求关闭」的「忙碌重试 n/5」和「第 n/5 次」写 `shutdown_busy_tries`；背景图太大、读太久的两句写
-`backdrop_max_mb` 和 `backdrop_load_seconds`；手机页核对多久内可用、过期的那句写 `phones_review_seconds`（默认「一分钟」）。
+`backdrop_max_mb` 和 `backdrop_load_seconds`；手机页核对多久内可用、过期的那句写 `phones_review_seconds`（默认「3 分钟」）。
 
 新鲜度：
 
@@ -1237,7 +1237,8 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `packs_probe_after_seconds` | 60 | 15–600 | Runtime 说过「没有开关」之后，再打开列表时过多久重新问一次 |
 | `picture_lookup_again_seconds` | 10 | 0–120 | 刚看过的应用再点回来，这段时间内接着原处读，不重新找帧 |
 | `pause_watch_minutes` | 10 | 3–60 | 暂停没回话时，卡片上「还在看它落没落地」最多说多久 |
-| `phones_review_seconds` | 60 | 20–600 | 带核对票的 USB 读取（「更换手机…」「整组换手机…」）之后，核对在多久内可以选手机并按住确认；状态一有变化、重新读取、取消或离开此页都会提前作废，Lab 写入时还会再核对一次核对票。读取本身收不收仍看 `status_fresh_seconds` |
+| `phones_review_seconds` | 180 | 20–600 | 带核对票的 USB 读取（「更换手机…」「整组换手机…」）之后，核对在多久内可以选手机并按住确认：默认 3 分钟，够在 USB 列表里滚到那一行的「选这台」。状态一有变化、重新读取、取消或离开此页都会提前作废。放长是安全的：Lab 的核对票不按时间过期，只是写入时拿来比对的依据；读取之后基准或 USB 列表有变化，写入就以 `binding_ticket_changed` 拒绝（Runtime 7cc0893a `crates/lab-ops/src/devices/guarded.rs:4、133-138、323-347`），所以核对放得再久，最多被拒绝，不会写错手机。读取本身收不收仍看 `status_fresh_seconds` |
+| `phones_review_reread_seconds` | 60 | 0–600 | 选了手机或「解除绑定」之后，核对还剩多少秒时卡片上提供「重新读取并保留所选」；核对过期后也提供，设为 0 就只在过期后提供。这次读取只索取新的核对票，不发送更改：所选的手机在新列表里才重新选上（按手机本身认，不按第几台），之后仍要在新的核对上按住确认 |
 
 刷新节拍：
 
@@ -2105,7 +2106,7 @@ stderr 用两种语言写出这个文件里收不下的东西（见「设置文�
 （`actingcommand.install-wizard-plan.v1`）：`language`（`zh` 或 `en`）、`games`（游戏文件夹名）、可选的
 `mumu_root`、`instances`（每台的 `index`、`alias`、`game`、`server`，可选 `touch_backend`、`capture_backend`、
 `start_emulator`、`confirmed_in_use`）和 `options`（`desktop_shortcut`、`start_menu_shortcut`、`watchdog`、
-`start_after_install`、`pause_first_start`、`developer`、`agent_harness`，缺省与窗口相同；没写 `developer` 就是没声明，
+`start_after_install`、`pause_first_start`、`developer`、`agent_harness`，默认与窗口相同；没写 `developer` 就是没声明，
 没写 `agent_harness` 就是没装）。规则与窗口相同，不合规则就在写任何东西之前停下。`developer` 和 `agent_harness` 都没有时，
 检查的最后一步把 Tools 铺进新文件夹、问它的 Lab `help adopt`，`adopt` 不认 `--mcp` 的就在那里停下并写明。
 计划文件里不能写手机：带 `handsets` 的、或者有应用的 `device` 是手机的，都拒，因为手机要用窗口这一次运行自己的密钥盐
