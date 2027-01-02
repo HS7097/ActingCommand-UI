@@ -15,9 +15,9 @@
 //! the last add of this console wrote into the configuration, which the console itself keeps; when
 //! it can be held is [`Recovery::undo_ready`].
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::add_instance::{panel_runs, stopped_add, LeftAdd, Panel, Pending, Release, RuntimeNow};
+use crate::add_instance::{panel_runs, same_runtime, stopped_add, HotOnly, LabLook, LeftAdd, Panel, Pending, Release, RuntimeNow};
 
 /// What the console holds of the panel as it decides.
 #[derive(Debug, Clone, Copy)]
@@ -73,6 +73,10 @@ pub enum RecoverOff {
     Unfinished,
     /// The undo, and the newest read's configuration no longer has the application.
     Gone,
+    /// The undo, and the newest read's Lab does not list `--hot-only` on `instance remove`: the
+    /// console undoes an add only by the removal that never restarts the Runtime and names no way
+    /// that does (Runtime 70ec0553 `contracts/lab-operations.json:4311-4317`).
+    NotHotOnly,
 }
 
 impl<'a> Recovery<'a> {
@@ -184,12 +188,14 @@ impl<'a> Recovery<'a> {
 
     /// Whether "Hold to Undo This Add" of `alias` can be held now, with the Runtime as `runtime`
     /// says, and the root's Lab that runs it. As a release: on the newest read, with no read and no
-    /// run out and nothing pressed since, and only while the Runtime answers and answered at that
-    /// read, since the Lab removes an application only from a running Runtime and without a restart.
+    /// run out and nothing pressed since, and only while the Runtime answers, as the same owner that
+    /// read found (`add_instance::same_runtime`: its pid and owner epoch, which `--hot-only` pins
+    /// too), since the Lab removes an application only from a running Runtime and without a restart.
     /// And that read must show the configuration still having `alias` (once removed, or once a
-    /// removal interrupted swapped the file, there is nothing left to undo) and no installer
-    /// operation not wrapped up or under way (the Lab refuses beside one). A read that could not
-    /// tell either, or did not find the root's Lab, lets nothing be held.
+    /// removal interrupted swapped the file, there is nothing left to undo), no installer operation
+    /// not wrapped up or under way (the Lab refuses beside one), and a Lab that lists `--hot-only` on
+    /// `instance remove`. A read that could not tell any of it, or did not find the root's Lab, lets
+    /// nothing be held.
     pub fn undo_ready(&self, alias: &str, runtime: &RuntimeNow) -> Result<PathBuf, RecoverOff> {
         if self.running {
             return Err(RecoverOff::Running);
@@ -212,7 +218,7 @@ impl<'a> Recovery<'a> {
         let Some(panel) = self.read else {
             return Err(RecoverOff::Unread);
         };
-        if !matches!(panel.runtime, RuntimeNow::Online(_)) {
+        if !same_runtime(&panel.runtime, runtime) {
             return Err(RecoverOff::Changed);
         }
         let config = panel.config.as_ref().map_err(|_| RecoverOff::Untold)?;
@@ -224,14 +230,21 @@ impl<'a> Recovery<'a> {
             Ok(_) => return Err(RecoverOff::Unfinished),
             Err(_) => return Err(RecoverOff::Untold),
         }
-        panel.lab.program().map(Path::to_path_buf).ok_or(RecoverOff::Untold)
+        let LabLook::Found(found) = &panel.lab else {
+            return Err(RecoverOff::Untold);
+        };
+        match &found.hot_only {
+            Ok(HotOnly { remove: true, .. }) => Ok(found.program.clone()),
+            Ok(HotOnly { remove: false, .. }) => Err(RecoverOff::NotHotOnly),
+            Err(_) => Err(RecoverOff::Untold),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::add_instance::{LabFound, LabLook, Online, Operation, RootConfig, Said, SeenPause};
+    use crate::add_instance::{LabFound, Online, Operation, RootConfig, Said, SeenPause};
     use serde_json::{json, Value};
 
     const HOLD: &str = "lab-instance-5";
@@ -241,12 +254,18 @@ mod tests {
         Said::new("没读到", "not read")
     }
 
-    fn online() -> RuntimeNow {
+    /// The Runtime answering as the owner of `epoch`.
+    fn online_as(epoch: &str) -> RuntimeNow {
         RuntimeNow::Online(Online {
             pid: 7,
+            epoch: epoch.to_owned(),
             idle_action: Ok("none".to_owned()),
             pauses: Ok(vec![SeenPause { alias: Some("beta".to_owned()), reason: HOLD.to_owned() }]),
         })
+    }
+
+    fn online() -> RuntimeNow {
+        online_as("epoch-1")
     }
 
     /// Every state in which the Runtime is there for all the console knows, and does not answer.
@@ -266,6 +285,7 @@ mod tests {
                 program: PathBuf::from(PROGRAM),
                 lacking: Ok(Vec::new()),
                 starts_paused: Ok(true),
+                hot_only: Ok(HotOnly { add: true, remove: true }),
             }),
             install: Err(untold()),
             activity: Err(untold()),
@@ -545,6 +565,39 @@ mod tests {
         let mut lost = with_config(panel(online(), Ok(None), Ok(Pending::None)), &[ADDED]);
         lost.lab = LabLook::Missing(Vec::new());
         assert_eq!(on(Some(&lost)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold), "no Lab found");
+    }
+
+    /// `read` with its Lab's `--hot-only` rows as `hot_only`.
+    fn with_hot_only(mut read: Panel, hot_only: Result<HotOnly, Said>) -> Panel {
+        if let LabLook::Found(found) = &mut read.lab {
+            found.hot_only = hot_only;
+        }
+        read
+    }
+
+    #[test]
+    fn the_undo_is_held_only_for_the_owner_that_read_found_and_only_with_hot_only() {
+        const ADDED: &str = "alpha-3";
+        let read = with_config(panel(online(), Ok(None), Ok(Pending::None)), &[ADDED]);
+        assert_eq!(on(Some(&read)).undo_ready(ADDED, &online_as("epoch-1")), program());
+        // Restarted since that read, or another process: another owner, read again first.
+        assert_eq!(on(Some(&read)).undo_ready(ADDED, &online_as("epoch-2")), Err(RecoverOff::Changed));
+        let mut other_pid = online();
+        if let RuntimeNow::Online(seen) = &mut other_pid {
+            seen.pid = 8;
+        }
+        assert_eq!(on(Some(&read)).undo_ready(ADDED, &other_pid), Err(RecoverOff::Changed));
+        // A Lab whose instance remove takes no `--hot-only`: no undo from here.
+        for rows in [HotOnly { add: true, remove: false }, HotOnly { add: false, remove: false }] {
+            let old = with_hot_only(read.clone(), Ok(rows));
+            assert_eq!(on(Some(&old)).undo_ready(ADDED, &online()), Err(RecoverOff::NotHotOnly), "{rows:?}");
+        }
+        // Its rows not read: not known.
+        let unread = with_hot_only(read.clone(), Err(untold()));
+        assert_eq!(on(Some(&unread)).undo_ready(ADDED, &online()), Err(RecoverOff::Untold));
+        // The add's own switch is not asked of the undo.
+        let remove_only = with_hot_only(read, Ok(HotOnly { add: false, remove: true }));
+        assert_eq!(on(Some(&remove_only)).undo_ready(ADDED, &online()), program());
     }
 
     /// `release-hold <reason>` as the Lab journals it (Runtime 8be4a82e

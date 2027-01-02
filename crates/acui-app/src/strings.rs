@@ -858,21 +858,20 @@ pub struct Labels {
     pub add_result_title: &'static str,
     pub add_reread_operation: &'static str,
     /// The panel's lines: a read out, and one that failed (why); that what it shows was read before
-    /// the last press; which way an add would go, by the way foretold
-    /// (`acui_source::add_instance::Route`); every prerequisite met.
+    /// the last press; which way an add would go, by the way the read found
+    /// (`acui_source::add_instance::Way`: without a restart, or the file alone; there is no third);
+    /// every prerequisite met.
     pub add_reading: &'static str,
     pub add_read_failed: &'static str,
     pub add_read_before: &'static str,
     pub add_path_hot: &'static str,
-    pub add_path_restart: &'static str,
     pub add_path_stopped: &'static str,
     pub add_all_met: &'static str,
-    /// Beside the add's button, what one press does, by the way foretold; the sibling the new
-    /// application copies (`--like`, its alias). Under it why the button is off: no read yet, or one
-    /// out; a button of the panel pressed since the newest read; a prerequisite not met; a choice
-    /// missing; the name or the backends wrong.
+    /// Beside the add's button, what one press does, by that way; the sibling the new application
+    /// copies (`--like`, its alias). Under it why the button is off: no read yet, or one out; a
+    /// button of the panel pressed since the newest read; a prerequisite not met; a choice missing;
+    /// the name or the backends wrong.
     pub add_after_hot: &'static str,
-    pub add_after_restart: &'static str,
     pub add_after_stopped: &'static str,
     pub add_like: &'static str,
     pub add_off_unread: &'static str,
@@ -882,23 +881,22 @@ pub struct Labels {
     pub add_off_choose: &'static str,
     pub add_off_fix: &'static str,
     /// While an add runs: what it adds (the name, the emulator's index, the game) and since when;
-    /// its steps and how long it may take, by the way foretold; how long the console waits at most
+    /// its steps and how long it may take, by the way it was sent; how long the console waits at most
     /// (minutes).
     pub add_running: &'static str,
     pub add_steps_hot: &'static str,
-    pub add_steps_restart: &'static str,
     pub add_steps_stopped: &'static str,
     pub add_expect_hot: &'static str,
-    pub add_expect_restart: &'static str,
     pub add_expect_stopped: &'static str,
     pub add_wait_limit: &'static str,
     /// What an add came to, where the console's own sentence is not
-    /// `acui_source::add_instance::AddResult`'s: not sent, the Runtime's state changed since the
-    /// read, another console adding, the add lock not taken (why); not run, the installer at work,
-    /// an operation unfinished, its lock not tried (why), a value no word of the Lab's line (why);
-    /// the Lab left running past the console's wait (minutes, why); no thread to add on (why); the
-    /// thread failed (why).
+    /// `acui_source::add_instance::AddResult`'s: not sent, the Runtime's state or owner changed since
+    /// the read, the installation folder changed since it, another console adding, the add lock not
+    /// taken (why); not run, the installer at work, an operation unfinished, its lock not tried
+    /// (why), a value no word of the Lab's line (why); the Lab left running past the console's wait
+    /// (minutes, why); no thread to add on (why); the thread failed (why).
     pub add_not_sent_runtime: &'static str,
+    pub add_not_sent_root: &'static str,
     pub add_not_sent_other: &'static str,
     pub add_not_sent_mutex: &'static str,
     pub add_not_run_working: &'static str,
@@ -949,7 +947,8 @@ pub struct Labels {
     /// into the configuration: the button; beside it what one hold does (the application's name);
     /// while it runs, which and since when; under it why it is off where a release's words do not
     /// fit: the Runtime not answering, the read not telling, an installer operation not wrapped up
-    /// or under way, the application no longer in the configuration.
+    /// or under way, the application no longer in the configuration, a Lab whose `instance remove`
+    /// takes no `--hot-only`; not sent, the installation folder changed since the read.
     pub add_undo: &'static str,
     pub add_undo_after: &'static str,
     pub add_undo_running: &'static str,
@@ -957,6 +956,8 @@ pub struct Labels {
     pub add_undo_off_untold: &'static str,
     pub add_undo_off_unfinished: &'static str,
     pub add_undo_off_gone: &'static str,
+    pub add_undo_off_not_hot_only: &'static str,
+    pub add_undo_not_sent_root: &'static str,
     /// External runners L2 (Runtime 0.12.196 on; the owner's direction that a person gives only the
     /// program's own folder): the add panel's optional step after an add of this console that wrote
     /// its application, one external runner attached to it (`workbench::add`). Its title and the
@@ -4826,12 +4827,10 @@ pub const ZH: Labels = Labels {
     add_reading: "正在读取：要问这个安装的 Lab，并列出这台机器上的模拟器，可能要几分钟",
     add_read_failed: "这次没能读取：{}",
     add_read_before: "下面是上次按下之前读到的样子，要看现在的先「重读」",
-    add_path_hot: "添加时 Runtime 不重启（它在运行，这一版不重启就收得下新应用）",
-    add_path_restart: "添加时 Runtime 要重启（它在运行，这一版收新应用要重启）",
+    add_path_hot: "添加不重启就生效：Runtime 在运行，只请它直接收下新应用（--hot-only），收不下就不加",
     add_path_stopped: "添加时只改配置文件（Runtime 没在运行）",
     add_all_met: "前提都满足了",
-    add_after_hot: "按一次就添加，不再确认。Runtime 不重启，其他应用照常运行；新应用先暂停着，恢复后才开始调度。Runtime 不重启收不下时，Lab 会改为按住其他应用、重启 Runtime 来加。",
-    add_after_restart: "按一次就添加，不再确认。Lab 先按住其他应用，再带着新应用重启 Runtime，做完放开；这期间其他应用不调度。新应用先暂停着，恢复后才开始调度。",
+    add_after_hot: "按一次就添加，不再确认。不重启就生效：在跑的 Runtime 直接收下新应用，其他应用照常运行；新应用先暂停着，恢复后才开始调度。Runtime 不重启收不下时，什么都不改，也不重启它，只写明为什么。",
     add_after_stopped: "按一次就添加，不再确认。只改配置文件，不启动 Runtime；新应用写成启动时先暂停着，Runtime 下次启动后恢复它，才开始调度。",
     add_like: "新应用照抄同游戏、同服的应用 {} 的{}。",
     add_off_unread: "还没读到这个安装，读完才能添加",
@@ -4840,15 +4839,14 @@ pub const ZH: Labels = Labels {
     add_off_blocked: "上面那条前提满足后才能添加",
     add_off_choose: "先选好模拟器、游戏和服",
     add_off_fix: "先改好上面标红的名字或后端",
-    add_running: "正在把「{}」加到 {} 号模拟器上（{}），{} 开始。做完之前不能再加；关掉这个面板也不会让它停下。",
-    add_steps_hot: "步骤：Lab 先核对新配置，再请在跑的 Runtime 试收、收下，最后核对加上了。收不下时改走重启：按住其他应用，重启 Runtime，等看门狗确认它活着，再放开其他应用。",
-    add_steps_restart: "步骤：Lab 先核对新配置，再按住其他应用，换上新配置重启 Runtime，等看门狗确认它活着，最后放开其他应用。",
+    add_running: "正在把「{}」加到 {} 号模拟器上（{}），{} 开始。做完之前不能再加；关掉这个面板也不会让它停下。做完后面板自己重读一次。",
+    add_steps_hot: "步骤：Lab 先核对新配置，认准在跑的这个 Runtime，再请它试收、收下，最后核对加上了。收不下就停在那里，什么都不改，不重启。",
     add_steps_stopped: "步骤：Lab 先核对新配置，再换上新配置文件，新应用写成启动时先暂停着。",
-    add_expect_hot: "要多久：各步都有上限，加起来最长约 20 分钟，通常短得多；改走重启时会更久。",
-    add_expect_restart: "要多久：主要等 Runtime 重新起来；各步都有上限，加起来最长约一小时，通常短得多。",
+    add_expect_hot: "要多久：各步都有上限，加起来最长约 20 分钟，通常短得多。",
     add_expect_stopped: "要多久：主要是核对新配置，最长约 15 分钟，通常短得多。",
     add_wait_limit: "监控台最多等 {} 分钟；到时还没做完就不再等，Lab 不会被停下。",
-    add_not_sent_runtime: "没有加：Runtime 的状态在上次读取之后变了。先「重读」，再决定加不加。",
+    add_not_sent_runtime: "没有加：Runtime 的状态在上次读取之后变了（停了、起了，或者换了一个）。先「重读」，再决定加不加。",
+    add_not_sent_root: "没有加：监控台对着的安装文件夹在上次读取之后换了。先「重读」，再决定加不加。",
     add_not_sent_other: "没有加：另一个监控台窗口正在给这个安装添加应用，或者在给一次添加收尾。",
     add_not_sent_mutex: "没有加：占不住这个安装的添加锁：{}",
     add_not_run_working: "没有加：安装器正在做事，Lab 没有跑。等它做完，「重读」后再加。",
@@ -4884,12 +4882,14 @@ pub const ZH: Labels = Labels {
     add_recover_no_thread: "没有发出：跑它的线程起不来：{}",
     add_recover_panicked: "不知道做完没有：监控台跑它的线程出错停了（{}）。先「重读」。",
     add_undo: "长按撤回这次添加",
-    add_undo_after: "按住到按钮底下的条走满才发，不再确认：Lab 把刚加上的「{}」从配置里拿掉，在跑的 Runtime 不重启就放下它，其他应用照常运行。要重启才拿得掉时 Lab 不做，只写明另一条路；监控台不替你走那条路，也不自己再试。",
+    add_undo_after: "按住到按钮底下的条走满才发，不再确认：Lab 把刚加上的「{}」从配置里拿掉，不重启就生效：在跑的 Runtime 直接放下它，其他应用照常运行（--hot-only）。不重启拿不掉时什么都不改，也不重启，只写明为什么；监控台不自己再试。挂着外部程序的应用撤回不了：要先到「设置」的「外部程序」里移除那个外部程序，才能撤回这次添加。",
     add_undo_running: "正在撤回「{}」，{} 开始。做完之前不能再加应用，面板也不重读；关掉这个面板不会让它停下。做完后面板自己重读一次。",
     add_undo_off_silent: "Runtime 现在没有回答，等它回答了才能撤回",
     add_undo_off_untold: "上次读取没读清配置、安装的操作或 Lab：先「重读」",
     add_undo_off_unfinished: "这个安装有一次操作没收尾或正在做，Lab 这时不撤回：等它做完，再「重读」",
     add_undo_off_gone: "它已经不在配置里了，没有可撤回的",
+    add_undo_off_not_hot_only: "这个安装的 Lab 的 instance remove 没有 --hot-only，保证不了撤回时 Runtime 不重启，所以不从这里撤回",
+    add_undo_not_sent_root: "没有撤回：监控台对着的安装文件夹在上次读取之后换了。先「重读」。",
     add_runner_title: "再挂一个外部程序（可选）",
     add_runner_offer: "选程序自己的文件夹…",
     add_runner_offer_after: "给刚加上的「{}」挂一个外部程序（比如 MAA）：只要选程序自己的文件夹，其余的由 Lab 自己认。不挂就不用管，这个应用照现在这样用",
@@ -7858,12 +7858,10 @@ pub const EN: Labels = Labels {
     add_reading: "Reading: this asks the installation's Lab and lists this machine's emulators, which can take a few minutes",
     add_read_failed: "This read failed: {}",
     add_read_before: "What follows was read before the last press; press \"Read Again\" to see where things stand now",
-    add_path_hot: "An add does not restart the Runtime (it runs, and this version takes a new application without a restart)",
-    add_path_restart: "An add restarts the Runtime (it runs, and this version takes a new application only with a restart)",
+    add_path_hot: "An add takes effect without a restart: the Runtime runs and is only asked to take the new application as it is (--hot-only), or nothing is added",
     add_path_stopped: "An add only changes the configuration file (the Runtime is not running)",
     add_all_met: "Every prerequisite is met",
-    add_after_hot: "One press adds it, with no confirmation. The Runtime does not restart and the other applications run on; the new application is paused until it is resumed. Should the Runtime not take it without a restart, the Lab holds the other applications and restarts the Runtime instead.",
-    add_after_restart: "One press adds it, with no confirmation. The Lab holds the other applications, restarts the Runtime with the new one and releases them once done; meanwhile they are not scheduled. The new application is paused until it is resumed.",
+    add_after_hot: "One press adds it, with no confirmation. It takes effect without a restart: the running Runtime takes the new application and the other applications run on; the new application is paused until it is resumed. Should the Runtime not take it without a restart, nothing changes and nothing restarts it; the panel says why.",
     add_after_stopped: "One press adds it, with no confirmation. Only the configuration file changes, and the Runtime is not started; the new application is written to start paused, and is scheduled once it is resumed after the Runtime's next start.",
     add_like: "The new application takes from {}, an application of the same game and server, its {}.",
     add_off_unread: "The installation has not been read yet; an add waits for a read",
@@ -7872,15 +7870,14 @@ pub const EN: Labels = Labels {
     add_off_blocked: "An add waits for the prerequisite above",
     add_off_choose: "Pick an emulator, a game and its server first",
     add_off_fix: "Fix the name or the backends marked in red above first",
-    add_running: "Adding \"{}\" on emulator #{} ({}), since {}. Nothing more can be added until it is done; closing this panel does not stop it.",
-    add_steps_hot: "Its steps: the Lab checks the new configuration, has the running Runtime try it and take it, then checks it was added. Should the Runtime not take it, it goes the restart's way: the other applications held, the Runtime restarted, the watchdog's word that it is alive, the others released.",
-    add_steps_restart: "Its steps: the Lab checks the new configuration, holds the other applications, restarts the Runtime with the new configuration, waits for the watchdog's word that it is alive, then releases the others.",
+    add_running: "Adding \"{}\" on emulator #{} ({}), since {}. Nothing more can be added until it is done; closing this panel does not stop it. Once it is done the panel reads again by itself.",
+    add_steps_hot: "Its steps: the Lab checks the new configuration, makes sure of the running Runtime, has it try the configuration and take it, then checks it was added. Should the Runtime not take it, it stops there, nothing changed and nothing restarted.",
     add_steps_stopped: "Its steps: the Lab checks the new configuration, then puts the new configuration file in place, the new application written to start paused.",
-    add_expect_hot: "How long: each step has its bound, about 20 minutes at most in all and usually far less; longer should it go the restart's way.",
-    add_expect_restart: "How long: mostly the wait for the Runtime to come up again; each step has its bound, about an hour at most in all and usually far less.",
+    add_expect_hot: "How long: each step has its bound, about 20 minutes at most in all and usually far less.",
     add_expect_stopped: "How long: mostly the check of the new configuration, about 15 minutes at most and usually far less.",
     add_wait_limit: "The console waits {} minutes at most; past that it stops waiting, and the Lab is not stopped.",
-    add_not_sent_runtime: "Not added: the Runtime's state changed since the last read. Press \"Read Again\" before adding.",
+    add_not_sent_runtime: "Not added: the Runtime's state changed since the last read (it stopped, started, or is another one now). Press \"Read Again\" before adding.",
+    add_not_sent_root: "Not added: the installation folder the console works on changed since the last read. Press \"Read Again\" before adding.",
     add_not_sent_other: "Not added: another console window is adding an application to this installation, or finishing up after an add.",
     add_not_sent_mutex: "Not added: this installation's add lock cannot be taken: {}",
     add_not_run_working: "Not added: the installer is at work, so the Lab did not run. Once it is done, press \"Read Again\" and add then.",
@@ -7916,12 +7913,14 @@ pub const EN: Labels = Labels {
     add_recover_no_thread: "Not sent: no thread to run it on: {}",
     add_recover_panicked: "Whether it was done is not known: the console's thread that ran it failed ({}). Press \"Read Again\" first.",
     add_undo: "Hold to Undo This Add",
-    add_undo_after: "Sent only once held until the bar under the button fills, with no confirmation: the Lab takes \"{}\", just added, out of the configuration, and the running Runtime lets it go without a restart while the other applications run on. Should that need a restart, the Lab does nothing and names the other way; the console neither takes that way for you nor tries again by itself.",
+    add_undo_after: "Sent only once held until the bar under the button fills, with no confirmation: the Lab takes \"{}\", just added, out of the configuration, in effect without a restart: the running Runtime lets it go while the other applications run on (--hot-only). Should that not be done without a restart, nothing changes and nothing restarts; the panel says why, and the console does not try again by itself. An application with an external runner attached cannot be undone: remove that runner under Settings, External Runners first, then undo this add.",
     add_undo_running: "Undoing \"{}\", since {}. Until it is done nothing can be added and the panel reads nothing; closing this panel does not stop it. Once it is done the panel reads again by itself.",
     add_undo_off_silent: "The Runtime is not answering now; the add can be undone once it does",
     add_undo_off_untold: "The last read could not tell the configuration, the installation's operations or its Lab: press \"Read Again\" first",
     add_undo_off_unfinished: "An operation of this installation is not finished or still runs, and the Lab undoes nothing beside it: once it is done, press \"Read Again\"",
     add_undo_off_gone: "It is no longer in the configuration: there is nothing to undo",
+    add_undo_off_not_hot_only: "This installation's Lab has no --hot-only on instance remove, so it cannot promise an undo without a restart, and nothing is undone from here",
+    add_undo_not_sent_root: "Not undone: the installation folder the console works on changed since the last read. Press \"Read Again\" first.",
     add_runner_title: "Attach an External Runner Too (Optional)",
     add_runner_offer: "Choose the Program's Own Folder…",
     add_runner_offer_after: "Attach an external runner (MAA, say) to \"{}\", just added: choose the program's own folder, and the Lab finds the rest. Not attaching one leaves the application as it is",

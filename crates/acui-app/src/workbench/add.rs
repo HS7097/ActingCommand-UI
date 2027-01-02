@@ -17,23 +17,32 @@
 //! pair until a person picks one, checked as they are picked (`backend_problem`).
 //!
 //! **The add** (slice D2): its button sends at one press, with no confirmation (#492, the owner's
-//! "one press does it"), and beside it is what that press does, by the way the read foretold
-//! (`Route`): no restart and the other applications running on; the others held and the Runtime
-//! restarted; or the file alone, the new application written to start paused. It can be pressed
-//! only on the newest read, with no read out and none since an add was pressed, every prerequisite
-//! met (`Panel::blocker`), the idle action passing for the game and server picked
-//! (`Panel::idle_gate_for`), and the name and the backends right; and it is sent only while the
-//! Runtime's state is still the one the read found, and once this console holds the root's add
-//! mutex (`hold_add_mutex`), which another console's read sees, until the add is over. It runs on a
-//! thread of its own (`ADD_THREAD`, `acui_source::add_instance::run_add`), with `--like` the
-//! sibling `Panel::like_for` names; meanwhile the panel says what it adds, since when, its steps and
-//! how long it may take, and reads nothing. What it came to stays until the next press: one plain
-//! sentence (`AddResult::said`); for an add not checked (`post_check_failed`) the Lab's own words
-//! alone, unless it has a sentence too (the new application not paused yet), and under every other
-//! result but an add the Lab's outcome, message and next steps as it wrote them; under an
-//! interrupted add, "read again", whose read runs `op status` and names the operation and its
-//! journal. The press, the Lab's command line and whole answer, and what it came to are in the
-//! technical log.
+//! "one press does it"), and beside it is what that press does, by the way the read found (`Way`):
+//! with the Runtime running, `instance add … --hot-only`, in effect without a restart, the other
+//! applications running on, or refused with nothing changed; with it stopped, the file alone, the
+//! new application written to start paused. No press here asks for a restart: while the Runtime
+//! runs and the root's Lab does not list `--hot-only` (or its Runtime cannot take an add without a
+//! restart), the add is not offered and the first prerequisite says why. The file-only add goes
+//! without `--hot-only`, which refuses a stopped Runtime: in the rare case that the Runtime comes up
+//! between the press and the Lab's own look, the Lab may still hold the other applications and
+//! restart it, and the result says so. It can be pressed only on the newest
+//! read, with no read out and none since an add was pressed, every prerequisite met
+//! (`Panel::blocker`), the idle action passing for the game and server picked
+//! (`Panel::idle_gate_for`), and the name and the backends right; and it is sent only to the
+//! installation folder that read was made of and while the Runtime is still the one it found,
+//! stopped or the same owner by its pid and owner epoch (`same_root`, `same_runtime`), and once this
+//! console holds the root's add mutex (`hold_add_mutex`), which another console's read sees, until
+//! the add is over. It runs on a thread of its own (`ADD_THREAD`,
+//! `acui_source::add_instance::run_add`), once, with `--like` the sibling `Panel::like_for` names;
+//! meanwhile the panel says what it adds, since when, its steps and how long it may take, and reads
+//! nothing. What it came to stays until the next press: one plain sentence (`AddResult::said`); for
+//! an add not checked (`post_check_failed`) the Lab's own words alone, unless it has a sentence too
+//! (the new application not paused yet), and under every other result but an add the Lab's
+//! outcome, message and next steps as it wrote them; under an interrupted add its operation id and
+//! the `op resume` words the Lab gives, never sent again from here, and "read again", whose read
+//! runs `op status` and names the operation and its journal. Then the panel reads again by itself,
+//! as after every press that wrote. The press, the Lab's command line and whole answer, and what it
+//! came to are in the technical log.
 //!
 //! **After an add** (slice E2): what one leaves, dealt with by one button under the lines on an
 //! earlier add left unfinished, again at one press with no confirmation, and what it does beside it.
@@ -67,15 +76,16 @@
 //! application alone, until the panel closes or another add starts (an undo still out keeps it until
 //! the next close, so that what it came to is seen). It acts only when held, since it writes, and
 //! sends at that hold with no confirmation: `acui_source::add_instance::run_remove`, the Lab's
-//! `instance remove` of that application, run as a release is, on a thread of its own
-//! (`UNDO_THREAD`) with the root's add mutex held, never ended. When it can be held is
-//! `acui_source::add_recover`'s (`Recovery::undo_ready`, held by its tests): on the newest read, with
-//! nothing out and nothing pressed since, the Runtime answering now and at that read, and that read's
-//! configuration still having the application, with no installer operation unfinished. Under the
-//! button, while it runs, what runs and since when; then its sentences (`RemoveRun::said`: every
-//! refusal in words, its code beside them) and the Lab's own words, whose next steps (`config
-//! replace`, `op resume`, `release-hold`) are shown and never run. One hold sends one run: nothing is
-//! retried or followed up, and the panel then reads again by itself.
+//! `instance remove <alias> --hot-only` of that application, in effect without a restart, run as a
+//! release is, on a thread of its own (`UNDO_THREAD`) with the root's add mutex held, never ended.
+//! When it can be held is `acui_source::add_recover`'s (`Recovery::undo_ready`, held by its tests):
+//! on the newest read, with nothing out and nothing pressed since, the Runtime answering now as the
+//! owner that read found, that read's configuration still having the application, no installer
+//! operation unfinished, and its Lab listing `--hot-only` on `instance remove`; and it is sent only
+//! to the installation folder that read was made of. Under the button, while it runs, what runs and
+//! since when; then its sentences (`RemoveRun::said`: every refusal in the contract's words, its code
+//! beside them) and the Lab's own words, whose next steps (`op resume`) are shown and never run. One
+//! hold sends one run: nothing is retried or followed up, and the panel then reads again by itself.
 //!
 //! **One external runner too** (External runners L2, Runtime 0.12.196 on; the owner's direction that
 //! an external runner, MAA first, is only ever attached to an application, that a person gives only
@@ -104,11 +114,11 @@ use std::time::{Duration, Instant};
 
 use acui_source::add_instance::{
     alias_trouble, backend_problem, hold_add_mutex, offered_alias, phones_not_here, read_panel,
-    like_member_said, run_add, run_finish, run_release, run_remove, starts_emulator_said, AddPath,
-    AddRequest, AddResult, AddRun, Ask, EmulatorRow, FinishResult, FinishRun, GameChoice, Gate,
-    HeldMutex, HoldAfter, Item, LabWords, Lang, LeftAdd, Online, Panel, Pending, Release,
-    ReleaseResult, ReleaseRun, RemoveResult, RemoveRun, Route, RuntimeNow, Said, Take, ADD_TIMEOUT,
-    CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS,
+    like_member_said, run_add, run_finish, run_release, run_remove, same_root, same_runtime,
+    starts_emulator_said, AddRequest, AddResult, AddRun, Ask, EmulatorRow, FinishResult, FinishRun,
+    GameChoice, Gate, HeldMutex, HoldAfter, Item, LabWords, Lang, LeftAdd, Online, Panel, Pending,
+    Release, ReleaseResult, ReleaseRun, RemoveResult, RemoveRun, RuntimeNow, Said, Take, Way,
+    ADD_TIMEOUT, CAPTURE_BACKENDS, DEFAULT_BACKEND, TOUCH_BACKENDS,
 };
 use acui_source::add_recover::{Act, RecoverOff, Recovery};
 use acui_source::install_guard::InstallState;
@@ -375,13 +385,13 @@ enum UndoCame {
 }
 
 /// An add out: its number, what it adds (the name, the emulator, the game's name), the way it was
-/// foretold to go, whether the sibling it copies starts its emulator, and since when.
+/// sent, whether the sibling it copies starts its emulator, and since when.
 struct Adding {
     seq: u64,
     alias: String,
     index: u16,
     game: String,
-    route: Route,
+    route: Way,
     starts_emulator: bool,
     since_ms: u64,
 }
@@ -930,8 +940,9 @@ fn runtime_now(ui: &Ui) -> RuntimeNow {
     let model = ui.model.borrow();
     match model.link() {
         Link::Unknown => RuntimeNow::Unknown,
-        Link::Online { pid, .. } => RuntimeNow::Online(Online {
+        Link::Online { pid, epoch } => RuntimeNow::Online(Online {
             pid: *pid,
+            epoch: epoch.clone(),
             idle_action: idle_in_effect(&model),
             pauses: Ok(model.pauses_seen()),
         }),
@@ -965,7 +976,10 @@ fn runtime_line(runtime: &RuntimeNow) -> String {
         Err(why) => format!("not known ({why})"),
     };
     let pauses = online.pauses.as_ref().map_or(0, Vec::len);
-    format!("the Runtime online, pid {}, idle action {idle}, {pauses} pause(s)", online.pid)
+    format!(
+        "the Runtime online, pid {}, owner epoch {}, idle action {idle}, {pauses} pause(s)",
+        online.pid, online.epoch
+    )
 }
 
 /// The first prerequisite a read found not met, for the log.
@@ -989,15 +1003,17 @@ fn panic_text(panic: &(dyn Any + Send)) -> String {
     }
 }
 
-/// What a press sends: the request, the way foretold, the root's Lab, the game's name, whether the
-/// sibling it copies (`--like`) starts its emulator, and the way the read found the Runtime in.
+/// What a press sends: the request, the way the read found, the root's Lab, the game's name, whether
+/// the sibling it copies (`--like`) starts its emulator, and the installation folder and the Runtime
+/// that read was made of, which the press must still meet.
 struct Ready {
     request: AddRequest,
-    route: Route,
+    route: Way,
     program: PathBuf,
     game: String,
     starts_emulator: bool,
-    path: Option<AddPath>,
+    root: PathBuf,
+    runtime: RuntimeNow,
 }
 
 /// Why "add" cannot be pressed.
@@ -1061,7 +1077,8 @@ fn chosen(state: &AddPanel) -> Chosen<'_> {
 /// Whether "add" can be pressed now, and what it would send: on the newest read, with no read and
 /// no run out and nothing pressed since that read; every prerequisite met; an emulator that is free, a
 /// game and its server picked; the name and the backends right; the idle action passing for that
-/// game and server; the way foretold and the root's Lab known.
+/// game and server; the way the read found (none while the Runtime runs without one that leaves it
+/// running) and the root's Lab known.
 fn readiness(state: &AddPanel, chosen: &Chosen<'_>) -> Result<Ready, Off> {
     if state.busy() {
         return Err(Off::Running);
@@ -1107,22 +1124,16 @@ fn readiness(state: &AddPanel, chosen: &Chosen<'_>) -> Result<Ready, Off> {
             touch_backend: chosen.touch.clone(),
             capture_backend: chosen.capture.clone(),
             like: like.as_ref().map(|sibling| sibling.alias.clone()),
+            // A running Runtime is sent the add without a restart alone, never the stopped path.
+            hot_only: route == Way::HotOnly,
         },
         route,
         program: program.to_path_buf(),
         game: game.label.clone(),
         starts_emulator: like.is_some_and(|sibling| sibling.starts_emulator),
-        path: panel.path,
+        root: panel.root.clone(),
+        runtime: panel.runtime.clone(),
     })
-}
-
-/// The way an add goes by the Runtime's state, as `acui_source::add_instance` tells it.
-fn path_of(runtime: &RuntimeNow) -> Option<AddPath> {
-    match runtime {
-        RuntimeNow::Online(_) => Some(AddPath::Running),
-        RuntimeNow::Stopped => Some(AddPath::Stopped),
-        _ => None,
-    }
 }
 
 /// The root's add mutex, which a press holds until what it sends is over; else why it is not sent:
@@ -1141,9 +1152,10 @@ fn take_add_mutex(root: &Path, other: Said, not_taken: [&str; 2]) -> Result<Held
 }
 
 /// "Add", pressed: sent at once, with no confirmation, when the newest read lets it (`readiness`),
-/// the Runtime's state is still the one the read found, and no other console holds the root's add
-/// mutex, which this one then holds until the add is over. A press that is not sent says why, as
-/// what the add came to. Either way the button waits for another read.
+/// the installation folder is still the one the read was made of and the Runtime still the one it
+/// found (stopped, or the same owner: `same_root`, `same_runtime`), and no other console holds the
+/// root's add mutex, which this one then holds until the add is over. A press that is not sent says
+/// why, as what the add came to. Either way the button waits for another read.
 pub fn add_pressed(ui: &Ui) {
     let Ok(root) = install_root(ui) else {
         return;
@@ -1170,9 +1182,18 @@ pub fn add_pressed(ui: &Ui) {
     };
     report::log(ADD_THREAD, &format!("add {seq} pressed: {}; {}", request_line(&ready), runtime_line(&runtime)));
     let (zh, en) = (Language::Zh.labels(), Language::En.labels());
-    let now = path_of(&runtime);
-    if now != ready.path {
-        let line = format!("the Runtime's state changed since the read: read {:?}, now {now:?}", ready.path);
+    if !same_root(&ready.root, &root) {
+        let line = format!("the installation folder changed since the read: read {}, now {}", ready.root.display(), root.display());
+        let said = Said::new(zh.add_not_sent_root, en.add_not_sent_root);
+        not_sent(ui, seq, Kind::Add, said, &line);
+        return;
+    }
+    if !same_runtime(&ready.runtime, &runtime) {
+        let line = format!(
+            "the Runtime changed since the read: read {}, now {}",
+            runtime_line(&ready.runtime),
+            runtime_line(&runtime)
+        );
         let said = Said::new(zh.add_not_sent_runtime, en.add_not_sent_runtime);
         not_sent(ui, seq, Kind::Add, said, &line);
         return;
@@ -1243,7 +1264,7 @@ fn not_sent(ui: &Ui, seq: u64, kind: Kind, why: Said, line: &str) {
 fn request_line(ready: &Ready) -> String {
     let request = &ready.request;
     format!(
-        "{} on emulator #{}, game {} ({}), server {}, touch {}, capture {}, like {}, the way foretold {:?}, the Lab {}",
+        "{} on emulator #{}, game {} ({}), server {}, touch {}, capture {}, like {}, the way {:?}, the Lab {}",
         request.alias,
         request.mumu_index,
         request.game,
@@ -1281,7 +1302,9 @@ fn run_line(run: &AddRun) -> String {
 /// An add is over, on the event loop: what it came to, in the log first (so that one landing once
 /// the window is gone is not lost) and on the panel. An application added takes the emulator and the
 /// name: they are let go, and the next read offers others. A hold it says stays, or its own operation
-/// interrupted, is what the panel offers to deal with next (`Recovery::offered`).
+/// interrupted, is what the panel offers to deal with next (`Recovery::offered`). Then the panel
+/// reads again by itself, as after an undo: what the add wrote is read back, and what it came to
+/// stays shown until the next press. Nothing is sent again.
 fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
     let ms = took.as_millis();
     let line = match &run {
@@ -1293,7 +1316,7 @@ fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
         &run,
         Ok(AddRun::Ran { result: AddResult::Added { .. } | AddResult::Unchecked { .. }, .. })
     );
-    if matches!(&run, Ok(AddRun::Ran { result: AddResult::Added { .. }, .. })) {
+    if matches!(&run, Ok(AddRun::Ran { result: AddResult::Added { paused, .. }, .. }) if paused.held()) {
         report::log_quiet(ADD_THREAD, &text);
     } else {
         report::log(ADD_THREAD, &text);
@@ -1337,6 +1360,7 @@ fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
         });
     }
     runner_gate(&ui);
+    ask(&ui);
     paint(&ui);
     ui.paint_log_notes();
 }
@@ -1485,12 +1509,13 @@ pub fn undo_held(ui: &Ui) {
     let offer = {
         let model = ui.model.borrow();
         let state = model.add_panel();
+        let read_root = state.panel().map(|panel| panel.root.clone());
         state
             .undo
             .as_ref()
-            .map(|undo| (undo.alias.clone(), state.recovery().undo_ready(&undo.alias, &runtime)))
+            .map(|undo| (undo.alias.clone(), state.recovery().undo_ready(&undo.alias, &runtime), read_root))
     };
-    let Some((alias, Ok(program))) = offer else {
+    let Some((alias, Ok(program), Some(read_root))) = offer else {
         // The button is off then; a hold that comes anyway sends nothing.
         report::log_quiet(UNDO_THREAD, "undo held while it cannot be sent: nothing sent");
         return;
@@ -1505,8 +1530,13 @@ pub fn undo_held(ui: &Ui) {
         }
         state.pressed
     };
-    report::log(UNDO_THREAD, &format!("undo {seq} held: instance remove {alias}; {}", runtime_line(&runtime)));
+    report::log(UNDO_THREAD, &format!("undo {seq} held: instance remove {alias} --hot-only; {}", runtime_line(&runtime)));
     let (zh, en) = (Language::Zh.labels(), Language::En.labels());
+    if !same_root(&read_root, &root) {
+        let line = format!("the installation folder changed since the read: read {}, now {}", read_root.display(), root.display());
+        undo_not_sent(ui, seq, Said::new(zh.add_undo_not_sent_root, en.add_undo_not_sent_root), &line);
+        return;
+    }
     let other = Said::new(zh.add_recover_not_sent_other, en.add_recover_not_sent_other);
     let not_taken = [zh.add_recover_not_sent_mutex, en.add_recover_not_sent_mutex];
     let held = match take_add_mutex(&root, other, not_taken) {
@@ -1691,6 +1721,7 @@ fn recover_off_text(off: &RecoverOff, labels: &Labels) -> &'static str {
         // The undo's own (slice E4): never a release's or a finish's.
         RecoverOff::Unfinished => labels.add_undo_off_unfinished,
         RecoverOff::Gone => labels.add_undo_off_gone,
+        RecoverOff::NotHotOnly => labels.add_undo_off_not_hot_only,
     }
 }
 
@@ -1937,9 +1968,10 @@ fn shown(state: &AddPanel, runtime: &RuntimeNow, labels: &Labels, entries: bool)
     let game = chosen.game;
     if let Some(panel) = panel {
         data.path = match panel.route {
-            Some(Route::Hot) => labels.add_path_hot,
-            Some(Route::Restart) => labels.add_path_restart,
-            Some(Route::Stopped) => labels.add_path_stopped,
+            Some(Way::HotOnly) => labels.add_path_hot,
+            Some(Way::FileOnly) => labels.add_path_stopped,
+            // Not settled, or running without a way that leaves it running: the first prerequisite
+            // not met says why.
             None => "",
         }
         .into();
@@ -2115,7 +2147,7 @@ fn off_text(off: &Off, labels: &Labels, lang: Lang) -> String {
     }
 }
 
-/// Beside the button, what one press does, by the way the read foretold; with a game and a server
+/// Beside the button, what one press does, by the way the read found; with a game and a server
 /// picked, the sibling the new application copies (`--like`), and when it starts its emulator, that
 /// the new one's is started too once it is resumed.
 fn after_text(panel: &Panel, game: Option<&GameChoice>, server: Option<&str>, labels: &Labels, lang: Lang) -> String {
@@ -2123,9 +2155,8 @@ fn after_text(panel: &Panel, game: Option<&GameChoice>, server: Option<&str>, la
         return String::new();
     };
     let mut lines = vec![match route {
-        Route::Hot => labels.add_after_hot,
-        Route::Restart => labels.add_after_restart,
-        Route::Stopped => labels.add_after_stopped,
+        Way::HotOnly => labels.add_after_hot,
+        Way::FileOnly => labels.add_after_stopped,
     }
     .to_owned()];
     if let (Some(game), Some(server)) = (game, server) {
@@ -2147,12 +2178,11 @@ fn after_text(panel: &Panel, game: Option<&GameChoice>, server: Option<&str>, la
 }
 
 /// While an add runs: what it adds and since when; its steps and how long it may take, by the way
-/// it was foretold to go; how long the console waits for it at most.
+/// it was sent; how long the console waits for it at most.
 fn progress_text(adding: &Adding, labels: &Labels) -> String {
     let (steps, expect) = match adding.route {
-        Route::Hot => (labels.add_steps_hot, labels.add_expect_hot),
-        Route::Restart => (labels.add_steps_restart, labels.add_expect_restart),
-        Route::Stopped => (labels.add_steps_stopped, labels.add_expect_stopped),
+        Way::HotOnly => (labels.add_steps_hot, labels.add_expect_hot),
+        Way::FileOnly => (labels.add_steps_stopped, labels.add_expect_stopped),
     };
     let index = adding.index.to_string();
     let since = acui_rows::format_minute(adding.since_ms);
@@ -2223,12 +2253,16 @@ fn result_shown(added: &Added, labels: &Labels, lang: Lang, entries: bool) -> Re
     let sentence = result.said().map(|said| said.in_lang(lang).to_owned()).unwrap_or_default();
     let lab = result.lab().map(|lab| lab_text(lab, labels, lang, entries)).unwrap_or_default();
     match result {
-        AddResult::Added { .. } => {
+        AddResult::Added { paused, .. } => {
             let mut lines = vec![sentence];
             if added.starts_emulator {
                 lines.push(starts_emulator_said().in_lang(lang).to_owned());
             }
-            ResultShown { text: lines.join("\n"), failed: false, warning: false, lab: String::new(), reread: false }
+            // An answer that does not say the new application is held: in amber, with the Lab's
+            // own words under it.
+            let held = paused.held();
+            let lab = if held { String::new() } else { lab };
+            ResultShown { text: lines.join("\n"), failed: false, warning: !held, lab, reread: false }
         }
         AddResult::Unchecked { .. } => {
             let (text, lab) = if sentence.is_empty() { (lab, String::new()) } else { (sentence, lab) };
