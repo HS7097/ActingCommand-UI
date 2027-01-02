@@ -77,6 +77,9 @@ pub fn request() -> LiveViewRequest {
         max_fps: tuned.live_view_max_fps(),
         ttl_ms: TTL_MS,
         window_for: None,
+        // Runtime 0.12.205 (`runtime-client` 54): an iPhone's window is not asked for; without the
+        // member such a window stays `live_view_unsupported`, as before.
+        ios_window: false,
     }
 }
 
