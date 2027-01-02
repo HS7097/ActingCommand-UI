@@ -5,8 +5,10 @@
 //! A window that acts on its live video (Runtime 5ebf5782 `contracts/live-view.md:296-445`) shows its
 //! video while it holds the device, and while a request of that control waits for its answer: the
 //! request is made on a thread of its own (`LiveView::press` and the rest), and every beat of the
-//! surface meanwhile comes back here to be shown ([`watched`]). Nothing is sent again that was not
-//! answered, and nothing a refusal refused.
+//! surface meanwhile comes back here to be shown ([`watched`]), and the window's control tick sees
+//! that one waits (`asking`). Nothing is sent again that was not answered, and nothing a refusal
+//! refused. A person's request queued behind the end of its control goes nowhere
+//! (`video_press::sends`), and no refusal made here, before anything is sent, closes the window.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -15,7 +17,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use acui_model::video_press::{self, AfterPress, AfterPresence, AfterTakeover, Refused};
+use acui_model::video_press::{
+    self, AfterPoll, AfterPress, AfterPresence, AfterTakeover, Asked, Claimed, Refused,
+};
 use acui_model::window_capture;
 use acui_source::live_view::{
     Beat, ControlError, ControlState, LiveFrameRead, LivePause, LiveState, LiveStatus, LiveView,
@@ -80,13 +84,16 @@ pub(super) enum Finish {
     CloseUnknown,
 }
 
+/// `asking`: set while a request of the control on the live video waits for its answer, the
+/// worker's own polls too, for the window's presence to wait behind (`super::video`).
 pub(super) fn run(
     id: u64, root: PathBuf, target: Target, commands: Receiver<Command>, closing: Arc<AtomicBool>,
+    asking: Arc<AtomicBool>,
 ) -> Finish {
     // A failed worker must not leave a live-looking surface or a pending
     // control on the UI. Unwinding drops the dedicated connection.
     let result = catch_unwind(AssertUnwindSafe(|| {
-        follow(id, root, target, commands, &closing)
+        follow(id, root, target, commands, &closing, &asking)
     }));
     result.unwrap_or_else(|panic| {
         let why = crate::workbench::read::panic_message(&*panic);
@@ -98,6 +105,7 @@ pub(super) fn run(
 
 fn follow(
     id: u64, root: PathBuf, target: Target, commands: Receiver<Command>, closing: &AtomicBool,
+    asking: &AtomicBool,
 ) -> Finish {
     let pending = Pending::default();
     if closing.load(Ordering::Acquire) {
@@ -129,7 +137,7 @@ fn follow(
     if view.control_supported() {
         reply(id, Reply::Available { video });
     }
-    let ended = match read(id, &mut view, commands, closing, &pending) {
+    let ended = match read(id, &mut view, commands, closing, asking, &pending) {
         Ok(()) => false,
         Err(reason) => {
             report::log(THREAD, &format!("view {view_id} ended: {reason}"));
@@ -200,6 +208,7 @@ fn instruction(
             Ok(None) if closing.load(Ordering::Acquire) => return Ok(()),
             Ok(None) => Err(ControlError {
                 unknown: false,
+                failed: false,
                 code: "live_view_control_frame_stale".to_owned(),
                 detail: "the refresh answered no capture".to_owned(),
                 said: Default::default(),
@@ -314,16 +323,20 @@ fn show(
 struct Showing<'a> {
     pending: &'a Pending,
     closing: &'a AtomicBool,
+    /// Set while `ask` waits (`watched`).
+    asking: &'a AtomicBool,
     seen: &'a mut Seen,
     video: bool,
 }
 
 /// `ask` with a watch that shows every beat of the surface meanwhile, as the loop does between
 /// requests, until the window closes or the surface ends: its answer, and why the window ends when
-/// the surface said so meanwhile. The answer is the caller's to hand on first.
+/// the surface said so meanwhile. The answer is the caller's to hand on first. The window sees
+/// meanwhile that a request waits (`Showing::asking`).
 fn watched<T>(id: u64, showing: &mut Showing<'_>, ask: impl FnOnce(Watch<'_>) -> T) -> (T, Option<Reason>) {
     let beat = acui_model::tuning::get().live_view_beat();
     let mut ended = None;
+    showing.asking.store(true, Ordering::Release);
     let answer = {
         let (pending, closing, video) = (showing.pending, showing.closing, showing.video);
         let seen = &mut *showing.seen;
@@ -346,6 +359,7 @@ fn watched<T>(id: u64, showing: &mut Showing<'_>, ask: impl FnOnce(Watch<'_>) ->
         };
         ask(&mut watch)
     };
+    showing.asking.store(false, Ordering::Release);
     (answer, ended)
 }
 
@@ -356,16 +370,24 @@ struct OnVideo<'a> {
     on_video: &'a mut bool,
     /// The frame of the last press refused `geometry_unknown`, none since a press was made.
     unknown_on: &'a mut Option<u64>,
+    /// How many takeovers on the live video were asked for, counted as the window counts them: the
+    /// one each end is of (`Reply::Over`).
+    taken: &'a mut u64,
 }
 
 impl OnVideo<'_> {
-    /// The Runtime said that the control is over; the window goes on showing the video.
-    fn over(&mut self, id: u64, view: &mut LiveView, error: Option<ControlError>) {
+    /// Nothing of a control on the live video is left here.
+    fn forget(&mut self, view: &mut LiveView) {
         view.forget_control();
         *self.claim = None;
         *self.on_video = false;
         *self.unknown_on = None;
-        reply(id, Reply::Over(error));
+    }
+
+    /// The Runtime said that the control is over; the window goes on showing the video.
+    fn over(&mut self, id: u64, view: &mut LiveView, error: Option<ControlError>) {
+        self.forget(view);
+        reply(id, Reply::Over { taken: *self.taken, why: error });
     }
 }
 
@@ -379,7 +401,9 @@ fn log_refused(what: &str, error: &ControlError) {
     ));
 }
 
-/// An answer of unknown effect: the window says so and ends, nothing sent again.
+/// An answer of unknown effect: the window says so and ends, nothing sent again. On the live video
+/// that is a press's `failed` receipt, or no answer that can be read; any other request's `failed`
+/// receipt handed the device back and nothing more, and is a refusal (`ControlError::failed`).
 fn unknown(id: u64, error: ControlError, order: Option<Command>) -> Result<(), Reason> {
     log_refused("result unknown", &error);
     reply(id, Reply::Failed { error, order, lasts: false });
@@ -387,8 +411,11 @@ fn unknown(id: u64, error: ControlError, order: Option<Command>) -> Result<(), R
 }
 
 /// Asks after the takeover on the live video: a poll, the window renewed first. Refused, whatever its
-/// code, the control is over (Runtime 5ebf5782 `crates/runtime-host/src/host/live_control.rs:901-905`).
+/// code, the control is over (Runtime 5ebf5782 `crates/runtime-host/src/host/live_control.rs:901-905`);
+/// refused as it waited, for another display or a touch of another kind, the window takes the device
+/// over on captures instead (`video_press::after_poll`).
 fn poll_video(id: u64, view: &mut LiveView, held: &mut OnVideo<'_>, showing: &mut Showing<'_>) -> Result<(), Reason> {
+    let waited = matches!(*held.claim, Some(ControlState::Waiting { .. }));
     let (result, ended) = watched(id, showing, |watch| view.poll_video(watch));
     match result {
         Ok(state) => {
@@ -398,10 +425,25 @@ fn poll_video(id: u64, view: &mut LiveView, held: &mut OnVideo<'_>, showing: &mu
         Err(error) if error.unknown => return unknown(id, error, None),
         Err(error) => {
             log_refused("poll refused", &error);
-            held.over(id, view, Some(error));
+            let refusal = video_press::refused(&error.code, error.said.part.as_deref());
+            match video_press::after_poll(refusal, waited) {
+                AfterPoll::Captures if ended.is_none() => return captures_instead(id, view, held, showing, error),
+                _ => held.over(id, view, Some(error)),
+            }
         }
     }
     ended.map_or(Ok(()), Err)
+}
+
+/// The takeover on the live video was refused, or its wait was, for another display or a touch of
+/// another kind (`error`): the same window takes the device over on captures at once
+/// (`contracts/live-view.md:428-429`). The Runtime holds no control of this window any more.
+fn captures_instead(
+    id: u64, view: &mut LiveView, held: &mut OnVideo<'_>, showing: &mut Showing<'_>, error: ControlError,
+) -> Result<(), Reason> {
+    held.forget(view);
+    reply(id, Reply::Captures(error));
+    instruction(id, view, Some(Command::Take), held.claim, showing.closing)
 }
 
 /// Hands the control on the live video back and takes the device over on captures in the same
@@ -436,6 +478,8 @@ fn video_instruction(
     match order {
         None => poll_video(id, view, held, showing),
         Some(Command::TakeVideo) => {
+            // The window counted it as it asked (`Controls::taken`).
+            *held.taken = held.taken.wrapping_add(1);
             let (result, ended) = watched(id, showing, |watch| view.take_over_video(watch));
             match result {
                 Ok(state) => {
@@ -448,10 +492,8 @@ fn video_instruction(
                     log_refused("takeover refused", &error);
                     let refusal = video_press::refused(&error.code, error.said.part.as_deref());
                     match video_press::after_takeover(refusal) {
-                        // The same window takes it over on captures at once (`live-view.md:428-429`).
                         AfterTakeover::Captures if ended.is_none() => {
-                            reply(id, Reply::Captures(error));
-                            return instruction(id, view, Some(Command::Take), held.claim, showing.closing);
+                            return captures_instead(id, view, held, showing, error);
                         }
                         _ => reply(id, Reply::Failed { error, order, lasts: true }),
                     }
@@ -520,7 +562,7 @@ fn video_instruction(
                 Err(error) => {
                     log_refused("presence refused", &error);
                     let refusal = video_press::refused(&error.code, error.said.part.as_deref());
-                    match video_press::after_presence(refusal) {
+                    match video_press::after_presence(refusal, error.failed) {
                         AfterPresence::Over => held.over(id, view, Some(error)),
                         AfterPresence::Confirm => {
                             reply(id, Reply::Failed { error, order, lasts: true });
@@ -567,12 +609,34 @@ fn hands_back(state: LiveState) -> bool {
     )
 }
 
+/// Whether a request taken from the queue of a window that acts on its live video still goes, the
+/// worker's claim standing as `claim` (of the live video's kind: `on_video`): a person's press,
+/// presence or cancel only while the control it is of stands (`video_press::sends`); every other
+/// request does.
+fn still_asked(order: Option<Command>, claim: Option<ControlState>, on_video: bool) -> bool {
+    let asked = match order {
+        Some(Command::Press(_)) => Asked::Press,
+        Some(Command::Presence) => Asked::Presence,
+        Some(Command::Release) => Asked::Release,
+        _ => return true,
+    };
+    let claimed = match claim {
+        None => Claimed::Nothing,
+        Some(ControlState::Waiting { .. }) => Claimed::Waiting,
+        Some(ControlState::Held { .. }) if on_video => Claimed::OnVideo,
+        Some(ControlState::Held { .. }) => Claimed::OnCaptures,
+    };
+    video_press::sends(asked, claimed)
+}
+
 fn read(
-    id: u64, view: &mut LiveView, commands: Receiver<Command>, closing: &AtomicBool, pending: &Pending,
+    id: u64, view: &mut LiveView, commands: Receiver<Command>, closing: &AtomicBool, asking: &AtomicBool,
+    pending: &Pending,
 ) -> Result<(), Reason> {
     // The settings file's times (`acui_model::tuning`): the beat, how long the heartbeat may stand
     // still (`live_view_stale_ms`), how often a claim is asked after (`device_window_claim_poll_ms`),
-    // and on the live video how often a takeover that waits is (`device_window_video_poll_seconds`).
+    // and on the live video how often a takeover that waits, or a grant whose video the host
+    // withholds, is (`device_window_video_poll_seconds`).
     let tuned = acui_model::tuning::get();
     let video = view.video_control();
     let mut seen = Seen {
@@ -584,6 +648,7 @@ fn read(
     let mut claim: Option<ControlState> = None;
     let mut on_video = false;
     let mut unknown_on = None;
+    let mut taken = 0;
     let mut poll_at = seen.waiting_since;
     // Held on captures, the grant's deadline as last answered moves with a person's refresh or
     // gesture (`acui_model::window_capture`): asked after each, and once more as it comes, before the
@@ -632,8 +697,10 @@ fn read(
         if closing.load(Ordering::Acquire) {
             return Ok(());
         }
-        let mut held = OnVideo { claim: &mut claim, on_video: &mut on_video, unknown_on: &mut unknown_on };
-        let mut showing = Showing { pending, closing, seen: &mut seen, video };
+        let mut held = OnVideo {
+            claim: &mut claim, on_video: &mut on_video, unknown_on: &mut unknown_on, taken: &mut taken,
+        };
+        let mut showing = Showing { pending, closing, asking, seen: &mut seen, video };
         // Before any instruction: the source refuses one past the deadline it last read.
         if let Some(ControlState::Held { expires_at_unix_ms, .. }) = *held.claim {
             if *held.on_video {
@@ -669,6 +736,12 @@ fn read(
             _ => false,
         };
         if order.is_some() || poll {
+            // The Runtime ended the control while a person's request on it waited in the queue, and
+            // the window said so then: nothing is sent, nothing said again, and the window watches on.
+            if video && !still_asked(order, *held.claim, *held.on_video) {
+                report::log_quiet(THREAD, "video: a request queued behind the end of its control dropped");
+                continue;
+            }
             let of_video = matches!(order, Some(Command::TakeVideo | Command::Press(_) | Command::Presence))
                 || (*held.on_video && matches!(order, None | Some(Command::Release)));
             if of_video {
@@ -711,8 +784,11 @@ fn read(
             }
             continue;
         }
+        // At the pace of a wait's polls: each is a request and a record (Runtime 5ebf5782
+        // `crates/runtime-host/src/host/live_control.rs:417-423`), and the video may stay withheld a
+        // long time with the device still held.
         if on_live_video && hands_back(status.state) && now >= poll_at {
-            poll_at = now + tuned.device_window_claim_poll();
+            poll_at = now + tuned.device_window_video_poll();
             show(id, pending, showing.seen, status, frame, now, video)?;
             poll_video(id, view, &mut held, &mut showing)?;
             continue;

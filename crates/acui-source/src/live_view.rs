@@ -422,6 +422,10 @@ pub enum Gesture {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlError {
     pub unknown: bool,
+    /// The Runtime's receipt was `failed`, not `denied`. On the live video that handed the device
+    /// back (Runtime 5ebf5782 `crates/runtime-host/src/host/live_control.rs:1013-1033`), and only a
+    /// press's effect is then unknown.
+    pub failed: bool,
     pub code: String,
     pub detail: String,
     /// What the refusal's outcome says beside its code, when the receipt carried it.

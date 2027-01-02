@@ -16,7 +16,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::shown_frame::VideoPress;
@@ -75,8 +77,9 @@ pub(super) enum Reply {
     /// On the live video: what `presence` answered.
     Present { expires_at_unix_ms: u64, renewed: bool },
     /// The control on the live video is over, the window watching on: the Runtime's refusal that
-    /// said so.
-    Over(Option<ControlError>),
+    /// said so (`why`), of the takeover counted `taken` (`Controls::taken`). One of an earlier
+    /// takeover than the window's last is stale, and changes nothing.
+    Over { taken: u64, why: Option<ControlError> },
     /// The live video cannot be pressed on for this device, or any more: the window takes the device
     /// over on captures at once, for good.
     Captures(ControlError),
@@ -206,6 +209,11 @@ pub(super) struct Controls {
     pub(super) pointer: Cell<Option<(i32, i32)>>,
     /// The takeover on the live video was refused as unsupported and the window went on captures.
     fell_back: Cell<bool>,
+    /// How many takeovers on the live video this window asked for; its worker counts them alike, in
+    /// the order asked, and says of each end which one it ends (`Reply::Over`).
+    taken: Cell<u64>,
+    /// The worker's request of the control on the live video waits for its answer, its own poll too.
+    asking: Arc<AtomicBool>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -237,7 +245,7 @@ fn same_grant(before: Option<ControlState>, now: ControlState) -> bool {
 }
 
 impl Controls {
-    pub fn new(tx: Sender<Command>) -> Self {
+    pub fn new(tx: Sender<Command>, asking: Arc<AtomicBool>) -> Self {
         Self {
             tx, supported: Cell::new(false), claim: Cell::new(None), busy: Cell::new(None),
             display: Cell::new(Display::Probing), revision: Cell::new(0),
@@ -248,7 +256,14 @@ impl Controls {
             video_ok: Cell::new(false), on_video: Cell::new(false), hold: Cell::new(None),
             video_press: Cell::new(None), guard: Cell::new(None), stall: Cell::new(Stall::default()),
             presence_out: Cell::new(false), pointer: Cell::new(None), fell_back: Cell::new(false),
+            taken: Cell::new(0), asking,
         }
+    }
+
+    /// A request of the control on the live video waits for its answer: one the window asked for,
+    /// a presence, or the worker's own poll.
+    pub(super) fn in_flight(&self) -> bool {
+        self.busy.get().is_some() || self.presence_out.get() || self.asking.load(Ordering::Acquire)
     }
 
     pub fn held(&self) -> bool {
@@ -749,9 +764,10 @@ impl Panel {
         if self.closing.get() || !c.supported.get() {
             return;
         }
-        // Presence goes beside a press, never instead of one, and never twice at once.
+        // Presence goes beside a press, never instead of one, never twice at once, and never behind
+        // another request.
         if command == Command::Presence {
-            if c.presence_out.get() || c.busy.get().is_some() || !c.on_video_held() {
+            if c.in_flight() || !c.on_video_held() {
                 return;
             }
             c.presence_out.set(true);
@@ -796,6 +812,7 @@ impl Panel {
                 c.cancel_presses();
                 self.window.set_input_enabled(false);
                 c.on_video.set(true);
+                c.taken.set(c.taken.get().wrapping_add(1));
             }
             // Until a capture since it is on screen, a press not sent changes nothing.
             Command::Input(..) => c.awaiting.set(true),
@@ -919,7 +936,12 @@ impl Panel {
                 c.presence_out.set(false);
                 self.video_present(expires_at_unix_ms, renewed);
             }
-            Reply::Over(why) => {
+            // The end of a control before the takeover asked for last: that one's wait or grant stays.
+            Reply::Over { taken, why } if taken != c.taken.get() => {
+                let code = why.as_ref().map_or("none", |e| e.code.as_str());
+                crate::report::log_quiet(super::THREAD, &format!("stale end of control on the video ignored: {code}"));
+            }
+            Reply::Over { why, .. } => {
                 let waited = matches!(c.claim.get(), Some(ControlState::Waiting { .. }));
                 c.claim.set(None);
                 c.busy.set(None);
@@ -930,7 +952,8 @@ impl Panel {
                 c.note.replace(Some(Note::Over { waited, why }));
             }
             Reply::Captures(error) => {
-                let takeover = c.claim.get().is_none();
+                // At the takeover, or at the poll of its wait: the live video was never held.
+                let takeover = !c.held();
                 crate::report::log(super::THREAD, &format!("on captures instead of the live video: {}", error.code));
                 c.claim.set(None);
                 c.cancel_presses();

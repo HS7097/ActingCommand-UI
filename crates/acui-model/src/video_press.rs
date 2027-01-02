@@ -8,9 +8,11 @@
 //! - what a press is ([`gesture`]): a tap, a long tap or a drag, in the pixels of the frame on screen
 //!   as the button went down, the end of a drag that left the picture taken to its edge
 //!   (`live-view.md:333-338`);
-//! - what a refusal leads to ([`refused`], [`after_press`], [`after_takeover`], [`after_presence`]):
-//!   the Runtime's codes and the word beside them (`live-view.md:413-436`), with the code over the
-//!   contract where the two differ (the coordinator's notes of 01-03, §九);
+//! - what a refusal leads to ([`refused`], [`after_press`], [`after_takeover`], [`after_poll`],
+//!   [`after_presence`]): the Runtime's codes and the word beside them (`live-view.md:413-436`), with
+//!   the code over the contract where the two differ (the coordinator's notes of 01-03, §九);
+//! - which of a person's requests still go once the control ended while they waited in the queue
+//!   ([`sends`]): none of a control the Runtime ended, whose end was said once;
 //! - the grant's time as the answers give it, and when to say that somebody is there ([`Hold`],
 //!   [`presence_now`]; `live-view.md:374-382`): only for a person who moves the pointer in the window,
 //!   once less than half of the time last given is left, never on a timer;
@@ -209,7 +211,29 @@ pub fn after_takeover(refused: Refused) -> AfterTakeover {
     }
 }
 
-/// What the window does after the Runtime denied `presence`.
+/// What the window does after the Runtime refused a `poll` of its takeover on the live video. Refused,
+/// whatever its code, the control is over (Runtime 5ebf5782 `crates/runtime-host/src/host/
+/// live_control.rs:901-905`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterPoll {
+    /// The poll of a wait was where the device came and its screen was read (`live_control.rs:
+    /// 788-798`, `live_video.rs:466-469`), and this device or application cannot be pressed on in its
+    /// video: take it over on captures in the same window at once, as after a takeover refused so
+    /// (`live-view.md:319-321`, `:428-429`).
+    Captures,
+    /// The window goes on showing the video.
+    Over,
+}
+
+/// After a `poll` refused `refused`, the takeover waiting until then (`waited`) or held.
+pub fn after_poll(refused: Refused, waited: bool) -> AfterPoll {
+    match after_takeover(refused) {
+        AfterTakeover::Captures if waited => AfterPoll::Captures,
+        _ => AfterPoll::Over,
+    }
+}
+
+/// What the window does after the Runtime refused `presence`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterPresence {
     /// Nothing: other work at the device just then.
@@ -220,11 +244,49 @@ pub enum AfterPresence {
     Over,
 }
 
-pub fn after_presence(refused: Refused) -> AfterPresence {
+/// After `presence` refused `refused`. `failed`: its receipt was `failed`, not `denied`, which has
+/// handed the device back whatever the code (Runtime 5ebf5782 `crates/runtime-host/src/host/
+/// live_control.rs:1013-1033`; the coordinator's notes of 01-03, §4.2).
+pub fn after_presence(refused: Refused, failed: bool) -> AfterPresence {
     match refused {
+        _ if failed => AfterPresence::Over,
         Refused::Busy => AfterPresence::Nothing,
         Refused::Expired | Refused::Lost | Refused::Invalid => AfterPresence::Over,
         _ => AfterPresence::Confirm,
+    }
+}
+
+/// The claim the window's worker has as it takes a person's request from its queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Claimed {
+    /// None: never asked for, handed back, or ended by the Runtime, which has said so once.
+    Nothing,
+    /// A takeover that waits, of either kind.
+    Waiting,
+    /// The device held on the live video.
+    OnVideo,
+    /// The device held on captures.
+    OnCaptures,
+}
+
+/// A request a person made on a window that acts on its live video, as its worker takes it from its
+/// queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Press,
+    Presence,
+    /// Cancel the wait.
+    Release,
+}
+
+/// Whether the worker sends `asked`, the claim standing as `claimed`: a press or presence while the
+/// device is held on the live video, a release while there is a claim to release. Otherwise the
+/// control ended while the request waited in the queue, and the window has said why once already:
+/// the request goes nowhere, with no word more, and the window watches on.
+pub fn sends(asked: Asked, claimed: Claimed) -> bool {
+    match asked {
+        Asked::Press | Asked::Presence => claimed == Claimed::OnVideo,
+        Asked::Release => claimed != Claimed::Nothing,
     }
 }
 
@@ -505,12 +567,56 @@ mod tests {
         for refusal in [Refused::Busy, Refused::Full, Refused::Unavailable, Refused::Invalid, Refused::Other] {
             assert_eq!(after_takeover(refusal), AfterTakeover::Refused, "{refusal:?}");
         }
-        assert_eq!(after_presence(Refused::Busy), AfterPresence::Nothing);
+        assert_eq!(after_presence(Refused::Busy, false), AfterPresence::Nothing);
         for refusal in [Refused::Expired, Refused::Lost, Refused::Invalid] {
-            assert_eq!(after_presence(refusal), AfterPresence::Over, "{refusal:?}");
+            assert_eq!(after_presence(refusal, false), AfterPresence::Over, "{refusal:?}");
         }
         for refusal in [Refused::Unavailable, Refused::NotLive, Refused::Other] {
-            assert_eq!(after_presence(refusal), AfterPresence::Confirm, "{refusal:?}");
+            assert_eq!(after_presence(refusal, false), AfterPresence::Confirm, "{refusal:?}");
+        }
+        // A `failed` receipt has handed the device back, whatever its code: no poll to learn it.
+        for refusal in [Refused::Busy, Refused::Unavailable, Refused::Other, Refused::Lost] {
+            assert_eq!(after_presence(refusal, true), AfterPresence::Over, "{refusal:?}");
+        }
+    }
+
+    #[test]
+    fn a_poll_refused_ends_the_control_and_a_wait_refused_for_the_video_goes_on_captures() {
+        // The poll of a wait that read the screen: another display or a touch of another kind goes on
+        // captures in the same window, as a takeover refused so.
+        assert_eq!(after_poll(Refused::OtherDisplay, true), AfterPoll::Captures);
+        assert_eq!(after_poll(Refused::Unsupported, true), AfterPoll::Captures);
+        // A grant polled is over, whatever the code.
+        assert_eq!(after_poll(Refused::OtherDisplay, false), AfterPoll::Over);
+        assert_eq!(after_poll(Refused::Unsupported, false), AfterPoll::Over);
+        for refusal in [
+            Refused::Full, Refused::Expired, Refused::Lost, Refused::Invalid, Refused::Unavailable,
+            Refused::Busy, Refused::Other,
+        ] {
+            assert_eq!(after_poll(refusal, true), AfterPoll::Over, "{refusal:?}");
+            assert_eq!(after_poll(refusal, false), AfterPoll::Over, "{refusal:?}");
+        }
+    }
+
+    #[test]
+    fn a_request_queued_behind_the_end_of_its_control_goes_nowhere() {
+        use Claimed::*;
+        for (asked, claimed, sent) in [
+            (Asked::Press, OnVideo, true),
+            (Asked::Press, Nothing, false),
+            (Asked::Press, Waiting, false),
+            (Asked::Press, OnCaptures, false),
+            (Asked::Presence, OnVideo, true),
+            (Asked::Presence, Nothing, false),
+            (Asked::Presence, Waiting, false),
+            (Asked::Presence, OnCaptures, false),
+            // Cancelling a wait the Runtime ended meanwhile cancels nothing: the window watches on.
+            (Asked::Release, Nothing, false),
+            (Asked::Release, Waiting, true),
+            (Asked::Release, OnVideo, true),
+            (Asked::Release, OnCaptures, true),
+        ] {
+            assert_eq!(sends(asked, claimed), sent, "{asked:?} {claimed:?}");
         }
     }
 

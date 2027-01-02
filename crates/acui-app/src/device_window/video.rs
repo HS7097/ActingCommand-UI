@@ -111,8 +111,8 @@ impl Panel {
 
     /// The control tick's part on the live video: guards that lift, the wait after the last press,
     /// and presence, sent only for a person who moved the pointer in the window, less than half of the
-    /// span left, and nothing else waiting for its answer (`video_press::presence_now`). Never on a
-    /// timer alone: a still pointer says nothing.
+    /// span left, and no request at all waiting for its answer (`video_press::presence_now`), the
+    /// worker's own poll included. Never on a timer alone: a still pointer says nothing.
     pub(super) fn video_tick(&self) {
         let c = &self.control;
         if self.closing.get() || !c.on_video_held() {
@@ -129,8 +129,8 @@ impl Panel {
         let moved = pointer.is_some() && c.pointer.get().is_some() && pointer != c.pointer.get();
         c.pointer.set(pointer);
         let Some(hold) = c.hold.get() else { return };
-        let in_flight = c.busy.get().is_some() || c.presence_out.get();
-        if video_press::presence_now(hold, now, moved, in_flight) {
+        // Any request waiting for its answer, the worker's own poll too (`Controls::in_flight`).
+        if video_press::presence_now(hold, now, moved, c.in_flight()) {
             self.submit(Command::Presence);
         }
     }
@@ -188,6 +188,8 @@ pub(super) fn over(labels: &Labels, waited: bool, why: Option<&ControlError>) ->
         Some(Refused::Lost) => labels.device_over_lost.to_owned(),
         Some(Refused::Invalid) => labels.device_over_invalid.to_owned(),
         Some(Refused::Unavailable) => labels.device_over_unavailable.to_owned(),
+        // The poll of a wait, where the device came, found the disk full (`live-view.md:323`).
+        Some(Refused::Full) => labels.device_disk_full.to_owned(),
         Some(_) => fill(labels.device_over_code, &[why.map_or("", |e| e.code.as_str())]),
     };
     fill(labels.device_over, &[&reason])

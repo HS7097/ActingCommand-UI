@@ -226,6 +226,7 @@ impl Windows {
         self.next.set(id + 1);
         let (sender, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let asking = Arc::new(AtomicBool::new(false));
         let panel = Rc::new(Panel {
             id,
             window,
@@ -233,7 +234,7 @@ impl Windows {
             mapped: Cell::new(false),
             closing: Cell::new(false),
             stop: Arc::clone(&stop),
-            control: control::Controls::new(sender),
+            control: control::Controls::new(sender, Arc::clone(&asking)),
             state: RefCell::new(State::Opening),
             shown: RefCell::new(None),
             on_screen: RefCell::new(OnScreen::default()),
@@ -256,7 +257,7 @@ impl Windows {
         self.reap(false);
         let root = launcher.state_root.clone();
         let start = thread::Builder::new().name(THREAD.to_owned()).spawn(move || {
-            let finish = reader::run(id, root, target, receiver, stop);
+            let finish = reader::run(id, root, target, receiver, stop, asking);
             report::post(THREAD, move || {
                 if let Some(ui) = ui::current() {
                     ui.device_windows.finished(&ui, id, finish);

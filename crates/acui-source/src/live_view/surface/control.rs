@@ -184,12 +184,15 @@ fn before(expires: u64, expired_code: &str) -> Result<(), ControlError> {
 }
 
 fn refused(reason: &str, detail: impl Into<String>) -> ControlError {
-    ControlError { unknown: false, code: reason.to_owned(), detail: detail.into(), said: Said::default() }
+    ControlError {
+        unknown: false, failed: false, code: reason.to_owned(), detail: detail.into(), said: Said::default(),
+    }
 }
 
 fn uncertain(detail: impl Into<String>) -> ControlError {
     ControlError {
         unknown: true,
+        failed: false,
         code: "runtime_result_unexpected".to_owned(),
         detail: detail.into(),
         said: Said::default(),
@@ -221,11 +224,16 @@ fn said_of(outcome: &Outcome) -> Said {
 }
 
 /// Preserve the host's actual reason, not just the client's generic rejection code. A
-/// denial is definitive. A failed operation can have an indeterminate effect.
+/// denial is definitive. A failed operation can have an indeterminate effect, but for one of a
+/// control on the live video (`video`) other than a press: that has handed the device back, and done
+/// nothing else (Runtime 5ebf5782 `crates/runtime-host/src/host/live_control.rs:646`, `:904`,
+/// `:1032`, `fail_window_control`; the coordinator's notes of 01-03, §4.2). A press failed may have
+/// reached the device or not (`contracts/live-view.md:270-272`).
 fn rejected(
     client: &RuntimeClient,
     instance: InstanceId,
     action: Action,
+    video: bool,
     error: RuntimeClientError,
 ) -> ControlError {
     let receipt = error.received_receipt();
@@ -235,8 +243,12 @@ fn rejected(
     };
     let request = receipt.map(|r| r.request_id())
         .or_else(|| error.receipt_header_io()?.request_id().copied());
+    let state = receipt.map(RuntimeReceipt::state);
+    let failed = state == Some(RuntimeReceiptState::Failed);
+    let handed_back = failed && video && !matches!(action, Action::Press { .. }) && !error.is_fatal();
     let mut failure = ControlError {
-        unknown: !matches!(receipt.map(RuntimeReceipt::state), Some(RuntimeReceiptState::Denied)),
+        unknown: state != Some(RuntimeReceiptState::Denied) && !handed_back,
+        failed,
         code: reason.to_owned(),
         detail: format!(
             "{error}; request {:?}, state {:?}, terminal {:?}",
@@ -418,8 +430,9 @@ impl LiveView {
         let Some(window) = &mut self.control else {
             return Err(refused(UNSUPPORTED, "requires a revision 48 window"));
         };
+        let video = window.kind == Kind::Video;
         let result = answer
-            .map_err(|error| rejected(&self.client, window.instance, action, error))
+            .map_err(|error| rejected(&self.client, window.instance, action, video, error))
             .and_then(|receipt| {
                 if receipt.matches_live_view_control(view_id, &action)
                     && receipt.outcome().code().as_str() == "request_live_view_control_completed"
@@ -443,6 +456,7 @@ impl LiveView {
         let now = Instant::now();
         self.client.renew_live_view(self.opened.view_id).map_err(|error| ControlError {
             unknown: false,
+            failed: false,
             code: error.code().spelling().to_owned(),
             detail: format!("renew before the request: {error}"),
             said: Said::default(),
@@ -486,8 +500,10 @@ impl LiveView {
     }
 
     /// One press on the frame of the live video numbered `frame_seq` and `geometry_seq`, in that
-    /// frame's pixels (`press`): the window renewed first for a gesture that lasts. A `back` is
-    /// refused here, as the Runtime refuses it (`contracts/live-view.md:339`).
+    /// frame's pixels (`press`), the window renewed first, a tap too: a press may wait tens of seconds
+    /// for a touch opened anew, and nothing renews the window while it does (`contracts/live-view.md:
+    /// 328-331`; the review of Runtime PR 2570 of 01-03, §四 2). A `back` is refused here, as the Runtime
+    /// refuses it (`contracts/live-view.md:339`).
     pub fn press(
         &mut self,
         frame_seq: u64,
@@ -496,17 +512,15 @@ impl LiveView {
         watch: Watch<'_>,
     ) -> Result<Pressed, ControlError> {
         let control_id = self.window()?.video_grant()?;
-        let (gesture, lasts) = match gesture {
-            Gesture::Tap { x, y } => (LiveViewGesture::Tap { x, y }, false),
-            Gesture::LongTap { x, y, duration_ms } => (LiveViewGesture::LongTap { x, y, duration_ms }, true),
+        let gesture = match gesture {
+            Gesture::Tap { x, y } => LiveViewGesture::Tap { x, y },
+            Gesture::LongTap { x, y, duration_ms } => LiveViewGesture::LongTap { x, y, duration_ms },
             Gesture::Swipe { from_x, from_y, to_x, to_y, duration_ms } => {
-                (LiveViewGesture::Swipe { from_x, from_y, to_x, to_y, duration_ms }, true)
+                LiveViewGesture::Swipe { from_x, from_y, to_x, to_y, duration_ms }
             }
             Gesture::Back => return Err(refused(UNSUPPORTED, "no back on the live video")),
         };
-        if lasts {
-            self.renew_first()?;
-        }
+        self.renew_first()?;
         let action = Action::Press { control_id, frame_seq, geometry_seq, gesture };
         let receipt = self.instruct_watching(action, watch)?;
         let Some(RuntimeResult::LiveViewControlled {

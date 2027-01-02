@@ -2013,7 +2013,7 @@ Live view and device window:
 | `device_window_renew_gap_ms` | 1000 | 250–10000 | Under control: the least time from one picture the window took to the next it takes by itself. Longer spares the phone, which takes no input while it captures |
 | `device_window_fresh_guard_ms` | 150 | 0–1000 | Under control: a click within this long after a new picture is put on screen is not sent, since you have not seen it yet; the window asks you to look first and takes no other picture for it |
 | `device_window_video_press` | `"off"` | `"off"` or `"on"` | `"on"`: a device window whose Runtime allows it takes control on its live video (see below); `"off"`: every device window takes control on input captures as before. Any other value is said in amber and leaves it off |
-| `device_window_video_poll_seconds` | 5 | 2–60 | On the live video: how often a takeover that waits asks whether the device is free |
+| `device_window_video_poll_seconds` | 5 | 2–60 | On the live video: how often a takeover that waits asks whether the device is free, and how often a window whose video the computer withholds (too busy, fenced, lent) asks whether it still has the device |
 | `device_window_turn_wait_ms` | 2000 | 500–2000 | On the live video: after a click refused for a rotated or resized screen, how long clicks wait for the new picture at most |
 | `device_window_stall_wait_ms` | 2000 | 500–10000 | On the live video: how long after a click a new picture is waited for before the click counts towards a video that may have stopped |
 | `device_window_stall_presses` | 3 | 2–10 | On the live video: how many clicks in a row, none followed by a new picture, make the window say that the video may have stopped and offer Close and Reopen |

@@ -110,7 +110,8 @@ whole_keys! {
     DeviceWindowRenewGap = "device_window_renew_gap_ms", 1000, 250..=10000, false;
     DeviceWindowFreshGuard = "device_window_fresh_guard_ms", 150, 0..=1000, false;
     // Under control on the live video (`crate::video_press`; Runtime 5ebf5782
-    // `contracts/live-view.md:296-445`): how often a takeover that waits is asked after, how long
+    // `contracts/live-view.md:296-445`): how often a takeover that waits, or a grant whose video the
+    // host withholds, is asked after, how long
     // presses wait for a newer geometry after a turn ("a second or two", `:434-436`), and how many
     // presses in a row, each with no new frame within how long, are a video that may hang
     // (`:438-440`).
@@ -714,7 +715,8 @@ impl Tuning {
         self.video_press
     }
 
-    /// How often a takeover on the live video that waits is asked after.
+    /// How often a takeover on the live video that waits is asked after, and a grant on it whose
+    /// video the host withholds (too busy, fenced, lent).
     pub const fn device_window_video_poll(&self) -> Duration {
         self.seconds(At::DeviceWindowVideoPoll)
     }
