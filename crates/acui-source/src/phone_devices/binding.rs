@@ -14,7 +14,7 @@
 //!   `instance group-binding <group> --member <id>... --expect <ticket> --device-key <key>`, the
 //!   members in the ticket's order (`device-binding.md:795-801, 848-854`), after checking again
 //!   that the owner, the build, the root and the applications are those of the read and that the
-//!   review is still open ([`REVIEW_WINDOW`]). The Lab is never ended, and nothing is sent again.
+//!   review is still open ([`review_window`]). The Lab is never ended, and nothing is sent again.
 //! - **Answered** (`contracts/install-cli.md:2054-2083, 2102-2123, 4431-4441`): `applied` and
 //!   `restart_required` as the Lab says them. "In effect" only once a fresh `devices --with-runtime`
 //!   shows the chosen binding both active and in the file: the answer has no read-back of its own.
@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use acui_host::child::{outcome_text, whole_line, OnHeld, OnTimeout, Spec};
 use acui_host::lab::{self, INITIATOR_VARIABLE, RESCUE_INITIATOR};
+use acui_model::tuning::{span, Span};
 use actingcommand_contract::{device_key_valid, validate_instance_alias};
 use serde_json::Value;
 
@@ -42,24 +43,38 @@ use super::{
 use crate::connected_build::ConnectedBuild;
 use crate::install_guard::{self, InstallState};
 
-/// How long a review stays open after its ticket read finished (the coordinator's ruling on #327).
-/// The contract gives a ticket no lifetime, and the Lab checks it again at the write
+/// How long a review stays open after its ticket read finished (the coordinator's ruling on #327):
+/// `phones_review_seconds` of the settings file (`acui_model::tuning`), a minute unless it says
+/// otherwise. The contract gives a ticket no lifetime, and the Lab checks it again at the write
 /// (`binding_ticket_changed`, `binding_not_submitted`), so this bounds only how old the list a person
-/// picks from may be. Accepting a read's result keeps its own rule of two status intervals.
-pub const REVIEW_WINDOW: Duration = Duration::from_secs(60);
-
-/// Whether a review whose read finished at `completed` is still open at `now`: the two clocks
-/// agreeing within `tolerance`, as every read's time is held to, and less than [`REVIEW_WINDOW`] old.
-pub fn review_open(completed: ReadTime, now: ReadTime, tolerance: Duration) -> bool {
-    completed.elapsed(now, tolerance).is_some_and(|age| age < REVIEW_WINDOW)
+/// picks from may be. Accepting a read's result keeps its own key, `status_fresh_seconds`.
+pub fn review_window() -> Duration {
+    acui_model::tuning::get().phones_review()
 }
 
-/// The whole seconds left of [`REVIEW_WINDOW`], rounded up: 0 once it is over or the clocks disagree.
-pub fn review_left(completed: ReadTime, now: ReadTime, tolerance: Duration) -> u64 {
+/// Whether a review whose read finished at `completed` is still open at `now`: the two clocks
+/// agreeing within `tolerance`, as every read's time is held to, and less than `window` old.
+pub fn review_open(completed: ReadTime, now: ReadTime, tolerance: Duration, window: Duration) -> bool {
+    completed.elapsed(now, tolerance).is_some_and(|age| age < window)
+}
+
+/// The whole seconds left of `window`, rounded up: 0 once it is over or the clocks disagree.
+pub fn review_left(completed: ReadTime, now: ReadTime, tolerance: Duration, window: Duration) -> u64 {
     completed.elapsed(now, tolerance).map_or(0, |age| {
-        let left = REVIEW_WINDOW.saturating_sub(age);
+        let left = window.saturating_sub(age);
         left.as_secs() + u64::from(left.subsec_nanos() > 0)
     })
+}
+
+/// `window` as a sentence counts it (`acui_model::tuning::span`): 「一分钟」 and "a minute" at the
+/// default. A number in the Chinese is spaced from the Han text before it, which every sentence
+/// that takes it has.
+pub fn window_words(window: Duration) -> Said {
+    match span(window.as_secs()) {
+        Span::Minutes(1) => Said::new("一分钟", "a minute"),
+        Span::Minutes(minutes) => Said::new(format!(" {minutes} 分钟"), format!("{minutes} minutes")),
+        Span::Seconds(seconds) => Said::new(format!(" {seconds} 秒"), format!("{seconds} seconds")),
+    }
 }
 
 /// `instance binding` needs it (`lab-operations.json:4287`).
@@ -823,10 +838,12 @@ fn not_offered() -> Said {
     Said::new("所选的手机或解除绑定不在这次核对给出的选项中，未发送。", "The choice is not one this review offered. Nothing was sent.")
 }
 
+/// The review's window passed, or it was voided: its words follow `phones_review_seconds`.
 fn lapsed() -> Said {
+    let window = window_words(review_window());
     Said::new(
-        "这次读取已过一分钟，或状态已变化，未发送。请重新读取 USB 设备。",
-        "This read is more than a minute old, or the status changed. Nothing was sent. Read USB devices again.",
+        format!("这次读取已过{}，或状态已变化，未发送。请重新读取 USB 设备。", window.zh),
+        format!("This read is more than {} old, or the status changed. Nothing was sent. Read USB devices again.", window.en),
     )
 }
 
@@ -1300,23 +1317,43 @@ mod tests {
     }
 
     #[test]
-    fn a_review_stays_open_for_a_minute_after_its_read_unless_the_clocks_disagree() {
-        // A read is accepted only within two status intervals; picking from it is not bound by that.
+    fn a_review_stays_open_for_its_window_after_its_read_unless_the_clocks_disagree() {
+        // A read is accepted only within `status_fresh_seconds`; picking from it is bound by
+        // `phones_review_seconds` instead, a minute unless the settings file says otherwise.
         let tolerance = Duration::from_secs(6);
+        let window = review_window();
+        assert_eq!(window, Duration::from_secs(60));
         let done = ReadTime { at: std::time::Instant::now(), unix_ms: 100_000 };
         let later = |secs: u64, unix_ms: u64| ReadTime { at: done.at + Duration::from_secs(secs), unix_ms };
-        assert!(review_open(done, later(7, 107_000), tolerance));
-        assert!(review_open(done, later(59, 159_000), tolerance));
-        assert!(!review_open(done, later(60, 160_000), tolerance));
-        assert!(!review_open(done, later(61, 161_000), tolerance));
+        assert!(review_open(done, later(7, 107_000), tolerance, window));
+        assert!(review_open(done, later(59, 159_000), tolerance, window));
+        assert!(!review_open(done, later(60, 160_000), tolerance, window));
+        assert!(!review_open(done, later(61, 161_000), tolerance, window));
+        // A longer window the file sets holds past a minute; a shorter one closes before it.
+        assert!(review_open(done, later(299, 399_000), tolerance, Duration::from_secs(300)));
+        assert!(!review_open(done, later(30, 130_000), tolerance, Duration::from_secs(20)));
         // The wall clock jumped 20 s ahead of the monotonic one, or went back, or reads 0.
-        assert!(!review_open(done, later(10, 130_000), tolerance));
-        assert!(!review_open(done, later(10, 90_000), tolerance));
-        assert!(!review_open(done, later(10, 0), tolerance));
-        assert_eq!(review_left(done, later(7, 107_000), tolerance), 53);
-        assert_eq!(review_left(done, ReadTime { at: done.at + Duration::from_millis(7_400), unix_ms: 107_400 }, tolerance), 53);
-        assert_eq!(review_left(done, later(60, 160_000), tolerance), 0);
-        assert_eq!(review_left(done, later(10, 130_000), tolerance), 0);
+        assert!(!review_open(done, later(10, 130_000), tolerance, window));
+        assert!(!review_open(done, later(10, 90_000), tolerance, window));
+        assert!(!review_open(done, later(10, 0), tolerance, window));
+        assert_eq!(review_left(done, later(7, 107_000), tolerance, window), 53);
+        let at = ReadTime { at: done.at + Duration::from_millis(7_400), unix_ms: 107_400 };
+        assert_eq!(review_left(done, at, tolerance, window), 53);
+        assert_eq!(review_left(done, later(7, 107_000), tolerance, Duration::from_secs(90)), 83);
+        assert_eq!(review_left(done, later(60, 160_000), tolerance, window), 0);
+        assert_eq!(review_left(done, later(10, 130_000), tolerance, window), 0);
+    }
+
+    #[test]
+    fn the_window_is_said_as_the_settings_file_sets_it() {
+        assert_eq!(window_words(Duration::from_secs(60)), Said::new("一分钟", "a minute"));
+        assert_eq!(window_words(Duration::from_secs(300)), Said::new(" 5 分钟", "5 minutes"));
+        assert_eq!(window_words(Duration::from_secs(90)), Said::new(" 90 秒", "90 seconds"));
+        let said = lapsed();
+        assert_eq!(said.zh, "这次读取已过一分钟，或状态已变化，未发送。请重新读取 USB 设备。");
+        assert!(said.en.starts_with("This read is more than a minute old"), "{said}");
+        let five = window_words(Duration::from_secs(300));
+        assert_eq!(format!("这次读取已过{}，", five.zh), "这次读取已过 5 分钟，");
     }
 
     #[test]

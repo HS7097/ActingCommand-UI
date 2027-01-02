@@ -1223,7 +1223,7 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 账本窗忙碌行的「最多约 N 秒」按 `ledger_page_io_seconds`、`ledger_page_retry_ms`、`ledger_offline_open_seconds`、
 `ledger_offline_read_seconds` 和 `ledger_facts_read_seconds` 算（默认：在线一页 161、离线一页 30、离线打开 90、
 在线打开 115、端口表 30）；「请求关闭」的「忙碌重试 n/5」和「第 n/5 次」写 `shutdown_busy_tries`；背景图太大、读太久的两句写
-`backdrop_max_mb` 和 `backdrop_load_seconds`。
+`backdrop_max_mb` 和 `backdrop_load_seconds`；手机页核对多久内可用、过期的那句写 `phones_review_seconds`（默认「一分钟」）。
 
 新鲜度：
 
@@ -1237,6 +1237,7 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `packs_probe_after_seconds` | 60 | 15–600 | Runtime 说过「没有开关」之后，再打开列表时过多久重新问一次 |
 | `picture_lookup_again_seconds` | 10 | 0–120 | 刚看过的应用再点回来，这段时间内接着原处读，不重新找帧 |
 | `pause_watch_minutes` | 10 | 3–60 | 暂停没回话时，卡片上「还在看它落没落地」最多说多久 |
+| `phones_review_seconds` | 60 | 20–600 | 带核对票的 USB 读取（「更换手机…」「整组换手机…」）之后，核对在多久内可以选手机并按住确认；状态一有变化、重新读取、取消或离开此页都会提前作废，Lab 写入时还会再核对一次核对票。读取本身收不收仍看 `status_fresh_seconds` |
 
 刷新节拍：
 

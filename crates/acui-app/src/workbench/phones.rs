@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use acui_rows::format_second;
 use acui_source::phone_devices::{
-    self, review_left, review_open, Ask, Binding, Choice, Lang, Listing, Pair, Phone, ReadTime, Review,
-    Said, ScanSource, Shown, Subject, System, Target, Usb, Written,
+    self, review_left, review_open, review_window, window_words, Ask, Binding, Choice, Lang, Listing, Pair,
+    Phone, ReadTime, Review, Said, ScanSource, Shown, Subject, System, Target, Usb, Written,
 };
 
 use super::model::{Model, Page};
@@ -71,10 +71,10 @@ impl Report {
     }
 
     /// A review may be confirmed only while its read is still corroborated and less than
-    /// [`phone_devices::REVIEW_WINDOW`] old. Accepting the read took two status intervals at most (`settle`); how
+    /// `phones_review_seconds` old ([`review_window`]). Accepting the read took `status_fresh_seconds` at most (`settle`); how
     /// long a person takes to pick and hold is not bound by that: the Lab checks the ticket again.
     fn timely(&self, now: ReadTime) -> bool {
-        self.request.active.load(Ordering::Acquire) && review_open(self.completed, now, limit())
+        self.request.active.load(Ordering::Acquire) && review_open(self.completed, now, limit(), review_window())
     }
 }
 
@@ -110,6 +110,12 @@ fn limit() -> Duration {
     acui_model::tuning::get().status_fresh()
 }
 
+/// A review closed by its window, in words that follow `phones_review_seconds`: 「这次读取已过一分钟，
+/// 请重新读取 USB 设备。」 at the default.
+fn lapsed_words(labels: &Labels, lang: Lang) -> String {
+    fill(labels.phones_review_stale, &[window_words(review_window()).in_lang(lang)])
+}
+
 impl Drop for Panel {
     fn drop(&mut self) {
         if let Some(request) = &self.pending {
@@ -140,7 +146,7 @@ impl Panel {
         }
     }
 
-    /// Closes the open review once its read is [`phone_devices::REVIEW_WINDOW`] old; the list stays. True when it
+    /// Closes the open review once its read is `phones_review_seconds` old; the list stays. True when it
     /// closed one now.
     fn close_lapsed_review(&mut self, now: ReadTime) -> bool {
         let Some(report) = &mut self.report else { return false };
@@ -496,7 +502,7 @@ fn confirm(ui: &Ui) {
             if !crate::install::same_place(&root, &paths.root) || crate::install::check_start_root(&root, &state).is_err() {
                 return Written::NotSent(Said::new(ZH.phones_wrong_root, EN.phones_wrong_root));
             }
-            let confirmed = || read.active.load(Ordering::Acquire) && review_open(completed, read_time(), limit());
+            let confirmed = || read.active.load(Ordering::Acquire) && review_open(completed, read_time(), limit(), review_window());
             let still_open = || page.load(Ordering::Acquire);
             let mut log = |line: String| report::log(WRITE_THREAD, &line);
             phone_devices::change(&root, &state, &read.source, review, choice, &confirmed, &still_open, &mut log)
@@ -696,8 +702,8 @@ fn review_card(
     if choices.is_empty() {
         note.push_str(labels.phones_review_none);
     } else {
-        let left = review_left(report.completed, now, limit());
-        note.push_str(&fill(labels.phones_review_window, &[&left.to_string()]));
+        let left = review_left(report.completed, now, limit(), review_window());
+        note.push_str(&fill(labels.phones_review_window, &[window_words(review_window()).in_lang(lang), &left.to_string()]));
     }
     data.review_note = note.into();
     let unbinding = review.offers(Choice::Unbind);
@@ -711,7 +717,7 @@ fn review_card(
             data.confirm_enabled = true;
             data.confirm_after = fill(labels.phones_confirm_after, &[describe(review, choice, listing).in_lang(lang)]).into();
         }
-        _ if !timely => data.confirm_off = labels.phones_review_stale.into(),
+        _ if !timely => data.confirm_off = lapsed_words(labels, lang).into(),
         _ if choices.is_empty() => {}
         _ if unbinding => data.confirm_off = labels.phones_confirm_pick_unbind.into(),
         _ => data.confirm_off = labels.phones_confirm_pick.into(),
@@ -764,7 +770,7 @@ fn view(
     } else if panel.report.is_none() && matches!(panel.write, Some(Write::Done(_))) {
         data.status = labels.phones_after_write.into();
     } else if panel.lapsed {
-        data.status = labels.phones_review_stale.into();
+        data.status = lapsed_words(labels, lang).into();
     }
     if data.failed || data.busy {
         return;

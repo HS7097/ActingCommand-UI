@@ -1946,7 +1946,7 @@ default); the ledger window's busy line's "at most about N s" is worked out from
 `ledger_offline_read_seconds` and `ledger_facts_read_seconds` (by default: 161 for an online page, 30
 for an offline page, 90 for opening offline, 115 for opening online and 30 for the port map);
 Request Shutdown's "Busy, Retry n/5" and "Attempt n/5" say `shutdown_busy_tries`; and the background picture's lines
-on a file too large or too slow say `backdrop_max_mb` and `backdrop_load_seconds`.
+on a file too large or too slow say `backdrop_max_mb` and `backdrop_load_seconds`; the phone page's review says how long it stays open and that it closed in `phones_review_seconds` ("a minute" by default).
 
 Freshness:
 
@@ -1960,6 +1960,7 @@ Freshness:
 | `packs_probe_after_seconds` | 60 | 15–600 | How long after the Runtime said it has no switches the list shown anew asks once more |
 | `picture_lookup_again_seconds` | 10 | 0–120 | An application picked again within this long reads on from where it was, without looking for its frame anew |
 | `pause_watch_minutes` | 10 | 3–60 | How long a card says it is still watching whether a pause with no answer lands |
+| `phones_review_seconds` | 60 | 20–600 | How long after a ticketed USB read (Change Phone… or Move Group…) the review stays open for a phone to be picked and Confirm held. A change of status, a new read, a cancel or leaving the page closes it sooner, and the Lab checks the ticket again as it writes. Whether the read itself is accepted stays `status_fresh_seconds` |
 
 Read pace:
 

@@ -60,6 +60,7 @@ whole_keys! {
     PacksProbeAfter = "packs_probe_after_seconds", 60, 15..=600, false;
     PictureLookupAgain = "picture_lookup_again_seconds", 10, 0..=120, false;
     PauseWatch = "pause_watch_minutes", 10, 3..=60, false;
+    PhonesReview = "phones_review_seconds", 60, 20..=600, false;
     // Read pace: the workbench's reading threads.
     StatusEvery = "status_every_seconds", 3, 1..=30, false;
     StatusMinimizedEvery = "status_minimized_every_seconds", 30, 5..=600, false;
@@ -469,6 +470,13 @@ impl Tuning {
         Duration::from_secs(self.value(At::PauseWatch) * 60)
     }
 
+    /// How long after its ticket read a phone binding review stays open for a person to pick a phone
+    /// and hold Confirm (#518; the coordinator's ruling on #327). The Lab checks the ticket again as
+    /// it writes; accepting the read itself stays `status_fresh`.
+    pub const fn phones_review(&self) -> Duration {
+        self.seconds(At::PhonesReview)
+    }
+
     // Read pace.
 
     pub const fn status_every(&self) -> Duration {
@@ -842,7 +850,7 @@ mod tests {
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
             assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
         }
-        assert_eq!(COUNT, 76);
+        assert_eq!(COUNT, 77);
     }
 
     #[test]
@@ -857,6 +865,7 @@ mod tests {
         assert_eq!(t.explain_too_old(), Duration::from_secs(60));
         assert_eq!((t.packs_too_old(), t.goals_too_old()), (Duration::from_secs(180), Duration::from_secs(180)));
         assert_eq!(t.pause_watch(), Duration::from_secs(600));
+        assert_eq!(t.phones_review(), Duration::from_secs(60));
         assert_eq!(t.start_report_tries(), 3);
         assert_eq!(t.picture_retry(), [5, 15, 30].map(Duration::from_secs));
         assert_eq!(t.picture_select_settle(), Duration::from_millis(300));
@@ -897,6 +906,25 @@ mod tests {
         assert_eq!(tuning.stop_wait(), Duration::from_secs(12));
         // Not one of these keys: not taken, and nothing said.
         assert_eq!(Tuning::default().take("install_root", "x"), None);
+    }
+
+    #[test]
+    fn a_phone_binding_review_stays_open_as_long_as_the_file_says_within_its_range() {
+        for (value, seconds) in [("20", 20), ("90", 90), ("600", 600)] {
+            let (tuning, refused) = read(&[("phones_review_seconds", value)]);
+            assert!(refused.is_empty(), "{value}");
+            assert_eq!(tuning.phones_review(), Duration::from_secs(seconds));
+        }
+        for wrong in ["19", "601", "0", "a minute", "-5"] {
+            let (tuning, refused) = read(&[("phones_review_seconds", wrong)]);
+            assert_eq!(tuning.phones_review(), Duration::from_secs(60), "{wrong:?}");
+            assert_eq!(refused, vec![("phones_review_seconds", Refusal::Range { least: 20, most: 600 })]);
+        }
+        // The read the review is of is accepted by its own key, which this one does not move.
+        let (tuning, _) = read(&[("phones_review_seconds", "300")]);
+        assert_eq!(tuning.status_fresh(), Duration::from_secs(6));
+        assert_eq!(span(tuning.phones_review().as_secs()), Span::Minutes(5));
+        assert_eq!(span(DEFAULT.phones_review().as_secs()), Span::Minutes(1));
     }
 
     #[test]
