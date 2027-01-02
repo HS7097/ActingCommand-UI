@@ -85,9 +85,12 @@ whole_keys! {
     PictureSelectSettle = "picture_select_settle_ms", 300, 0..=2000, false;
     PictureRefreshCooldown = "picture_refresh_cooldown_seconds", 5, 0..=60, false;
     DeviceActionCooldown = "device_action_cooldown_seconds", 5, 0..=60, false;
-    // The coordinator's rulings of 12-13 and 12-12: these only go up.
-    PanelPoolTick = "panel_pool_tick_seconds", 30, 30..=600, true;
-    PanelNamesEvery = "panel_names_every_seconds", 600, 600..=3600, true;
+    // Floors the coordinator set on 01-02 from the two reads timed in production (Runtime
+    // 0.12.205, a 140 GiB ledger, nine running applications, three times each): a `PoolView`
+    // 78-230 ms and up to 30 KB under the scheduler's locks, one application a tick; a
+    // `GoalView` 243-448 ms and up to 137 KB. The defaults stay as ruled on 12-13 and 12-12.
+    PanelPoolTick = "panel_pool_tick_seconds", 30, 10..=600, true;
+    PanelNamesEvery = "panel_names_every_seconds", 600, 120..=3600, true;
     // The live view and the device window.
     LiveViewMaxFps = "live_view_max_fps", 60, 1..=60, false;
     LiveViewMaxEdge = "live_view_max_edge", 1280, 320..=1280, false;
@@ -100,6 +103,12 @@ whole_keys! {
     DeviceWindowClaimPoll = "device_window_claim_poll_ms", 750, 250..=5000, false;
     DeviceWindowLongTap = "device_window_long_tap_ms", 500, 200..=2000, false;
     DeviceWindowSwipeMin = "device_window_swipe_min_px", 4, 1..=32, false;
+    // Under control: the capture after an input, and its renewal while a person is at the window
+    // (`crate::window_capture`).
+    DeviceWindowAfterInput = "device_window_after_input_ms", 500, 0..=5000, false;
+    DeviceWindowRenewBefore = "device_window_renew_before_ms", 500, 0..=2000, false;
+    DeviceWindowRenewGap = "device_window_renew_gap_ms", 1000, 250..=10000, false;
+    DeviceWindowFreshGuard = "device_window_fresh_guard_ms", 150, 0..=1000, false;
     // Connection waits. `io_edit_seconds` is `io_slow_seconds` unless the file names it.
     IoLive = "io_live_seconds", 5, 2..=60, false;
     IoSlow = "io_slow_seconds", 20, 5..=60, false;
@@ -112,6 +121,8 @@ whole_keys! {
     StopWait = "stop_wait_seconds", 5, 1..=30, false;
     ShutdownBusyTries = "shutdown_busy_tries", 5, 1..=20, false;
     ShutdownBusyWait = "shutdown_busy_wait_ms", 1000, 250..=10000, false;
+    // The add panel's read: each `help` it asks the installation's Lab.
+    AddLabHelp = "add_lab_help_seconds", 120, 15..=600, false;
     // The ledger window.
     LedgerFollow = "ledger_follow_seconds", 5, 1..=60, false;
     LedgerCursorRest = "ledger_cursor_rest_ms", 400, 100..=2000, false;
@@ -164,8 +175,8 @@ pub enum Refusal {
     /// Not a whole number from `least` to `most`, in the key's unit.
     Range { least: u64, most: u64 },
     /// Under `floor`: the console would ask the Runtime too often, and some of its reads are
-    /// costly on a large ledger. The floor is the default, which is used.
-    Floor { floor: u64 },
+    /// costly on a large ledger. The key's default, `used`, is taken instead.
+    Floor { floor: u64, used: u64 },
     /// Not more than the key `of`, which is `other`.
     Above { of: &'static str, other: u64 },
     /// Less than `times` times the key `of`, which is `other`.
@@ -338,7 +349,7 @@ impl Tuning {
                     self.written[index] = false;
                     let under = value.parse::<u64>().is_ok_and(|number| number < entry.least);
                     Err(if entry.floor && under {
-                        Refusal::Floor { floor: entry.least }
+                        Refusal::Floor { floor: entry.least, used: entry.default }
                     } else {
                         Refusal::Range { least: entry.least, most: entry.most }
                     })
@@ -645,6 +656,29 @@ impl Tuning {
         f32::from(u16::try_from(self.value(At::DeviceWindowSwipeMin)).unwrap_or(u16::MAX))
     }
 
+    /// After an input's terminal, how many milliseconds a device window waits before it asks for
+    /// the capture that shows the input's result.
+    pub const fn device_window_after_input_ms(&self) -> u64 {
+        self.value(At::DeviceWindowAfterInput)
+    }
+
+    /// How many milliseconds before a capture runs out a press on it is no longer sent, and a
+    /// device window renews it while a person is at the window.
+    pub const fn device_window_renew_before_ms(&self) -> u64 {
+        self.value(At::DeviceWindowRenewBefore)
+    }
+
+    /// The fewest milliseconds from the end of one refresh to a renewal.
+    pub const fn device_window_renew_gap_ms(&self) -> u64 {
+        self.value(At::DeviceWindowRenewGap)
+    }
+
+    /// How many milliseconds a capture is on screen before a press on it is sent: the person has
+    /// not seen one put there sooner (the coordinator's rule of 01-02).
+    pub const fn device_window_fresh_guard_ms(&self) -> u64 {
+        self.value(At::DeviceWindowFreshGuard)
+    }
+
     // Connection waits.
 
     pub const fn io_live(&self) -> Duration {
@@ -691,6 +725,13 @@ impl Tuning {
 
     pub const fn shutdown_busy_wait(&self) -> Duration {
         self.millis(At::ShutdownBusyWait)
+    }
+
+    /// How long each `help` the add panel's read asks the installation's Lab may take before it is
+    /// ended: `instance add`, `emulators` and `instance remove`, whose `--hot-only` the add and its
+    /// undo need.
+    pub const fn add_lab_help(&self) -> Duration {
+        self.seconds(At::AddLabHelp)
     }
 
     // The ledger window.
@@ -857,7 +898,7 @@ mod tests {
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
             assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
         }
-        assert_eq!(COUNT, 78);
+        assert_eq!(COUNT, 83);
     }
 
     #[test]
@@ -884,9 +925,15 @@ mod tests {
         assert_eq!(t.live_view_beat(), Duration::from_millis(8));
         assert_eq!((t.device_window_long_tap_ms(), t.device_window_swipe_min_px()), (500, 4.0));
         assert_eq!(t.device_window_claim_poll(), Duration::from_millis(750));
+        assert_eq!(
+            (t.device_window_after_input_ms(), t.device_window_renew_before_ms(), t.device_window_renew_gap_ms()),
+            (500, 500, 1000),
+        );
+        assert_eq!(t.device_window_fresh_guard_ms(), 150);
         assert_eq!((t.io_slow(), t.io_edit()), (Duration::from_secs(20), Duration::from_secs(20)));
         assert_eq!(t.shutdown_busy_tries(), 5);
         assert_eq!(t.shutdown_busy_wait(), Duration::from_secs(1));
+        assert_eq!(t.add_lab_help(), Duration::from_secs(120));
         assert_eq!((t.ledger_fill_windows(), t.ledger_burst_min(), t.ledger_burst_gap_ms()), (16, 3, 120_000));
         assert_eq!(t.ledger_offline_open(), Duration::from_secs(60));
         assert_eq!((t.hold_to_confirm_ms(), t.dropdown_rows()), (800, 8));
@@ -914,6 +961,13 @@ mod tests {
         assert_eq!(tuning.stop_wait(), Duration::from_secs(12));
         // Not one of these keys: not taken, and nothing said.
         assert_eq!(Tuning::default().take("install_root", "x"), None);
+        // The add panel's help wait, in its range and out of it.
+        let (tuning, refused) = read(&[("add_lab_help_seconds", "300")]);
+        assert!(refused.is_empty());
+        assert_eq!(tuning.add_lab_help(), Duration::from_secs(300));
+        let (tuning, refused) = read(&[("add_lab_help_seconds", "5")]);
+        assert_eq!(tuning.add_lab_help(), Duration::from_secs(120));
+        assert_eq!(refused, vec![("add_lab_help_seconds", Refusal::Range { least: 15, most: 600 })]);
     }
 
     #[test]
@@ -950,22 +1004,27 @@ mod tests {
     }
 
     #[test]
-    fn the_two_ruled_reads_only_go_up_and_a_value_under_the_floor_says_why() {
-        let (tuning, refused) = read(&[("panel_pool_tick_seconds", "10"), ("panel_names_every_seconds", "300")]);
+    fn the_two_timed_reads_have_floors_and_a_value_under_one_says_why() {
+        // Under the floors (10 and 120): refused, and the default is used, not the floor.
+        let (tuning, refused) = read(&[("panel_pool_tick_seconds", "9"), ("panel_names_every_seconds", "119")]);
         assert_eq!(tuning.panel_pool_tick(), Duration::from_secs(30));
         assert_eq!(tuning.panel_names_every(), Duration::from_secs(600));
         assert_eq!(refused, vec![
-            ("panel_pool_tick_seconds", Refusal::Floor { floor: 30 }),
-            ("panel_names_every_seconds", Refusal::Floor { floor: 600 }),
+            ("panel_pool_tick_seconds", Refusal::Floor { floor: 10, used: 30 }),
+            ("panel_names_every_seconds", Refusal::Floor { floor: 120, used: 600 }),
         ]);
+        // The floors themselves are taken, so they may now go below the defaults.
+        let (tuning, refused) = read(&[("panel_pool_tick_seconds", "10"), ("panel_names_every_seconds", "120")]);
+        assert!(refused.is_empty());
+        assert_eq!((tuning.panel_pool_tick(), tuning.panel_names_every()), (Duration::from_secs(10), Duration::from_secs(120)));
         let (tuning, refused) = read(&[("panel_pool_tick_seconds", "90"), ("panel_names_every_seconds", "1200")]);
         assert!(refused.is_empty());
         assert_eq!((tuning.panel_pool_tick(), tuning.panel_names_every()), (Duration::from_secs(90), Duration::from_secs(1200)));
         // Over the most, or not a number, is out of range, not under the floor.
         let (_, refused) = read(&[("panel_pool_tick_seconds", "601"), ("panel_names_every_seconds", "soon")]);
         assert_eq!(refused, vec![
-            ("panel_pool_tick_seconds", Refusal::Range { least: 30, most: 600 }),
-            ("panel_names_every_seconds", Refusal::Range { least: 600, most: 3600 }),
+            ("panel_pool_tick_seconds", Refusal::Range { least: 10, most: 600 }),
+            ("panel_names_every_seconds", Refusal::Range { least: 120, most: 3600 }),
         ]);
         // A key with no floor says a value under its least is out of range.
         let (_, refused) = read(&[("panel_every_seconds", "5")]);

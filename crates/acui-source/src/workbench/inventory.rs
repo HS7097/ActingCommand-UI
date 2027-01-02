@@ -18,8 +18,9 @@
 //! the application's `PoolView` (`runtime-client` 23) that regenerate, or whose capacity is read
 //! from a fact ([`pool_rows`]), in the answer's order, as the Runtime read them at the request (a
 //! regenerating pool's projected by its rule); the console reckons nothing on. Read with the light
-//! read, on the same clock (the coordinator's ruling of 12-13: 30 seconds or more, only the
-//! applications on screen), and not again in an owner epoch whose Runtime said it has no such read.
+//! read, on the same clock (the coordinator's ruling of 12-13: only the applications on screen;
+//! 30 seconds by default, 10 at least since his floor of 01-02), and not again in an owner epoch
+//! whose Runtime said it has no such read.
 //!
 //! Workflow #522 BOOK-B5-1: of a Runtime whose manifest declares `runtime-client` [`BOOK_REVISION`]
 //! or later the `PoolView` also asks what the application's resource book makes the scheduler read
@@ -54,15 +55,17 @@ pub const TILE_ROWS: usize = acui_model::tuning::DEFAULT.panel_tile_rows();
 
 /// How long the names, goals and facts read from an account's `GoalView` stand before the panel
 /// asks for them again: the coordinator's ruling of 12-12, at most once in ten minutes. The
-/// settings file's `panel_names_every_seconds` may make it longer, never shorter
+/// settings file's `panel_names_every_seconds` may set it from 120 seconds up (the coordinator's
+/// floor of 01-02, from the `GoalView` timed in production: 243-448 ms, up to 137 KB)
 /// (`acui_model::tuning`, a floor).
 pub const NAMES_EVERY: Duration = acui_model::tuning::DEFAULT.panel_names_every();
 
 /// #524 509v: the least time between two `PoolView`s of this lane, whatever their applications:
 /// each projects every application under the scheduler's locks, which the scheduler's tick and the
 /// readings' publication wait on (the coordinator's ruling of 12-13). One application a tick, in
-/// turn ([`pool_turn`]); to be set again once the read is timed in production. The settings file's
-/// `panel_pool_tick_seconds` may make it longer, never shorter (`acui_model::tuning`, a floor).
+/// turn ([`pool_turn`]). The settings file's `panel_pool_tick_seconds` may set it from 10 seconds
+/// up, the floor the coordinator set on 01-02 from the read timed in production (78-230 ms, up to
+/// 30 KB; `acui_model::tuning`).
 pub const POOL_TICK: Duration = acui_model::tuning::DEFAULT.panel_pool_tick();
 
 /// Workflow #522 BOOK-B5-1: the first `runtime-client` revision whose `PoolView` takes

@@ -52,6 +52,14 @@ pub fn system_dark() -> Option<bool> {
     backend::system_dark()
 }
 
+/// Workflow #535: whether a person is at `window` now, as a device window asks before it renews
+/// the capture it acts on by itself: the window is the one in front, and the pointer is over it
+/// with no other window in front of it there. None where that cannot be read: a window with no
+/// handle yet, a pointer position the system does not give (a locked desktop), or off Windows.
+pub fn attended(window: &impl HasWindowHandle) -> Option<bool> {
+    backend::attended(window)
+}
+
 /// #524 509p: what came of asking the system to draw a window's title bar dark or not, and its
 /// colour black or the system's own: each attribute's answer, a refusal in words for the log
 /// (which attribute, and what the system returned).
