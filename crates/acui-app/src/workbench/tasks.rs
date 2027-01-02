@@ -59,8 +59,8 @@ const TASK_PAUSED: &str = pause_lift::TASK_PAUSED;
 /// Runtime has no such account.
 const TOO_LARGE: &str = "runtime_schedule_explanation_too_large_for_frame";
 const INSTANCE_UNKNOWN: &str = "instance_unknown";
-/// The most other sentences under a row's; more are said to be more, never how many.
-const ALSO_MOST: usize = 2;
+// The most other sentences under a row's, `tasks_also_most` of the settings file (`acui_model::tuning`,
+// two unless it says otherwise); more are said to be more, never how many.
 
 /// What the list shows now: why no row does, or its rows.
 pub enum TasksView {
@@ -159,7 +159,7 @@ pub struct PackRow {
     pub package_id: String,
     pub said: TaskSaid,
     /// The other sentences of its tasks, each once and none its own, in the Runtime's order: at
-    /// most `ALSO_MOST`, and whether there were more.
+    /// most `tasks_also_most`, and whether there were more.
     pub also: Vec<TaskSaid>,
     pub more: bool,
     /// What the instance's goal records did to its candidates (Runtime 0.12.95), from their
@@ -619,7 +619,7 @@ fn reason_said(row: &TaskRow) -> TaskSaid {
 }
 
 /// A package's sentence from its candidate rows: its first one's, with its wake; then each other
-/// sentence of them once, without a wake, at most `ALSO_MOST`, and whether there were more.
+/// sentence of them once, without a wake, at most `tasks_also_most`, and whether there were more.
 fn reasons(tasks: &[&TaskRow]) -> (TaskSaid, Vec<TaskSaid>, bool) {
     let Some((first, rest)) = tasks.split_first() else {
         // Not reached: a package has a row only for a task of its own.
@@ -643,7 +643,7 @@ fn reasons(tasks: &[&TaskRow]) -> (TaskSaid, Vec<TaskSaid>, bool) {
         if seen {
             continue;
         }
-        if also.len() == ALSO_MOST {
+        if also.len() == acui_model::tuning::get().tasks_also_most() {
             more = true;
             break;
         }

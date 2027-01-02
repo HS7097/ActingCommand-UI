@@ -36,6 +36,15 @@ export global Scale {
     out property <length> row: 26px * root.factor;
 }
 
+// How the kit's controls handle, set from the settings file (`acui_model::tuning`) before a
+// window shows: how long a button that acts only when held is held (`hold_to_confirm_ms`), and
+// how many rows a dropdown's open list shows at most (`dropdown_rows`). The setup wizard, which
+// shares this kit, keeps these defaults, the values the kit always had.
+export global Feel {
+    in property <duration> hold: 800ms;
+    in property <int> list-rows: 8;
+}
+
 // What every page, card, text and control is drawn in, so a window or a kit
 // component never reads the Palette itself. The flat values follow the
 // platform style's Palette, and so the system's light or dark setting; the

@@ -44,31 +44,37 @@ pub const LIVE_VIEW_REVISION: u64 = 34;
 pub const WINDOW_REVISION: u64 = 47;
 /// The first revision with the separate `LiveViewControl` instruction.
 pub const CONTROL_REVISION: u64 = 48;
+// Each of these but the lease is the default of a key of the settings file (`acui_model::tuning`),
+// which the console goes by: `live_view_io_seconds`, `live_view_max_edge`, `live_view_max_fps`,
+// `live_view_stale_ms`, `live_view_reopen_gap_seconds`, `live_view_reopen_window_seconds` and
+// `live_view_reopen_most`.
 /// The view's connection's io timeout and connect bound: one request and its receipt.
-pub const LIVE_VIEW_IO: Duration = Duration::from_secs(10);
+pub const LIVE_VIEW_IO: Duration = acui_model::tuning::DEFAULT.live_view_io();
 /// The pictures' longest edge, the most the contract allows of the scaled tier
 /// (`MAX_LIVE_VIEW_MAX_EDGE`), never scaled up; the most frames a second it allows
 /// (`MAX_LIVE_VIEW_FPS`), the owner's sixty; the lease, the contract's default
 /// (`DEFAULT_LIVE_VIEW_TTL_MS`), renewed every third of it.
-pub const MAX_EDGE: u32 = 1280;
-pub const MAX_FPS: u32 = 60;
+pub const MAX_EDGE: u32 = acui_model::tuning::DEFAULT.live_view_max_edge();
+pub const MAX_FPS: u32 = acui_model::tuning::DEFAULT.live_view_max_fps();
 pub const TTL_MS: u64 = 6_000;
 /// How long the surface's heartbeat may stand still before the console takes its writer for
 /// stopped: the Runtime moves it about every 250 ms with or without a frame
 /// (`contracts/live-view.md`, "Lease and heartbeat"), so eight beats missed.
-pub const HEARTBEAT_STALE: Duration = Duration::from_secs(2);
+pub const HEARTBEAT_STALE: Duration = acui_model::tuning::DEFAULT.live_view_stale();
 /// How soon after an open a view of the same device is opened again, and how many opens within
 /// `REOPEN_WINDOW` the console makes before it keeps to the stored picture.
-pub const REOPEN_GAP: Duration = Duration::from_secs(5);
-pub const REOPEN_WINDOW: Duration = Duration::from_secs(60);
-pub const REOPEN_MOST: usize = 3;
+pub const REOPEN_GAP: Duration = acui_model::tuning::DEFAULT.live_view_reopen_gap();
+pub const REOPEN_WINDOW: Duration = acui_model::tuning::DEFAULT.live_view_reopen_window();
+pub const REOPEN_MOST: usize = acui_model::tuning::DEFAULT.live_view_reopen_most();
 
-/// The view the console asks for: pictures of at most `MAX_EDGE` on their longest edge, at most
-/// `MAX_FPS` a second, leased `TTL_MS`.
+/// The view the console asks for: pictures of at most `live_view_max_edge` on their longest edge,
+/// at most `live_view_max_fps` a second (`MAX_EDGE` and `MAX_FPS` unless the settings file says
+/// otherwise), leased `TTL_MS`.
 pub fn request() -> LiveViewRequest {
+    let tuned = acui_model::tuning::get();
     LiveViewRequest {
-        edge: LiveViewEdge::Scaled { max_edge: MAX_EDGE },
-        max_fps: MAX_FPS,
+        edge: LiveViewEdge::Scaled { max_edge: tuned.live_view_max_edge() },
+        max_fps: tuned.live_view_max_fps(),
         ttl_ms: TTL_MS,
         window_for: None,
     }
@@ -275,7 +281,7 @@ impl EmptyPreview {
         };
         if let Some(span) = idle.as_mut().filter(|span| {
             span.status == status && heartbeat >= span.heartbeat
-                && now.saturating_duration_since(span.moved) < HEARTBEAT_STALE
+                && now.saturating_duration_since(span.moved) < acui_model::tuning::get().live_view_stale()
         }) {
             if heartbeat > span.heartbeat {
                 span.heartbeat = heartbeat;
@@ -296,7 +302,7 @@ impl EmptyPreview {
         let idle = self.idle.lock().expect("preview observation");
         let span = idle.as_ref()?;
         (span.status == status && span.moved > span.since
-            && now.saturating_duration_since(span.moved) < HEARTBEAT_STALE)
+            && now.saturating_duration_since(span.moved) < acui_model::tuning::get().live_view_stale())
             .then_some(span.since)
     }
 }
@@ -502,7 +508,7 @@ pub(crate) fn connect(
 ) -> Result<actingcommand_runtime_client::RuntimeClient, NotOpened> {
     runtime_connection(
         RuntimeClientConfig::new(root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
-            .with_io_timeout(LIVE_VIEW_IO),
+            .with_io_timeout(acui_model::tuning::get().live_view_io()),
     )
     .map_err(|failure| match failure {
         NoConnection::Failed(error) => NotOpened::Refused(ClientFailure::from(error)),
@@ -558,7 +564,7 @@ impl HeartbeatWatch {
             self.since = now;
             return Beat::Moving;
         }
-        if now.saturating_duration_since(self.since) >= HEARTBEAT_STALE {
+        if now.saturating_duration_since(self.since) >= acui_model::tuning::get().live_view_stale() {
             Beat::Stopped
         } else {
             Beat::Moving
@@ -597,17 +603,19 @@ pub enum Reopen {
 impl ReopenPace {
     /// What the pace allows at `now`.
     pub fn allows(&self, now: Instant) -> Reopen {
+        let tuned = acui_model::tuning::get();
+        let (gap, window) = (tuned.live_view_reopen_gap(), tuned.live_view_reopen_window());
         let recent: Vec<&Instant> = self
             .opens
             .iter()
-            .filter(|at| now.saturating_duration_since(**at) < REOPEN_WINDOW)
+            .filter(|at| now.saturating_duration_since(**at) < window)
             .collect();
-        if recent.len() >= REOPEN_MOST {
+        if recent.len() >= tuned.live_view_reopen_most() {
             return Reopen::GiveUp;
         }
         match recent.last() {
-            Some(last) if now.saturating_duration_since(**last) < REOPEN_GAP => {
-                Reopen::After(REOPEN_GAP - now.saturating_duration_since(**last))
+            Some(last) if now.saturating_duration_since(**last) < gap => {
+                Reopen::After(gap - now.saturating_duration_since(**last))
             }
             _ => Reopen::Now,
         }
@@ -615,7 +623,8 @@ impl ReopenPace {
 
     /// An open was made at `now`.
     pub fn opened(&mut self, now: Instant) {
-        self.opens.retain(|at| now.saturating_duration_since(*at) < REOPEN_WINDOW);
+        let window = acui_model::tuning::get().live_view_reopen_window();
+        self.opens.retain(|at| now.saturating_duration_since(*at) < window);
         self.opens.push(now);
     }
 

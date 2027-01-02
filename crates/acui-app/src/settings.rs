@@ -36,6 +36,12 @@
 //! And `agent_harness`, an agent harness installed (`acui_model::agent_harness`), read and
 //! written as `developer` is; with it the gate of how to use the Lab directly
 //! (`Ui::lab_entries_shown`).
+//! And the numbers a person feels in use that no box writes either (`acui_model::tuning`): the
+//! workbench's reading pace, how long what it read counts, the live view's, the waits of its
+//! connections, the ledger window's, the hold of a held button, a dropdown's rows, the quiet-time
+//! form's and the export row's first values, the background picture's bounds and the lists' limits.
+//! Each is its default, the value the console always had, unless a line of it is in range; one that
+//! is not, or is out of step with the key it follows, is a warning (`SettingsIssue::Refused`).
 //!
 //! The file is kept line by line: a save reads it again, changes the last line
 //! of its one key (or appends one), keeps every other line byte for byte —
@@ -48,6 +54,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use acui_model::tuning::{Refusal, Tuning};
 use acui_model::{agent_harness, developer};
 use acui_source::place::{root_settings, RootSettings};
 use acui_source::workbench::pause_reason_valid;
@@ -181,6 +188,9 @@ pub struct Settings {
     /// An agent harness installed (`acui_model::agent_harness`): `agent_harness = "yes"`; off
     /// when the file says nothing of it.
     pub agent_harness: bool,
+    /// The numbers a person feels in use, by the file (`acui_model::tuning`); kept for the whole
+    /// run at the start.
+    pub tuning: Tuning,
 }
 
 impl Default for Settings {
@@ -198,6 +208,7 @@ impl Default for Settings {
             resume_elsewhere: ResumeElsewhere::default(),
             developer: false,
             agent_harness: false,
+            tuning: Tuning::default(),
         }
     }
 }
@@ -231,6 +242,9 @@ pub enum SettingsIssue {
     /// A path key in a root's own file, which takes every path from the root: the
     /// line has no effect and is kept; counted from 1.
     PathKeyIgnored { path: PathBuf, line: usize, key: String },
+    /// A line of one of the numbers a person feels (`acui_model::tuning`) that was not taken,
+    /// and why: its default is used, and the line is kept; counted from 1.
+    Refused { path: PathBuf, line: usize, key: &'static str, value: String, refusal: Refusal },
     /// A save refused because the file could not be read at the start.
     SaveBlocked { path: PathBuf },
     /// A save that was tried and failed; the file is as it was.
@@ -248,7 +262,10 @@ impl SettingsIssue {
     pub fn is_error(&self) -> bool {
         !matches!(
             self,
-            Self::UnknownValue { .. } | Self::Malformed { .. } | Self::PathKeyIgnored { .. }
+            Self::UnknownValue { .. }
+                | Self::Malformed { .. }
+                | Self::PathKeyIgnored { .. }
+                | Self::Refused { .. }
         )
     }
 
@@ -274,6 +291,34 @@ impl SettingsIssue {
                 labels.settings_path_key_ignored,
                 &[&path.display().to_string(), &line.to_string(), key],
             ),
+            Self::Refused { path, line, key, value, refusal } => {
+                let (path, line) = (path.display().to_string(), line.to_string());
+                let head: [&str; 4] = [&path, &line, *key, value];
+                let with = |template: &str, rest: &[&str]| fill_after(template, &head, rest);
+                match refusal {
+                    Refusal::Range { least, most } => {
+                        with(labels.settings_refused_range, &[&least.to_string(), &most.to_string()])
+                    }
+                    Refusal::Floor { floor } => {
+                        let floor = floor.to_string();
+                        with(labels.settings_refused_floor, &[&floor, &floor])
+                    }
+                    Refusal::Above { of, other } => {
+                        with(labels.settings_refused_above, &[*of, &other.to_string()])
+                    }
+                    Refusal::Times { of, times, other } => with(
+                        labels.settings_refused_times,
+                        &[&times.to_string(), *of, &other.to_string()],
+                    ),
+                    Refusal::Steps { least, most } => {
+                        with(labels.settings_refused_steps, &[&least.to_string(), &most.to_string()])
+                    }
+                    Refusal::Clock => with(labels.settings_refused_clock, &[]),
+                    Refusal::Word { words } => {
+                        with(labels.settings_refused_word, &[&words.join(" / ")])
+                    }
+                }
+            }
             Self::SaveBlocked { path } => {
                 fill(labels.settings_save_blocked, &[&path.display().to_string()])
             }
@@ -282,6 +327,12 @@ impl SettingsIssue {
             }
         }
     }
+}
+
+/// `template` filled with `head`, then `rest`.
+fn fill_after<'a>(template: &str, head: &[&'a str], rest: &[&'a str]) -> String {
+    let all: Vec<&str> = head.iter().chain(rest).copied().collect();
+    fill(template, &all)
 }
 
 /// The file as this run found it: where it is, and whether it may be written.
@@ -401,6 +452,7 @@ fn read(path: Option<PathBuf>, root_file: bool, chosen: Chosen) -> Loaded {
             return Loaded { settings, file, issues, chosen };
         }
     };
+    let mut taken: Vec<(&'static str, usize, String)> = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
         let (key, value) = match parse_line(line) {
@@ -512,9 +564,45 @@ fn read(path: Option<PathBuf>, root_file: bool, chosen: Chosen) -> Loaded {
                     value: bare(line).to_owned(),
                 });
             }
-            _ => {}
+            // A number a person feels, or its default and why not: also when an earlier line of
+            // the key was taken. The line each key was last taken from, for a refusal of it once
+            // every line is read.
+            _ => match settings.tuning.take(key, value) {
+                Some((key, Ok(()))) => {
+                    taken.retain(|(earlier, _, _)| *earlier != key);
+                    taken.push((key, number, value.to_owned()));
+                }
+                Some((key, Err(refusal))) => issues.push(SettingsIssue::Refused {
+                    path: path.clone(),
+                    line: number,
+                    key,
+                    value: value.to_owned(),
+                    refusal,
+                }),
+                None => {}
+            },
         }
     }
+    // A key read against the one it follows: refused on the line it was taken from.
+    for (key, refusal) in settings.tuning.settle() {
+        if let Some((_, line, value)) = taken.iter().find(|(found, _, _)| *found == key) {
+            issues.push(SettingsIssue::Refused {
+                path: path.clone(),
+                line: *line,
+                key,
+                value: value.clone(),
+                refusal,
+            });
+        }
+    }
+    issues.sort_by_key(|issue| match issue {
+        SettingsIssue::UnknownValue { line, .. }
+        | SettingsIssue::Malformed { line, .. }
+        | SettingsIssue::UnusableReasons { line, .. }
+        | SettingsIssue::PathKeyIgnored { line, .. }
+        | SettingsIssue::Refused { line, .. } => *line,
+        _ => 0,
+    });
     let file = SettingsFile { path: Some(path), save_blocked: false };
     Loaded { settings, file, issues, chosen }
 }

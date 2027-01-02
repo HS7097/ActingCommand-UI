@@ -41,7 +41,7 @@
 //! answer, is handed to this thread for the account it follows under the generation the refresh
 //! was pressed under (`offer`), and read like a frame a poll found, at most every gap; one a poll
 //! found already is not read twice. So the picture has one way in. How soon a refresh may follow
-//! the last is in this table too (`REFRESH_COOLDOWN`).
+//! the last is in this table too (`picture_refresh_cooldown_seconds`).
 //!
 //! What a limit on its reads is checked by is in the technical log: a read that took long,
 //! as it happens, and every read's count at the end of the run (`PreviewTally`).
@@ -74,15 +74,13 @@ use crate::ui::Ui;
 /// The thread's name, also what the picture's lines in the technical log are under.
 pub const THREAD: &str = "acui-preview";
 
-/// How often the account's records are polled: while it runs a task or its recovery ladder
-/// climbs, or the last poll found a new frame; and otherwise, to catch an observation made
-/// elsewhere, or a task in the seconds before `Status` says it runs.
-const POLL_FAST: Duration = Duration::from_secs(2);
-const POLL_IDLE: Duration = Duration::from_secs(10);
-/// How long after a round that failed the next one is, by how many failed in a row; the
-/// pace again once one goes well.
-const POLL_FAILED: [Duration; 3] =
-    [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30)];
+// How often the account's records are polled: while it runs a task or its recovery ladder
+// climbs, or the last poll found a new frame, `picture_poll_fast_seconds` (2 s); and otherwise,
+// to catch an observation made elsewhere, or a task in the seconds before `Status` says it runs,
+// `picture_poll_idle_seconds` (10 s). How long after a round that failed the next one is, by how
+// many failed in a row, `picture_retry_seconds` (5, 15 and 30 s); the pace again once one goes
+// well. All of the settings file (`acui_model::tuning`), as are the others it names below.
+
 /// The least time between two frames read, unless the settings file says otherwise
 /// (`preview_frame_gap_seconds`, `frame_gap`), in whole seconds from `FRAME_GAP_LEAST` to
 /// `FRAME_GAP_MOST`; a value missing, out of range or not a whole number is this. Each range
@@ -95,14 +93,12 @@ const POLL_FAILED: [Duration; 3] =
 pub const MIN_FRAME_GAP: Duration = Duration::from_secs(5);
 const FRAME_GAP_LEAST: u64 = 2;
 const FRAME_GAP_MOST: u64 = 60;
-/// An account looked up this recently, in the same owner epoch, is not looked up again when
-/// it is followed again: it polls on from where it was.
-pub const LOOKUP_AGAIN: Duration = Duration::from_secs(10);
-/// How long the thread waits after an order to follow before it reads, for another: going
-/// down the cards from the keyboard reads only the last.
-const SELECT_SETTLE: Duration = Duration::from_millis(300);
-/// A frame captured longer ago than this is an old picture.
-pub const STALE_AFTER: Duration = Duration::from_secs(30);
+// An account looked up `picture_lookup_again_seconds` (10 s) ago or less, in the same owner epoch,
+// is not looked up again when it is followed again: it polls on from where it was. The thread
+// waits `picture_select_settle_ms` (300 ms) after an order to follow before it reads, for
+// another: going down the cards from the keyboard reads only the last. A frame captured longer
+// ago than `picture_stale_seconds` (30 s) is an old picture.
+
 /// How many frames that could not be read the thread keeps, so as not to read them again.
 const FAILED_FRAMES: usize = 64;
 /// How many runs' display maps the thread keeps before it lets go of those of runs no input
@@ -114,16 +110,15 @@ const MAX_DECODED_PIXELS: u64 = 16_777_216;
 const LONG_READ: Duration = Duration::from_secs(2);
 /// How long the thread sleeps with nothing to follow: an order wakes it.
 const NOTHING_DUE: Duration = Duration::from_secs(3600);
-/// How long after a refresh of an account lands, whatever it came to, or a restart lets it go,
-/// before the next may be pressed. Its button is off meanwhile, as it is while one is out, and
-/// says it was just refreshed, never how long is left.
-pub const REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
+// How long after a refresh of an account lands, whatever it came to, or a restart lets it go,
+// before the next may be pressed: `picture_refresh_cooldown_seconds` (5 s). Its button is off
+// meanwhile, as it is while one is out, and says it was just refreshed, never how long is left.
 
 /// The least time between two frames read that `value`, as the settings file has it, says;
-/// `None` when it is not a whole number of seconds in range.
+/// `None` when it is not a whole number of seconds in range (`acui_model::tuning::whole`, the
+/// reader of every such key).
 pub fn frame_gap(value: &str) -> Option<Duration> {
-    let seconds: u64 = value.parse().ok()?;
-    (FRAME_GAP_LEAST..=FRAME_GAP_MOST).contains(&seconds).then(|| Duration::from_secs(seconds))
+    acui_model::tuning::whole(value, FRAME_GAP_LEAST, FRAME_GAP_MOST).map(Duration::from_secs)
 }
 
 /// The account the thread is to follow: who it is (`alias`, `instance_id`, `epoch`), and
@@ -419,7 +414,7 @@ fn run(
         }
         // A new account to follow waits until the orders stop for a moment.
         while followed {
-            match orders.recv_timeout(SELECT_SETTLE) {
+            match orders.recv_timeout(acui_model::tuning::get().picture_select_settle()) {
                 Ok(order) => {
                     take(&mut line, order, tally);
                 }
@@ -471,7 +466,7 @@ fn take(line: &mut Option<Line>, order: Order, tally: &PreviewTally) -> bool {
             if let Some(line) = line {
                 // Running from now on: the next poll comes at the fast pace at the latest.
                 if fast && !line.target.fast {
-                    line.next_poll = line.next_poll.min(Instant::now() + POLL_FAST);
+                    line.next_poll = line.next_poll.min(Instant::now() + acui_model::tuning::get().picture_poll_fast());
                 }
                 line.target.fast = fast;
             }
@@ -653,7 +648,8 @@ impl Line {
     fn went_well(&mut self) {
         self.failures = 0;
         self.troubled = false;
-        let pace = if self.fast() { POLL_FAST } else { POLL_IDLE };
+        let tuned = acui_model::tuning::get();
+        let pace = if self.fast() { tuned.picture_poll_fast() } else { tuned.picture_poll_idle() };
         self.next_poll = Instant::now() + pace;
     }
 
@@ -681,7 +677,8 @@ impl Line {
         self.failures += 1;
         self.troubled = true;
         self.saw_new = false;
-        let wait = POLL_FAILED[(self.failures - 1).min(POLL_FAILED.len() - 1)];
+        let retry = acui_model::tuning::get().picture_retry();
+        let wait = retry[(self.failures - 1).min(retry.len() - 1)];
         self.next_poll = Instant::now() + wait;
         if let Some(seen) = seen {
             post(self.generation, seen);

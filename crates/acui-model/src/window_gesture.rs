@@ -61,7 +61,10 @@ impl Position {
     }
 }
 
-/// A little pointer jitter while the button stays down is still a press, at its origin.
+/// A little pointer jitter while the button stays down is still a press, at its origin. How far
+/// it moves to be a swipe, and how long it is held to be a long press, are the settings file's
+/// `device_window_swipe_min_px` and `device_window_long_tap_ms` (`crate::tuning`), 4 px and 500 ms
+/// unless it says otherwise.
 pub fn finish(start: Position, end: Position, image: (u32, u32), elapsed: Duration) -> Option<Gesture> {
     if (start.width, start.height) != (end.width, end.height) || elapsed > Duration::from_secs(60) {
         return None;
@@ -69,9 +72,10 @@ pub fn finish(start: Position, end: Position, image: (u32, u32), elapsed: Durati
     let from = start.pixel(image)?;
     let to = end.pixel(image)?;
     let ms = (elapsed.as_millis() as u64).max(1);
-    if from != to && (start.x - end.x).hypot(start.y - end.y) >= 4.0 {
+    let tuned = crate::tuning::get();
+    if from != to && (start.x - end.x).hypot(start.y - end.y) >= tuned.device_window_swipe_min_px() {
         Some(Gesture::Swipe(from, to, ms))
-    } else if ms >= 500 {
+    } else if ms >= tuned.device_window_long_tap_ms() {
         Some(Gesture::LongTap(from, ms))
     } else {
         Some(Gesture::Tap(from))

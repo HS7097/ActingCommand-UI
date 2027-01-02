@@ -42,7 +42,7 @@ use acui_source::workbench::goals::{
     NumberRule, NumberUnit, OrderProblem, OrderRule, OtherTarget, PageState, Pending, PoolState,
     Progress, Reading, Removed, ResourceLine, SetBy, Setter, Shown, Stored, StoredGoal, TimeUnit,
     Unapplied, ValueControl, VariableLine, VariableState, WriteInvalid, WriteProblem,
-    ORDER_SEARCH_FROM, VALUE_BYTES,
+    VALUE_BYTES,
 };
 use acui_source::workbench::adb_gate::{
     self, AllowRead, ClosedElsewhere, GateMode, GateRead, LeftServers, Place as GatePlace,
@@ -469,7 +469,7 @@ fn live_picture(
     window.set_picture_ready(true);
 }
 
-/// A live frame's corner: once the frame is older than `STALE_AFTER` (a task that ended, a
+/// A live frame's corner: once the frame is older than `picture_stale_seconds` (a task that ended, a
 /// device idle: the view keeps its last frame), the old picture's words, as of a stored frame,
 /// whatever the view's state; else that it is live at its cap, follows a task's captures, is
 /// paused or ended.
@@ -534,7 +534,11 @@ fn live_down_text(labels: &Labels, why: &LiveDown) -> String {
         LiveDown::NotOpened(NotOpened::Platform) => labels.live_down_platform.to_owned(),
         LiveDown::Reopening => labels.live_down_reopening.to_owned(),
         LiveDown::Ended(end) => fill(labels.live_down_ended, &[end_word(*end)]),
-        LiveDown::GaveUp => labels.live_down_gave_up.to_owned(),
+        LiveDown::GaveUp => {
+            let tuned = acui_model::tuning::get();
+            let within = acui_model::tuning::span(tuned.live_view_reopen_window().as_secs());
+            fill(labels.live_down_gave_up, &[&(labels.opens_within)(tuned.live_view_reopen_most(), within)])
+        }
         LiveDown::NoThread(_) => labels.live_down_no_thread.to_owned(),
     };
     fill(labels.live_down, &[&reason])
@@ -4559,7 +4563,7 @@ fn order_controls(
         })
         .collect();
     row.picks = kept(old.map(|old| &old.picks), picks);
-    row.search_shown = rule.options.len() >= ORDER_SEARCH_FROM;
+    row.search_shown = rule.options.len() >= acui_model::tuning::get().goals_search_from();
     let search = match row.search_shown {
         true => writes.searches.get(key).cloned().unwrap_or_default(),
         false => String::new(),

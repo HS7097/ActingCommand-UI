@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { AeroButtonFace, AeroCheckFace } from "aero.slint";
-import { Look, Scale } from "tokens.slint";
+import { Feel, Look, Scale } from "tokens.slint";
 
 // Where the keyboard focus is: a 1px line in the focus colour, following the
 // corners of what it is drawn on and filling it unless placed and sized. Over
@@ -263,7 +263,7 @@ export component SkinButton {
 export component HoldButton {
     in property <string> text;
     in property <bool> enabled: true;
-    in property <duration> hold: 800ms;
+    in property <duration> hold: Feel.hold;
     // Return and Space held press it while it has the focus: only for a button that writes
     // nothing (the coordinator's ruling of 12-25, as at `SkinButton`).
     in property <bool> by-keys: false;
@@ -511,7 +511,7 @@ export component SkinDropDown inherits Rectangle {
     // The row the list opens on: the chosen one, else the first.
     property <int> open-at: root.chosen >= 0 && root.chosen < root.options.length ? root.chosen : 0;
     // How many rows the list shows at once, and the space round them.
-    property <int> list-rows: min(8, root.options.length);
+    property <int> list-rows: min(Feel.list-rows, root.options.length);
     property <length> list-padding: 4px;
     height: Scale.row + 6px;
     background: Look.control-background;

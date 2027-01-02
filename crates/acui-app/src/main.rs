@@ -165,6 +165,11 @@ fn main() -> ExitCode {
     for issue in &loaded.issues {
         report::log("settings", &issue.text(labels));
     }
+    // The numbers a person feels, as the file says them, for the whole run and every crate, before
+    // any window, thread or read takes one.
+    if !acui_model::tuning::set(loaded.settings.tuning.clone()) {
+        report::log("settings", "the numbers of the settings file were kept already");
+    }
     let args = match parsed {
         Ok(args) => args,
         Err(error) => {
