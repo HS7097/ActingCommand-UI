@@ -54,7 +54,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use acui_rows::outcome::{
     CONSOLE_CLIENT_ACTION_TERMINAL_MISSING, CONSOLE_INSTANCE_BINDING_MISSING,
@@ -128,57 +128,59 @@ pub mod workbench;
 /// faces' whole-object reads take it as their byte limit.
 pub const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Bound on one whole-object read, offline or online. The contract's 4 s
-/// `RUNTIME_MATERIAL_READ_BUDGET_MS` bounds a single range read, not a whole
-/// object; a verified read of at most `MAX_FRAME_BYTES` is expected to finish
-/// well inside it. Online the deadline is cooperative: the client checks it
-/// between ranges, not inside one exchange.
-const MATERIAL_READ_DEADLINE: Duration = Duration::from_secs(30);
+// Bound on one whole-object read, offline or online. The contract's 4 s
+// `RUNTIME_MATERIAL_READ_BUDGET_MS` bounds a single range read, not a whole
+// object; a verified read of at most `MAX_FRAME_BYTES` is expected to finish
+// well inside it. Online the deadline is cooperative: the client checks it
+// between ranges, not inside one exchange.
+// `frame_read_seconds` of the settings file (`acui_model::tuning`), 30 s unless it says otherwise.
 
-/// Bound on the offline face's one fact replay per session.
-const FACTS_READ_DEADLINE: Duration = Duration::from_secs(30);
-/// The offline face's own opening of the ledger. On an SQLite root the opening
-/// is a bounded snapshot (Runtime 0.12.32, Workflow #422 LN-OFF-1): the writer
-/// open's checks, `1..=head` contiguous, the newest records authenticated and
-/// the eviction proof set read, no other history; each later read is one page
-/// of at most `MAX_RUNTIME_EVENT_QUERY_EVENTS` records or 768 KiB with a cursor
-/// to the rest (the owner, decision 115). So the opening takes a deadline only, no
-/// byte or event limit, which would refuse a ledger for how much it holds.
-/// 60 s, not the ledger's 600 s default: the session opens before the window
-/// shows. Past it, `ledger_read_budget_exceeded` (detail `phase=open|proofs`)
-/// and the session stays unopened, loudly. A Segment root (test builds only)
-/// is read whole within it.
-const OFFLINE_OPEN_DEADLINE: Duration = Duration::from_secs(60);
-/// Bound on each later read of the offline snapshot: one page, or the port
-/// map's binding read. On an SQLite root the ledger gives each read its own
-/// 10 s from its start (`ledger_observer.writer_reply_timeout_ms`'s factory
-/// value) and a caller can only tighten it, so for one page this changes
-/// nothing; it caps the binding read, which pages under one call, at 30 s in
-/// all. The deadline a snapshot holds is sticky, so each read sets its own
-/// first (`set_read_deadline`). 30 s, as the facts replay and a material read,
-/// each of which opens the ledger anew within that same bound.
-const OFFLINE_READ_DEADLINE: Duration = Duration::from_secs(30);
+// Bound on the offline face's one fact replay per session.
+// `ledger_facts_read_seconds` of the settings file, 30 s unless it says otherwise.
 
-/// The io timeout of the session's ledger page connection (see `LedgerPages`):
-/// how long one page exchange waits for its receipt, and the bound of that
-/// connection's connect and owner check. The client's default, kept by the
-/// main connection, is 5 s; a page the Runtime answers from a busy host (CPU at
-/// 100 %) can take longer, and one timeout latches the connection it happened
-/// on. The client refuses anything above 60 s at connect
-/// (`runtime_client_config_invalid`). A page query runs synchronously on the
-/// UI event loop, so the longer this is, the longer one slow page can hang the
-/// window: hence 20 s, not the 60 s cap. One page query can wait several
-/// times this. A rebuild of the page connection waits for its TCP connect, for
-/// its owner check's receipt (`Health`) and for its channel binding's receipt
-/// (`BindChannel`), each bounded by this; a query whose last one latched the
-/// connection rebuilds it first, then asks, and on a timeout waits
-/// `LEDGER_PAGE_RETRY_BACKOFF`, rebuilds again and asks once more: at worst
-/// eight times this plus the backoff, 161 s, and on loopback, where the connect
-/// is answered at once, about six times, 121 s.
-const LEDGER_PAGE_IO_TIMEOUT: Duration = Duration::from_secs(20);
+// The offline face's own opening of the ledger. On an SQLite root the opening
+// is a bounded snapshot (Runtime 0.12.32, Workflow #422 LN-OFF-1): the writer
+// open's checks, `1..=head` contiguous, the newest records authenticated and
+// the eviction proof set read, no other history; each later read is one page
+// of at most `MAX_RUNTIME_EVENT_QUERY_EVENTS` records or 768 KiB with a cursor
+// to the rest (the owner, decision 115). So the opening takes a deadline only, no
+// byte or event limit, which would refuse a ledger for how much it holds.
+// 60 s, not the ledger's 600 s default: the session opens before the window
+// shows. Past it, `ledger_read_budget_exceeded` (detail `phase=open|proofs`)
+// and the session stays unopened, loudly. A Segment root (test builds only)
+// is read whole within it.
+// `ledger_offline_open_seconds` of the settings file, 60 s unless it says otherwise.
 
-/// The wait before the one retry of a page exchange that timed out.
-const LEDGER_PAGE_RETRY_BACKOFF: Duration = Duration::from_secs(1);
+// Bound on each later read of the offline snapshot: one page, or the port
+// map's binding read. On an SQLite root the ledger gives each read its own
+// 10 s from its start (`ledger_observer.writer_reply_timeout_ms`'s factory
+// value) and a caller can only tighten it, so for one page this changes
+// nothing; it caps the binding read, which pages under one call, at 30 s in
+// all. The deadline a snapshot holds is sticky, so each read sets its own
+// first (`set_read_deadline`). 30 s, as the facts replay and a material read,
+// each of which opens the ledger anew within that same bound.
+// `ledger_offline_read_seconds` of the settings file, 30 s unless it says otherwise.
+
+// The io timeout of the session's ledger page connection (see `LedgerPages`):
+// how long one page exchange waits for its receipt, and the bound of that
+// connection's connect and owner check. The client's default, kept by the
+// main connection, is 5 s; a page the Runtime answers from a busy host (CPU at
+// 100 %) can take longer, and one timeout latches the connection it happened
+// on. The client refuses anything above 60 s at connect
+// (`runtime_client_config_invalid`). A page query runs synchronously on the
+// UI event loop, so the longer this is, the longer one slow page can hang the
+// window: hence 20 s, not the 60 s cap. One page query can wait several
+// times this. A rebuild of the page connection waits for its TCP connect, for
+// its owner check's receipt (`Health`) and for its channel binding's receipt
+// (`BindChannel`), each bounded by this; a query whose last one latched the
+// connection rebuilds it first, then asks, and on a timeout waits
+// `ledger_page_retry_ms`, rebuilds again and asks once more: at worst
+// eight times this plus the backoff, 161 s, and on loopback, where the connect
+// is answered at once, about six times, 121 s.
+// `ledger_page_io_seconds` of the settings file, 20 s unless it says otherwise.
+
+// The wait before the one retry of a page exchange that timed out.
+// `ledger_page_retry_ms` of the settings file, a second unless it says otherwise.
 
 /// The widest window of positions an online page reads, `from_sequence` to
 /// `to_sequence` inclusive: 16 pages of `MAX_RUNTIME_EVENT_QUERY_EVENTS`, the
@@ -272,7 +274,7 @@ impl EvidenceSource {
     pub fn open(state_root: impl Into<PathBuf>) -> Result<Self, LedgerOpenFailure> {
         let root = state_root.into();
         let config = GlobalLedgerEvidenceConfig::new(&root)
-            .with_deadline(Instant::now() + OFFLINE_OPEN_DEADLINE);
+            .with_deadline(Instant::now() + acui_model::tuning::get().ledger_offline_open());
         let snapshot = GlobalLedger::open_metadata(config)?;
         Ok(Self { root, snapshot: RefCell::new(snapshot) })
     }
@@ -287,12 +289,12 @@ impl EvidenceSource {
     }
 
     /// The snapshot for one read, its deadline first set to
-    /// `OFFLINE_READ_DEADLINE` from now, so no read runs under the deadline an
+    /// `ledger_offline_read_seconds` from now, so no read runs under the deadline an
     /// earlier one set.
     fn snapshot_for_read(&self) -> Ref<'_, GlobalLedgerMetadata> {
         self.snapshot
             .borrow_mut()
-            .set_read_deadline(Instant::now() + OFFLINE_READ_DEADLINE);
+            .set_read_deadline(Instant::now() + acui_model::tuning::get().ledger_offline_read());
         self.snapshot.borrow()
     }
 
@@ -378,7 +380,7 @@ impl EvidenceSource {
         if position == 0 {
             return OfflineFacts::NoEvents;
         }
-        let deadline = Instant::now() + FACTS_READ_DEADLINE;
+        let deadline = Instant::now() + acui_model::tuning::get().ledger_facts_read();
         let result =
             actingcommand_ledger_forensics::runtime_facts_at(&self.root, position, deadline);
         match result {
@@ -459,7 +461,7 @@ pub struct OnlineSource {
     /// The connection material reads go through, on the frame worker, at the
     /// client's default io timeout. Apart from the main one: the clones of a
     /// connection share it, and their exchanges wait for one another, so a
-    /// material read, which may run up to `MATERIAL_READ_DEADLINE`, would
+    /// material read, which may run up to `frame_read_seconds`, would
     /// otherwise hold a follow poll or a status read behind it. Rebuilt after
     /// a read latched it (see `MaterialReader::Online`).
     material: Rebuilding,
@@ -640,7 +642,7 @@ impl Rebuilding {
 }
 
 /// The session's own connection for ledger pages: actor `ui`, source `ui`,
-/// channel `ui`, as the main connection, but at `LEDGER_PAGE_IO_TIMEOUT`, and
+/// channel `ui`, as the main connection, but at `ledger_page_io_seconds`, and
 /// apart from it, so a slow page latches neither the follow polls nor the
 /// material reads. Rebuilt after the client latched it, as the main connection
 /// is (see `Rebuilding`).
@@ -652,7 +654,7 @@ impl LedgerPages {
     fn connect(root: &Path) -> Result<RuntimeClient, NoConnection> {
         runtime_connection(
             RuntimeClientConfig::new(root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
-                .with_io_timeout(LEDGER_PAGE_IO_TIMEOUT),
+                .with_io_timeout(acui_model::tuning::get().ledger_page_io()),
         )
     }
 
@@ -672,7 +674,7 @@ impl LedgerPages {
     /// into the ledger, so asking it again is safe. But the query that timed
     /// out may still be running on the Runtime's ledger reader pool, so a
     /// timeout (see `page_timed_out`) is retried once only, after
-    /// `LEDGER_PAGE_RETRY_BACKOFF`, on a rebuilt connection, and not at all
+    /// `ledger_page_retry_ms`, on a rebuilt connection, and not at all
     /// when the rebuilt connection reaches a Runtime of another owner epoch:
     /// the pin was stated by the one that is gone. Any other failure, and the
     /// retry's, comes back as it is (`page_failed`): a page the Runtime did not
@@ -697,7 +699,7 @@ impl LedgerPages {
         if !page_timed_out(&first) {
             return Err(page_failed(&first));
         }
-        std::thread::sleep(LEDGER_PAGE_RETRY_BACKOFF);
+        std::thread::sleep(acui_model::tuning::get().ledger_page_retry());
         if let Err(reason) = self.connection.reconnect(root) {
             return Err(reason.into_error(&format!("Runtime 查询失败：{first}；")));
         }
@@ -2168,14 +2170,14 @@ pub struct ShutdownOutcome {
 /// `runtime_busy` while another request still holds its lifecycle admission,
 /// as one briefly does after its reply; each refusal is its own ledgered request.
 /// It is also refused as busy while a lease is active or requests are queued,
-/// which these retries will not outlast.
-pub const SHUTDOWN_ATTEMPTS: u32 = 5;
-const SHUTDOWN_BUSY_WAIT: Duration = Duration::from_secs(1);
+/// which these retries will not outlast. The defaults of `shutdown_busy_tries` and
+/// `shutdown_busy_wait_ms` of the settings file (`acui_model::tuning`), which a press goes by.
+pub const SHUTDOWN_ATTEMPTS: u32 = acui_model::tuning::DEFAULT.shutdown_busy_tries();
 
 /// Asks the running Runtime to shut down, through the typed client only: the
 /// console's button press recorded once, first (see `record_press`), then
 /// `request_shutdown` to the owner frozen at connect time, on that same
-/// interaction, sent again a second later while it is refused as
+/// interaction, sent again `shutdown_busy_wait_ms` later (a second) while it is refused as
 /// `runtime_busy`, `retrying` told each new attempt's number first. Any other
 /// refusal or error, or the last busy refusal, comes back as a
 /// [`ClientFailure`] with the Runtime's code. Nothing here kills the Runtime or
@@ -2186,6 +2188,7 @@ pub fn request_shutdown(state_root: &Path, mut retrying: impl FnMut(u32)) -> Shu
             Ok(recorded) => recorded,
             Err(failure) => return ShutdownOutcome { attempts: 0, result: Err(failure) },
         };
+    let tuned = acui_model::tuning::get();
     let mut attempts = 1;
     let result = loop {
         let error = match interaction.request_shutdown() {
@@ -2205,12 +2208,12 @@ pub fn request_shutdown(state_root: &Path, mut retrying: impl FnMut(u32)) -> Shu
         let fatal = error.is_fatal();
         let failure = ClientFailure::from(error);
         let busy = failure.runtime_code.as_deref() == Some("runtime_busy");
-        if fatal || !busy || attempts == SHUTDOWN_ATTEMPTS {
+        if fatal || !busy || attempts >= tuned.shutdown_busy_tries() {
             break Err(failure);
         }
         attempts += 1;
         retrying(attempts);
-        std::thread::sleep(SHUTDOWN_BUSY_WAIT);
+        std::thread::sleep(tuned.shutdown_busy_wait());
     };
     ShutdownOutcome { attempts, result }
 }
@@ -2566,7 +2569,7 @@ pub fn read_material(
         state_root,
         selection,
         MAX_FRAME_BYTES as usize,
-        Instant::now() + MATERIAL_READ_DEADLINE,
+        Instant::now() + acui_model::tuning::get().frame_read(),
     );
     if !still_wanted() {
         return Ok(None);
@@ -2632,7 +2635,7 @@ fn read_material_online(
     let result = client.read_material_complete(
         selection,
         MAX_FRAME_BYTES as usize,
-        Instant::now() + MATERIAL_READ_DEADLINE,
+        Instant::now() + acui_model::tuning::get().frame_read(),
         still_wanted,
     );
     // A fatal client error latched the material connection this clone shares;

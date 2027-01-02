@@ -38,7 +38,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::time::Duration;
 
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
@@ -62,6 +61,7 @@ use acui_wizard::runners::{self, Inspected};
 use acui_wizard::runtime::Answer;
 use acui_wizard::set::{self, InstallSet, SetError, SetFault, VerifiedSet, SET_FILE};
 use acui_wizard::standby::{registered_standby_packages, Listing, Package};
+use acui_wizard::tuning;
 use acui_wizard::winpath::strip_verbatim;
 use acui_wizard::{
     cleanup, install, pre_lay_tools, Done, Event, Failure, LaidFor, Lang, Left, PreLaid, PreLayFailure, Request, Said, Step,
@@ -90,8 +90,6 @@ const FINISH: usize = 11;
 /// How many pages there are.
 const PAGE_COUNT: usize = FINISH + 1;
 
-/// How long typing in the folder box must pause before the folder is checked.
-const ROOT_PAUSE: Duration = Duration::from_millis(300);
 /// The space the first page states before the set is checked: what a set with one game
 /// takes, rounded up.
 const SPACE_GUESS_GB: &str = "2";
@@ -1341,8 +1339,9 @@ impl App {
             state.root_text = text;
             state.root_generation += 1;
         }
+        // How long typing must pause before the folder is checked (`wizard_folder_check_pause_ms`).
         self.root_timer
-            .start(TimerMode::SingleShot, ROOT_PAUSE, || with_app(App::check_root));
+            .start(TimerMode::SingleShot, tuning::get().folder_check_pause(), || with_app(App::check_root));
         self.paint();
     }
 
@@ -1404,7 +1403,7 @@ impl App {
             // What the search notes on the way is not shown here: the install's own checks run
             // the same search again and write every note into the setup log.
             let mut noted = |_: Said| {};
-            let discovery = mumu::discover(None, &mut noted);
+            let discovery = mumu::discover(None, tuning::get().mumu_query(), &mut noted);
             let others = occupancy::scan(&mut noted);
             post(move |app| app.discovered(generation, discovery, others));
         });
@@ -2261,6 +2260,9 @@ fn paint_welcome(state: &State, wiz: &Wiz<'_>) {
         None => SPACE_GUESS_GB.to_owned(),
     };
     wiz.set_welcome_space(fill(l.req_space, &[&gb]).into());
+    // What `acsetup.toml` held that could not be taken, each in the language shown: its default
+    // is used, and the install log says it too.
+    wiz.set_welcome_settings(shared(tuning::issues().iter().map(|issue| issue.said().in_lang(state.lang).to_owned())));
 }
 
 fn paint_usage(state: &State, wiz: &Wiz<'_>) {

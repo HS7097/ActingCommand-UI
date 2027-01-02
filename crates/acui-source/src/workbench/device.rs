@@ -39,8 +39,9 @@ use super::configure_config;
 use crate::{runtime_connection, ClientFailure, RUNTIME_RESULT_UNEXPECTED};
 
 /// The connection's IO margin, within the client's bound of 60 s. The client adds each
-/// operation's own budget. A missing receipt is unconfirmed, never a success.
-pub const DEVICE_IO: Duration = Duration::from_secs(30);
+/// operation's own budget. A missing receipt is unconfirmed, never a success. The default of
+/// `io_device_seconds` of the settings file (`acui_model::tuning`), which a device's operation goes by.
+pub const DEVICE_IO: Duration = acui_model::tuning::DEFAULT.io_device();
 
 /// The client's and the contract's own spellings of the three operations
 /// (`ClientLocation::SelfCheckInstance`, `ContractLocation::ControlEmulatorInstance`,
@@ -136,7 +137,7 @@ pub struct DeviceRefusal {
 /// client checks that an answer is of the request: an emulator's control by its instance and
 /// action, a self-check by its instance, a game's by its action (its answer names no instance).
 pub fn operate(root: &Path, alias: &str, op: DeviceOp) -> DeviceOutcome {
-    let connected = runtime_connection(configure_config(root).with_io_timeout(DEVICE_IO));
+    let connected = runtime_connection(configure_config(root).with_io_timeout(acui_model::tuning::get().io_device()));
     let client = match connected {
         Ok(client) => client,
         Err(error) => return DeviceOutcome::NotSent(ClientFailure::from(error)),

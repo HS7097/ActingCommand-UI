@@ -66,8 +66,11 @@ fn read_time() -> ReadTime {
     ReadTime { at: Instant::now(), unix_ms: now_ms() }
 }
 
+/// How long a read of the page, and the list it read, count: `status_fresh_seconds` of the
+/// settings file (`acui_model::tuning`), two status reads' time unless it says otherwise. Also how
+/// far the monotonic and the wall clock may part.
 fn limit() -> Duration {
-    super::read::STATUS_INTERVAL * 2
+    acui_model::tuning::get().status_fresh()
 }
 
 impl Drop for Panel {

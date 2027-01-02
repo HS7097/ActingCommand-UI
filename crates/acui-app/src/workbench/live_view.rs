@@ -23,7 +23,7 @@ use std::io;
 
 use acui_source::live_view::{
     AfterEnd, Beat, EmptyPreview, LiveFrameRead, LiveState, LiveStatus, LiveView, NotOpened, Opened, Reopen,
-    ReopenPace, Tick, REOPEN_WINDOW,
+    ReopenPace, Tick,
 };
 use acui_source::reads_45::Reads45;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
@@ -37,9 +37,9 @@ use crate::ui::Ui;
 /// The thread's name, also what its lines in the technical log are under.
 pub const THREAD: &str = "acui-live-view";
 
-/// How often the surface's header is read while frames come at the cap (a frame is new at most
-/// sixty times a second), and while the view's own source gives none.
-const BEAT_LIVE: Duration = Duration::from_millis(8);
+/// How often the surface's header is read while the view's own source gives no frames. While
+/// frames come at the cap it is about half a frame's time at `live_view_max_fps` of the settings
+/// file, 8 ms at sixty a second (`acui_model::tuning`, `live_view_beat`).
 const BEAT_QUIET: Duration = Duration::from_millis(50);
 
 /// What the event loop tells the thread.
@@ -90,7 +90,7 @@ fn run(root: &Path, orders: &Receiver<Order>) {
     loop {
         let wait = match &following {
             Some(Following { view: Some(_), status, .. }) => match status.as_ref().map(|s| s.state) {
-                Some(LiveState::Live) | None => BEAT_LIVE,
+                Some(LiveState::Live) | None => acui_model::tuning::get().live_view_beat(),
                 Some(_) => BEAT_QUIET,
             },
             Some(Following { view: None, given_up: false, open_at, .. }) => {
@@ -190,7 +190,7 @@ fn beat(root: &Path, following: &mut Following, waiting: &Waiting, reads_45: &mu
             if let Some(frame) = frame {
                 hand_frame(following, frame, waiting);
                 let since = *following.showing_since.get_or_insert(now);
-                if now.saturating_duration_since(since) >= REOPEN_WINDOW {
+                if now.saturating_duration_since(since) >= acui_model::tuning::get().live_view_reopen_window() {
                     following.pace.settled();
                 }
             }

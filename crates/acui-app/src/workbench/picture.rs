@@ -43,7 +43,7 @@ use acui_source::workbench::{EmptyLookup, InstanceKey, InstanceLive, Unreached};
 use crate::device_window::Target as WindowTarget;
 
 use super::model::Fault;
-use super::preview::{Order, Start, Target, LOOKUP_AGAIN, STALE_AFTER};
+use super::preview::{Order, Start, Target};
 
 /// How far a frame's proportions may be from one its standard pack declares and still be
 /// that one, as a fraction of it: 1920 x 1080, 1280 x 720 and 2560 x 1440 are all 16:9, and a
@@ -420,7 +420,7 @@ pub enum PictureView {
     /// No frame shows, and why.
     Empty { why: EmptyWhy },
     /// A frame shows: when it was captured; how long ago, in seconds, once that is longer
-    /// than `STALE_AFTER`; what took it; and why it is dimmed, if it is. What is drawn on
+    /// than `picture_stale_seconds`; what took it; and why it is dimmed, if it is. What is drawn on
     /// it; and the frame's proportions, in lowest terms, when the account's game's standard
     /// pack declares others and not these.
     Frame {
@@ -434,7 +434,7 @@ pub enum PictureView {
     /// The live view shows a frame: its latest status, if read yet, and the frame. Nothing is
     /// drawn on it: a live frame names no run whose recognition it could be matched to.
     /// `age`: how long ago the frame was taken, in seconds, once that is longer than
-    /// `STALE_AFTER`, as of a stored frame: a live view whose source gives no frame now (a task
+    /// `picture_stale_seconds`, as of a stored frame: a live view whose source gives no frame now (a task
     /// that ended, a device idle) keeps the last one, which is no longer the device now.
     Live { status: Option<LiveStatus>, frame: LiveFrameSeen, age: Option<u64> },
 }
@@ -594,7 +594,7 @@ impl Pictures {
             known.new_epoch(&target.epoch);
         }
         let start = match (known.looked_up, known.after) {
-            (Some(at), Some(after)) if now.saturating_duration_since(at) < LOOKUP_AGAIN => {
+            (Some(at), Some(after)) if now.saturating_duration_since(at) < acui_model::tuning::get().picture_lookup_again() => {
                 Start::Known { after, newest: known.newest.clone() }
             }
             _ => Start::Lookup,
@@ -1089,7 +1089,7 @@ impl Pictures {
             // news dialog standing still on a streaming emulator read "old picture").
             let streaming = status.is_some_and(|status| status.state == LiveState::Live);
             let age_ms = now_ms.saturating_sub(frame.captured_at_ms);
-            let age = (!streaming && u128::from(age_ms) > STALE_AFTER.as_millis())
+            let age = (!streaming && u128::from(age_ms) > acui_model::tuning::get().picture_stale().as_millis())
                 .then_some(age_ms / 1000);
             return PictureView::Live { status, frame: frame.clone(), age };
         }
@@ -1127,7 +1127,7 @@ impl Pictures {
         };
         let captured_at_ms = shown.frame.captured_at_ms;
         let age_ms = now_ms.saturating_sub(captured_at_ms);
-        let age = (u128::from(age_ms) > STALE_AFTER.as_millis()).then_some(age_ms / 1000);
+        let age = (u128::from(age_ms) > acui_model::tuning::get().picture_stale().as_millis()).then_some(age_ms / 1000);
         let refreshed = known.and_then(|known| known.refreshed.as_deref());
         let origin = match shown.frame.origin {
             FrameOrigin::Task { .. } => Origin::Task,

@@ -198,8 +198,10 @@ const AT_LEAST: &str = "at_least";
 const KEYS_LEFT_OUT: &str = "keys_left_out";
 
 /// A write's connection's io timeout: the slow reads' (the console's `acui-slow` lane), since the
-/// Runtime takes the fact write gate for it; the client's default of 5 seconds is a read's.
-pub const EDIT_IO: Duration = Duration::from_secs(20);
+/// Runtime takes the fact write gate for it; the client's default of 5 seconds is a read's. The
+/// default of `io_edit_seconds` of the settings file (`acui_model::tuning`, `io_slow_seconds` unless
+/// it names it), which a write goes by.
+pub const EDIT_IO: Duration = acui_model::tuning::DEFAULT.io_edit();
 
 /// The codes a write's answer is told apart by: the client's own of a request the Runtime does not
 /// know; the shared `not_implemented`; and the host's own spellings, of a crate this one does not
@@ -2463,10 +2465,12 @@ pub fn order_problem(rule: &OrderRule, keys: &[String]) -> Option<OrderProblem> 
     (bytes > VALUE_BYTES).then_some(OrderProblem::TooLong(bytes))
 }
 
-/// How many options a list of an `ordered` variable's options shows at most ([`order_matches`]).
-pub const ORDER_SHOWN: usize = 100;
-/// The fewest options of an `ordered` variable that has a search field: more than eight.
-pub const ORDER_SEARCH_FROM: usize = 9;
+/// How many options a list of an `ordered` variable's options shows at most ([`order_matches`]), and
+/// the fewest options of one that has a search field, more than eight: the defaults of
+/// `goals_options_shown` and `goals_search_from` of the settings file (`acui_model::tuning`), which
+/// the list and the field go by.
+pub const ORDER_SHOWN: usize = acui_model::tuning::DEFAULT.goals_options_shown();
+pub const ORDER_SEARCH_FROM: usize = acui_model::tuning::DEFAULT.goals_search_from();
 
 /// One option a list of options shows: its value (never shown), its title in the language shown,
 /// whether the draft has it, and whether it can be added now (not in the draft, room for another,
@@ -2493,7 +2497,7 @@ pub fn order_matches(rule: &OrderRule, keys: &[String], query: &str) -> (Vec<Ord
         query.is_empty() || option.words.iter().any(|word| word.contains(query.as_str()))
     };
     for option in rule.options.iter().filter(finds) {
-        if found.len() == ORDER_SHOWN {
+        if found.len() == acui_model::tuning::get().goals_options_shown() {
             more += 1;
             continue;
         }
@@ -2897,7 +2901,7 @@ pub enum WriteRefusal {
 /// page the press was on, and the connection let go. Sent once, whatever comes back, but for one
 /// `fact_observation_not_newer`, sent again at once on the same connection.
 pub fn edit(root: &Path, alias: &str, write: &GoalWrite, expected: u64) -> WriteAnswer {
-    let client = match runtime_connection(configure_config(root).with_io_timeout(EDIT_IO)) {
+    let client = match runtime_connection(configure_config(root).with_io_timeout(acui_model::tuning::get().io_edit())) {
         Ok(client) => client,
         Err(error) => {
             let outcome = WriteOutcome::NotSent(ClientFailure::from(error));

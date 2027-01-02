@@ -1916,6 +1916,153 @@ the installer's in any case, and a pause the Lab's rescue module set stays its o
 rewrites one, and the ledger window still shows each pause's reason verbatim on its line under the
 technical lines.
 
+### Tuning keys
+
+The owner's rule of 01-02: every number that changes how the console feels in use can be changed, at
+least in the settings file. No box writes the keys below, and the settings page has no row for them;
+they are read once at startup, so a change takes effect when the console is started again. They are
+written as `preview_frame_gap_seconds` is: one `key = value` a line, flat keys with the unit in the
+name (`_seconds`, `_ms`, `_minutes`, `_px`, `_mb`), no `[group]` headers. A key not written is its
+default, the number the console has always used, so nothing looks or acts otherwise. A value that is
+not a whole number in range (or not the key's form), or that is out of step with the key it follows,
+leaves the default and keeps its line, and the amber note at the top of every window names the file,
+the line, the key, the value and why; of a key given more than once the last line counts, and a last
+line not taken leaves the default.
+
+The keys that follow another: `status_fresh_seconds` must be more than `status_every_seconds`, and is
+twice it when not written; `explain_too_old_seconds` is at least twice `explain_every_seconds`, and
+`packs_too_old_seconds` and `goals_too_old_seconds` at least three times their own reads', and when
+not written each is its default or that multiple, whichever is more; `io_edit_seconds` is
+`io_slow_seconds` when not written; the ledger window's task box always reads at `io_slow_seconds`.
+`panel_pool_tick_seconds` and `panel_names_every_seconds` are the coordinator's rulings and only go
+up: a value under the floor is refused, the amber note says that a console that asks too often weighs
+on the Runtime's requests (some reads are expensive on a large ledger), and the floor is used.
+
+The words that follow these values: the ledger window's hint on an offline opening out of time says
+`ledger_offline_open_seconds` ("60 s" by default); the live view's line that gave up reopening says
+`live_view_reopen_most` and `live_view_reopen_window_seconds` ("opened three times in a minute" by
+default); the ledger window's busy line's "at most about N s" is worked out from
+`ledger_page_io_seconds`, `ledger_page_retry_ms`, `ledger_offline_open_seconds`,
+`ledger_offline_read_seconds` and `ledger_facts_read_seconds` (by default: 161 for an online page, 30
+for an offline page, 90 for opening offline, 115 for opening online and 30 for the port map);
+Request Shutdown's "Busy, Retry n/5" and "Attempt n/5" say `shutdown_busy_tries`; and the background picture's lines
+on a file too large or too slow say `backdrop_max_mb` and `backdrop_load_seconds`.
+
+Freshness:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `status_fresh_seconds` | 6 (twice `status_every_seconds`) | 2–60, and more than `status_every_seconds` | How long a read of the phone page, and the list it read, count; how long the workbench's word on who holds a device stands without a newer status; also how far the monotonic and the wall clock may part |
+| `picture_stale_seconds` | 30 | 5–600 | When the small picture's corner says it is an old picture |
+| `explain_too_old_seconds` | 60 | 30–900, and at least twice `explain_every_seconds` | How long a schedule explanation not read again still counts as what the schedule says now |
+| `packs_too_old_seconds` | 180 | 60–1800, and at least three times `packs_every_seconds` | How long the task switches not read again still show as read |
+| `goals_too_old_seconds` | 180 | 60–1800, and at least three times `goals_every_seconds` | How long the goals not read again still show as read |
+| `packs_probe_after_seconds` | 60 | 15–600 | How long after the Runtime said it has no switches the list shown anew asks once more |
+| `picture_lookup_again_seconds` | 10 | 0–120 | An application picked again within this long reads on from where it was, without looking for its frame anew |
+| `pause_watch_minutes` | 10 | 3–60 | How long a card says it is still watching whether a pause with no answer lands |
+
+Read pace:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `status_every_seconds` | 3 | 1–30 | How often the cards' state and the top bar are read |
+| `status_minimized_every_seconds` | 30 | 5–600 | How often the state is read while the window is minimized |
+| `status_retry_seconds` | 5 | 1–60 | How soon after a failed status read it is tried again |
+| `explain_every_seconds` | 15 | 5–300 | How often the cards' "why it waits" is read |
+| `explain_retry_seconds` | 30 | 5–300 | The same, after a failure |
+| `config_every_seconds` | 30 | 10–600 | How soon a configuration changed elsewhere shows on the cards and the settings page |
+| `config_retry_seconds` | 30 | 10–600 | The same, after a failure |
+| `tasks_every_seconds` | 15 | 5–300 | How often an application's task list for today is read, while it shows |
+| `tasks_retry_seconds` | 30 | 5–300 | The same, after a failure |
+| `packs_every_seconds` | 60 | 15–600 | How often the switches beside the task list are read |
+| `packs_retry_seconds` | 60 | 15–600 | The same, after a failure |
+| `goals_every_seconds` | 60 | 15–600 | How often the Goals page is read |
+| `goals_retry_seconds` | 60 | 15–600 | The same, after a failure |
+| `panel_every_seconds` | 30 | 10–600 | How often the resource readings beside the live view are read (bounded by `panel_pool_tick_seconds` too) |
+| `panel_retry_seconds` | 60 | 10–600 | The same, after a failure |
+| `start_report_tries` | 3 | 1–10 | How many times in one Runtime epoch the start report is asked for before it is no longer shown |
+| `start_report_retry_seconds` | 30 | 5–300 | How soon after a failed start report it is asked again |
+| `picture_poll_fast_seconds` | 2 | 1–30 | How often the small picture asks for a new frame while the application runs a task |
+| `picture_poll_idle_seconds` | 10 | 2–300 | How often it asks while the application is idle |
+| `picture_retry_seconds` | `[5, 15, 30]` | One line of three whole numbers, each 1–600, none less than the one before | How long the small picture waits after one, two, and three or more failures in a row |
+| `picture_select_settle_ms` | 300 | 0–2000 | How long the keyboard has to rest on a card before its picture is read |
+| `picture_refresh_cooldown_seconds` | 5 | 0–60 | How soon after Refresh Picture it can be pressed again |
+| `device_action_cooldown_seconds` | 5 | 0–60 | How long the device buttons (check, restart the emulator, close the task) stay off after one lands |
+| `panel_pool_tick_seconds` | 30 | 30–600, only up | The least time between two resource readings; one application a time, in turn |
+| `panel_names_every_seconds` | 600 | 600–3600, only up | How often the resource panel's names, goals and facts are read again |
+
+Live view and device window:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `live_view_max_fps` | 60 | 1–60 | The most frames a second in the live view and the device window; lower saves CPU. The beat the picture's header is read at follows it (about half a frame, 8 ms at sixty) |
+| `live_view_max_edge` | 1280 | 320–1280 | The picture's longest edge in pixels: sharpness against bandwidth |
+| `live_view_stale_ms` | 2000 | 1000–10000 | How long the heartbeat may stand still before the writer counts as stopped: the picture closes or shows as old |
+| `live_view_reopen_gap_seconds` | 5 | 1–60 | The least time before a view that was cut off is opened again |
+| `live_view_reopen_window_seconds` | 60 | 10–600 | The stretch the reopens are counted in; a picture that holds this long clears the count |
+| `live_view_reopen_most` | 3 | 1–10 | How many reopens in that stretch before the view gives up and shows the stored frame |
+| `live_view_io_seconds` | 10 | 5–60 | How long opening the view, and each of its requests, waits for its receipt |
+| `device_window_first_frame_wait_seconds` | 10 | 3–120 | How long a device window waits for its first frame before it says it is waiting for the picture |
+| `device_window_claim_poll_ms` | 750 | 250–5000 | How often a device window asks whether control was granted |
+| `device_window_long_tap_ms` | 500 | 200–2000 | How long a press in a device window is held to be a long press |
+| `device_window_swipe_min_px` | 4 | 1–32 | How far a held press moves to be a swipe, not a tap |
+
+Connection waits:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `io_live_seconds` | 5 | 2–60 | How long a status read waits for its receipt before the cards say it was not read |
+| `io_slow_seconds` | 20 | 5–60 | The wait of the explanation, configuration, task, switch and goal reads; the ledger window's task box too |
+| `io_panel_seconds` | 20 | 15–60 | The wait of the resource readings |
+| `io_picture_seconds` | 20 | 5–60 | The wait of the small picture's frame and page reads |
+| `io_edit_seconds` | 20 (`io_slow_seconds`) | 5–60 | How long a change of a goal or a record waits for its receipt |
+| `io_device_seconds` | 30 | 10–60 | The connection's margin for a check and for starting or stopping an emulator |
+| `io_phone_seconds` | 10 | 5–60 | The connection the phone page reads the configuration on |
+| `stop_wait_seconds` | 5 | 1–30 | How long Close This Task asks the Runtime to wait for the run's end before it answers |
+| `shutdown_busy_tries` | 5 | 1–20 | How many times Request Shutdown is sent while the Runtime says it is busy |
+| `shutdown_busy_wait_ms` | 1000 | 250–10000 | How long between two of those requests |
+
+Ledger window:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `ledger_follow_seconds` | 5 | 1–60 | How often Follow Latest looks whether the ledger moved |
+| `ledger_cursor_rest_ms` | 400 | 100–2000 | How long the time cursor rests after it is let go before the view reloads |
+| `ledger_busy_quiet_ms` | 1000 | 0–5000 | How long a request runs before the "reading" line shows |
+| `ledger_fill_budget_ms` | 1000 | 250–10000 | How long one fill may go on reading after its first window |
+| `ledger_fill_windows` | 16 | 1–64 | The most windows one fill reads |
+| `ledger_burst_min` | 3 | 2–50 | How many alike rows in a row fold into one group |
+| `ledger_burst_gap_seconds` | 120 | 1–3600 | How far apart two neighbouring rows of a group may be |
+| `ledger_page_io_seconds` | 20 | 5–60 | How long an online page waits; the page runs on the window's event loop, so the longer this is, the longer the window may hang |
+| `ledger_page_retry_ms` | 1000 | 0–10000 | How long after a page timed out it is tried again |
+| `ledger_offline_open_seconds` | 60 | 10–600 | How long opening the ledger offline may take |
+| `ledger_offline_read_seconds` | 30 | 10–300 | How long an offline page, or the port map, may take |
+| `ledger_facts_read_seconds` | 30 | 10–300 | How long replaying the facts offline may take |
+| `frame_read_seconds` | 30 | 5–120 | How long reading one frame may take (the ledger window and the small picture alike) |
+
+Handling:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `hold_to_confirm_ms` | 800 | 300–3000 | How long the buttons that act only when held (Pause All, Put All on Duty, Request Shutdown and the rest) are held |
+| `dropdown_rows` | 8 | 4–20 | The most rows a dropdown's open list shows at once |
+| `quiet_form_start` | `"23:00"` | Hours and minutes (`7:05` too, a full-width colon too) | The start the form of a quiet time to add holds as it opens |
+| `quiet_form_end` | `"07:00"` | The same | Its end |
+| `report_export_default` | `"24h"` | `"1h"`, `"24h"` or `"168h"` | Which reach the ledger window's problem report export has picked as it opens |
+| `backdrop_load_seconds` | 10 | 2–60 | How long a background picture may take to read before the gradient stays |
+| `backdrop_max_mb` | 40 | 1–200 | The largest picture file taken |
+| `backdrop_max_side_px` | 2560 | 1280–3840 | The longest side a background picture is kept at: sharpness on a large screen against memory |
+
+List limits:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `panel_tile_rows` | 3 | 1–20 | How many rows a resource tile shows before it is opened |
+| `tasks_also_most` | 2 | 0–10 | The most further sentences under a task row; more are said to be more |
+| `goals_keys_shown` | 100 | 20–1000 | The most items the Goals page's picker lists |
+| `goals_options_shown` | 100 | 20–1000 | The most options an ordered variable's list shows |
+| `goals_search_from` | 9 | 0–1000 | How many options an ordered variable has before its search field shows (0: always) |
+
 ## Launcher
 
 On the workbench the top bar has a lamp and the Runtime state from the newest status read, in plain words,
@@ -2795,7 +2942,8 @@ but that bridge, which the question then names (closing is held off while it is 
 1. **Welcome**: what will be installed and what to have ready (64-bit Windows 10 or 11, about how much disk
    space). The games are named as their packs name them: before the
    set is checked, the wizard reads only the small `applications.json` of each standard pack zip for its
-   name, and shows the folder name when that cannot be read.
+   name, and shows the folder name when that cannot be read. What `acsetup.toml` held that could not be
+   taken is said here in amber, one sentence each (see "Settings file acsetup.toml").
 2. **Usage**: what ActingCommand is set up for. **MuMu emulator** is ticked by default, as the wizard was
    before this page, and says what it needs (MuMu installed, at least the version the Runtime takes, with
    the game installed and signed in). **Android phone** can be ticked too, and says what it does today:
@@ -2831,7 +2979,7 @@ but that bridge, which the question then names (closing is held off while it is 
 5. **Games**: tick the games to install; every game of the set is listed, all ticked by default.
 6. **Emulator** (with MuMu ticked on page 2): MuMu is found read-only (as the Runtime finds it: a running MuMu, the registry's uninstall
    entries, the MuMu folders in Program Files) and `MuMuManager.exe info -v all` lists its emulators (no
-   window, within 10 seconds); no emulator is opened or closed. No emulator is ticked to begin with: the
+   window, within 10 seconds by default, `wizard_mumu_query_seconds`); no emulator is opened or closed. No emulator is ticked to begin with: the
    person ticks the ones to hand over, and Next with none ticked asks first (with Android phone ticked it
    goes on to page 7 instead, where the phones may bring instances). The page says what the
    wizard calls an instance from here on: each emulator ticked becomes one instance in ActingCommand; an
@@ -2925,7 +3073,7 @@ but that bridge, which the question then names (closing is held off while it is 
     closed formally before the failure is shown, and the list says it is stopped; a Runtime that may still
     run is listed with whether it is under the first pause, or that the pause is not confirmed and it may be
     playing, and how to stop it (open `<root>\ui\acui.exe` and hold "Request Shutdown", or run
-    `"<root>\tools\actinglab.exe" shutdown --wait 60s`); when step 14 failed
+    `"<root>\tools\actinglab.exe" shutdown --wait 60s`, the seconds of `wizard_shutdown_wait_seconds`); when step 14 failed
     after its close, the Runtime is already stopped and keeps the first pause for its next start. Then a
     watchdog it installed (`"<root>\tools\actinglab.exe" watchdog uninstall`), the
     shortcuts it created (their paths), the Tools page 7 laid (an adb they hold may still run in the
@@ -3006,8 +3154,8 @@ configuration without the applications (the same salt, state root and MuMu folde
 too); once the Runtime runs it and the pause is set, step 14 connects the applications in three parts, each
 answer checked:
 
-1. the formal close, `actinglab --json shutdown --wait 60s` (the root's own Lab; UI v0.12.73 and earlier
-   ran `actingctl request-shutdown`),
+1. the formal close, `actinglab --json shutdown --wait 60s` (the root's own Lab, the seconds
+   `wizard_shutdown_wait_seconds`'s; UI v0.12.73 and earlier ran `actingctl request-shutdown`),
    which must answer `runtime_shutdown_completed` (not `actinglab down`: its stop keeps a hold of its own
    that the console does not lift);
 2. `actinglab config replace install-wizard.config.json --sha <its SHA-256>` with no Runtime running: it
@@ -3076,6 +3224,10 @@ acsetup install --set <install set folder> --root <new install folder> --plan <p
     installs as the plan says, with the steps of page 11
 ```
 
+`acsetup --help` lists these and the keys of `acsetup.toml`, each with its default and range, from the
+table the wizard reads by; every command writes first to stderr, in both languages, what that file held
+that could not be taken (see "Settings file acsetup.toml").
+
 Exit codes: 0 done, 1 failed (stderr says which step and why, and lists how to undo what the install did,
 as the failure page does), 2 usage. The plan file holds what the
 window gathers on pages 1 to 10, the usage and the phones aside (`actingcommand.install-wizard-plan.v1`): `language` (`zh` or `en`), `games`
@@ -3128,6 +3280,64 @@ turns on Slint's `raw-window-handle-06` feature to reach the native window, and 
 `Win32_UI_WindowsAndMessaging`: the subclass and hit test, the DWM attributes, the glass's window, Composition
 and its Direct2D interop), `windows-core` (which the `#[implement]` macro names) and `windows-numerics`
 (Composition's vectors), all at the versions Slint already locks.
+
+### Settings file acsetup.toml
+
+The owner's rule of 01-02 holds for the wizard too: how long it waits for each program it runs can be
+changed in a file. The file is `acsetup.toml` beside `acsetup.exe`; it is optional, the wizard only reads
+it, once as it starts (the window and every command alike), and never writes it; a change takes effect
+when the wizard is started again. Without it every wait is the one the wizard has always used, so nothing
+acts otherwise. It is written as the console's tuning keys are (see "Tuning keys"): one `key = value` a
+line, flat keys with the unit in the name (`_seconds`, `_minutes`, `_ms`), no `[group]` headers, a `#`
+comment on a line of its own (a comment after a value is part of the value), one pair of quotes round a
+value stripped; a whole number in range is taken, read by the console's own reader (`acui-model`
+`src/tuning/reader.rs`, which the wizard takes by its path, not as a dependency); of a key given more than
+once the last line counts, and a last line not taken leaves the default.
+
+What the file holds that cannot be taken keeps the default (or, for `wizard_shutdown_minutes`, what it
+follows) and is said, in both languages, with the file, the line, the key, the value, why, and what the
+run uses: in amber on the window's first page, on stderr before any command's output, and in the install
+log `install-wizard.log`. That is a value not a whole number in range, a key the wizard has none of, a line
+that is no `key = value` (a `[group]` header too), and a file there that cannot be read (every wait then
+keeps its default). Nothing is moved into range. The install log also says which file was read and the
+waits it changed, or that there is none.
+
+`wizard_shutdown_minutes`, the close's whole time, leaves a minute beyond `wizard_shutdown_wait_seconds`
+to connect and answer in, in whole minutes rounded up: not written, it is its default or that, whichever
+is more; written shorter, it is refused and follows the wait. The failure page's and the command line's
+`shutdown --wait` command says `wizard_shutdown_wait_seconds`.
+
+Each is a whole number in the unit its name ends with. A program that only reads is ended at its time;
+one that changes the root is never ended: past its time the install stops and says the program may still
+run and was not ended. The Runtime's own programs:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `wizard_shutdown_wait_seconds` | 60 | 10–600 | How long the Lab's `shutdown --wait` waits for the Runtime to close (the close before the applications are connected, the close after a failure, and the command the failure page names); the Lab sets no most |
+| `wizard_check_config_minutes` | 15 | 5–120 | How long each `check-config` of a candidate configuration may take |
+| `wizard_pack_check_minutes` | 5 | 1–60 | How long `standard-pack check` of a game may take |
+| `wizard_adopt_minutes` | 15 | 5–120 | How long `adopt` is waited for |
+| `wizard_up_minutes` | 25 | 20–120 | How long each `up` is waited for; the Runtime's own start waits up to 120 s for memory and 900 s for readiness |
+| `wizard_pause_minutes` | 10 | 2–60 | How long the first start's pause is waited for |
+| `wizard_config_replace_minutes` | 20 | 15–120 | How long `config replace` is waited for |
+| `wizard_shutdown_minutes` | 3 (at least `wizard_shutdown_wait_seconds` and a minute) | 2–30, and a minute beyond `wizard_shutdown_wait_seconds` | How long the close is waited for in all |
+| `wizard_status_minutes` | 3 | 1–30 | How long the last `status` may take |
+| `wizard_watchdog_minutes` | 5 | 1–60 | How long `watchdog install` is waited for |
+
+The Lab's other rows, MuMu and the window:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `wizard_lab_help_seconds` | 60 | 15–600 | How long each `help` the pages and the checks ask the set's Lab may take (the phones, the Lab's entries, the external programs, the standby list) |
+| `wizard_phones_list_seconds` | 180 | 60–900 | How long listing the phones may take (it may start the adb server first) |
+| `wizard_phones_bind_seconds` | 180 | 60–900 | How long a phone's bind is waited for (never ended) |
+| `wizard_runner_place_minutes` | 10 | 2–120 | How long placing an external program's host is waited for (never ended) |
+| `wizard_runner_inspect_seconds` | 120 | 30–1800 | How long a look at an external program's folder may take (page 8 and the install) |
+| `wizard_runner_plan_minutes` | 5 | 1–60 | How long the plan of attaching it may take |
+| `wizard_runner_add_minutes` | 5 | 1–60 | How long attaching it is waited for (never ended) |
+| `wizard_standby_check_seconds` | 180 | 60–900 | How long reading a game's standby packages may take (page 8) |
+| `wizard_mumu_query_seconds` | 10 | 3–120 | How long each of the two `MuMuManager.exe` queries may take (page 6, the checks and `acsetup discover`; by default the Runtime's own bound) |
+| `wizard_folder_check_pause_ms` | 300 | 100–2000 | How long typing in the install folder's box must pause before the folder is checked (page 4) |
 
 ## MCP for agents
 
@@ -3202,8 +3412,8 @@ and then runs just the crates that hold unit tests of pure functions, now
 `cargo test --locked -p acui-model -p acui-source -p acui-wizard` (`acui-wizard` is the setup wizard, with
 tests of the pure functions that only compute: the install set, the folder rules, the layout mapping, the
 configuration, the name rules, the console's interface edges, the variables a child does not inherit,
-what the Runtime's answers say, which emulators another installation binds and what a failure left to
-undo); the UI and the workspace as a whole are not tested. The
+what the Runtime's answers say, which emulators another installation binds, what a failure left to
+undo and how its settings file `acsetup.toml` is read); the UI and the workspace as a whole are not tested. The
 launcher is in
 `crates/acui-app/src/launcher.rs`, where the paths come from in `install.rs`, the technical log and the
 startup-failure window in `report.rs`, and the client operations — probe, request shutdown, recording
@@ -3223,7 +3433,8 @@ Three more crates sit outside these four layers. `acui-glass` is the native half
 used by `acui-app` through a safe face that knows nothing of Slint: all the console's Win32 and WinRT window
 code and its unsafe code for them are there, and off Windows it only says it cannot. `acui-wizard` (binary
 `acsetup`) is the 0.12 setup wizard: a back-end library with the window and the command line that share
-it; it depends on none of the four layers (its dependencies are under "Setup wizard acsetup").
+it; it depends on none of the four layers (its dependencies are under "Setup wizard acsetup"), and takes
+`acui-model`'s whole-number reader (`src/tuning/reader.rs`) by that file's path for its `acsetup.toml`.
 `acui-host` holds what the wizard and the console share about this machine.
 
 ## Icon

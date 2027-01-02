@@ -59,12 +59,12 @@
 //! exited 0 too.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::child::{outcome_of, OnTimeout, Spec};
 use crate::text::Said;
+use crate::tuning;
 use crate::winpath::strip_verbatim;
 
 /// The Lab itself and a program's answer are shared with the console (`acui_host::lab`); the
@@ -75,9 +75,13 @@ pub use acui_host::lab::{
 use acui_host::lab::{answer, words};
 
 pub const ACTINGD_EXE: &str = "actingcommand-actingd.exe";
-/// `shutdown --wait`'s seconds: as long as the old `actingctl restart` waited for its close
-/// (Runtime `crates/lab-rescue/src/runtime_start.rs` `SHUTDOWN_WAIT`).
-pub const SHUTDOWN_WAIT_SECONDS: u64 = 60;
+/// `shutdown --wait`'s word for `seconds` (`wizard_shutdown_wait_seconds`, by default 60, as long
+/// as the old `actingctl restart` waited for its close, Runtime `crates/lab-rescue/src/
+/// runtime_start.rs` `SHUTDOWN_WAIT`): a whole number with `s`, as the Lab reads a duration
+/// (`crates/lab-ops/src/core_ops.rs` `parse_duration`, which sets no most).
+pub fn shutdown_wait_word(seconds: u64) -> String {
+    format!("{seconds}s")
+}
 /// What `shutdown --wait` answers once the Runtime closed and its process exited.
 pub const SHUTDOWN_COMPLETED: &str = "runtime_shutdown_completed";
 pub const CHECK_CONFIG_SCHEMA: &str = "actingcommand.actingd.check-config.v2";
@@ -89,22 +93,14 @@ pub const CHECK_CONFIG_SCHEMA: &str = "actingcommand.actingd.check-config.v2";
 /// (`crates/acui-app/src/ledger/resume.rs` `lifter`).
 pub const FIRST_START_REASON: &str = "first-start";
 
-/// Time limits: the checks only read and may be ended; the others change the root and are never
-/// ended. `up` waits for readiness up to `install.start.ready_timeout_ms` (900 s by default) after
-/// a memory wait of up to `install.start.memory_wait_ms` (120 s) (`distribution/windows/
-/// actingd.defaults.json`).
-pub const CHECK_CONFIG_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-pub const PACK_CHECK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-pub const ADOPT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-pub const UP_TIMEOUT: Duration = Duration::from_secs(25 * 60);
-pub const PAUSE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// With no Runtime running: the live build's check-config of the file (as long as the wizard's
-/// own) and the swap.
-pub const CONFIG_REPLACE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-/// The close: its wait ([`SHUTDOWN_WAIT_SECONDS`]) and room to connect and answer.
-pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3 * 60);
-pub const STATUS_TIMEOUT: Duration = Duration::from_secs(3 * 60);
-pub const WATCHDOG_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+// Time limits, each `acsetup.toml`'s (`tuning`): the checks only read and may be ended; the others
+// change the root and are never ended. `up` waits for readiness up to
+// `install.start.ready_timeout_ms` (900 s by default) after a memory wait of up to
+// `install.start.memory_wait_ms` (120 s) (`distribution/windows/actingd.defaults.json`), which
+// `wizard_up_minutes`' least of 20 leaves room for. `config replace`, with no Runtime running, is
+// the live build's check-config of the file (as long as the wizard's own) and the swap. The close
+// in all (`wizard_shutdown_minutes`) is its wait and a minute to connect and answer.
+
 /// What an instance does now that is a task run (`activity.kind`, Runtime
 /// `contracts/runtime-interface.md`, "What an instance does now"): a policy run, a client's run
 /// and the host's own. A reconnect, a self-check, an emulator control and a recovery ladder are
@@ -119,8 +115,15 @@ pub fn actingd(root: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct CheckConfig {
     pub answer: Answer,
-    /// Exit 0 and a v2 line: `check_config_passed` (a note does not fail it).
+    /// Exit 0 and a v2 line: `check_config_passed` (a note does not fail it), and no phone's
+    /// instance left unbound ([`CheckConfig::unbound`]).
     pub passed: bool,
+    /// The aliases of the phones' instances the check notes unbound, in its order: since Runtime
+    /// 0.12.205 a handset without a binding passes check-config with the note
+    /// `device_binding_missing` (`{alias}`) among the outcome's causes, where it failed before
+    /// (Runtime PR #2537, `contracts/device-binding.md`, "A handset has no binding"). The wizard
+    /// installs no phone's instance unbound, so any one of them fails the check for it.
+    pub unbound: Vec<String>,
     /// `report.mumu_root.path`: the configured root, else the one the Runtime's own resolution
     /// found (`check_config.rs` `mumu_root_report`); without the verbatim prefix.
     pub mumu_root: Option<String>,
@@ -138,9 +141,10 @@ pub fn check_config(root: &Path, config: &Path) -> Result<CheckConfig, Said> {
         .arg("--install-root")
         .arg(root.as_os_str())
         .cwd(root);
-    let answer = answer(&spec, CHECK_CONFIG_TIMEOUT, OnTimeout::End)?;
+    let answer = answer(&spec, tuning::get().check_config(), OnTimeout::End)?;
     let schema = answer.member("schema_version").and_then(Value::as_str);
-    let passed = answer.ok() && schema == Some(CHECK_CONFIG_SCHEMA);
+    let unbound = answer.line.as_ref().map(unbound_handsets).unwrap_or_default();
+    let passed = answer.ok() && schema == Some(CHECK_CONFIG_SCHEMA) && unbound.is_empty();
     let mumu_root = answer
         .member("report")
         .and_then(|report| report["mumu_root"]["path"].as_str())
@@ -148,8 +152,31 @@ pub fn check_config(root: &Path, config: &Path) -> Result<CheckConfig, Said> {
     Ok(CheckConfig {
         answer,
         passed,
+        unbound,
         mumu_root,
     })
+}
+
+/// The note a check-config answer gives a phone's instance without a binding.
+pub const HANDSET_UNBOUND: &str = "device_binding_missing";
+
+/// The `alias` of every [`HANDSET_UNBOUND`] among the causes of `line`'s outcome, at any depth,
+/// in their order, each once; a cause without a text alias is named `?`, so that it still fails.
+pub fn unbound_handsets(line: &Value) -> Vec<String> {
+    fn walk(outcome: &Value, found: &mut Vec<String>) {
+        for cause in outcome["causes"].as_array().into_iter().flatten() {
+            if cause["code"].as_str() == Some(HANDSET_UNBOUND) {
+                let alias = cause["values"]["alias"].as_str().unwrap_or("?").to_owned();
+                if !found.contains(&alias) {
+                    found.push(alias);
+                }
+            }
+            walk(cause, found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(&line["outcome"], &mut found);
+    found
 }
 
 /// `actinglab --json standard-pack check --root <game root>`: the checks `package bundle` runs on
@@ -157,7 +184,7 @@ pub fn check_config(root: &Path, config: &Path) -> Result<CheckConfig, Said> {
 pub fn standard_pack_check(root: &Path, game_root: &Path) -> Result<Answer, Said> {
     let mut list = words(&["standard-pack", "check", "--root"]);
     list.push(game_root.as_os_str().to_os_string());
-    lab(root, &list, PACK_CHECK_TIMEOUT, OnTimeout::End)
+    lab(root, &list, tuning::get().pack_check(), OnTimeout::End)
 }
 
 /// `actinglab --json adopt`: the installer takes the root (both manifests, every file's
@@ -166,27 +193,29 @@ pub fn standard_pack_check(root: &Path, game_root: &Path) -> Result<Answer, Said
 /// two MCP programs are not checked and not kept, and `install\state.json` records
 /// `"without": ["mcp"]`.
 pub fn adopt(root: &Path, lab_entries: bool) -> Result<Answer, Said> {
-    lab(root, &words(crate::lab_entry::adopt_words(lab_entries)), ADOPT_TIMEOUT, OnTimeout::Leave)
+    lab(root, &words(crate::lab_entry::adopt_words(lab_entries)), tuning::get().adopt(), OnTimeout::Leave)
 }
 
 /// `actinglab --json up`: the installer's start of the root, ready or refused.
 pub fn up(root: &Path) -> Result<Answer, Said> {
-    lab(root, &words(&["up"]), UP_TIMEOUT, OnTimeout::Leave)
+    lab(root, &words(&["up"]), tuning::get().up(), OnTimeout::Leave)
 }
 
 /// `actinglab --json pause --reason <reason>`: one global scheduling pause.
 pub fn pause_all(root: &Path, reason: &str) -> Result<Answer, Said> {
-    lab(root, &words(&["pause", "--reason", reason]), PAUSE_TIMEOUT, OnTimeout::Leave)
+    lab(root, &words(&["pause", "--reason", reason]), tuning::get().pause(), OnTimeout::Leave)
 }
 
-/// `actinglab --json shutdown --wait 60s`: the root's Runtime asked to close in order, and the
+/// `actinglab --json shutdown --wait 60s` (the seconds `wizard_shutdown_wait_seconds`'s,
+/// [`shutdown_wait_word`]): the root's Runtime asked to close in order, and the
 /// wait for its owner to close and its process to exit, answered with the receipt and, once seen,
 /// `shutdown` `{state: "completed", …}` under `runtime_shutdown_completed`, as
 /// `actingctl request-shutdown --wait` answered (#524 509y; Runtime `crates/lab-ops/src/core_ops.rs`
 /// `shutdown_line`, 236-260 at 5a14adc3). The Lab acts on its own root with no `--root`.
 pub fn request_shutdown(root: &Path) -> Result<Answer, Said> {
-    let wait = format!("{SHUTDOWN_WAIT_SECONDS}s");
-    lab(root, &words(&["shutdown", "--wait", &wait]), SHUTDOWN_TIMEOUT, OnTimeout::Leave)
+    let tuned = tuning::get();
+    let wait = shutdown_wait_word(tuned.shutdown_wait_seconds());
+    lab(root, &words(&["shutdown", "--wait", &wait]), tuned.shutdown(), OnTimeout::Leave)
 }
 
 /// `actinglab --json config replace <file> --sha <sha256>`: the root's configuration replaced by
@@ -195,18 +224,18 @@ pub fn config_replace(root: &Path, file: &Path, sha256: &str) -> Result<Answer, 
     let mut list = words(&["config", "replace"]);
     list.push(file.as_os_str().to_os_string());
     list.extend(words(&["--sha", sha256]));
-    lab(root, &list, CONFIG_REPLACE_TIMEOUT, OnTimeout::Leave)
+    lab(root, &list, tuning::get().config_replace(), OnTimeout::Leave)
 }
 
 /// `actinglab --json status`: the overview, whose `daemon.online` says whether the Runtime
 /// answers.
 pub fn status(root: &Path) -> Result<Answer, Said> {
-    lab(root, &words(&["status"]), STATUS_TIMEOUT, OnTimeout::End)
+    lab(root, &words(&["status"]), tuning::get().status(), OnTimeout::End)
 }
 
 /// `actinglab --json watchdog install`: the root's watchdog task.
 pub fn watchdog_install(root: &Path) -> Result<Answer, Said> {
-    lab(root, &words(&["watchdog", "install"]), WATCHDOG_TIMEOUT, OnTimeout::Leave)
+    lab(root, &words(&["watchdog", "install"]), tuning::get().watchdog(), OnTimeout::Leave)
 }
 
 /// The Runtime's process in `up`'s result line. On a single-location root `up` is the
@@ -420,6 +449,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_phone_left_unbound_is_named_from_the_checks_notes_at_any_depth() {
+        // Runtime PR #2537 (0.12.205): a handset without a binding passes with a note naming it.
+        let noted = json!({
+            "schema_version": CHECK_CONFIG_SCHEMA,
+            "outcome": {"code": "check_config_passed", "category": "success", "causes": [
+                {"code": "fact_reader_missing", "category": "warning", "relation": "related"},
+                {"code": HANDSET_UNBOUND, "category": "info", "relation": "note", "values": {"alias": "neutral.handset"}},
+                {"code": "install_caveat_noted", "category": "warning", "relation": "related", "causes": [
+                    {"code": HANDSET_UNBOUND, "relation": "note", "values": {"alias": "neutral.b"}},
+                    {"code": HANDSET_UNBOUND, "relation": "note", "values": {"alias": "neutral.handset"}}
+                ]}
+            ]}
+        });
+        assert_eq!(unbound_handsets(&noted), ["neutral.handset", "neutral.b"]);
+        let nameless = json!({"outcome": {"causes": [{"code": HANDSET_UNBOUND, "values": {}}]}});
+        assert_eq!(unbound_handsets(&nameless), ["?"], "a note without an alias still fails");
+        let clean = json!({"outcome": {"code": "check_config_passed", "causes": [{"code": "fact_reader_missing"}]}});
+        assert!(unbound_handsets(&clean).is_empty());
+        assert!(unbound_handsets(&json!({"outcome": "check_config_passed"})).is_empty());
+    }
+
+    #[test]
     fn up_names_its_process_in_the_outcome_or_in_the_ready_start() {
         assert_eq!(started_pid(&json!({"outcome": {"code": "install_command_done", "values": {"pid": 41}}})), Some(41));
         assert_eq!(started_pid(&json!({"start": {"ready": {"pid": 42}}, "outcome": {"code": "x"}})), Some(42));
@@ -441,6 +492,13 @@ mod tests {
             "shutdown": {"state": "completed", "closed_at_unix_ms": 1763035920000u64, "elapsed_ms": 1800},
             "outcome": {"schema_version": "actingcommand.outcome.v1", "code": "runtime_shutdown_completed", "category": "success"}
         })
+    }
+
+    #[test]
+    fn the_close_waits_the_seconds_of_the_settings_file_as_the_lab_reads_them() {
+        assert_eq!(shutdown_wait_word(crate::tuning::DEFAULT.shutdown_wait_seconds()), "60s");
+        assert_eq!(shutdown_wait_word(90), "90s");
+        assert_eq!(shutdown_wait_word(600), "600s");
     }
 
     #[test]

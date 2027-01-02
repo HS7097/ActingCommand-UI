@@ -18,6 +18,8 @@ pub mod agent_harness;
 pub mod developer;
 /// A pointer gesture on the image of a device window, in surface pixels.
 pub mod window_gesture;
+/// The live video frame a device window has drawn, and a press on it in that frame's pixels.
+pub mod shown_frame;
 /// A device row's "resume the whole instance" (#524 509x): its members one after another, and the
 /// lines of those it did not resume, with no words of its own.
 pub mod device_resume;
@@ -28,6 +30,9 @@ mod overlay;
 /// with no words.
 pub mod scheme;
 mod tabs;
+/// The numbers a person feels that the settings file may change (the owner's rule of 01-02): their
+/// keys, the one reader of them, and the values this run took, with no words.
+pub mod tuning;
 
 pub use effect_points::{drawn_boxes, drawn_input, DrawnBox, DrawnInput, InEffect, RunMaps};
 pub use frame_group::frame_group;
@@ -59,14 +64,17 @@ pub const MAX_WIDTH: u64 = WINDOW * 16;
 const ROUTINE_PERFORMANCE: [&str; 2] = ["perf.pressure_ended", "perf.monitor_recovered"];
 /// Rows one fill aims to add, and the most windows it ever reads to get them;
 /// the console also stops a fill at a time budget, since every query is served
-/// on the Runtime's ledger writer.
+/// on the Runtime's ledger writer. The windows are `ledger_fill_windows` of the
+/// settings file (`tuning`); this is its default.
 pub const FILL_ROWS: usize = MAX_RUNTIME_EVENT_QUERY_EVENTS as usize;
-pub const FILL_WINDOWS: usize = 16;
+pub const FILL_WINDOWS: usize = tuning::DEFAULT.ledger_fill_windows();
 /// The fewest alike rows in a row that fold into one burst (#524, Workflow #509
-/// section 3.6): two stay as they are.
-pub const BURST_MIN: usize = 3;
-/// How far apart in time two neighbouring rows of a burst may be, at most.
-pub const BURST_GAP_MS: u64 = 120_000;
+/// section 3.6): two stay as they are. `ledger_burst_min` of the settings file
+/// (`tuning`); this is its default.
+pub const BURST_MIN: usize = tuning::DEFAULT.ledger_burst_min();
+/// How far apart in time two neighbouring rows of a burst may be, at most:
+/// `ledger_burst_gap_seconds` of the settings file (`tuning`); this is its default.
+pub const BURST_GAP_MS: u64 = tuning::DEFAULT.ledger_burst_gap_ms();
 use std::collections::BTreeSet;
 use std::ops::Range;
 use serde::de::DeserializeOwned;
@@ -298,23 +306,24 @@ fn likeness(event: &ProjectedEvent) -> Likeness<'_> {
 
 /// The runs of `rows` that fold, as index ranges: each run of at least
 /// [`BURST_MIN`] consecutive rows that are alike, each at most
-/// [`BURST_GAP_MS`] from the row before it. A row given as `None` never folds
-/// and ends a run.
+/// [`BURST_GAP_MS`] from the row before it, or what the settings file says of
+/// them (`tuning`). A row given as `None` never folds and ends a run.
 fn burst_runs<K: PartialEq>(rows: &[Option<(K, u64)>]) -> Vec<Range<usize>> {
+    let (burst_min, burst_gap_ms) = (tuning::get().ledger_burst_min(), tuning::get().ledger_burst_gap_ms());
     let mut runs = Vec::new();
     let mut start = 0;
     for end in 1..=rows.len() {
         let joins = end < rows.len()
             && match (&rows[end - 1], &rows[end]) {
                 (Some((before, before_ms)), Some((this, this_ms))) => {
-                    before == this && before_ms.abs_diff(*this_ms) <= BURST_GAP_MS
+                    before == this && before_ms.abs_diff(*this_ms) <= burst_gap_ms
                 }
                 _ => false,
             };
         if joins {
             continue;
         }
-        if end - start >= BURST_MIN && rows[start].is_some() {
+        if end - start >= burst_min && rows[start].is_some() {
             runs.push(start..end);
         }
         start = end;

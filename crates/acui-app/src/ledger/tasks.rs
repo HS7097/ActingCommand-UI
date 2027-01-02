@@ -23,7 +23,6 @@
 
 use std::iter;
 use std::path::Path;
-use std::time::Duration;
 
 use acui_source::workbench::{ReadLane, TasksRead};
 use acui_source::{runtime_client_revision, ClientFailure, POLICY_TASK_PREFIX_REVISION};
@@ -37,8 +36,8 @@ use crate::ui::{self, Ui};
 use crate::workbench::paint::row_task_name;
 use crate::{launcher, report, LedgerWindow};
 
-/// The read's io timeout: that of the workbench's slow lane, which reads the same list.
-const TASKS_IO: Duration = Duration::from_secs(20);
+// The read's io timeout is that of the workbench's slow lane, which reads the same list:
+// `io_slow_seconds` of the settings file (`acui_model::tuning`).
 
 /// What the box holds for the instance picked online, and what its items pick as painted.
 #[derive(Default)]
@@ -145,7 +144,7 @@ fn found(root: &Path, alias: &str) -> Found {
     match runtime_client_revision() {
         Err(why) => Found::Undeclared(why),
         Ok(revision) if revision < POLICY_TASK_PREFIX_REVISION => Found::TooOld(revision),
-        Ok(_) => match ReadLane::new(root, TASKS_IO).read_tasks(alias) {
+        Ok(_) => match ReadLane::new(root, acui_model::tuning::get().io_slow()).read_tasks(alias) {
             Ok(read) => listed(&read),
             Err(failure) => Found::Failed(failure),
         },

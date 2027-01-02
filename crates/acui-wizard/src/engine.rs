@@ -28,8 +28,9 @@
 //! same folder when the entries are chosen.
 //!
 //! A phone's instance is bound to its phone in step 7, between the configuration's candidate
-//! (step 6) and its check (step 8), which refuses a phone without a binding
-//! (`device_binding_missing`): the root's own Lab binds each by the device key the phone page
+//! (step 6) and its check (step 8), which fails a phone left without a binding
+//! (`device_binding_missing`: a refusal of a Runtime before 0.12.205, a note of one from it, which
+//! [`runtime::CheckConfig::unbound`] reads): the root's own Lab binds each by the device key the phone page
 //! listed it with, under the same run's key salt ([`Request::key_salt`]), against the candidate
 //! (`devices`). The bind writes in the state root `<root>\state`, which step 1 created empty: its
 //! `private` folder and in it `device-bindings.json`, the one file that holds the phones'
@@ -118,6 +119,7 @@ use crate::set::{
     verify_set, PlacedFile, VerifiedBundle, VerifiedProgram, VerifiedSet, DIRECTML_LIBRARY, LICENSES_DIR, VISION_LICENSES_DIR,
 };
 use crate::text::{Lang, Said};
+use crate::tuning;
 use crate::winpath::{last_segment, strip_verbatim};
 
 /// The steps that write, in their order.
@@ -274,7 +276,8 @@ pub struct Left {
 
 /// What a person does about what a failed install left, in order, each with the command or the
 /// button that does it: stop the Runtime it started (the console's "Request Shutdown", or the
-/// root's Lab's `shutdown --wait 60s`), or, when the wizard closed it itself, that there is none
+/// root's Lab's `shutdown --wait 60s`, the seconds the wizard's own close waits,
+/// `wizard_shutdown_wait_seconds`), or, when the wizard closed it itself, that there is none
 /// to stop; remove the watchdog task it registered (the root's Lab's `watchdog uninstall`), delete
 /// the shortcuts it created; where the Tools it laid before the install stay, with what keeps their
 /// folder from being deleted (the adb server the phone page's adb may have left running); what
@@ -294,10 +297,12 @@ pub fn cleanup(root: &Path, left: &Left, lab_entries: bool) -> Vec<Said> {
     let actinglab = format!("\"{root}\\tools\\actinglab.exe\"");
     let mut steps = Vec::new();
     if left.running {
+        // The wait the wizard's own close takes (`wizard_shutdown_wait_seconds`).
+        let wait = runtime::shutdown_wait_word(tuning::get().shutdown_wait_seconds());
         let (zh, en) = if lab_entries {
             (
-                format!("打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actinglab} shutdown --wait 60s"),
-                format!("open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actinglab} shutdown --wait 60s"),
+                format!("打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actinglab} shutdown --wait {wait}"),
+                format!("open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actinglab} shutdown --wait {wait}"),
             )
         } else {
             (
@@ -1052,6 +1057,14 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
             }
         }
     }
+    // The wizard's settings file: which one was read and the waits it changed, or that there is
+    // none, and whatever of it could not be taken (`tuning`); the log only, as the window's first
+    // page and the command line have said it.
+    for line in tuning::log_lines() {
+        if let Err(reason) = run.note(&line) {
+            return Err(run.fail(None, reason));
+        }
+    }
     let checked = match check(request, &mut run) {
         Ok(checked) => checked,
         Err(reason) => return Err(run.fail(None, reason)),
@@ -1286,7 +1299,7 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
         run.plain(Said::new("正在核对模拟器……", "Checking the emulators…"));
         let mut lines = Vec::new();
         let given = plan.mumu_root.as_deref().map(Path::new);
-        let discovery = mumu::discover(given, &mut |said: Said| lines.push(said));
+        let discovery = mumu::discover(given, tuning::get().mumu_query(), &mut |said: Said| lines.push(said));
         let scanned = occupancy::scan(&mut |said: Said| lines.push(said));
         for line in lines {
             run.say(line)?;
@@ -2097,7 +2110,7 @@ fn attach_runners(run: &mut Run<'_>, set: &VerifiedSet, wanted: &[Wanted], candi
     let checked = runtime::check_config(&root, &path)?;
     run.answered(Said::new("check-config 答复（接上外部程序以后）", "check-config answered (with the external programs)"), &checked.answer)?;
     if !checked.passed {
-        return Err(Said::new("Runtime 不接受接上外部程序以后的配置", "the Runtime refuses the configuration with the external programs").with(checked.answer.reason()));
+        return Err(check_refused(&checked, Said::new("Runtime 不接受接上外部程序以后的配置", "the Runtime refuses the configuration with the external programs")));
     }
     let text = fs::read_to_string(&path).map_err(|error| io_said("读不回配置候选", "the candidate cannot be read back", &path, error))?;
     let document: Value =
@@ -2160,12 +2173,28 @@ fn write_new(path: &Path, text: &str) -> Result<(), Said> {
 /// none was given, then put in place. With `full` (instances and the first-start pause), the
 /// checked candidate is kept there instead, and the same configuration without its instances is
 /// checked and put in place for the first start.
+/// What a check-config that did not pass tells a person: `what`, and the Runtime's answer; a
+/// phone's instance it notes unbound is named first ([`runtime::CheckConfig::unbound`]), since the
+/// wizard installs none unbound and a Runtime from 0.12.205 passes such a candidate with a note.
+fn check_refused(checked: &runtime::CheckConfig, what: Said) -> Said {
+    if checked.unbound.is_empty() {
+        return what.with(checked.answer.reason());
+    }
+    let aliases = checked.unbound.join("、");
+    let english = checked.unbound.join(", ");
+    Said::new(
+        format!("这些手机应用没有绑定到手机：{aliases}。向导不装没绑定的手机应用：回到「手机」页给它们选好手机，或者不装这几个应用"),
+        format!("these phone applications are bound to no phone: {english}. The wizard installs no phone application unbound: choose their phones on the Phones page again, or leave them out"),
+    )
+    .with(checked.answer.reason())
+}
+
 fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool, full: Option<&Path>) -> Result<Said, Said> {
     let root = run.root.clone();
     let mut checked = runtime::check_config(&root, part)?;
     run.answered(Said::new("check-config 答复", "check-config answered"), &checked.answer)?;
     if !checked.passed {
-        return Err(Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration").with(checked.answer.reason()));
+        return Err(check_refused(&checked, Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration")));
     }
     let mut mumu = None;
     if !pinned {
@@ -2180,7 +2209,7 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
             checked = runtime::check_config(&root, part)?;
             run.answered(Said::new("check-config 答复", "check-config answered"), &checked.answer)?;
             if !checked.passed {
-                return Err(Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration").with(checked.answer.reason()));
+                return Err(check_refused(&checked, Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration")));
             }
             mumu = Some(found);
         }
@@ -2214,7 +2243,7 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
                 &first.answer,
             )?;
             if !first.passed {
-                return Err(Said::new("Runtime 不接受首次启动用的配置", "the Runtime refuses the first start's configuration").with(first.answer.reason()));
+                return Err(check_refused(&first, Said::new("Runtime 不接受首次启动用的配置", "the Runtime refuses the first start's configuration")));
             }
             fs::rename(part, config_path)
                 .map_err(|error| io_said("配置改不了名", "the configuration cannot be renamed into place", config_path, error))?;

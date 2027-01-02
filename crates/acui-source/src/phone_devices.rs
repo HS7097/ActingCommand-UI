@@ -213,7 +213,7 @@ fn read_config(
     state_root: &Path, expected: &ScanSource,
 ) -> Result<(String, Vec<Target>, RuntimeClient), Said> {
     let config = RuntimeClientConfig::new(state_root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
-        .with_io_timeout(Duration::from_secs(10));
+        .with_io_timeout(acui_model::tuning::get().io_phone());
     let client = crate::runtime_connection(config).map_err(ipc_error)?;
     let owner = RuntimeFacts::of(client.runtime_info());
     if expected.owner != owner {

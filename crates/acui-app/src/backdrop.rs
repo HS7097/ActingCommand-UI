@@ -14,18 +14,22 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use acui_model::scheme::{fit_within, PICTURE_MAX_SIDE};
+use acui_model::scheme::fit_within;
 use image::imageops::FilterType;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 use crate::launcher::spawn_worker;
 use crate::strings::{fill, Labels};
 
-/// The largest file read: a photo straight from a camera fits.
-pub const MAX_FILE_BYTES: u64 = 40 * 1024 * 1024;
+// By the settings file (`acui_model::tuning`): the largest file read, `backdrop_max_mb`, 40 MiB, so
+// that a photo straight from a camera fits; how long a read may take before the gradient stays and
+// the read's answer is let go, `backdrop_load_seconds`, 10 s; and the longest side the picture is
+// kept at, `backdrop_max_side_px`, 2560 px (`acui_model::scheme::PICTURE_MAX_SIDE`).
 
 /// How long a read may take before the gradient stays and the read's answer is let go.
-pub const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+pub fn load_timeout() -> Duration {
+    acui_model::tuning::get().backdrop_load()
+}
 
 /// The thread that reads it, and what its lines in the technical log are under.
 pub const THREAD: &str = "acui-backdrop";
@@ -35,11 +39,11 @@ pub const THREAD: &str = "acui-backdrop";
 pub enum Trouble {
     /// The file could not be read: the system's words.
     Unreadable(String),
-    /// Over [`MAX_FILE_BYTES`]: its size in MB.
+    /// Over `backdrop_max_mb`: its size in MB.
     TooLarge(u64),
     /// Not a picture the console decodes: the decoder's words.
     NotAPicture(String),
-    /// No answer within [`LOAD_TIMEOUT`].
+    /// No answer within `backdrop_load_seconds` ([`load_timeout`]).
     TooSlow,
     /// The system's dialog could not be shown: its words.
     Dialog(String),
@@ -54,10 +58,10 @@ impl Trouble {
             Self::Unreadable(error) => fill(labels.backdrop_unreadable, &[error]),
             Self::TooLarge(megabytes) => fill(
                 labels.backdrop_too_large,
-                &[&megabytes.to_string(), &(MAX_FILE_BYTES / 1024 / 1024).to_string()],
+                &[&megabytes.to_string(), &acui_model::tuning::get().backdrop_max_mb().to_string()],
             ),
             Self::NotAPicture(error) => fill(labels.backdrop_not_a_picture, &[error]),
-            Self::TooSlow => fill(labels.backdrop_too_slow, &[&LOAD_TIMEOUT.as_secs().to_string()]),
+            Self::TooSlow => fill(labels.backdrop_too_slow, &[&load_timeout().as_secs().to_string()]),
             Self::Dialog(error) => fill(labels.backdrop_dialog_failed, &[error]),
             Self::NoThread(error) => fill(labels.backdrop_no_thread, &[error]),
         };
@@ -71,7 +75,7 @@ impl fmt::Display for Trouble {
             Self::Unreadable(error) => write!(f, "the file could not be read: {error}"),
             Self::TooLarge(megabytes) => write!(f, "the file is {megabytes} MB, over the limit"),
             Self::NotAPicture(error) => write!(f, "the file is not a picture read here: {error}"),
-            Self::TooSlow => write!(f, "no answer within {} s", LOAD_TIMEOUT.as_secs()),
+            Self::TooSlow => write!(f, "no answer within {} s", load_timeout().as_secs()),
             Self::Dialog(error) => write!(f, "the file dialog could not be shown: {error}"),
             Self::NoThread(error) => write!(f, "the thread that reads it did not start: {error}"),
         }
@@ -91,7 +95,7 @@ pub fn load(
 /// The picture at `path`, decoded and scaled down.
 fn read(path: &Path) -> Result<SharedPixelBuffer<Rgba8Pixel>, Trouble> {
     let bytes = std::fs::metadata(path).map_err(|error| Trouble::Unreadable(error.to_string()))?.len();
-    if bytes > MAX_FILE_BYTES {
+    if bytes > acui_model::tuning::get().backdrop_max_bytes() {
         return Err(Trouble::TooLarge(bytes.div_ceil(1024 * 1024)));
     }
     let data = std::fs::read(path).map_err(|error| Trouble::Unreadable(error.to_string()))?;
@@ -105,7 +109,8 @@ fn read(path: &Path) -> Result<SharedPixelBuffer<Rgba8Pixel>, Trouble> {
     limits.max_alloc = Some(1024 * 1024 * 1024);
     reader.limits(limits);
     let decoded = reader.decode().map_err(|error| Trouble::NotAPicture(error.to_string()))?;
-    let (width, height) = fit_within(decoded.width(), decoded.height(), PICTURE_MAX_SIDE);
+    let max_side = acui_model::tuning::get().backdrop_max_side_px();
+    let (width, height) = fit_within(decoded.width(), decoded.height(), max_side);
     let fitted = if (width, height) == (decoded.width(), decoded.height()) {
         decoded
     } else {

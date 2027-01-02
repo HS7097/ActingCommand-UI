@@ -51,12 +51,13 @@ use state::{
 };
 use worker::{Command, Opening};
 
-/// How often "follow latest" asks where the ledger is: one fact snapshot,
-/// which reads no ledger and writes nothing. A page query, which the Runtime's
-/// ledger reader pool answers and verifies, follows only when the ledger moved.
-const FOLLOW_INTERVAL: Duration = Duration::from_secs(5);
-/// How long the time cursor's handle must rest before the view reloads.
-const CURSOR_REST: Duration = Duration::from_millis(400);
+// How often "follow latest" asks where the ledger is: one fact snapshot,
+// which reads no ledger and writes nothing. A page query, which the Runtime's
+// ledger reader pool answers and verifies, follows only when the ledger moved. How long the time
+// cursor's handle must rest before the view reloads. Both the settings file's
+// (`acui_model::tuning`): `ledger_follow_seconds` and `ledger_cursor_rest_ms`, 5 s and 400 ms
+// unless it says otherwise.
+
 /// How often the busy line's clock moves while a read is in flight.
 const BUSY_TICK: Duration = Duration::from_secs(1);
 
@@ -437,7 +438,7 @@ impl LedgerHandle {
             self.stop_following();
         }
         let id = self.id;
-        self.cursor_rest.start(TimerMode::SingleShot, CURSOR_REST, move || {
+        self.cursor_rest.start(TimerMode::SingleShot, acui_model::tuning::get().ledger_cursor_rest(), move || {
             if let Some(handle) = find(id) {
                 handle.cursor_rested();
             }
@@ -464,7 +465,7 @@ impl LedgerHandle {
     }
 
     /// Turning following on catches up on the reader and starts the ticks, one
-    /// every `FOLLOW_INTERVAL`; what an earlier following failed at goes.
+    /// every `ledger_follow_seconds`; what an earlier following failed at goes.
     /// Turning it off stops the ticks and leaves the view as it is. A closed
     /// window's timers stay stopped.
     pub fn set_following(&self, ui: &Ui, on: bool) {
@@ -481,7 +482,7 @@ impl LedgerHandle {
         };
         self.cursor_rest.stop();
         let id = self.id;
-        self.follow.start(TimerMode::Repeated, FOLLOW_INTERVAL, move || {
+        self.follow.start(TimerMode::Repeated, acui_model::tuning::get().ledger_follow(), move || {
             if let Some(handle) = find(id) {
                 handle.follow_tick();
             }
