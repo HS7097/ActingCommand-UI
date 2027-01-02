@@ -2006,6 +2006,18 @@ Live view and device window:
 | `device_window_claim_poll_ms` | 750 | 250–5000 | How often a device window asks whether control was granted |
 | `device_window_long_tap_ms` | 500 | 200–2000 | How long a press in a device window is held to be a long press |
 | `device_window_swipe_min_px` | 4 | 1–32 | How far a held press moves to be a swipe, not a tap |
+| `device_window_after_input_ms` | 500 | 0–5000 | Under control: how long after an action is confirmed the device window waits before it takes the picture that shows the action's result |
+| `device_window_renew_before_ms` | 500 | 0–2000 | Under control: how long before a picture runs out (by the deadline the Runtime gives it) a click on it is no longer sent, and the window takes the next while you are at it (the window in front, the pointer on it) |
+| `device_window_renew_gap_ms` | 1000 | 250–10000 | Under control: the least time from one picture the window took to the next it takes by itself. Longer spares the phone, which takes no input while it captures |
+
+Under control the device window has no button that takes a picture. It takes one once control is
+granted, one after each confirmed action (`device_window_after_input_ms` later), and, while you are
+at the window, the next as the picture on screen nears its end; one at a time. Away from the window
+it takes none, and the picture shows as out of date. A click is sent on the picture that was on
+screen as the button went down, never on a newer one: a click on a picture that no longer takes one
+sends nothing, takes a new picture at once and asks you to click again. After each picture or action
+the window asks the Runtime how long control still lasts; when the Runtime ends it (nothing done for
+a while, or the control lost), the window says that control ended.
 
 Connection waits:
 

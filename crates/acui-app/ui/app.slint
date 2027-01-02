@@ -2638,7 +2638,7 @@ component DeviceMouseArea inherits TouchArea {
     }
 }
 
-export enum DeviceTool { control, refresh, back }
+export enum DeviceTool { control, back }
 
 // No keyboard, accessibility-default or native button callback bypasses the mouse guard.
 component DeviceMouseButton inherits Rectangle {
@@ -2855,15 +2855,19 @@ export component DeviceWindow inherits Window {
     in property <bool> result-error;
     in property <string> switch-text;
     in property <bool> switch-enabled;
-    in property <string> refresh-text;
-    in property <bool> refresh-enabled;
     in property <string> back-text;
     in property <bool> back-visible;
     in property <bool> controlled;
+    // Whether a press on the capture reaches the console at all; whether it is sent is decided
+    // as its button comes up, on the capture it went down on.
     in property <bool> input-enabled;
     in property <bool> touch-enabled: true;
     in property <image> frame;
     in property <bool> frame-ready;
+    // Under control: whether the capture on screen takes a press now, and, while it does not (the
+    // next one is coming, or it is out of date), the words marked on it. The picture stays.
+    in property <bool> frame-usable;
+    in property <string> frame-note;
     in property <string> empty-text;
     callback tool-press(DeviceTool, PointerEvent);
     // Coordinates in the displayed image, and its width and height, in logical pixels.
@@ -2881,11 +2885,11 @@ export component DeviceWindow inherits Window {
     background: Look.page;
 
     property <bool> showing: root.frame-ready && root.frame.width > 0 && root.frame.height > 0;
-    // A visible picture alone never grants input. Back also consumes one refreshed frame
+    // A visible picture alone never grants input. Back also consumes one capture
     // but may be available on a device without a supported pointer gesture.
     property <bool> can-act: root.showing && root.controlled && root.input-enabled && !root.minimized;
     property <bool> can-touch: root.can-act && root.touch-enabled;
-    // Restoring the window cannot re-arm its old capture or a refresh in flight.
+    // Restoring the window cannot re-arm its old capture or one coming.
     changed minimized => {
         if (root.minimized) {
             root.press-cancelled();
@@ -2922,13 +2926,34 @@ export component DeviceWindow inherits Window {
                         height: screen.height;
                         image-fit: fill;
                         accessible-role: image;
-                        accessible-label: root.application + " " + root.source-text;
+                        accessible-label: root.application + " " + root.source-text
+                            + (root.controlled && !root.frame-usable ? " " + root.frame-note : "");
+                    }
+                    // Not dimmed: the picture stays as clear as it was, with a small mark in its
+                    // corner while it takes no press.
+                    if root.showing && root.controlled && !root.frame-usable && root.frame-note != "": Rectangle {
+                        x: 6px;
+                        y: 6px;
+                        width: min(note-text.preferred-width + 12px, max(screen.width - 12px, 0px));
+                        height: note-text.preferred-height + 6px;
+                        background: #000000b0;
+                        border-radius: 3px;
+                        note-text := Text {
+                            x: 6px;
+                            y: 3px;
+                            width: parent.width - 12px;
+                            text: root.frame-note;
+                            wrap: word-wrap;
+                            font-size: Scale.grey-font;
+                            color: #ffffff;
+                            accessible-role: none;
+                        }
                     }
                     DeviceMouseArea {
                         width: screen.width;
                         height: screen.height;
                         enabled: root.can-touch;
-                        mouse-cursor: crosshair;
+                        mouse-cursor: root.frame-usable ? MouseCursor.crosshair : MouseCursor.default;
                         cancelled => { root.press-cancelled(); }
                         edge(event) => {
                             root.picture-press(event, self.mouse-x / 1px, self.mouse-y / 1px,
@@ -2977,17 +3002,12 @@ export component DeviceWindow inherits Window {
                     }
                     Rectangle { height: 1px; background: Look.card-border; }
                     // Returning a grant or cancelling a wait must remain possible without
-                    // a usable frame, including after a refresh or input failure.
+                    // a usable frame, including after a capture or input failure. The window
+                    // asks for its captures itself: no button does (the owner's word of 01-02).
                     if root.switch-text != "": DeviceMouseButton {
                         text: root.switch-text;
                         enabled: root.switch-enabled && !root.minimized;
                         edge(event) => { root.tool-press(DeviceTool.control, event); }
-                        cancelled => { root.press-cancelled(); }
-                    }
-                    if root.controlled && root.refresh-text != "": DeviceMouseButton {
-                        text: root.refresh-text;
-                        enabled: root.refresh-enabled && !root.minimized;
-                        edge(event) => { root.tool-press(DeviceTool.refresh, event); }
                         cancelled => { root.press-cancelled(); }
                     }
                     if root.controlled && root.back-visible: DeviceMouseButton {

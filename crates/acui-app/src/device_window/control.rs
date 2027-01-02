@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The window never substitutes a preview, stream sequence or wall-clock estimate for a
 //! control grant. A refresh supplies a single-use capture. It is not an input target until
-//! the window has drawn that very capture; replacing it invalidates any press in progress.
+//! the window has drawn that very capture, and a press is sent only on the capture on screen
+//! and usable at its button's down, never moved to a newer one (`acui_model::window_capture`).
+//!
+//! No button asks for a capture (the owner's word of 01-02): the window asks once after `held`,
+//! once after each input's terminal and a settle, and, while a person is at it, as the capture on
+//! screen nears its end. One refresh is in flight at most, and while it is the old picture stays,
+//! marked as not yet usable.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -9,6 +15,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::shown_frame::VideoPress;
+use acui_model::window_capture::{self, Capture, Moment, Outcome, Pace};
 use acui_model::window_gesture::{finish, Gesture as Motion, Position};
 use acui_source::live_view::{Capabilities, ControlError, ControlState, Gesture};
 use slint::{ComponentHandle, Image, RenderingState, Timer, TimerMode};
@@ -18,20 +25,15 @@ use crate::strings::{fill, Labels};
 use crate::ui;
 use crate::{DeviceTool, DeviceWindow};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Basis {
-    pub sequence: u64,
-    pub geometry: u64,
-    pub size: (u32, u32),
-    pub expires: u64,
-}
+/// The Runtime's refusal of a capture or a gesture that was not fresh.
+const STALE: &str = "live_view_control_frame_stale";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Command {
     Take,
     Release,
     Refresh,
-    Input(Basis, Gesture),
+    Input(Capture, Gesture),
     Close,
 }
 
@@ -42,22 +44,44 @@ pub(super) enum Reply {
     Committed,
     Released,
     Dismiss,
-    Failed(ControlError),
-    Expired,
+    /// `order` is the instruction refused, none for a poll; `lasts`, whether the control stays.
+    Failed { error: ControlError, order: Option<Command>, lasts: bool },
+    /// A deadline passed: of the wait for control, or of the control held.
+    Expired { held: bool },
 }
 
+/// A press on the picture as its button went down.
 #[derive(Clone, Copy)]
-struct Press {
+struct Down {
     began: Instant,
     position: Position,
+    /// The capture on screen and usable then; none when none was.
+    on: Option<Capture>,
+}
+
+/// What a button of the side card does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Take,
+    Release,
+    Close,
+    Back,
 }
 
 enum Note {
     Committed,
     Released,
+    /// A press not sent: its picture took no press any more, or another replaced it.
+    Again,
+    /// An instruction refused, the control kept.
     Failed(ControlError),
+    /// A refresh refused, the control kept: moot once a capture shows.
+    Picture(ControlError),
     Disabled,
+    /// The wait for control ran out.
     Expired,
+    /// The control held ended: its time ran out (none), or the Runtime ended it.
+    Ended(Option<ControlError>),
 }
 
 /// A fresh window first proves that its renderer actually sends notifications.
@@ -68,8 +92,10 @@ enum Display {
     Probing,
     Idle,
     Refreshing,
-    Pending(Basis),
-    Presented(Basis),
+    /// An input reached its terminal: the refresh that shows its result follows a settle.
+    Settling,
+    Pending(Capture),
+    Presented(Capture),
 }
 
 impl Display {
@@ -85,10 +111,14 @@ pub(super) struct Controls {
     busy: Cell<Option<Command>>,
     display: Cell<Display>,
     revision: Cell<u64>,
-    press: Cell<Option<(Basis, Press)>>,
-    button: Cell<Option<(Command, ())>>,
+    press: Cell<Option<((), Down)>>,
+    button: Cell<Option<(Tool, Option<Capture>)>>,
     note: RefCell<Option<Note>>,
+    /// When the last refresh ended, its capture arrived or it was refused (unix ms).
+    last_end: Cell<Option<u64>>,
     timer: Timer,
+    settle: Timer,
+    renew: Timer,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -103,13 +133,30 @@ pub(super) fn deadline(claim: ControlState) -> u64 {
     }
 }
 
+/// The settings file's numbers the captures follow.
+fn pace() -> Pace {
+    Pace::of(acui_model::tuning::get())
+}
+
+/// A poll that answers the same kind of claim, with the same gestures, leaves a press alone.
+fn same_grant(before: Option<ControlState>, now: ControlState) -> bool {
+    match (before, now) {
+        (Some(ControlState::Waiting { .. }), ControlState::Waiting { .. }) => true,
+        (Some(ControlState::Held { capabilities: was, .. }), ControlState::Held { capabilities, .. }) => {
+            was == capabilities
+        }
+        _ => false,
+    }
+}
+
 impl Controls {
     pub fn new(tx: Sender<Command>) -> Self {
         Self {
             tx, supported: Cell::new(false), claim: Cell::new(None), busy: Cell::new(None),
             display: Cell::new(Display::Probing), revision: Cell::new(0),
             press: Cell::new(None), button: Cell::new(None), note: RefCell::new(None),
-            timer: Timer::default(),
+            last_end: Cell::new(None), timer: Timer::default(), settle: Timer::default(),
+            renew: Timer::default(),
         }
     }
 
@@ -117,13 +164,18 @@ impl Controls {
         matches!(self.claim.get(), Some(ControlState::Held { .. }))
     }
 
+    /// No capture on screen is an input target any more. A press under way stays: as its button
+    /// comes up it finds its capture gone, and nothing is sent.
     fn invalidate(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
-        self.press.set(None);
-        self.button.set(None);
         if self.display.get().verified() {
             self.display.set(Display::Idle);
         }
+    }
+
+    fn cancel_presses(&self) {
+        self.press.set(None);
+        self.button.set(None);
     }
 
     pub fn end(&self) {
@@ -131,7 +183,10 @@ impl Controls {
         self.claim.set(None);
         self.busy.set(None);
         self.invalidate();
+        self.cancel_presses();
         self.timer.stop();
+        self.settle.stop();
+        self.renew.stop();
     }
 
     pub fn close(&self, window: &DeviceWindow) {
@@ -166,6 +221,7 @@ fn install_display(panel: &Rc<Panel>) {
                 video = None;
                 panel.on_screen.borrow_mut().clear();
                 c.invalidate();
+                c.cancel_presses();
                 c.display.set(Display::Probing);
             }
             RenderingState::BeforeRendering => {
@@ -192,8 +248,9 @@ fn install_display(panel: &Rc<Panel>) {
                     }
                     match display {
                         Display::Probing if panel.visible() => c.display.set(Display::Idle),
-                        Display::Pending(basis) if panel.capabilities(basis).is_some() => {
-                            c.display.set(Display::Presented(basis));
+                        Display::Pending(capture) if panel.capabilities(capture).is_some() => {
+                            c.display.set(Display::Presented(capture));
+                            panel.arm_renew();
                         }
                         _ => c.invalidate(),
                     }
@@ -215,6 +272,7 @@ pub(super) fn install(panel: &Rc<Panel>) {
     panel.window.on_capture_hidden(move || {
         if let Some(panel) = weak.upgrade() {
             panel.control.invalidate();
+            panel.control.cancel_presses();
             panel.window.set_input_enabled(false);
             // Minimized, nothing is on screen; the draw on restoring shows the video again.
             panel.on_screen.borrow_mut().clear();
@@ -223,20 +281,21 @@ pub(super) fn install(panel: &Rc<Panel>) {
     let weak = Rc::downgrade(panel);
     panel.window.on_tool_press(move |tool, event| {
         let Some(panel) = weak.upgrade() else { return };
-        let command = panel.tool_command(tool);
-        if let Some((action, ())) = mouse(&panel.control.button, event, command, ()) {
-            if action == Command::Close {
-                panel.dismiss(true);
-            } else {
-                panel.submit(action);
-            }
+        let action = panel.tool_action(tool);
+        // For Back, the capture usable as its button goes down; the one kept is the down's.
+        let on = panel.ready().map(|(capture, _)| capture);
+        let Some((action, on)) = mouse(&panel.control.button, event, action, on) else { return };
+        match action {
+            Tool::Close => panel.dismiss(true),
+            Tool::Take => panel.submit(Command::Take),
+            Tool::Release => panel.submit(Command::Release),
+            Tool::Back => panel.back(on),
         }
     });
     let weak = Rc::downgrade(panel);
     panel.window.on_press_cancelled(move || {
         if let Some(panel) = weak.upgrade() {
-            panel.control.press.set(None);
-            panel.control.button.set(None);
+            panel.control.cancel_presses();
         }
     });
     let weak = Rc::downgrade(panel);
@@ -246,47 +305,34 @@ pub(super) fn install(panel: &Rc<Panel>) {
         // TODO(video-press, Runtime 0.12.206): a press on the live video while the window holds
         // control is sent from here once that request's members are fixed, with the frame_seq and
         // geometry_seq of `panel.video_at_press(position, Instant::now())`, the frame on screen.
-        let Some((frame, caps)) = panel.ready().filter(|(basis, _)| position.pixel(basis.size).is_some()) else {
-            panel.control.press.set(None);
-            return;
-        };
-        let origin = Press { began: Instant::now(), position };
-        let Some((_, down)) = mouse(&panel.control.press, event, Some(frame), origin) else { return };
-        let gesture = match finish(down.position, position, frame.size, down.began.elapsed()) {
-            Some(Motion::Tap(p)) if caps.tap => Gesture::Tap { x: p.x, y: p.y },
-            Some(Motion::LongTap(p, duration_ms)) if caps.long_tap =>
-                Gesture::LongTap { x: p.x, y: p.y, duration_ms },
-            Some(Motion::Swipe(a, b, duration_ms)) if caps.swipe => Gesture::Swipe {
-                from_x: a.x, from_y: a.y, to_x: b.x, to_y: b.y, duration_ms,
-            },
-            _ => {
-                panel.control.note.replace(Some(Note::Disabled));
-                panel.repaint();
-                return;
-            }
-        };
-        panel.submit(Command::Input(frame, gesture));
+        let target = panel.takes_presses().then_some(());
+        let on = panel.ready().map(|(capture, _)| capture)
+            .filter(|capture| position.pixel(capture.size).is_some());
+        let origin = Down { began: Instant::now(), position, on };
+        let Some(((), down)) = mouse(&panel.control.press, event, target, origin) else { return };
+        panel.pressed(down, position);
     });
 }
 
 impl Panel {
-    fn tool_command(&self, tool: DeviceTool) -> Option<Command> {
+    fn tool_action(&self, tool: DeviceTool) -> Option<Tool> {
         let c = &self.control;
         if self.closing.get() || !self.visible() || !c.supported.get() {
             return None;
         }
         match tool {
             DeviceTool::Control if self.window.get_switch_enabled() => match c.claim.get() {
-                Some(ControlState::Held { .. }) => Some(Command::Close),
-                Some(state) if now_ms() < deadline(state) => Some(Command::Release),
-                None if *self.state.borrow() == State::Video => Some(Command::Take),
+                Some(ControlState::Held { .. }) => Some(Tool::Close),
+                Some(state) if now_ms() < deadline(state) => Some(Tool::Release),
+                None if *self.state.borrow() == State::Video => Some(Tool::Take),
                 _ => None,
             },
-            DeviceTool::Refresh if self.window.get_refresh_enabled() => Some(Command::Refresh),
-            DeviceTool::Back => {
-                let (frame, caps) = self.ready()?;
-                caps.back.then_some(Command::Input(frame, Gesture::Back))
-            }
+            DeviceTool::Back => match c.claim.get() {
+                Some(ControlState::Held { capabilities, .. }) if capabilities.back && self.takes_presses() => {
+                    Some(Tool::Back)
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -296,28 +342,54 @@ impl Panel {
         window.is_visible() && !window.is_minimized()
     }
 
-    fn capabilities(&self, basis: Basis) -> Option<Capabilities> {
+    /// The grant's gestures, while `capture` is the one on the image, nothing is under way, and
+    /// both the grant and the capture still take a press.
+    fn capabilities(&self, capture: Capture) -> Option<Capabilities> {
         let c = &self.control;
         let ControlState::Held { expires_at_unix_ms, capabilities } = c.claim.get()? else {
             return None;
         };
         let shown = self.shown.borrow();
         let frame = shown.as_ref()?;
+        let now = now_ms();
         (!self.closing.get() && self.visible() && c.supported.get() && c.busy.get().is_none()
             && self.window.get_frame_ready() && !frame.from_stream && frame.frame_id.is_some()
-            && (frame.frame_seq, frame.geometry_seq) == (basis.sequence, basis.geometry)
-            && (frame.width, frame.height) == basis.size
-            && now_ms() < expires_at_unix_ms.min(basis.expires))
+            && (frame.frame_seq, frame.geometry_seq) == (capture.frame_seq, capture.geometry_seq)
+            && (frame.width, frame.height) == capture.size
+            && now < expires_at_unix_ms && capture.usable(now, pace()))
             .then_some(capabilities)
     }
 
-    fn ready(&self) -> Option<(Basis, Capabilities)> {
-        let Display::Presented(basis) = self.control.display.get() else { return None };
-        let Some(caps) = self.capabilities(basis) else {
+    /// The capture on screen, drawn, while it takes a press, and the grant's gestures.
+    fn ready(&self) -> Option<(Capture, Capabilities)> {
+        let Display::Presented(capture) = self.control.display.get() else { return None };
+        let Some(caps) = self.capabilities(capture) else {
             self.control.invalidate();
             return None;
         };
-        Some((basis, caps))
+        Some((capture, caps))
+    }
+
+    /// Whether a press on the picture reaches the window at all: control held, the renderer
+    /// proven, a capture on the image. Whether it is sent is decided as its button comes up.
+    fn takes_presses(&self) -> bool {
+        let c = &self.control;
+        !self.closing.get() && self.visible() && c.supported.get() && c.held() && c.display.get().verified()
+            && self.shown.borrow().as_ref().is_some_and(|frame| !frame.from_stream && frame.frame_id.is_some())
+    }
+
+    /// An instruction is under way, a capture that arrived is being drawn, or a refresh is set to
+    /// follow an input: a new capture is coming without asking.
+    fn coming(&self) -> bool {
+        let c = &self.control;
+        c.busy.get().is_some()
+            || matches!(c.display.get(), Display::Refreshing | Display::Settling | Display::Pending(_))
+    }
+
+    /// The pointer is over this window and the window is in front, read now.
+    fn attended(&self) -> bool {
+        let handle = self.window.window().window_handle();
+        acui_glass::attended(&handle).unwrap_or(false)
     }
 
     /// The click path's one reading of the live video: the video frame on screen at a press on
@@ -345,10 +417,110 @@ impl Panel {
         }
     }
 
+    /// The control this window held has ended: its time ran out, or the Runtime ended it.
+    pub(super) fn control_ended(&self) -> bool {
+        matches!(*self.control.note.borrow(), Some(Note::Ended(_)))
+    }
+
     fn repaint(&self) {
         if let Some(ui) = ui::current() {
             self.paint(ui.labels());
         }
+    }
+
+    /// While a person is at the window, renew the capture on screen as it stops taking presses,
+    /// or ask for one when none shows: nothing under way, and never within the gap after the
+    /// last refresh (`acui_model::window_capture`).
+    fn renew_if_due(&self) {
+        let c = &self.control;
+        if self.closing.get() || !c.supported.get() || !c.held() || !c.display.get().verified() || !self.visible() {
+            return;
+        }
+        // A pairing the Runtime could not prove does not prove itself: a press still asks.
+        if matches!(&*c.note.borrow(), Some(Note::Picture(e)) if e.code == "live_view_control_unsupported") {
+            return;
+        }
+        let shown = match c.display.get() {
+            Display::Presented(capture) => Some(capture),
+            _ => None,
+        };
+        let moment = Moment {
+            now_ms: now_ms(),
+            attended: self.attended(),
+            coming: self.coming(),
+            shown,
+            last_end_ms: c.last_end.get(),
+        };
+        if window_capture::renew_now(moment, pace()) {
+            self.submit(Command::Refresh);
+        }
+    }
+
+    /// The capture just drawn is renewed on time, the person at the window then; the control
+    /// tick catches a person who comes back later.
+    fn arm_renew(self: &Rc<Self>) {
+        let c = &self.control;
+        let Display::Presented(capture) = c.display.get() else { return };
+        let at = window_capture::renew_at(Some(capture), c.last_end.get(), pace());
+        // A millisecond late rather than early, when it would find the capture still usable.
+        let wait = Duration::from_millis(at.saturating_sub(now_ms()).saturating_add(1));
+        let weak = Rc::downgrade(self);
+        c.renew.start(TimerMode::SingleShot, wait, move || {
+            if let Some(panel) = weak.upgrade() {
+                panel.renew_if_due();
+                panel.repaint();
+            }
+        });
+    }
+
+    /// A press on the picture has come up at `up`: sent on the capture it went down on, or not at
+    /// all.
+    fn pressed(&self, down: Down, up: Position) {
+        let shown = self.ready();
+        let outcome = window_capture::press_outcome(down.on, shown.map(|(capture, _)| capture), now_ms(), pace());
+        let (Outcome::Send(capture), Some((_, caps))) = (outcome, shown) else {
+            self.again();
+            return;
+        };
+        let gesture = match finish(down.position, up, capture.size, down.began.elapsed()) {
+            Some(Motion::Tap(p)) if caps.tap => Gesture::Tap { x: p.x, y: p.y },
+            Some(Motion::LongTap(p, duration_ms)) if caps.long_tap =>
+                Gesture::LongTap { x: p.x, y: p.y, duration_ms },
+            Some(Motion::Swipe(a, b, duration_ms)) if caps.swipe => Gesture::Swipe {
+                from_x: a.x, from_y: a.y, to_x: b.x, to_y: b.y, duration_ms,
+            },
+            _ => {
+                self.control.note.replace(Some(Note::Disabled));
+                self.repaint();
+                return;
+            }
+        };
+        self.submit(Command::Input(capture, gesture));
+    }
+
+    /// Back has come up, its button having gone down with `on` usable.
+    fn back(&self, on: Option<Capture>) {
+        let shown = self.ready();
+        let outcome = window_capture::press_outcome(on, shown.map(|(capture, _)| capture), now_ms(), pace());
+        match (outcome, shown) {
+            (Outcome::Send(capture), Some((_, caps))) if caps.back => {
+                self.submit(Command::Input(capture, Gesture::Back));
+            }
+            (Outcome::Send(_), Some(_)) => {
+                self.control.note.replace(Some(Note::Disabled));
+                self.repaint();
+            }
+            _ => self.again(),
+        }
+    }
+
+    /// A press not sent: ask for a capture at once, when none is coming, and for the press again.
+    fn again(&self) {
+        self.control.note.replace(Some(Note::Again));
+        if !self.coming() {
+            self.submit(Command::Refresh);
+        }
+        self.repaint();
     }
 
     fn submit(&self, command: Command) {
@@ -362,7 +534,7 @@ impl Panel {
             Command::Release => matches!(c.claim.get(), Some(ControlState::Waiting { .. })),
             Command::Refresh => c.display.get().verified() && self.visible()
                 && c.claim.get().is_some_and(|s| c.held() && deadline(s) > now_ms()),
-            Command::Input(frame, _) => self.ready().is_some_and(|(shown, _)| shown == frame),
+            Command::Input(capture, _) => self.ready().is_some_and(|(shown, _)| shown == capture),
             Command::Close => false,
         };
         if !offered {
@@ -370,12 +542,17 @@ impl Panel {
         }
         // Invalidate before the worker can see the request, not after the receipt.
         c.invalidate();
-        self.window.set_input_enabled(false);
-        if matches!(command, Command::Refresh) {
-            c.display.set(Display::Refreshing);
+        match command {
+            Command::Refresh => c.display.set(Display::Refreshing),
+            Command::Take | Command::Release => {
+                c.cancel_presses();
+                self.window.set_input_enabled(false);
+            }
+            Command::Input(..) | Command::Close => {}
         }
         c.busy.set(Some(command));
-        if !matches!(command, Command::Refresh) || !matches!(*c.note.borrow(), Some(Note::Committed)) {
+        // A capture asked for leaves what the last press came to on show.
+        if !matches!(command, Command::Refresh) {
             c.note.replace(None);
         }
         if c.tx.send(command).is_err() {
@@ -386,37 +563,63 @@ impl Panel {
         self.repaint();
     }
 
+    /// An input reached its terminal: after the settle, the capture that shows its result.
+    fn follow_input(self: &Rc<Self>) {
+        let c = &self.control;
+        c.invalidate();
+        if !c.held() || !c.display.get().verified() {
+            return;
+        }
+        c.display.set(Display::Settling);
+        let revision = c.revision.get();
+        let weak = Rc::downgrade(self);
+        c.settle.start(TimerMode::SingleShot, Duration::from_millis(pace().after_input_ms), move || {
+            let Some(panel) = weak.upgrade() else { return };
+            let c = &panel.control;
+            if c.revision.get() != revision || c.display.get() != Display::Settling {
+                return;
+            }
+            c.display.set(Display::Idle);
+            panel.submit(Command::Refresh);
+            panel.repaint();
+        });
+    }
+
     pub(super) fn replied(self: &Rc<Self>, reply: Reply) {
         if self.closing.get() {
             return;
         }
         let c = &self.control;
         if matches!(*self.state.borrow(), State::Failed(_) | State::Lost)
-            && !matches!(&reply, Reply::Failed(_) | Reply::Expired)
+            && !matches!(&reply, Reply::Failed { .. } | Reply::Expired { .. })
         {
             return;
         }
         match reply {
             Reply::Available => c.supported.set(true),
             Reply::Claim(claim) => {
-                // A poll may have been in flight when the person cancelled the wait.
-                if matches!(c.busy.get(), Some(Command::Release)) {
-                    return;
+                match c.busy.get() {
+                    // A poll may have been in flight when the person cancelled the wait.
+                    Some(Command::Release) => return,
+                    Some(Command::Take) => c.busy.set(None),
+                    // A poll of the grant while a refresh or an input is under way answers
+                    // for the grant alone.
+                    _ => {}
                 }
-                c.busy.set(None);
-                if c.claim.replace(Some(claim)) != Some(claim) {
+                let before = c.claim.replace(Some(claim));
+                if !same_grant(before, claim) {
                     // A press on Cancel cannot become Hand back when a poll grants control.
-                    c.press.set(None);
-                    c.button.set(None);
+                    c.cancel_presses();
                 }
                 if !c.timer.running() {
                     let weak = Rc::downgrade(self);
                     c.timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
                         let Some(panel) = weak.upgrade() else { return };
+                        panel.renew_if_due();
                         panel.repaint();
                     });
                 }
-                if c.held() {
+                if c.held() && !matches!(before, Some(ControlState::Held { .. })) {
                     self.shown.take();
                     self.window.set_frame(Image::default());
                     self.submit(Command::Refresh);
@@ -425,27 +628,31 @@ impl Panel {
             Reply::Capture(picture, expires) => {
                 let requested = c.display.get() == Display::Refreshing;
                 c.busy.set(None);
+                c.last_end.set(Some(now_ms()));
                 c.invalidate();
-                self.window.set_input_enabled(false);
                 let frame = picture.frame;
-                let basis = Basis {
-                    sequence: frame.frame_seq, geometry: frame.geometry_seq,
-                    size: (frame.width, frame.height), expires,
+                let capture = Capture {
+                    frame_seq: frame.frame_seq, geometry_seq: frame.geometry_seq,
+                    size: (frame.width, frame.height), expires_at_unix_ms: expires,
                 };
                 let captured = !frame.from_stream && frame.frame_id.is_some();
                 self.shown.replace(Some(frame));
+                // The old picture stays on the image until this one is set: nothing blanks between.
                 self.window.set_frame(Image::from_rgba8(picture.pixels));
                 // Arm the notifier only after the image and its visibility are both set.
                 self.window.set_frame_ready(captured);
-                if requested && self.capabilities(basis).is_some() {
-                    c.display.set(Display::Pending(basis));
+                if matches!(*c.note.borrow(), Some(Note::Picture(_))) {
+                    c.note.replace(None);
+                }
+                if requested && self.capabilities(capture).is_some() {
+                    c.display.set(Display::Pending(capture));
                     self.window.window().request_redraw();
                 }
             }
             Reply::Committed => {
                 c.busy.set(None);
                 c.note.replace(Some(Note::Committed));
-                self.submit(Command::Refresh);
+                self.follow_input();
             }
             Reply::Released => {
                 c.end();
@@ -459,20 +666,40 @@ impl Panel {
                 self.dismiss(true);
                 return;
             }
-            Reply::Failed(error) => {
+            Reply::Failed { error, order, lasts } => {
+                let held = c.held();
                 c.busy.set(None);
                 c.invalidate();
+                if matches!(order, Some(Command::Refresh)) {
+                    c.last_end.set(Some(now_ms()));
+                }
                 if error.unknown {
                     c.end();
                     self.state.replace(State::Lost);
                     self.shown.take();
                     self.window.set_frame(Image::default());
+                    c.note.replace(Some(Note::Failed(error)));
+                } else if !lasts && held {
+                    c.note.replace(Some(Note::Ended(Some(error))));
+                } else {
+                    match order {
+                        // Used once: a stale picture, or a gesture out of it, asks for the next.
+                        Some(Command::Input(..)) if lasts => {
+                            c.note.replace(Some(if error.code == STALE { Note::Again } else { Note::Failed(error) }));
+                            self.follow_input();
+                        }
+                        Some(Command::Refresh) if lasts => {
+                            c.note.replace(Some(Note::Picture(error)));
+                        }
+                        _ => {
+                            c.note.replace(Some(Note::Failed(error)));
+                        }
+                    }
                 }
-                c.note.replace(Some(Note::Failed(error)));
             }
-            Reply::Expired => {
+            Reply::Expired { held } => {
                 c.end();
-                c.note.replace(Some(Note::Expired));
+                c.note.replace(Some(if held { Note::Ended(None) } else { Note::Expired }));
                 self.state.replace(State::Lost);
             }
         }
@@ -489,29 +716,23 @@ impl Panel {
         let expired = claim.is_some_and(|s| now >= deadline(s));
         let available = c.supported.get() && !self.closing.get();
         let verified = c.display.get().verified();
-        if let Display::Pending(basis) | Display::Presented(basis) = c.display.get() {
-            if expired || now >= basis.expires || !self.visible() {
+        if let Display::Pending(capture) | Display::Presented(capture) = c.display.get() {
+            if expired || !capture.usable(now, pace()) || !self.visible() {
                 c.invalidate();
             }
         }
         let ready = self.ready();
-        let remaining = |until: u64| until.saturating_sub(now).div_ceil(1000).to_string();
+        let remaining = |until: u64| window_capture::seconds_left(until, now).to_string();
         let (error, result) = match c.note.borrow().as_ref() {
             Some(Note::Committed) => (false, labels.device_committed.to_owned()),
             Some(Note::Released) => (false, labels.device_released.to_owned()),
+            Some(Note::Again) => (false, labels.device_again.to_owned()),
             Some(Note::Expired) => (true, labels.device_expired.to_owned()),
+            Some(Note::Ended(why)) => (true, ended(labels, why.as_ref())),
             Some(Note::Disabled) => (true, labels.device_gesture_off.to_owned()),
-            Some(Note::Failed(e)) if e.unknown => (true, fill(labels.device_uncertain, &[&e.code])),
-            Some(Note::Failed(e)) => (true, match e.code.as_str() {
-                "live_view_control_unsupported" => labels.device_not_paired.to_owned(),
-                "live_view_control_frame_stale" => labels.device_fresh_needed.to_owned(),
-                "live_view_control_expired" => labels.device_expired.to_owned(),
-                "live_view_control_point_outside" | "invalid_live_view_control" => labels.device_gesture_off.to_owned(),
-                "live_view_control_busy" => labels.device_control_busy.to_owned(),
-                "live_view_control_unavailable" => labels.device_control_unavailable.to_owned(),
-                "live_view_control_lost" | "live_view_control_invalid" => labels.device_grant_lost.to_owned(),
-                _ => fill(labels.device_denied, &[&e.code]),
-            }),
+            Some(Note::Failed(e) | Note::Picture(e)) if e.unknown => (true, fill(labels.device_uncertain, &[&e.code])),
+            Some(Note::Picture(e)) if e.code == STALE => (true, labels.device_no_capture.to_owned()),
+            Some(Note::Failed(e) | Note::Picture(e)) => (true, refusal(labels, e)),
             None if !held && !verified && (available || c.display.get() == Display::Unsupported) =>
                 (true, labels.device_no_render.to_owned()),
             None => (false, String::new()),
@@ -519,9 +740,7 @@ impl Panel {
         window.set_result_error(error);
         window.set_result_text(result.into());
         window.set_controlled(held);
-        window.set_input_enabled(ready.is_some());
         window.set_back_text(labels.device_back.into());
-        window.set_refresh_text(labels.device_refresh.into());
         window.set_switch_text(if !available { "" } else if held {
             labels.device_return
         } else if claim.is_some() { labels.device_cancel } else { labels.device_take }.into());
@@ -533,10 +752,16 @@ impl Panel {
         let Some(ControlState::Held { expires_at_unix_ms, capabilities }) = claim else {
             window.set_mode_text(if expired {
                 labels.device_expired_mode
-            } else if claim.is_some() { labels.device_queue } else { labels.device_watch }.into());
+            } else if claim.is_some() {
+                labels.device_queue
+            } else if self.control_ended() {
+                labels.device_ended_mode
+            } else { labels.device_watch }.into());
             window.set_source_text(if *self.state.borrow() == State::Video { labels.device_video } else { "" }.into());
             window.set_back_visible(false);
-            window.set_refresh_enabled(false);
+            window.set_input_enabled(false);
+            window.set_frame_usable(false);
+            window.set_frame_note("".into());
             return false;
         };
         let captured = self.shown.borrow().as_ref().is_some_and(|f| !f.from_stream && f.frame_id.is_some());
@@ -544,29 +769,56 @@ impl Panel {
         window.set_source_text(if captured { labels.device_authority } else { "" }.into());
         window.set_back_visible(capabilities.back);
         window.set_touch_enabled(capabilities.tap || capabilities.long_tap || capabilities.swipe);
-        window.set_refresh_enabled(available && verified && !busy && now < expires_at_unix_ms);
+        window.set_input_enabled(self.takes_presses());
         window.set_frame_ready(captured);
-        let pending = matches!(c.display.get(), Display::Pending(_));
-        let message = if busy {
+        // The old picture stays while the next one comes, marked as not yet usable.
+        window.set_frame_usable(ready.is_some());
+        window.set_frame_note(if ready.is_some() {
+            ""
+        } else if self.coming() {
+            labels.device_coming
+        } else {
+            labels.device_out_of_date
+        }.into());
+        let message = if matches!(c.busy.get(), Some(Command::Input(..))) || now >= expires_at_unix_ms {
             labels.device_busy.to_owned()
-        } else if now >= expires_at_unix_ms {
-            labels.device_expired.to_owned()
         } else if !verified {
             labels.device_no_render.to_owned()
-        } else if pending {
-            labels.device_painting.to_owned()
-        } else if let Some((basis, _)) = ready {
+        } else if !captured {
+            labels.device_first_capture.to_owned()
+        } else {
             let actions: Vec<_> = [capabilities.tap, capabilities.long_tap, capabilities.swipe, capabilities.back]
                 .into_iter().zip(labels.device_gestures)
                 .filter_map(|(permitted, label)| permitted.then_some(label)).collect();
-            format!("{}\n{}", fill(labels.device_frame_until, &[&remaining(basis.expires)]),
-                fill(labels.device_instructions, &[&actions.join(" · ")]))
-        } else {
-            labels.device_fresh_needed.to_owned()
+            fill(labels.device_instructions, &[&actions.join(" · ")])
         };
-        window.set_status_error(!busy && !pending && ready.is_none());
+        window.set_status_error(!verified);
         window.set_status_text(message.as_str().into());
         window.set_empty_text(message.into());
         true
     }
+}
+
+/// What a refusal says.
+fn refusal(labels: &Labels, e: &ControlError) -> String {
+    match e.code.as_str() {
+        "live_view_control_unsupported" => labels.device_not_paired.to_owned(),
+        STALE => labels.device_again.to_owned(),
+        "live_view_control_expired" => labels.device_expired.to_owned(),
+        "live_view_control_point_outside" | "invalid_live_view_control" => labels.device_gesture_off.to_owned(),
+        "live_view_control_busy" => labels.device_control_busy.to_owned(),
+        "live_view_control_unavailable" => labels.device_control_unavailable.to_owned(),
+        "live_view_control_lost" | "live_view_control_invalid" => labels.device_grant_lost.to_owned(),
+        code => fill(labels.device_denied, &[code]),
+    }
+}
+
+/// That the control held ended, and why: its time ran out (none, or the Runtime's word that it
+/// did), or the Runtime's refusal that ended it.
+fn ended(labels: &Labels, why: Option<&ControlError>) -> String {
+    let reason = match why {
+        Some(e) if e.code != "live_view_control_expired" => refusal(labels, e),
+        _ => labels.device_time_up.to_owned(),
+    };
+    fill(labels.device_ended, &[&reason])
 }

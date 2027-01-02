@@ -21,6 +21,11 @@ pub fn system_dark() -> Option<bool> {
     None
 }
 
+/// Nothing says here which window is in front or where the pointer is.
+pub fn attended(_window: &impl HasWindowHandle) -> Option<bool> {
+    None
+}
+
 /// No title bar attribute is asked here.
 pub fn set_caption(
     _window: &impl HasWindowHandle,
