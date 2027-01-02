@@ -119,6 +119,7 @@ use crate::set::{
     verify_set, PlacedFile, VerifiedBundle, VerifiedProgram, VerifiedSet, DIRECTML_LIBRARY, LICENSES_DIR, VISION_LICENSES_DIR,
 };
 use crate::text::{Lang, Said};
+use crate::tuning;
 use crate::winpath::{last_segment, strip_verbatim};
 
 /// The steps that write, in their order.
@@ -275,7 +276,8 @@ pub struct Left {
 
 /// What a person does about what a failed install left, in order, each with the command or the
 /// button that does it: stop the Runtime it started (the console's "Request Shutdown", or the
-/// root's Lab's `shutdown --wait 60s`), or, when the wizard closed it itself, that there is none
+/// root's Lab's `shutdown --wait 60s`, the seconds the wizard's own close waits,
+/// `wizard_shutdown_wait_seconds`), or, when the wizard closed it itself, that there is none
 /// to stop; remove the watchdog task it registered (the root's Lab's `watchdog uninstall`), delete
 /// the shortcuts it created; where the Tools it laid before the install stay, with what keeps their
 /// folder from being deleted (the adb server the phone page's adb may have left running); what
@@ -295,10 +297,12 @@ pub fn cleanup(root: &Path, left: &Left, lab_entries: bool) -> Vec<Said> {
     let actinglab = format!("\"{root}\\tools\\actinglab.exe\"");
     let mut steps = Vec::new();
     if left.running {
+        // The wait the wizard's own close takes (`wizard_shutdown_wait_seconds`).
+        let wait = runtime::shutdown_wait_word(tuning::get().shutdown_wait_seconds());
         let (zh, en) = if lab_entries {
             (
-                format!("打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actinglab} shutdown --wait 60s"),
-                format!("open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actinglab} shutdown --wait 60s"),
+                format!("打开 {root}\\ui\\acui.exe 长按「请求关闭」，或者运行 {actinglab} shutdown --wait {wait}"),
+                format!("open {root}\\ui\\acui.exe and hold \"Request Shutdown\", or run {actinglab} shutdown --wait {wait}"),
             )
         } else {
             (
@@ -1053,6 +1057,14 @@ pub fn install(request: &Request, report: &mut dyn FnMut(Event)) -> Result<Done,
             }
         }
     }
+    // The wizard's settings file: which one was read and the waits it changed, or that there is
+    // none, and whatever of it could not be taken (`tuning`); the log only, as the window's first
+    // page and the command line have said it.
+    for line in tuning::log_lines() {
+        if let Err(reason) = run.note(&line) {
+            return Err(run.fail(None, reason));
+        }
+    }
     let checked = match check(request, &mut run) {
         Ok(checked) => checked,
         Err(reason) => return Err(run.fail(None, reason)),
@@ -1287,7 +1299,7 @@ fn check(request: &Request, run: &mut Run<'_>) -> Result<Checked, Said> {
         run.plain(Said::new("正在核对模拟器……", "Checking the emulators…"));
         let mut lines = Vec::new();
         let given = plan.mumu_root.as_deref().map(Path::new);
-        let discovery = mumu::discover(given, &mut |said: Said| lines.push(said));
+        let discovery = mumu::discover(given, tuning::get().mumu_query(), &mut |said: Said| lines.push(said));
         let scanned = occupancy::scan(&mut |said: Said| lines.push(said));
         for line in lines {
             run.say(line)?;

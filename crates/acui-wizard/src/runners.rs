@@ -47,7 +47,6 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::Value;
 
@@ -57,6 +56,7 @@ use crate::devices;
 use crate::runtime::{self, Answer};
 use crate::set::HOST_DECLARATION;
 use crate::text::Said;
+use crate::tuning;
 
 pub use acui_host::external_runner::{
     attach_words, host_place_words, inspect_words, Attach, Step, ADD_ROW, HOST_PLACE_ROW, INSPECT_ROW,
@@ -72,14 +72,13 @@ pub const NEEDED: [(&str, &[&str]); 3] = [
 ];
 /// What the window's look at a folder needs: `inspect` with a declaration and a candidate.
 pub const WINDOW_NEEDS: [(&str, &[&str]); 1] = [(INSPECT_ROW, &["home", "declaration", "config"])];
-/// A host is unpacked, read again and renamed in: never ended.
-pub const PLACE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// A look at a folder reads its files and writes nothing: ended at this.
-pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(2 * 60);
-/// A plan reads the program's files and hashes the host's, and writes nothing: ended at this.
-pub const PLAN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// The change hashes them again and writes the candidate: never ended.
-pub const ADD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+// Time limits, each `acsetup.toml`'s (`tuning`): a host is unpacked, read again and renamed in,
+// and is never ended (`wizard_runner_place_minutes`); a look at a folder reads its files and
+// writes nothing, ended at its time (`wizard_runner_inspect_seconds`); a plan reads the program's
+// files and hashes the host's, and writes nothing, ended at its time (`wizard_runner_plan_minutes`);
+// the change hashes them again and writes the candidate, and is never ended
+// (`wizard_runner_add_minutes`).
+
 /// Every answer's success.
 pub const DONE: &str = "install_command_done";
 
@@ -114,7 +113,7 @@ pub fn ask(root: &Path, needed: &[(&str, &[&str])]) -> Result<Asked, Said> {
     let mut given = Vec::new();
     for (row, _) in needed {
         let words: Vec<OsString> = std::iter::once("help").chain(row.split(' ')).map(OsString::from).collect();
-        let answer = runtime::lab(root, &words, devices::HELP_TIMEOUT, OnTimeout::End)?;
+        let answer = runtime::lab(root, &words, tuning::get().lab_help(), OnTimeout::End)?;
         given.push(if answer.ok() { answer.line.as_ref().and_then(|line| devices::param_names(line, row)) } else { None });
         answers.push(answer);
     }
@@ -125,28 +124,28 @@ pub fn ask(root: &Path, needed: &[(&str, &[&str])]) -> Result<Asked, Said> {
 /// past its time is left running, and says so ([`NoOutput::left_running`]).
 pub fn host_place(root: &Path, zip: &Path, sums: &Path) -> Result<Answer, NoOutput> {
     let words = host_place_words(zip, sums, false)?;
-    runtime::lab_or_left(root, &words, PLACE_TIMEOUT, OnTimeout::Leave, OnHeld::Fail)
+    runtime::lab_or_left(root, &words, tuning::get().runner_place(), OnTimeout::Leave, OnHeld::Fail)
 }
 
 /// `actinglab --json external-runner inspect <home> [--instance <alias>] [--declaration <file>]
 /// --config <candidate>`: it writes nothing, so it is ended at its bound.
 pub fn inspect(root: &Path, home: &Path, instance: Option<&str>, declaration: Option<&Path>, candidate: &Path) -> Result<Answer, Said> {
     let words = inspect_words(home, instance, declaration, Some(candidate))?;
-    runtime::lab(root, &words, INSPECT_TIMEOUT, OnTimeout::End)
+    runtime::lab(root, &words, tuning::get().runner_inspect(), OnTimeout::End)
 }
 
 /// `actinglab --json external-runner add --instance <alias> --home <folder> --config <candidate>
 /// --plan`: writes nothing, so it is ended at its bound.
 pub fn plan(root: &Path, attach: &Attach, candidate: &Path) -> Result<Answer, Said> {
     let words = attach_words(attach, &Step::Plan, Some(candidate))?;
-    runtime::lab(root, &words, PLAN_TIMEOUT, OnTimeout::End)
+    runtime::lab(root, &words, tuning::get().runner_plan(), OnTimeout::End)
 }
 
 /// The same with `--expect <digest>`: it writes the candidate, so a change past its time is left
 /// running, and says so ([`NoOutput::left_running`]).
 pub fn add(root: &Path, attach: &Attach, expect: &str, candidate: &Path) -> Result<Answer, NoOutput> {
     let words = attach_words(attach, &Step::Confirm { expect: Some(expect.to_owned()) }, Some(candidate))?;
-    runtime::lab_or_left(root, &words, ADD_TIMEOUT, OnTimeout::Leave, OnHeld::Fail)
+    runtime::lab_or_left(root, &words, tuning::get().runner_add(), OnTimeout::Leave, OnHeld::Fail)
 }
 
 fn exit_text(code: Option<i32>) -> String {
