@@ -248,7 +248,8 @@ pub fn start(ui: &Ui, frame_gap: Duration) {
     let spawned = |lane: Lane| {
         let root = launcher.state_root.clone();
         let shared = Shared {
-            rooted: launcher.root.is_some() && launcher.root == launcher.checked_root,
+            // In root mode and from a standard pair of acui.toml alike (`place::checked_root`).
+            checked_root: launcher.checked_root.clone(),
             shown: Arc::clone(&shown),
             tasks_for: Arc::clone(&tasks_for),
             panel_for: Arc::clone(&panel_for),

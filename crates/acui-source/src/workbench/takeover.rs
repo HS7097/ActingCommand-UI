@@ -4,6 +4,7 @@
 //! See contracts/scheduling-pause.md, "Persistence and expiry" and
 //! "A battle that runs out", and lab-ops/src/takeover.rs, TakeoverId::of_hold.
 
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
@@ -11,7 +12,7 @@ use actingcommand_contract::{OwnerEpoch, RuntimeControlPlaneStatus, RuntimeInsta
 use actingcommand_runtime_client::RuntimeClient;
 
 use super::TAKEOVER_RUNNING_OUT_PAUSE_REASON;
-use crate::connected_build::ConnectedBuild;
+use crate::connected_build::{vouching_folder, ConnectedBuild};
 use crate::{pause_stage, PauseStage, RuntimeFacts};
 
 const EXPIRY_REVISION: u64 = 49;
@@ -73,21 +74,24 @@ pub(super) struct ExpiryRead {
 }
 
 impl ExpiryRead {
+    /// What the status of `client` asks beyond the pending move. Only while the run checks its
+    /// Runtime against a root (`checked_root`: in root mode the root, from acui.toml a standard
+    /// pair's) and every connection passes that check, and only by that root's own
+    /// `runtime\BUILD-MANIFEST.json` for the connected process ([`vouching_folder`],
+    /// [`ConnectedBuild::verify_in`]). Nothing is asked again of an owner that dropped it.
     pub(super) fn asks(
         &mut self,
         client: &RuntimeClient,
-        rooted: bool,
+        checked_root: Option<&Path>,
         warn: &mut dyn FnMut(&str),
     ) -> Asks {
         let owner = RuntimeFacts::of(client.runtime_info());
-        if !rooted
-            || crate::CONNECTION_GUARD.get().is_none()
-            || self.unsupported.as_ref() == Some(&owner)
-        {
+        let folder = vouching_folder(checked_root, crate::CONNECTION_GUARD.get().is_some());
+        let Some(folder) = folder.filter(|_| self.unsupported.as_ref() != Some(&owner)) else {
             return Asks::default();
-        }
+        };
         self.unsupported = None;
-        match ConnectedBuild::verify(client, self.build.as_ref()) {
+        match ConnectedBuild::verify_in(client, self.build.as_ref(), &folder) {
             Ok(build) => {
                 let ask = Asks::of(&build, &owner.owner_epoch);
                 self.build = Some(build);

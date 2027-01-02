@@ -269,18 +269,6 @@ pub fn tool_paths(
     Ok(ToolPaths { actinglab: root.join(TOOLS).join(ACTINGLAB), root: root.to_path_buf() })
 }
 
-/// The standard executable and configuration can also have been named in the user's settings.
-/// Decide by the paths, not by whether the Lab happens to be installed or answers.
-pub fn launcher_root(config: &Path, exe: &Path) -> Option<PathBuf> {
-    let runtime = exe.parent()?;
-    let root = runtime.parent()?;
-    (root.is_absolute()
-        && runtime.file_name()?.eq_ignore_ascii_case(RUNTIME)
-        && exe.file_name()?.eq_ignore_ascii_case(ACTINGD)
-        && same_place(config, &root.join(ROOT_CONFIG)))
-        .then(|| root.to_path_buf())
-}
-
 /// Re-read what `up` will start. A copied or edited configuration must not redirect the press
 /// to another state root, even when the paths came from the settings file.
 pub fn check_start_root(root: &Path, requested: &Path) -> Result<(), InstallIssue> {

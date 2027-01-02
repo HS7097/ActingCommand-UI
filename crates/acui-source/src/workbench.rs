@@ -417,8 +417,11 @@ impl ReadLane {
         }
     }
 
-    /// One `Status`. See [`LiveRead`] for how a failure is told apart.
-    pub fn read_live(&mut self, rooted: bool, warn: &mut dyn FnMut(&str)) -> LiveRead {
+    /// One `Status`. See [`LiveRead`] for how a failure is told apart. `checked_root` is the
+    /// installation folder this run checks its Runtime against, in root mode or from a standard
+    /// pair of acui.toml (`place::checked_root`): only its own manifest may have the status ask
+    /// more than the pending move (`takeover::ExpiryRead::asks`).
+    pub fn read_live(&mut self, checked_root: Option<&Path>, warn: &mut dyn FnMut(&str)) -> LiveRead {
         let client = match self.connection() {
             Ok(client) => client,
             Err(not) => return live_failure(not),
@@ -429,7 +432,7 @@ impl ReadLane {
         let asks = self.asks_pending_move(&epoch);
         // The pause deadlines (49) and the standbys (53), each only when the connected Runtime's
         // own manifest declares its revision: an earlier one ends the connection on the member.
-        let more = self.expiry.asks(&client, rooted, warn);
+        let more = self.expiry.asks(&client, checked_root, warn);
         let started = Instant::now();
         let read = if more.standby {
             client.status_with_standby(asks, more.expiry)
@@ -465,7 +468,7 @@ impl ReadLane {
             Err(error) if asks && pack::view_unsupported(&error).is_some() => {
                 self.settled(error);
                 self.pending_move = Some((epoch, false));
-                self.read_live(false, warn)
+                self.read_live(None, warn)
             }
             Err(error) => live_failure(NoConnection::Failed(self.settled(error))),
         }

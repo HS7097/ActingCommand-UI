@@ -62,7 +62,7 @@
 use std::any::Any;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -411,10 +411,13 @@ impl Due {
 }
 
 /// `lane`'s thread: the sender is what keeps it reading.
-/// What a reading thread is handed: whether the workbench shows, the slots the event loop names
-/// accounts in, the reads' tally and the count of writes landed.
+/// What a reading thread is handed: the installation folder this run checks its Runtime against
+/// (`Launcher::checked_root`: in root mode the root, from acui.toml a standard pair's; only its
+/// own manifest lets the status ask the pause deadlines and the standbys), whether the workbench
+/// shows, the slots the event loop names accounts in, the reads' tally and the count of writes
+/// landed.
 pub struct Shared {
-    pub rooted: bool,
+    pub checked_root: Option<PathBuf>,
     pub shown: Arc<AtomicBool>,
     pub tasks_for: TasksFor,
     pub panel_for: PanelFor,
@@ -429,7 +432,7 @@ pub fn spawn(lane: Lane, root: PathBuf, shared: Shared) -> io::Result<Sender<Pok
 }
 
 fn run(lane: Lane, root: PathBuf, commands: &Receiver<Poke>, shared: &Shared) {
-    let Shared { rooted, shown, tasks_for, panel_for, tally, write_gen } = shared;
+    let Shared { checked_root, shown, tasks_for, panel_for, tally, write_gen } = shared;
     let mut connection = ReadLane::new(root.clone(), lane.io());
     let mut plan: Vec<Due> = READS
         .iter()
@@ -501,7 +504,7 @@ fn run(lane: Lane, root: PathBuf, commands: &Receiver<Poke>, shared: &Shared) {
             let generation = write_gen.load(Ordering::SeqCst);
             let asked = listed_now.as_ref().map(|listed| listed.alias.as_str());
             let landing = match catch_unwind(AssertUnwindSafe(|| {
-                read_on(read, &mut connection, asked, paneled_now.as_ref(), *rooted)
+                read_on(read, &mut connection, asked, paneled_now.as_ref(), checked_root.as_deref())
             })) {
                 Ok(landing) => landing,
                 Err(panic) => {
@@ -544,10 +547,10 @@ fn read_on(
     connection: &mut ReadLane,
     listed: Option<&str>,
     paneled: Option<&Paneled>,
-    rooted: bool,
+    checked_root: Option<&Path>,
 ) -> Landing {
     match read {
-        Read::Status => Landing::Live(connection.read_live(rooted, &mut |why| {
+        Read::Status => Landing::Live(connection.read_live(checked_root, &mut |why| {
             report::log(Lane::Live.name(), why);
         })),
         Read::Explain => Landing::Explain(connection.read_explain()),
