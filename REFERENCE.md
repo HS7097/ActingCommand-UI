@@ -2793,7 +2793,7 @@ as it is typed; under "Show Advanced Settings" the touch and capture backends, c
 picked; in amber what could not be read but stops nothing; and an earlier add left unfinished.
 
 Its "Add" button (slice D2) sends at one press, with no confirmation, and beside it says what that
-press does. No press here restarts the Runtime. With the Runtime running, the add is sent only as
+press does. The panel never asks for a restart. With the Runtime running, the add is sent only as
 `instance add … --hot-only` (Runtime 70ec0553, `contracts/install-cli.md`, "Requiring a hot addition
 or removal"): it takes effect without a restart, the other applications running on, or it is refused
 with nothing changed, and the panel says why in the contract's terms with the code beside them (one
@@ -2802,7 +2802,11 @@ start, several applications reached, another owner or selection, …), naming no
 That needs the installation's Lab to list `--hot-only` on `instance add` and the Runtime's manifest
 to declare `runtime-client` 21 or later; without either, or while that cannot be read, the Lab's
 prerequisite says so and nothing is added while the Runtime runs. With none running, the file alone,
-the new application written to start paused, as before. It can be pressed only on a read made since
+the new application written to start paused, as before; that add is sent without `--hot-only`,
+which refuses a stopped Runtime. In the rare case that the Runtime comes up between the press and
+the Lab's own look at it, the Lab takes that add its running way, and where the Runtime cannot take
+the new application without a restart, it holds the other applications and restarts the Runtime; the
+result then says the Runtime restarted once. It can be pressed only on a read made since
 the last press, with every prerequisite met, the idle action passing for the game and server picked,
 and the name and the backends right, and it is sent only while the installation folder and the
 Runtime (stopped, or the same owner by its pid and owner epoch) are the ones that read found.
@@ -2811,7 +2815,10 @@ runs the root's Lab's `instance add` (with `--like` an application of the same g
 a startup, recognition or resource package or an emulator start setting to take, when there is
 one; the panel names what it takes) as `Lab-救急` on a thread of its own, waiting up to an hour and never ending it. While it
 runs the panel shows its steps and how long they may take, and reads nothing; afterwards one sentence
-says what came of it, with the Lab's own outcome, message and next steps under every end but an add
+says what came of it (an add says the new application is paused until it is resumed only when the
+Lab's answer says `added.start_paused: true`, or on the restart's way its pause step passed; an
+answer that says `false`, or nothing, is said as it is, in amber), with the Lab's own outcome,
+message and next steps under every end but an add
 (for an add whose checks after it did not pass, in amber, those words alone, or under a sentence when
 the new application is not paused yet), and under an
 interrupted add its operation id and the Lab's `op resume` words, with the note that nothing sent is
@@ -2849,11 +2856,13 @@ names no restart and no `config replace`. It can be held only on a read made sin
 with nothing else out, the Runtime answering now as the same owner that read found, that read's
 configuration still holding the application, no installer operation unfinished, and the Lab listing
 `--hot-only` on `instance remove` (without it, the button is off and says why); and it is sent only to
-the installation folder that read was made of. Under the button the panel says what runs and since
+the installation folder that read was made of. Beside the button the panel says beforehand that an
+application with an external runner attached cannot be undone until that runner is removed (the
+Lab refuses it, `instance_invalid`). Under the button the panel says what runs and since
 when, then what came of it: every refusal in the contract's words with its code beside them, nothing
 changed (`runtime_not_running`; `interface_edge`; `instance_invalid`, no ungrouped emulator of this
-configuration; `not_single_instance`, `subsystems_changed`, `unsupported_change` or a Runtime that does
-not know the request, which only a restart would take and which the panel never does;
+configuration, or one with an external runner attached; `not_single_instance`, `subsystems_changed`, `unsupported_change` or a Runtime that does
+not know the request, which only a restart would take and which `--hot-only` allows none of;
 `other_instances_affected`; `config_base_changed`; `hold_not_owned`; `instance_not_quiet`; …); what
 became of the pause it set (handed back, and whether the self-check after that passed); an apply with
 no answer, interrupted, its operation id and `op resume` words shown and nothing sent again; and the

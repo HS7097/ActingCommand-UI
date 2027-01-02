@@ -20,9 +20,12 @@
 //! "one press does it"), and beside it is what that press does, by the way the read found (`Way`):
 //! with the Runtime running, `instance add … --hot-only`, in effect without a restart, the other
 //! applications running on, or refused with nothing changed; with it stopped, the file alone, the
-//! new application written to start paused. No press here restarts the Runtime: while it runs and
-//! the root's Lab does not list `--hot-only` (or its Runtime cannot take an add without a restart),
-//! the add is not offered and the first prerequisite says why. It can be pressed only on the newest
+//! new application written to start paused. No press here asks for a restart: while the Runtime
+//! runs and the root's Lab does not list `--hot-only` (or its Runtime cannot take an add without a
+//! restart), the add is not offered and the first prerequisite says why. The file-only add goes
+//! without `--hot-only`, which refuses a stopped Runtime: in the rare case that the Runtime comes up
+//! between the press and the Lab's own look, the Lab may still hold the other applications and
+//! restart it, and the result says so. It can be pressed only on the newest
 //! read, with no read out and none since an add was pressed, every prerequisite met
 //! (`Panel::blocker`), the idle action passing for the game and server picked
 //! (`Panel::idle_gate_for`), and the name and the backends right; and it is sent only to the
@@ -1313,7 +1316,7 @@ fn add_landed(seq: u64, run: Result<AddRun, String>, took: Duration) {
         &run,
         Ok(AddRun::Ran { result: AddResult::Added { .. } | AddResult::Unchecked { .. }, .. })
     );
-    if matches!(&run, Ok(AddRun::Ran { result: AddResult::Added { .. }, .. })) {
+    if matches!(&run, Ok(AddRun::Ran { result: AddResult::Added { paused, .. }, .. }) if paused.held()) {
         report::log_quiet(ADD_THREAD, &text);
     } else {
         report::log(ADD_THREAD, &text);
@@ -2250,12 +2253,16 @@ fn result_shown(added: &Added, labels: &Labels, lang: Lang, entries: bool) -> Re
     let sentence = result.said().map(|said| said.in_lang(lang).to_owned()).unwrap_or_default();
     let lab = result.lab().map(|lab| lab_text(lab, labels, lang, entries)).unwrap_or_default();
     match result {
-        AddResult::Added { .. } => {
+        AddResult::Added { paused, .. } => {
             let mut lines = vec![sentence];
             if added.starts_emulator {
                 lines.push(starts_emulator_said().in_lang(lang).to_owned());
             }
-            ResultShown { text: lines.join("\n"), failed: false, warning: false, lab: String::new(), reread: false }
+            // An answer that does not say the new application is held: in amber, with the Lab's
+            // own words under it.
+            let held = paused.held();
+            let lab = if held { String::new() } else { lab };
+            ResultShown { text: lines.join("\n"), failed: false, warning: !held, lab, reread: false }
         }
         AddResult::Unchecked { .. } => {
             let (text, lab) = if sentence.is_empty() { (lab, String::new()) } else { (sentence, lab) };

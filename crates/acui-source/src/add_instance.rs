@@ -13,15 +13,18 @@
 //! [--hot-only]` ([`add_words`]; `contracts/lab-operations.json:3869-3896`), run only once
 //! `install_guard::clear_to_run` finds no installer operation under the root, and read to the
 //! Lab's own end: it is never ended, as it cannot be detached (`crates/lab-rescue/src/rescue.rs:
-//! 918-921`). The panel never sends an add that may restart the Runtime ([`Way`], [`route_of`]):
-//! with the Runtime answering, only `--hot-only` (Runtime 70ec0553, PR #2520:
+//! 918-921`). The panel never asks for a restart ([`Way`], [`route_of`]): with the Runtime
+//! answering, it sends only `--hot-only` (Runtime 70ec0553, PR #2520:
 //! `contracts/lab-operations.json:4226-4228`; `contracts/install-cli.md:1378-1412`), once the
 //! root's Lab lists it on the row (`help instance add`, [`HotOnly`]) and the root's Runtime
 //! manifest declares `runtime-client` 21 or later; else no add while it runs. `--hot-only` takes
 //! one ungrouped emulator live, pinned to the installed owner, and never the stopped or the restart
 //! path: anything else is refused before a file moves (`crates/lab-rescue/src/install/
 //! instance_hot.rs:167-206, 354-535`). With no Runtime, today's stopped path, the file alone, the
-//! new entry starting paused. The hot-only answer is judged by [`judge_hot`]: added only when it is
+//! new entry starting paused, sent without `--hot-only`, which refuses a stopped Runtime: in the rare
+//! case that the Runtime comes up between the press and the Lab's own look, the Lab takes that add
+//! its running way, and where the Runtime cannot take it live, holds the other applications and
+//! restarts the Runtime ([`Route::Restart`]). The hot-only answer is judged by [`judge_hot`]: added only when it is
 //! done, its `apply` step passed and it says `hot_only: true`, `applied: true` and
 //! `runtime_restarted: false` (`instance_hot.rs:708-724, 1143-1163`); each refusal in the
 //! contract's terms ([`HotRefusal`]); an unanswered one interrupted, its operation id and the `op
@@ -284,7 +287,8 @@ pub enum AddPath {
 }
 
 /// Which way the panel sends an add ([`route_of`]). There are two and no third: the panel never
-/// sends an add that may restart the Runtime.
+/// asks for a restart. Only the file-only add, in the rare case that the Runtime comes up before
+/// the Lab looks, can still be taken the restart's way ([`Route::Restart`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
     /// The Runtime answers, the root's Lab lists `--hot-only` on `instance add` and the root's
@@ -293,7 +297,8 @@ pub enum Way {
     /// and without holding the others, or refused with nothing changed (Runtime 70ec0553
     /// `contracts/install-cli.md:1378-1390`).
     HotOnly,
-    /// No Runtime: the file alone, the new entry starting paused (the stopped path of before).
+    /// No Runtime: the file alone, the new entry starting paused (the stopped path of before),
+    /// sent without `--hot-only`, which refuses a stopped Runtime.
     FileOnly,
 }
 
@@ -379,7 +384,8 @@ pub enum Item {
     /// The root's Lab is there and takes `instance add` and `emulators` as the console calls them;
     /// for the stopped path, it and the live build write and take `start_paused`; for a running
     /// Runtime, its `instance add` takes `--hot-only` and the Runtime's manifest declares
-    /// `runtime-client` [`HOT_CLIENT_REVISION`] or later, since no add here may restart it.
+    /// `runtime-client` [`HOT_CLIENT_REVISION`] or later, since the panel never asks a running
+    /// Runtime for a restart.
     Lab,
     /// A single-location root the installer adopted.
     Layout,
@@ -1337,7 +1343,7 @@ fn lab_gate(lab: &LabLook, path: Option<AddPath>, hot: &Result<bool, Said>) -> G
     }
 }
 
-/// Prerequisite 1 while the Runtime runs: no add here may restart it, so one is sent only with
+/// Prerequisite 1 while the Runtime runs: the panel asks for no restart, so an add is sent only with
 /// `--hot-only`, which the root's Lab must list on `instance add` (Runtime 70ec0553
 /// `contracts/lab-operations.json:4226-4228`) and which a Runtime whose manifest declares
 /// `runtime-client` below [`HOT_CLIENT_REVISION`] refuses, `interface_edge` (`crates/lab-rescue/
@@ -1364,8 +1370,8 @@ fn hot_only_gate(found: &LabFound, hot: &Result<bool, Said>) -> Gate {
     match hot {
         Ok(true) => Gate::Met,
         Ok(false) => Gate::Unmet(Said::new(
-            format!("这个安装的 Runtime 不重启就收不下新应用（它的 runtime-client 低于 {HOT_CLIENT_REVISION}），而监控台从不为添加重启 Runtime，所以先不让加。"),
-            format!("This installation's Runtime takes a new application only with a restart (its runtime-client is below {HOT_CLIENT_REVISION}), and the console never restarts it to add one, so nothing is added for now."),
+            format!("这个安装的 Runtime 不重启就收不下新应用（它的 runtime-client 低于 {HOT_CLIENT_REVISION}），而监控台只给在跑的 Runtime 做不重启的添加，所以先不让加。"),
+            format!("This installation's Runtime takes a new application only with a restart (its runtime-client is below {HOT_CLIENT_REVISION}), and the console adds to a running Runtime only without a restart, so nothing is added for now."),
         )),
         Err(why) => Gate::Unknown(
             Said::new(
@@ -1599,8 +1605,8 @@ fn identity_said() -> Said {
 
 /// Prerequisite 9. The Lab that adds runs as the console's user, and `--hot-only` must find the
 /// running Runtime's own program under the root by its pid (Runtime 70ec0553
-/// `crates/lab-rescue/src/install/instance_hot.rs:189-206`). No add here restarts the Runtime, so
-/// whether the watchdog could start it from the root's path is not asked any more.
+/// `crates/lab-rescue/src/install/instance_hot.rs:189-206`). The panel asks for no restart, so
+/// whether the watchdog could start the Runtime from the root's path is not asked any more.
 fn same_user_gate(
     root: &Path,
     runtime: &RuntimeNow,
@@ -2719,15 +2725,80 @@ pub fn lab_words(line: &Value) -> LabWords {
     }
 }
 
+/// What an add's answer says of the new application's pause ([`paused_of`]): the panel says it is
+/// paused until it is resumed only when the answer says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paused {
+    /// `added.start_paused: true`: written to start paused, held with `instance.added` until a
+    /// person resumes it (Runtime 70ec0553 `contracts/install-cli.md:1384-1385`: "An addition
+    /// starts paused").
+    StartPaused,
+    /// No `start_paused: true`, but the restart path's `pause_added` step passed: paused once the
+    /// restarted Runtime was up.
+    AfterStart,
+    /// `added.start_paused: false`, and no pause step that passed.
+    NotPaused,
+    /// The answer names no `added.start_paused`, and no pause step that passed.
+    Unsaid,
+}
+
+impl Paused {
+    /// Whether the answer says the new application is held until a person resumes it.
+    pub fn held(self) -> bool {
+        matches!(self, Self::StartPaused | Self::AfterStart)
+    }
+}
+
+/// What the answer `line` of an add says of the new application's pause: its
+/// `added.start_paused`, else whether the restart path's `pause_added` step passed.
+pub fn paused_of(line: &Value) -> Paused {
+    let pause_step = steps_of(line)
+        .iter()
+        .any(|(name, step)| *name == "pause_added" && passed(&step["outcome"]));
+    match line.pointer("/added/start_paused").and_then(Value::as_bool) {
+        Some(true) => Paused::StartPaused,
+        _ if pause_step => Paused::AfterStart,
+        Some(false) => Paused::NotPaused,
+        None => Paused::Unsaid,
+    }
+}
+
+/// The sentence of what the answer says of the new application's pause, after "added"; `stopped`:
+/// the add wrote the file alone, the Runtime not running.
+fn paused_said(paused: Paused, stopped: bool) -> Said {
+    match (paused, stopped) {
+        (Paused::StartPaused, false) => Said::new(
+            "新应用先暂停着（instance.added），恢复后才开始调度。",
+            "The new application is paused (instance.added) until it is resumed.",
+        ),
+        (Paused::StartPaused, true) => Said::new(
+            "下次启动后新应用先暂停着（instance.added），恢复后才开始调度。",
+            "Once the Runtime starts, the new application is paused (instance.added) until it is resumed.",
+        ),
+        (Paused::AfterStart, _) => Said::new(
+            "Runtime 起来以后，Lab 给新应用挂上了暂停，恢复后才开始调度。",
+            "Once the Runtime was up, the Lab paused the new application until it is resumed.",
+        ),
+        (Paused::NotPaused, _) => Said::new(
+            "可 Lab 的回答写的是 start_paused: false：新应用启动时不挂暂停，可能马上就开始调度。",
+            "Yet the Lab's answer says start_paused: false: the new application was written to start without a pause and may be scheduled at once.",
+        ),
+        (Paused::Unsaid, _) => Said::new(
+            "Lab 的回答没有写新应用启动时挂不挂暂停（没有 added.start_paused）；「重读」看一下它有没有暂停。",
+            "The Lab's answer does not say whether the new application starts with a pause (no added.start_paused); press \"Read Again\" to see whether it has one.",
+        ),
+    }
+}
+
 /// What an add came to, by its answer ([`judge`], [`judge_hot`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum AddResult {
-    /// Added: the new entry is in the configuration, starting paused (`instance.added`) until a
-    /// person resumes it, and the Runtime took it ([`Route::Hot`], [`Route::Restart`]) or reads it
-    /// at its next start ([`Route::Stopped`]). `fell_back`: the hot path was tried and the Runtime
-    /// could not take the change, so the Lab restarted it (a `dry_run` or `apply` step refused,
-    /// which is the path chosen and no failure).
-    Added { route: Route, fell_back: bool, operation_id: Option<String>, lab: LabWords },
+    /// Added: the new entry is in the configuration, and the Runtime took it ([`Route::Hot`],
+    /// [`Route::Restart`]) or reads it at its next start ([`Route::Stopped`]). `paused`: what the
+    /// answer says of its pause, which the sentence follows ([`paused_of`]). `fell_back`: the hot
+    /// path was tried and the Runtime could not take the change, so the Lab restarted it (a
+    /// `dry_run` or `apply` step refused, which is the path chosen and no failure).
+    Added { route: Route, fell_back: bool, paused: Paused, operation_id: Option<String>, lab: LabWords },
     /// `post_check_failed`: the new entry is in the configuration and the Runtime took it, but a
     /// check after did not pass (`failed_checks`; `instance_change.rs:560-635`). Said in the Lab's
     /// own words alone ([`AddResult::said`] is `None`), but for `new_unpaused`: `next` names
@@ -2819,28 +2890,34 @@ impl AddResult {
     /// those words name only as a next step.
     pub fn said(&self) -> Option<Said> {
         Some(match self {
-            Self::Added { route: Route::Hot, .. } => Said::new(
-                "加上了，不重启就生效：在跑的 Runtime 直接收下了新应用，其他应用照常运行；新应用先暂停着，恢复后才开始调度。",
-                "Added, in effect without a restart: the running Runtime took the new application and the other applications ran on; the new application is paused until it is resumed.",
-            ),
-            Self::Added { route: Route::Restart, fell_back, .. } => {
-                let said = Said::new(
-                    "加上了：Runtime 重启过一次，其他应用已经放开；新应用先暂停着，恢复后才开始调度。",
-                    "Added: the Runtime restarted once and the other applications are released; the new application is paused until it is resumed.",
-                );
+            Self::Added { route: Route::Hot, paused, .. } => sentences(&[
+                Said::new(
+                    "加上了，不重启就生效：在跑的 Runtime 直接收下了新应用，其他应用照常运行。",
+                    "Added, in effect without a restart: the running Runtime took the new application and the other applications ran on.",
+                ),
+                paused_said(*paused, false),
+            ]),
+            Self::Added { route: Route::Restart, fell_back, paused, .. } => {
+                let mut parts = vec![Said::new(
+                    "加上了：Runtime 重启过一次，其他应用已经放开。",
+                    "Added: the Runtime restarted once and the other applications are released.",
+                )];
                 if *fell_back {
-                    said.with_said(&Said::new(
-                        "Runtime 收不了不重启的添加，所以按老办法重启了",
-                        "the Runtime could not take the add without a restart, so it was restarted",
-                    ))
-                } else {
-                    said
+                    parts.push(Said::new(
+                        "Runtime 收不了不重启的添加，所以按老办法重启了。",
+                        "The Runtime could not take the add without a restart, so it was restarted.",
+                    ));
                 }
+                parts.push(paused_said(*paused, false));
+                sentences(&parts)
             }
-            Self::Added { route: Route::Stopped, .. } => Said::new(
-                "加上了：Runtime 没在运行，只改了配置文件；下次启动后新应用先暂停着，恢复后才开始调度。",
-                "Added: the Runtime is not running, so only the configuration file changed; once it starts, the new application is paused until it is resumed.",
-            ),
+            Self::Added { route: Route::Stopped, paused, .. } => sentences(&[
+                Said::new(
+                    "加上了：Runtime 没在运行，只改了配置文件。",
+                    "Added: the Runtime is not running, so only the configuration file changed.",
+                ),
+                paused_said(*paused, true),
+            ]),
             Self::Unchecked { new_unpaused: true, hold, .. } => {
                 let mut parts = vec![Said::new(
                     "新应用加上了，但检查没有通过，它还没挂上暂停。",
@@ -2948,6 +3025,12 @@ impl AddResult {
                 sentences(&parts)
             }
             Self::Interrupted { operation_id, resume, hot: true, .. } => {
+                // No "meanwhile the watchdog leaves the Runtime alone" here, unlike the stopped
+                // path's: since Runtime 0.12.205 (7cc0893a `crates/watchdog/src/install_state.rs:
+                // 161-251`; `contracts/runtime-watchdog.md:166-174`) a tick starts a Runtime beside
+                // a `--hot-only` change whose swap is done and whose apply was sent with no answer
+                // or a success, and stands aside for every other state, so the sentence would be
+                // true of some of these stops and false of the likeliest one.
                 let id = operation_id.as_deref().unwrap_or("?");
                 sentences(&[
                     Said::new(
@@ -3208,7 +3291,7 @@ fn judge_as(code: Option<i32>, line: Option<&Value>, before: &Result<String, Sai
         // Sent with `--hot-only`: its own answer must say it was taken without a restart.
         let lacks = hot_done_lacks(line);
         if top == Some(DONE) && changed == Some(Route::Hot) && lacks.is_empty() {
-            return AddResult::Added { route: Route::Hot, fell_back: false, operation_id, lab };
+            return AddResult::Added { route: Route::Hot, fell_back: false, paused: paused_of(line), operation_id, lab };
         }
         let mut missing = lacks;
         if top != Some(DONE) {
@@ -3238,6 +3321,7 @@ fn judge_as(code: Option<i32>, line: Option<&Value>, before: &Result<String, Sai
             Some(route) => AddResult::Added {
                 route,
                 fell_back: fell_back && route == Route::Restart,
+                paused: paused_of(line),
                 operation_id,
                 lab,
             },
@@ -4338,8 +4422,8 @@ fn hot_reason(edit: HotEdit, refusal: &HotRefusal) -> (Said, bool) {
 }
 
 /// The sentence of a refusal of `--hot-only`: not done, nothing changed, the reason in the
-/// contract's terms ([`hot_reason`]); when only a restart would take it, that nothing here restarts
-/// the Runtime. No other way is named.
+/// contract's terms ([`hot_reason`]); when only a restart would take it, that this request
+/// (`--hot-only`) allows none and so none was made. No other way is named.
 fn hot_refused_said(edit: HotEdit, refusal: &HotRefusal) -> Said {
     let (reason, restart) = hot_reason(edit, refusal);
     let (zh, en) = match edit {
@@ -4347,7 +4431,10 @@ fn hot_refused_said(edit: HotEdit, refusal: &HotRefusal) -> Said {
         HotEdit::Remove => ("没有撤回，什么都没改", "Not undone, nothing changed"),
     };
     let (tail_zh, tail_en) = if restart {
-        ("；不重启就做不了，而这里从不重启 Runtime。", "; it cannot be done without a restart, and nothing here restarts the Runtime.")
+        (
+            "；不重启就做不了，而这次请求（--hot-only）不许重启，所以 Runtime 没有重启。",
+            "; it cannot be done without a restart, and this request (--hot-only) allows none, so the Runtime was not restarted.",
+        )
     } else {
         ("。", ".")
     };
@@ -5374,7 +5461,7 @@ mod tests {
         assert!(!hot_only_ready(&old, &Ok(true)));
         // A Runtime below runtime-client 21, which `--hot-only` refuses `interface_edge`.
         let gate = lab_gate(&both, running, &Ok(false));
-        assert!(matches!(&gate, Gate::Unmet(said) if said.zh.contains("从不为添加重启") && said.en.contains("below 21")), "{gate:?}");
+        assert!(matches!(&gate, Gate::Unmet(said) if said.zh.contains("低于 21") && said.zh.contains("做不重启的添加") && said.en.contains("below 21")), "{gate:?}");
         assert!(!hot_only_ready(&both, &Ok(false)));
         // Not known, either of them: no add while it runs.
         let rows_unread = || found(Err(Said::new("读不出", "unread")));
@@ -5580,6 +5667,7 @@ mod tests {
             AddResult::Added {
                 route: Route::Hot,
                 fell_back: false,
+                paused: Paused::StartPaused,
                 operation_id: Some("op-7".to_owned()),
                 lab: lab_words(&hot)
             }
@@ -6356,7 +6444,13 @@ mod tests {
         let result = judge_hot(Some(0), Some(&line), &sha(OLD), &sha(CANDIDATE));
         assert_eq!(
             result,
-            AddResult::Added { route: Route::Hot, fell_back: false, operation_id: Some("op-7".to_owned()), lab: lab_words(&line) }
+            AddResult::Added {
+                route: Route::Hot,
+                fell_back: false,
+                paused: Paused::StartPaused,
+                operation_id: Some("op-7".to_owned()),
+                lab: lab_words(&line)
+            }
         );
         let said = result.said().expect("said");
         assert!(said.zh.starts_with("加上了，不重启就生效") && said.en.starts_with("Added, in effect without a restart"), "{said}");
@@ -6382,6 +6476,63 @@ mod tests {
         // No line, or an exit that does not go with it: not known.
         assert!(matches!(judge_hot(Some(0), None, &sha(OLD), &sha(OLD)), AddResult::Unknown { lab: None, .. }));
         assert!(matches!(judge_hot(Some(1), Some(&line), &sha(OLD), &sha(CANDIDATE)), AddResult::Unknown { .. }));
+    }
+
+    #[test]
+    fn an_add_says_the_new_application_is_paused_only_when_its_answer_says_start_paused() {
+        let zh_paused = "先暂停着";
+        // `added.start_paused: true`, as the journal's record the answer carries (Runtime 70ec0553
+        // `crates/lab-rescue/src/install/instance_hot.rs:1143-1163`, gate_513_b1_2.rs b12_t1).
+        let line = hot_added();
+        assert_eq!(paused_of(&line), Paused::StartPaused);
+        let result = judge_hot(Some(0), Some(&line), &sha(OLD), &sha(CANDIDATE));
+        assert!(matches!(&result, AddResult::Added { paused: Paused::StartPaused, .. }), "{result:?}");
+        let said = result.said().expect("said");
+        assert!(said.zh.contains("新应用先暂停着（instance.added），恢复后才开始调度"), "{said}");
+        assert!(said.en.contains("is paused (instance.added) until it is resumed"), "{said}");
+        // `false`: added all the same, said as the answer says it, never "paused".
+        let mut unpaused = hot_added();
+        unpaused["added"]["start_paused"] = json!(false);
+        let result = judge_hot(Some(0), Some(&unpaused), &sha(OLD), &sha(CANDIDATE));
+        assert!(matches!(&result, AddResult::Added { paused: Paused::NotPaused, .. }), "{result:?}");
+        let said = result.said().expect("said");
+        assert!(said.zh.contains("start_paused: false") && !said.zh.contains(zh_paused), "{said}");
+        assert!(said.en.contains("start_paused: false") && !said.en.contains("is paused"), "{said}");
+        // Not said, or no `added` at all: said so, never "paused".
+        for unsaid in ["start_paused", "added"] {
+            let mut line = hot_added();
+            let target = if unsaid == "added" { &mut line } else { &mut line["added"] };
+            target.as_object_mut().expect("an object").remove(unsaid);
+            assert_eq!(paused_of(&line), Paused::Unsaid, "{unsaid}");
+            let said = judge_hot(Some(0), Some(&line), &sha(OLD), &sha(CANDIDATE)).said().expect("said");
+            assert!(said.zh.contains("没有 added.start_paused") && !said.zh.contains(zh_paused), "{unsaid}: {said}");
+        }
+        // The stopped path's answer: the same rule, in its own words.
+        let stopped = |added: Value| {
+            json!({"runtime_running": false, "added": added, "steps": [checked(), step("swap", done(), json!({}))], "outcome": top_done("op-9")})
+        };
+        let said = judge(Some(0), Some(&stopped(json!({"alias": "alpha-3", "start_paused": true}))), &sha(OLD), &sha(CANDIDATE))
+            .said()
+            .expect("said");
+        assert!(said.zh.contains("只改了配置文件") && said.zh.contains("下次启动后新应用先暂停着"), "{said}");
+        let said = judge(Some(0), Some(&stopped(json!({"alias": "alpha-3"}))), &sha(OLD), &sha(CANDIDATE)).said().expect("said");
+        assert!(said.zh.contains("只改了配置文件") && !said.zh.contains(zh_paused), "{said}");
+        // The restart's way: its pause step that passed says it, with no `start_paused`.
+        let restarted = json!({
+            "runtime_running": true,
+            "added": {"alias": "alpha-3"},
+            "steps": [checked(), step("swap", done(), json!({})), step("pause_added", done(), json!({}))],
+            "outcome": top_done("op-8")
+        });
+        assert_eq!(paused_of(&restarted), Paused::AfterStart);
+        let result = judge(Some(0), Some(&restarted), &sha(OLD), &sha(CANDIDATE));
+        assert!(matches!(&result, AddResult::Added { route: Route::Restart, paused: Paused::AfterStart, .. }), "{result:?}");
+        assert!(result.said().expect("said").zh.contains("挂上了暂停"));
+        let mut refused_pause = restarted.clone();
+        refused_pause["steps"][2]["outcome"] = refused("runtime_not_running");
+        assert_eq!(paused_of(&refused_pause), Paused::Unsaid);
+        assert!(Paused::StartPaused.held() && Paused::AfterStart.held());
+        assert!(!Paused::NotPaused.held() && !Paused::Unsaid.held());
     }
 
     #[test]
@@ -6412,8 +6563,8 @@ mod tests {
                 }
             );
             let said = words(&result);
-            assert!(said.zh.starts_with("没有加上，什么都没改") && said.zh.contains(problem) && said.zh.contains("从不重启"), "{said}");
-            assert!(said.en.contains(problem) && said.en.contains("nothing here restarts the Runtime"), "{said}");
+            assert!(said.zh.starts_with("没有加上，什么都没改") && said.zh.contains(problem) && said.zh.contains("不许重启"), "{said}");
+            assert!(said.en.contains(problem) && said.en.contains("this request (--hot-only) allows none"), "{said}");
             assert!(no_restart_way(&said) && result.lab().expect("lab").next.is_empty(), "{said}");
         }
         // Not single, grouped, several: each in the contract's terms.
@@ -6428,19 +6579,19 @@ mod tests {
         let result = judge_hot(Some(1), Some(&several), &sha(OLD), &sha(OLD));
         assert!(matches!(&result, AddResult::NotAdded { hot: Some(hot), .. } if hot.aliases == list(&["beta", "gamma"])), "{result:?}");
         let said = words(&result);
-        assert!(said.zh.contains("好几个应用：beta、gamma（other_instances_affected）") && !said.zh.contains("从不重启"), "{said}");
+        assert!(said.zh.contains("好几个应用：beta、gamma（other_instances_affected）") && !said.zh.contains("不许重启"), "{said}");
         assert!(said.en.contains("several applications: beta, gamma"), "{said}");
         // A Runtime that does not know the request, below runtime-client 21, or not this owner.
         let unknown = json!({"outcome": linked(refused("config_refused_by_target"), "caused_by", envelope(REQUEST_UNKNOWN, "error", json!({})))});
         let said = words(&judge_hot(Some(1), Some(&unknown), &sha(OLD), &sha(OLD)));
-        assert!(said.zh.contains("runtime_operation_unsupported") && said.zh.contains("从不重启"), "{said}");
+        assert!(said.zh.contains("runtime_operation_unsupported") && said.zh.contains("不许重启"), "{said}");
         let edge = json!({"outcome": with_value(refused("interface_edge"), "count", json!(1))});
         let said = words(&judge_hot(Some(1), Some(&edge), &sha(OLD), &sha(OLD)));
-        assert!(said.zh.contains("（interface_edge）") && said.zh.contains("从不重启") && no_restart_way(&said), "{said}");
+        assert!(said.zh.contains("（interface_edge）") && said.zh.contains("不许重启") && no_restart_way(&said), "{said}");
         for (code, zh) in [("runtime_not_running", "装好的那个身份"), ("config_base_changed", "别的应用"), ("instance_invalid", "不在设备组里")] {
             let line = json!({"outcome": refused(code)});
             let said = words(&judge_hot(Some(1), Some(&line), &sha(OLD), &sha(OTHER)));
-            assert!(said.zh.contains(code) && said.zh.contains(zh) && !said.zh.contains("从不重启"), "{code}: {said}");
+            assert!(said.zh.contains(code) && said.zh.contains(zh) && !said.zh.contains("不许重启"), "{code}: {said}");
         }
         // b12_t4 (`gate_513_b1_2.rs:854-870`): the apply refused after the swap, the file put back
         // by the Lab, no `next`.
@@ -6553,7 +6704,8 @@ mod tests {
         assert!(remove_words("-x").is_err() && remove_words("").is_err());
 
         let lab = lab_words(&json!({"outcome": done()}));
-        let added = AddResult::Added { route: Route::Hot, fell_back: false, operation_id: None, lab: lab.clone() };
+        let added =
+            AddResult::Added { route: Route::Hot, fell_back: false, paused: Paused::StartPaused, operation_id: None, lab: lab.clone() };
         let unchecked =
             AddResult::Unchecked { operation_id: None, failed_checks: Vec::new(), hold: None, new_unpaused: false, lab: lab.clone() };
         assert!(added.in_configuration() && unchecked.in_configuration());
@@ -6657,8 +6809,8 @@ mod tests {
                 "{problem}"
             );
             let said = result.said(TARGET);
-            assert!(said.zh.starts_with("没有撤回，什么都没改") && said.zh.contains(problem) && said.zh.contains("从不重启"), "{said}");
-            assert!(said.en.contains(problem) && said.en.contains("nothing here restarts the Runtime"), "{said}");
+            assert!(said.zh.starts_with("没有撤回，什么都没改") && said.zh.contains(problem) && said.zh.contains("不许重启"), "{said}");
+            assert!(said.en.contains(problem) && said.en.contains("this request (--hot-only) allows none"), "{said}");
             assert!(!said.zh.contains("config replace") && !said.en.contains("config replace") && !said.en.contains("restart's way"), "{said}");
             assert!(result.lab().expect("the Lab's words").next.is_empty());
         }
@@ -6666,7 +6818,7 @@ mod tests {
         // emulator the removal takes, refused before the dry run.
         let grouped = json!({"outcome": with_value(refused_removal("instance_invalid"), "alias", json!(TARGET))});
         let said = judge_remove(Some(1), Some(&grouped)).said(TARGET);
-        assert!(said.zh.contains("不在设备组里") && said.zh.contains("（instance_invalid）") && !said.zh.contains("从不重启"), "{said}");
+        assert!(said.zh.contains("不在设备组里") && said.zh.contains("（instance_invalid）") && !said.zh.contains("不许重启"), "{said}");
         assert!(said.en.contains("no device group"), "{said}");
         // Several applications reached: their aliases as the Runtime names them.
         let reach = with_value(change_refused("other_instances_affected"), "aliases", json!(["beta", "gamma"]));
@@ -6680,7 +6832,7 @@ mod tests {
         let result = judge_remove(Some(1), Some(&line));
         assert!(matches!(&result, RemoveResult::Refused { refusal, .. } if refusal.unknown_request && refusal.problem.is_none()), "{result:?}");
         let said = result.said(TARGET);
-        assert!(said.zh.contains(REQUEST_UNKNOWN) && said.zh.contains("从不重启"), "{said}");
+        assert!(said.zh.contains(REQUEST_UNKNOWN) && said.zh.contains("不许重启"), "{said}");
     }
 
     #[test]
@@ -6706,7 +6858,7 @@ mod tests {
             let said = result.said(TARGET);
             assert!(said.zh.starts_with("没有撤回，什么都没改") && said.zh.contains(code) && said.zh.contains(zh), "{said}");
             assert!(said.en.starts_with("Not undone, nothing changed") && said.en.contains(code) && said.en.contains(en), "{said}");
-            assert_eq!(said.zh.contains("从不重启"), restart, "{code}: {said}");
+            assert_eq!(said.zh.contains("不许重启"), restart, "{code}: {said}");
         }
         // A refusal the console has no words of its own for: its code all the same.
         let said = judge_remove(Some(1), Some(&json!({"outcome": refused_removal("something_new")}))).said(TARGET);
@@ -6745,7 +6897,7 @@ mod tests {
             "{result:?}"
         );
         let said = result.said(TARGET);
-        assert!(said.zh.contains("（instance_not_quiet）") && said.zh.contains("已经交还") && !said.zh.contains("从不重启"), "{said}");
+        assert!(said.zh.contains("（instance_not_quiet）") && said.zh.contains("已经交还") && !said.zh.contains("不许重启"), "{said}");
         assert!(said.en.contains("(instance_not_quiet)") && said.en.contains("handed back"), "{said}");
         // The self-check after the hand-back did not pass: said, the pause handed back all the same.
         let mut checked_back = line.clone();
