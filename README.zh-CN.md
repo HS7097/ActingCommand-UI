@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md">项目总览</a> ·
-  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.97">下载 UI v0.12.97（预发布）</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.98">下载 UI v0.12.98（预发布）</a> ·
   <a href="REFERENCE.zh-CN.md">使用参考</a> ·
   <a href="https://github.com/HS7097/ActingCommand-UI/issues">反馈问题</a>
 </p>
@@ -21,7 +21,7 @@
 
 ## 交付与入口
 
-[v0.12.97](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.97) 发布 `acui-windows-<sha>.zip` 和 `SHA256SUMS`，`<sha>` 为 UI 完整提交 SHA。ZIP 含 `acui.exe`、`acsetup.exe`、`BUILD-MANIFEST.json`、许可及英文 README，不含 Runtime、完整安装集或建模工具。校验并解压至 `.\console` 后，各命令独立使用：
+[v0.12.98](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.98) 发布 `acui-windows-<sha>.zip` 和 `SHA256SUMS`，`<sha>` 为 UI 完整提交 SHA。ZIP 含 `acui.exe`、`acsetup.exe`、`BUILD-MANIFEST.json`、许可及英文 README，不含 Runtime、完整安装集或建模工具。校验并解压至 `.\console` 后，各命令独立使用：
 
 ```powershell
 .\console\acui.exe --root "$PWD\AC" --lang zh
@@ -32,9 +32,9 @@
 
 - **单根安装**：`--root` 指向含 `actingd.config.json`、`runtime\BUILD-MANIFEST.json` 和 `runtime\actingcommand-actingd.exe` 的绝对路径。根内 `ui\acui.exe` 自动定位；状态根取配置的 `state_root`。
 - **GlobalLedger**：`--source` 只选择账本读面：`auto` 联机失败时提示离线打开，`online` 经 Runtime IPC，`offline` 直接读状态根快照。副本用根外 UI 读取。`--tab` 支持 `events / observation / changes / errors / health / lab`。
-- **新装**：`acsetup.exe` 无参打开向导，`check-set` 只校验。需 [v0.12 安装集](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.97/tools/make_install_set.py)：`install-set.json`、Runtime / Tools / UI ZIP、标准包、视觉文件及许可。向导不下载；[伞仓 v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) 是旧套件。首次暂停需向导启动 Runtime；勾选开发者或智能体 harness 才会安装两个 MCP 程序（`actinglab-mcp.exe` 和 `actingcommand-mcp-entry-g2.exe`）。向导不注册 MCP 客户端。
+- **新装**：`acsetup.exe` 无参打开向导，`check-set` 只校验。需 [v0.12 安装集](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.98/tools/make_install_set.py)：`install-set.json`、Runtime / Tools / UI ZIP、标准包、视觉文件及许可。向导不下载；[伞仓 v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) 是旧套件。首次暂停需向导启动 Runtime；勾选开发者或智能体 harness 才会安装两个 MCP 程序（`actinglab-mcp.exe` 和 `actingcommand-mcp-entry-g2.exe`）。向导不注册 MCP 客户端。
 
-## v0.12.97 控制与观测
+## v0.12.98 控制与观测
 
 | 范围 | 能力与边界 |
 |---|---|
@@ -48,7 +48,9 @@
 
 ## 接口匹配
 
-[构建依赖](Cargo.toml) 固定在 [Runtime 3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022)。本次构建的[接口范围](component-interfaces.json)即下表的已发布 UI .97。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+[构建依赖](Cargo.toml) 固定在 [Runtime 7cc0893a](https://github.com/HS7097/ActingCommand-Runtime/commit/7cc0893a59fe4741b38d8294e8c87e42e6240565)。本次构建的[接口范围](component-interfaces.json)即下表的已发布 UI .98。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+
+实连 Runtime 自己的构建清单声明[客户端接口 53](https://github.com/HS7097/ActingCommand-Runtime/blob/7cc0893a59fe4741b38d8294e8c87e42e6240565/contracts/runtime-config.md#L2604-L2653) 时，应用「自动规则」里的待机包一节、共享设备一节和「真机设备」页会只读显示待机状态：歇没歇着、歇在哪里、被搁置的待机包到什么时候、下一件活，以及设备空闲时停在哪个应用。这是 Runtime 内存里的记录，不去看设备。空闲检查正忙时保留上次读到的并注明。这里不改任何设置。
 
 在「真机设备」页点击「读取 USB 设备」，可在[客户端接口 50 与配套 Lab](https://github.com/HS7097/ActingCommand-Runtime/blob/3376f11006e43ea1fc7dcd927a51bee6b5afc022/contracts/device-binding.md#L507-L535) 上对照这次读取的生效登记、绑定文件和 USB 列表。仅刷新应用状态不列举设备。USB 未列出不表示未绑定；核对不会更改绑定。
 
@@ -60,10 +62,10 @@
 
 默认「仅观看」。使用[客户端接口修订 48](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L63-L112) 时，点「接管操控」后等待授权。在支持的 MuMu 或安卓设备上，用鼠标左键在每张[新操作截图](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L131-L155)上点按、长按或拖动一次。监控台自己换图，窗口里没有刷新按钮：接管后、每次操作有结果后，以及窗口在前台、鼠标停在上面而画面快过期时，都会自动取一张；画面已过期才按下的不发，只换新图，请看清再点一次；新图刚换上的一瞬间按下的也不发。这几个时长可在 `acui.toml` 里调（见使用参考）。暂不接收触屏手势。结果未确认时，先核对设备和账本，勿重复操作。「交还并关闭」只归还本窗口的控制权。
 
-| 接口 | [UI .97](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.97/component-interfaces.json) | [Runtime .204](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.204/distribution/windows/component-interfaces.json) | [Runtime .205](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.205/distribution/windows/component-interfaces.json) | 规则 |
+| 接口 | [UI .98](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.98/component-interfaces.json) | [Runtime .204](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.204/distribution/windows/component-interfaces.json) | [Runtime .205](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.205/distribution/windows/component-interfaces.json) | 规则 |
 |---|---|---|---|---|
 | `actingd-config` | 5–79 | 5–79 | 5–83 | 双方有交集 |
-| `runtime-client` | 12–50 | 18–52 | 18–55 | 双方有交集 |
+| `runtime-client` | 12–53 | 18–52 | 18–55 | 双方有交集 |
 | `ledger` | 3–21 | 3–21 | 3–21 | UI 能读 Runtime 的最高修订 |
 | `runtime-outcomes` | 1 | 1 | 1 | UI 能读 Runtime 的最高修订 |
 

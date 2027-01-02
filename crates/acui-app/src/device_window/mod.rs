@@ -14,7 +14,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use acui_model::shown_frame::{FrameKey, OnScreen};
-use acui_source::live_view::{LiveFrameRead, LivePause, NotOpened, WindowFailure};
+use acui_source::live_view::{offers_empty_window, LiveFrameRead, LivePause, NotOpened, WindowFailure};
 use acui_source::workbench::InstanceKey;
 use slint::language::{PointerEvent, PointerEventButton, PointerEventKind};
 use slint::{CloseRequestResponse, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer};
@@ -128,7 +128,9 @@ impl Windows {
 
     fn empty_entry(&self, ui: &Ui) -> Option<Entry> {
         let launcher = ui.launcher.as_ref().ok()?;
-        if launcher.root.as_ref()? != launcher.checked_root.as_ref()? {
+        // As the status read: a run checked against a root, in root mode or from a standard pair
+        // of acui.toml (`place::checked_root`), every connection passing that check.
+        if !offers_empty_window(launcher.checked_root.as_deref()) {
             return None;
         }
         let window = ui.workbench()?;

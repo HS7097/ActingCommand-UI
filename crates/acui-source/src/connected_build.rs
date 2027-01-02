@@ -78,6 +78,16 @@ impl Stamp {
     }
 }
 
+/// The folder whose manifest may vouch for the connected Runtime's revisions (the `Status` asks
+/// of `runtime-client` 49 and 53): `<checked root>\runtime`, while every connection is checked
+/// against that root (`guarded`, `crate::guard_connections`). The checked root is the root in root
+/// mode, and from acui.toml the root of a standard pair (`place::checked_root`). None otherwise:
+/// nothing is asked beyond the plain status. [`ConnectedBuild::verify_in`] then binds the
+/// connected process to that folder's manifest.
+pub(crate) fn vouching_folder(checked_root: Option<&Path>, guarded: bool) -> Option<PathBuf> {
+    checked_root.filter(|_| guarded).map(crate::place::programs_of)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectedBuild {
     owner: Owner,
@@ -150,14 +160,22 @@ impl ConnectedBuild {
 
     /// Off the event loop. The slow lane reuses only an already verified digest for
     /// this exact process, file and manifest. An explicit change checks the bytes afresh.
+    /// Against the folder of the programs this run names (`RUNTIME_PROGRAMS`).
     pub fn verify(client: &RuntimeClient, prior: Option<&Self>) -> Result<Self, String> {
+        let named = RUNTIME_PROGRAMS
+            .get()
+            .ok_or("no Runtime program directory")?;
+        Self::verify_in(client, prior, named)
+    }
+
+    /// `verify` against `programs`, the folder whose `BUILD-MANIFEST.json` must describe the
+    /// connected process: its program is `<programs>\actingcommand-actingd.exe`, its listener,
+    /// pid, creation time and image stay the same through the read, and neither file is newer
+    /// than the process. Nothing of root mode is asked here: the caller names the folder.
+    pub fn verify_in(client: &RuntimeClient, prior: Option<&Self>, programs: &Path) -> Result<Self, String> {
         let info = client.runtime_info();
         let owner = Owner::reached(info)?;
-        let folder = canonical(
-            RUNTIME_PROGRAMS
-                .get()
-                .ok_or("no Runtime program directory")?,
-        )?;
+        let folder = canonical(programs)?;
         let program = canonical(Path::new(&owner.image.path))?;
         let manifest = folder.join(MANIFEST);
         verify_pair(&folder, &program, &canonical(&manifest)?)?;
@@ -248,6 +266,45 @@ mod tests {
         ] {
             assert!(verify_pair(&folder, &other.join(DAEMON), &manifest).is_err());
             assert!(verify_pair(&folder, &program, &other.join(MANIFEST)).is_err());
+        }
+    }
+
+    /// The owner's everyday console opens from acui.toml with a standard pair, not with `--root`:
+    /// its Runtime is vouched for by the same root's manifest as in root mode, and by nothing
+    /// else. A pair that is no standard root's vouches for nothing, so nothing beyond the plain
+    /// status is asked.
+    #[test]
+    fn root_mode_and_a_standard_pair_vouch_by_the_roots_own_manifest_and_no_other_pair_does() {
+        use crate::place::{checked_root, PathsFrom};
+        let root = if cfg!(windows) { PathBuf::from(r"X:\Installs\Ours") } else { PathBuf::from("/installs/Ours") };
+        let config = root.join("actingd.config.json");
+        let exe = root.join("runtime").join(DAEMON);
+        let same = |one: &Path, other: &Path| one == other;
+        let rooted = checked_root(PathsFrom::Root(root.as_path()), &same);
+        let paired = checked_root(PathsFrom::Legacy { config: Some(config.as_path()), exe: Some(exe.as_path()) }, &same);
+        for checked in [rooted, paired] {
+            let folder = vouching_folder(checked.as_deref(), true).expect("the root's programs vouch");
+            assert_eq!(folder, root.join("runtime"));
+            let manifest = folder.join(MANIFEST);
+            assert_eq!(verify_pair(&folder, &folder.join(DAEMON), &manifest), Ok(()));
+            // What the check refused before it still refuses: a kept build, another root's program.
+            let kept = root.join("install").join("builds").join("old").join("runtime").join(DAEMON);
+            let other = root.join("other").join("runtime").join(DAEMON);
+            for program in [kept, other] {
+                assert!(verify_pair(&folder, &program, &manifest).is_err(), "{}", program.display());
+            }
+            assert_eq!(vouching_folder(checked.as_deref(), false), None, "without the connection check");
+        }
+        let elsewhere = root.join("tools").join(DAEMON);
+        let other_config = root.join("other.config.json");
+        for (named, program) in [
+            (Some(config.as_path()), Some(elsewhere.as_path())),
+            (Some(other_config.as_path()), Some(exe.as_path())),
+            (None, Some(exe.as_path())),
+        ] {
+            let checked = checked_root(PathsFrom::Legacy { config: named, exe: program }, &same);
+            assert_eq!(checked, None, "{named:?} {program:?}");
+            assert_eq!(vouching_folder(checked.as_deref(), true), None);
         }
     }
 

@@ -25,6 +25,7 @@ use acui_source::workbench::goals::{
 };
 use acui_source::workbench::inventory::PanelRead;
 use acui_source::workbench::pack::{self, PacksAnswer, PacksRead};
+use acui_source::workbench::standby_state::{self, StandbyAnswer};
 use acui_source::workbench::{
     ActivityKind, ConfigRead, ExplainRead, FenceFact, InstanceLive, LiveRead, LiveSnapshot,
     PresetProblem, RunKey, StartRead, TasksRead,
@@ -372,6 +373,9 @@ pub struct Model {
     /// nothing of an earlier answer poses as the present.
     instances: Vec<InstanceLive>,
     global_pause: Option<PauseFact>,
+    /// Workflow #526 standby read: what the newest `Status` said of the standbys; while its idle
+    /// check was busy each row keeps the one shown before (`standby_state::carry`).
+    standby_answer: StandbyAnswer,
     /// #524 509z: where the emulator host program runs and where its next start belongs, as the
     /// newest `Status` said it; none while `link` is not `Online`, or when it said none.
     host: Option<HostDesk>,
@@ -612,6 +616,7 @@ impl Model {
             link: Link::Unknown,
             instances: Vec::new(),
             global_pause: None,
+            standby_answer: StandbyAnswer::NotAsked,
             host: None,
             seen_aliases: Vec::new(),
             explain: Slice::empty(),
@@ -859,6 +864,22 @@ impl Model {
     /// Match both parts of the application identity; an alias may have been reused.
     pub(super) fn phone_instance(&self, alias: &str, id: &str) -> Option<&InstanceLive> {
         self.instances.iter().find(|item| item.alias == alias && item.instance_id == id)
+    }
+
+    /// Workflow #526 standby read: what the newest `Status` said of the standbys, while it is of a
+    /// Runtime online and no older than `status_fresh_seconds` of the settings file, and while the
+    /// window shows; `None` then and while it did not ask them.
+    pub(super) fn standby_answer(&self) -> Option<StandbyAnswer> {
+        let fresh = self.shown
+            && self.online_epoch().is_some()
+            && self.status_at.and_then(|at| Instant::now().checked_duration_since(at))
+                .is_some_and(|age| age < acui_model::tuning::get().status_fresh());
+        (fresh && self.standby_answer != StandbyAnswer::NotAsked).then_some(self.standby_answer)
+    }
+
+    /// Whether every application's scheduling is paused, as the newest `Status` said.
+    pub(super) fn all_paused(&self) -> bool {
+        self.global_pause.is_some()
     }
 
     pub(super) fn phone_status_current(&self) -> bool {
@@ -2905,7 +2926,8 @@ impl Model {
     }
 
     fn online(&mut self, snapshot: LiveSnapshot, fault_cleared: bool) -> LiveLanded {
-        let LiveSnapshot { pid, epoch, global_pause, host, instances, ledger_head, started } = snapshot;
+        let LiveSnapshot { pid, epoch, global_pause, host, mut instances, ledger_head, started, standby } =
+            snapshot;
         let was_current = self.phone_status_current();
         self.status_at = Some(started);
         self.ledger_head = ledger_head;
@@ -2955,6 +2977,9 @@ impl Model {
                 phones.expire_read();
             }
         }
+        // An idle check that was busy says nothing of the applications: what was shown stays.
+        standby_state::carry(standby, !owner_changed, &self.instances, &mut instances);
+        self.standby_answer = standby;
         self.instances = instances;
         self.tick_takeovers();
         let unknown_account = self.pictures.settle(&self.instances);
@@ -3140,6 +3165,7 @@ impl Model {
         self.status_at = None;
         self.instances.clear();
         self.global_pause = None;
+        self.standby_answer = StandbyAnswer::NotAsked;
         self.host = None;
         self.ledger_head = None;
         self.explain.error = None;

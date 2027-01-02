@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/HS7097/ActingCommand">Project overview</a> ·
-  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.97">Download UI v0.12.97 (pre-release)</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.98">Download UI v0.12.98 (pre-release)</a> ·
   <a href="REFERENCE.md">Reference</a> ·
   <a href="https://github.com/HS7097/ActingCommand-UI/issues">Report an issue</a>
 </p>
@@ -21,7 +21,7 @@
 
 ## Distribution and entry points
 
-[v0.12.97](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.97) ships `acui-windows-<sha>.zip` and `SHA256SUMS`, where `<sha>` is the full UI commit SHA. The ZIP contains `acui.exe`, `acsetup.exe`, `BUILD-MANIFEST.json`, the license and English README. The Runtime, install set and modelling tool are separate. After verification and extraction to `.\console`, run these examples independently:
+[v0.12.98](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.98) ships `acui-windows-<sha>.zip` and `SHA256SUMS`, where `<sha>` is the full UI commit SHA. The ZIP contains `acui.exe`, `acsetup.exe`, `BUILD-MANIFEST.json`, the license and English README. The Runtime, install set and modelling tool are separate. After verification and extraction to `.\console`, run these examples independently:
 
 ```powershell
 .\console\acui.exe --root "$PWD\AC" --lang en
@@ -32,9 +32,9 @@
 
 - **Single root:** `--root` names an absolute path containing `actingd.config.json`, `runtime\BUILD-MANIFEST.json` and `runtime\actingcommand-actingd.exe`. An installed `ui\acui.exe` detects its root. The configuration supplies `state_root`.
 - **GlobalLedger:** `--source` selects the ledger reader only. `auto` offers manual offline access if the connection fails; `online` uses Runtime IPC; `offline` opens a state snapshot directly. Inspect copies from outside an installation. `--tab` accepts `events / observation / changes / errors / health / lab`.
-- **New installation:** `acsetup.exe` opens the offline wizard without arguments. `check-set` verifies only. A [v0.12 install set](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.97/tools/make_install_set.py) needs `install-set.json`, Runtime / Tools / UI ZIPs, standard packages, vision files and licenses. The wizard downloads nothing. [Umbrella v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) is a legacy suite. Pausing on first launch requires the wizard to start the Runtime. Selecting either the developer or agent harness option installs both MCP programs (`actinglab-mcp.exe` and `actingcommand-mcp-entry-g2.exe`). The wizard does not register MCP clients.
+- **New installation:** `acsetup.exe` opens the offline wizard without arguments. `check-set` verifies only. A [v0.12 install set](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.98/tools/make_install_set.py) needs `install-set.json`, Runtime / Tools / UI ZIPs, standard packages, vision files and licenses. The wizard downloads nothing. [Umbrella v0.11.4](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) is a legacy suite. Pausing on first launch requires the wizard to start the Runtime. Selecting either the developer or agent harness option installs both MCP programs (`actinglab-mcp.exe` and `actingcommand-mcp-entry-g2.exe`). The wizard does not register MCP clients.
 
-## v0.12.97 controls and diagnostics
+## v0.12.98 controls and diagnostics
 
 | Scope | Capabilities and limits |
 |---|---|
@@ -48,7 +48,9 @@
 
 ## Interface compatibility
 
-[Build dependencies](Cargo.toml) pin [Runtime 3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .97, which is this build. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+[Build dependencies](Cargo.toml) pin [Runtime 7cc0893a](https://github.com/HS7097/ActingCommand-Runtime/commit/7cc0893a59fe4741b38d8294e8c87e42e6240565). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .98, which is this build. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+
+When the connected Runtime's own build manifest declares [client revision 53](https://github.com/HS7097/ActingCommand-Runtime/blob/7cc0893a59fe4741b38d8294e8c87e42e6240565/contracts/runtime-config.md#L2604-L2653), an application's standby section in Auto Rules, the shared device section and the phone devices page show the standby state read-only: whether the application rests and where, a standby package set aside and until when, the next work and the app its device rests on. This is what the Runtime holds in memory; the device is not checked. While the idle check is busy, the last reading stays with a note. Nothing here changes a setting.
 
 On the phone devices page, **Read USB Devices** can compare active registrations and the binding file with one USB listing on [client revision 50 and a compatible Lab](https://github.com/HS7097/ActingCommand-Runtime/blob/3376f11006e43ea1fc7dcd927a51bee6b5afc022/contracts/device-binding.md#L507-L535). Refreshing application status does not scan USB. An unlisted phone may still be bound. This comparison does not change any binding.
 
@@ -60,10 +62,10 @@ With [client revision 49](https://github.com/HS7097/ActingCommand-Runtime/blob/6
 
 Device windows start in **View only**. With [client revision 48](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L63-L112), select **Take control** and wait for a grant. On a supported MuMu or Android setup, use the left mouse button to click, hold or drag once on the [fresh capture](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L131-L155). Touchscreen gestures are disabled. The window takes its own captures and has no refresh button: one after control is granted, one after each action's result, and one whenever the capture nears its expiry while the window is in front with the pointer over it. A press on an expired capture is not sent; a new capture is taken, so look and press again. A press in the moment a new capture appears is not sent either. These times are settings in `acui.toml` (see the reference). If the result is uncertain, check the device and ledger before acting again. **Release and close** returns only this window's control.
 
-| Interface | [UI .97](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.97/component-interfaces.json) | [Runtime .204](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.204/distribution/windows/component-interfaces.json) | [Runtime .205](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.205/distribution/windows/component-interfaces.json) | Check |
+| Interface | [UI .98](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.98/component-interfaces.json) | [Runtime .204](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.204/distribution/windows/component-interfaces.json) | [Runtime .205](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.205/distribution/windows/component-interfaces.json) | Check |
 |---|---|---|---|---|
 | `actingd-config` | 5–79 | 5–79 | 5–83 | Ranges overlap |
-| `runtime-client` | 12–50 | 18–52 | 18–55 | Ranges overlap |
+| `runtime-client` | 12–53 | 18–52 | 18–55 | Ranges overlap |
 | `ledger` | 3–21 | 3–21 | 3–21 | UI reads the Runtime's highest revision |
 | `runtime-outcomes` | 1 | 1 | 1 | UI reads the Runtime's highest revision |
 

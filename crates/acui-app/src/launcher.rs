@@ -59,6 +59,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use acui_source::place::{self, PathsFrom};
 use acui_source::{
     installed_start, probe_runtime, record_start, request_shutdown, Admission, ClientFailure,
     RuntimeFacts,
@@ -141,11 +142,13 @@ pub struct Launcher {
 impl Launcher {
     pub fn new(paths: InstallPaths) -> Self {
         let InstallPaths { root, state_root, actingd_config, actingd_exe, origin } = paths;
-        let checked_root = match origin {
-            Origin::Root(_) => root.clone(),
-            Origin::Legacy { .. } => actingd_config.as_deref().zip(actingd_exe.as_deref())
-                .and_then(|(config, exe)| install::launcher_root(config, exe)),
+        let from = match origin {
+            Origin::Root(_) => root.as_deref().map(PathsFrom::Root),
+            Origin::Legacy { .. } => {
+                Some(PathsFrom::Legacy { config: actingd_config.as_deref(), exe: actingd_exe.as_deref() })
+            }
         };
+        let checked_root = from.and_then(|from| place::checked_root(from, &install::same_place));
         Self {
             root,
             checked_root,

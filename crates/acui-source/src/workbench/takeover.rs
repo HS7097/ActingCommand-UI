@@ -4,6 +4,7 @@
 //! See contracts/scheduling-pause.md, "Persistence and expiry" and
 //! "A battle that runs out", and lab-ops/src/takeover.rs, TakeoverId::of_hold.
 
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
@@ -11,10 +12,44 @@ use actingcommand_contract::{OwnerEpoch, RuntimeControlPlaneStatus, RuntimeInsta
 use actingcommand_runtime_client::RuntimeClient;
 
 use super::TAKEOVER_RUNNING_OUT_PAUSE_REASON;
-use crate::connected_build::ConnectedBuild;
+use crate::connected_build::{vouching_folder, ConnectedBuild};
 use crate::{pause_stage, PauseStage, RuntimeFacts};
 
 const EXPIRY_REVISION: u64 = 49;
+
+/// What the Status lane asks beyond the pending move, by the verified build of the connected
+/// Runtime: the pause deadlines (`runtime-client` 49) and the standbys (53,
+/// [`super::standby_state::STANDBY_REVISION`]). A Runtime that declares neither is asked neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Asks {
+    pub(super) expiry: bool,
+    pub(super) standby: bool,
+}
+
+impl Asks {
+    /// What the build `build` of the Runtime of `owner_epoch` is asked: nothing of another's.
+    fn of(build: &ConnectedBuild, owner_epoch: &str) -> Self {
+        let ours = build.epoch() == owner_epoch;
+        Self {
+            expiry: ours && build.includes_client(EXPIRY_REVISION),
+            standby: ours && build.includes_client(super::standby_state::STANDBY_REVISION),
+        }
+    }
+
+    pub(super) const fn any(self) -> bool {
+        self.expiry || self.standby
+    }
+
+    /// The members asked, for the log.
+    pub(super) const fn named(self) -> &'static str {
+        match (self.expiry, self.standby) {
+            (true, true) => "pause deadlines and standby",
+            (true, false) => "pause deadlines",
+            (false, true) => "standby",
+            (false, false) => "nothing more",
+        }
+    }
+}
 
 /// A same-owner handshake can wrap a lost receipt header as unsupported.
 /// Retain the original code, not the values or the transport's message.
@@ -39,24 +74,26 @@ pub(super) struct ExpiryRead {
 }
 
 impl ExpiryRead {
+    /// What the status of `client` asks beyond the pending move. Only while the run checks its
+    /// Runtime against a root (`checked_root`: in root mode the root, from acui.toml a standard
+    /// pair's) and every connection passes that check, and only by that root's own
+    /// `runtime\BUILD-MANIFEST.json` for the connected process ([`vouching_folder`],
+    /// [`ConnectedBuild::verify_in`]). Nothing is asked again of an owner that dropped it.
     pub(super) fn asks(
         &mut self,
         client: &RuntimeClient,
-        rooted: bool,
+        checked_root: Option<&Path>,
         warn: &mut dyn FnMut(&str),
-    ) -> bool {
+    ) -> Asks {
         let owner = RuntimeFacts::of(client.runtime_info());
-        if !rooted
-            || crate::CONNECTION_GUARD.get().is_none()
-            || self.unsupported.as_ref() == Some(&owner)
-        {
-            return false;
-        }
+        let folder = vouching_folder(checked_root, crate::CONNECTION_GUARD.get().is_some());
+        let Some(folder) = folder.filter(|_| self.unsupported.as_ref() != Some(&owner)) else {
+            return Asks::default();
+        };
         self.unsupported = None;
-        match ConnectedBuild::verify(client, self.build.as_ref()) {
+        match ConnectedBuild::verify_in(client, self.build.as_ref(), &folder) {
             Ok(build) => {
-                let ask =
-                    build.epoch() == owner.owner_epoch && build.includes_client(EXPIRY_REVISION);
+                let ask = Asks::of(&build, &owner.owner_epoch);
                 self.build = Some(build);
                 self.warning = None;
                 ask
@@ -64,10 +101,10 @@ impl ExpiryRead {
             Err(why) => {
                 self.build = None;
                 if self.warning.as_ref() != Some(&why) {
-                    warn(&format!("Status without pause deadlines: {why}"));
+                    warn(&format!("Status without pause deadlines or standby: {why}"));
                     self.warning = Some(why);
                 }
-                false
+                Asks::default()
             }
         }
     }
@@ -228,6 +265,24 @@ mod tests {
             failure_codes(plain.code().as_str(), plain),
             "runtime_receipt_header_failed"
         );
+    }
+
+    #[test]
+    fn only_a_build_of_this_owner_that_declares_a_revision_is_asked_it() {
+        let mut build = ConnectedBuild::sample("owner", 83);
+        for (max, expiry, standby) in [
+            (48, false, false),
+            (49, true, false),
+            (52, true, false),
+            (53, true, true),
+            (55, true, true),
+        ] {
+            build.client = max;
+            assert_eq!(Asks::of(&build, "owner"), Asks { expiry, standby }, "{max}");
+        }
+        assert_eq!(Asks::of(&build, "another"), Asks::default());
+        assert!(!Asks::default().any());
+        assert_eq!(Asks { expiry: false, standby: true }.named(), "standby");
     }
 
     #[test]

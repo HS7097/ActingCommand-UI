@@ -163,6 +163,9 @@ pub mod preview;
 pub mod rest_gap;
 pub mod rest_member;
 pub mod rules;
+/// Workflow #526 standby read (Runtime 0.12.205, `runtime-client` 53): how each application's
+/// standby stands, as the `Status` of a Runtime that declares the revision answers it, read-only.
+pub mod standby_state;
 pub mod stop;
 pub mod takeover;
 
@@ -341,6 +344,8 @@ pub struct ReadLane {
     /// owner epoch: the manifest beside the Runtime's programs declares `runtime-client` 25 or
     /// later, and the Runtime of that epoch did not say it has no such member.
     pending_move: Option<(String, bool)>,
+    /// Whether `Status` asks the pause deadlines (49) and the standbys (53), by the verified build
+    /// of the connected Runtime ([`takeover::ExpiryRead::asks`]).
     expiry: takeover::ExpiryRead,
     /// Workflow #526: the highest `actingd-config` revision the manifest beside the Runtime's
     /// programs declares, once read in an owner epoch ([`ConfigRead::config_revision`]).
@@ -412,8 +417,11 @@ impl ReadLane {
         }
     }
 
-    /// One `Status`. See [`LiveRead`] for how a failure is told apart.
-    pub fn read_live(&mut self, rooted: bool, warn: &mut dyn FnMut(&str)) -> LiveRead {
+    /// One `Status`. See [`LiveRead`] for how a failure is told apart. `checked_root` is the
+    /// installation folder this run checks its Runtime against, in root mode or from a standard
+    /// pair of acui.toml (`place::checked_root`): only its own manifest may have the status ask
+    /// more than the pending move (`takeover::ExpiryRead::asks`).
+    pub fn read_live(&mut self, checked_root: Option<&Path>, warn: &mut dyn FnMut(&str)) -> LiveRead {
         let client = match self.connection() {
             Ok(client) => client,
             Err(not) => return live_failure(not),
@@ -422,9 +430,13 @@ impl ReadLane {
         let owner = info.owner_epoch();
         let (pid, epoch) = (info.pid(), code(&owner));
         let asks = self.asks_pending_move(&epoch);
-        let expiry = self.expiry.asks(&client, rooted, warn);
+        // The pause deadlines (49) and the standbys (53), each only when the connected Runtime's
+        // own manifest declares its revision: an earlier one ends the connection on the member.
+        let more = self.expiry.asks(&client, checked_root, warn);
         let started = Instant::now();
-        let read = if expiry {
+        let read = if more.standby {
+            client.status_with_standby(asks, more.expiry)
+        } else if more.expiry {
             client.status_with_pause_expiry(asks)
         } else if asks {
             client.status_with_pending_move()
@@ -432,22 +444,22 @@ impl ReadLane {
             client.status()
         };
         match read {
-            Ok(status) if expiry && status.owner_epoch() != owner => {
+            Ok(status) if more.any() && status.owner_epoch() != owner => {
                 self.client = None;
                 self.expiry.lost();
                 LiveRead::Trouble(crate::RebuildFailed::OwnerEpochChanged.into_failure())
             }
             Ok(status) => LiveRead::Read(Box::new(live_snapshot(
-                pid, epoch, &status, started, expiry.then_some(owner),
+                pid, epoch, &status, started, more.expiry.then_some(owner), more.standby,
             ))),
             // Do not replay the combined request or treat its failure as a read
             // without a deadline. Only a later scheduled read may use the old path.
-            Err(error) if expiry => {
+            Err(error) if more.any() => {
                 if pack::view_unsupported(&error).is_some() {
                     self.expiry.unsupported(&client);
                 }
                 let codes = takeover::failure_codes(error.code().spelling(), &error.outcome());
-                warn(&format!("Status with pause deadlines failed: {codes}"));
+                warn(&format!("Status with {} failed: {codes}", more.named()));
                 live_failure(NoConnection::Failed(self.settled(error)))
             }
             // A Runtime that has no such member after all (runtime-client `client.rs` 1193-1206
@@ -456,7 +468,7 @@ impl ReadLane {
             Err(error) if asks && pack::view_unsupported(&error).is_some() => {
                 self.settled(error);
                 self.pending_move = Some((epoch, false));
-                self.read_live(false, warn)
+                self.read_live(None, warn)
             }
             Err(error) => live_failure(NoConnection::Failed(self.settled(error))),
         }
@@ -2866,6 +2878,9 @@ pub struct LiveSnapshot {
     /// starts down from. Absent when the status states no source; the picture then
     /// asks nothing until a status states one.
     pub ledger_head: Option<u64>,
+    /// Workflow #526 standby read: whether this status asked the standbys, and whether it got
+    /// them (each on its row, [`InstanceLive::standby`]) or the idle check was busy.
+    pub standby: standby_state::StandbyAnswer,
 }
 
 /// One registered instance as that `Status` reported it.
@@ -2910,6 +2925,9 @@ pub struct InstanceLive {
     pub emulator_controls: EmulatorControls,
     /// What the status left out of what `physical` and `emulator_controls` are read from.
     pub unstated: Unstated,
+    /// Workflow #526 standby read: how its standby stands, when the status asked and got it; kept
+    /// from the status before while the idle check was busy ([`standby_state::carry`]).
+    pub standby: Option<standby_state::Standby>,
 }
 
 /// Which of an instance's emulator's controls the Runtime offers (`instance.start`,
@@ -4134,9 +4152,10 @@ fn servers_by_alias(read: &BTreeMap<String, Option<String>>) -> BTreeMap<String,
         .collect()
 }
 
+/// `standby_asked` when the status asked the standbys (`with_standby`): only then is a row's taken.
 fn live_snapshot(
     pid: u32, epoch: String, status: &RuntimeControlPlaneStatus, started: Instant,
-    requested_owner: Option<OwnerEpoch>,
+    requested_owner: Option<OwnerEpoch>, standby_asked: bool,
 ) -> LiveSnapshot {
     let owner_epoch = status.owner_epoch();
     LiveSnapshot {
@@ -4146,14 +4165,16 @@ fn live_snapshot(
         global_pause: status.scheduling_pause().map(|pause| global_pause_fact(pause, owner_epoch)),
         host: status.emulator_host().map(crate::host_desk::host_desk),
         instances: takeover::instances(status, requested_owner)
-            .map(|(instance, hold)| instance_live(instance, owner_epoch, hold))
+            .map(|(instance, hold)| instance_live(instance, owner_epoch, hold, standby_asked))
             .collect(),
         ledger_head: status.source().map(|source| source.ledger_committed_head),
+        standby: standby_state::answer(status, standby_asked),
     }
 }
 
 fn instance_live(
     instance: &RuntimeInstanceStatus, owner_epoch: OwnerEpoch, takeover: Option<takeover::Takeover>,
+    standby_asked: bool,
 ) -> InstanceLive {
     let alias = instance.instance_alias();
     let (emulator_on, emulator_off) = match instance.emulator_state() {
@@ -4183,6 +4204,10 @@ fn instance_live(
             provenance: provenance.is_none(),
             capabilities: instance.capabilities().is_none(),
         },
+        standby: instance
+            .standby()
+            .filter(|_| standby_asked)
+            .map(standby_state::Standby::of),
     }
 }
 

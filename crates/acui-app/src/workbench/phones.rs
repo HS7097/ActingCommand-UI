@@ -610,6 +610,16 @@ fn application(
         states.push(labels.phones_stale);
     }
     let mut details = states.join(" · ");
+    // Workflow #526 standby read: read-only, how the Runtime holds its standby now, by the same
+    // status; the member its device rests on is its group's line.
+    if live.is_some() {
+        let by_id = |id: &str| id.to_owned();
+        let (shown, note) = super::standby::live_lines(model, &target.instance_id, &target.alias, labels, &by_id, false);
+        for line in shown.iter().chain(Some(&note).filter(|text| !text.is_empty())) {
+            details.push('\n');
+            details.push_str(line);
+        }
+    }
     if let Some((pair, file_present)) = comparison {
         details.push('\n');
         let saved = binding(pair.file, labels);
@@ -811,7 +821,19 @@ fn view(
     for target in targets {
         if let Some(group) = &target.group {
             if groups.insert(group) {
-                members.push(fill(labels.phones_group_members, &[group, &target.members.join(labels.goals_list_separator)]));
+                let mut line = fill(labels.phones_group_members, &[group, &target.members.join(labels.goals_list_separator)]);
+                // Workflow #526 standby read: the member the Runtime tells the device to rest on.
+                let rows: Vec<(&str, &str)> = targets
+                    .iter()
+                    .filter(|other| other.group.as_ref() == Some(group))
+                    .map(|other| (other.instance_id.as_str(), other.alias.as_str()))
+                    .collect();
+                let rest = super::standby::device_rest(model, &rows, labels);
+                if !rest.is_empty() {
+                    line.push('\n');
+                    line.push_str(&rest);
+                }
+                members.push(line);
             }
         }
         let pair = comparison.and_then(|checked| {

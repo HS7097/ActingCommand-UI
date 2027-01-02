@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Where this console belongs, as plain judgment over what was found: which tier its paths
 //! come from (a single-location root, or the per-user acui.toml), which settings file it uses,
-//! whether a folder is a single-location root, and whether a running Runtime is one of that
+//! whether a folder is a single-location root, which root a run's Runtime is checked against
+//! (`checked_root`), and whether a running Runtime is one of that
 //! root's. Every file looked at, every path resolved and every process asked about is the
 //! caller's (the console's `install` and `identity`), handed in as facts and as paths it only
 //! passes back: nothing here touches the file system or another process, so each rule reads the
@@ -14,6 +15,8 @@
 //! installations are retired and the console reads no installation selection: whether that file
 //! is there is all it asks, so that neither such a root nor one of its slots is ever taken for a
 //! single-location root.
+
+use std::path::{Path, PathBuf};
 
 /// What the caller found in one folder that may be a single-location root. An
 /// `install\active.json` that cannot be looked at counts as there, so that a folder is never
@@ -167,6 +170,48 @@ pub fn root_settings(own_there: bool, global_names_root: bool) -> RootSettings {
 const RUNTIME: &str = "runtime";
 const INSTALL: &str = "install";
 const BUILDS: &str = "builds";
+/// The Runtime's program in a root's `runtime\`, and the root's configuration.
+const DAEMON: &str = "actingcommand-actingd.exe";
+const ROOT_CONFIG: &str = "actingd.config.json";
+
+/// Where this run's paths came from, as the check of its Runtime weighs them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathsFrom<'a> {
+    /// A single-location root's (root mode): the root.
+    Root(&'a Path),
+    /// `--state-root` or the per-user acui.toml, with the configuration and the program they name.
+    Legacy { config: Option<&'a Path>, exe: Option<&'a Path> },
+}
+
+/// The installation folder whose Runtime alone this run connects to (the console's
+/// `checked_root`): in root mode the root; from acui.toml the root a standard pair of paths names,
+/// `<root>\runtime\actingcommand-actingd.exe` (the two names in any case) with
+/// `<root>\actingd.config.json`, the root absolute; `same` says whether the configuration named is
+/// that one (the caller's, as the system resolves both). Decided by the paths, not by whether the
+/// Lab is installed or answers. Any other pair names none.
+pub fn checked_root(from: PathsFrom<'_>, same: &dyn Fn(&Path, &Path) -> bool) -> Option<PathBuf> {
+    match from {
+        PathsFrom::Root(root) => Some(root.to_path_buf()),
+        PathsFrom::Legacy { config: Some(config), exe: Some(exe) } => standard_pair(config, exe, same),
+        PathsFrom::Legacy { .. } => None,
+    }
+}
+
+/// The root of a standard pair (`checked_root`), or none.
+fn standard_pair(config: &Path, exe: &Path, same: &dyn Fn(&Path, &Path) -> bool) -> Option<PathBuf> {
+    let runtime = exe.parent()?;
+    let root = runtime.parent()?;
+    (root.is_absolute()
+        && runtime.file_name()?.eq_ignore_ascii_case(RUNTIME)
+        && exe.file_name()?.eq_ignore_ascii_case(DAEMON)
+        && same(config, root.join(ROOT_CONFIG).as_path()))
+    .then(|| root.to_path_buf())
+}
+
+/// The folder of a root's Runtime programs, where its `BUILD-MANIFEST.json` lies: `<root>\runtime`.
+pub fn programs_of(root: &Path) -> PathBuf {
+    root.join(RUNTIME)
+}
 
 /// Whether a Runtime whose program file is `program` is one of the installation folder
 /// `root`'s: `<root>\runtime\<file>`, or a kept build's `<root>\install\builds\<commit>\runtime\<file>`.
@@ -203,9 +248,11 @@ fn parts(path: &str) -> Option<Vec<&str>> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::{
-        place, root_settings, runs_from_root, GivenRoot, PlaceFacts, Placed, Refused, RootBy,
-        RootLook, RootSettings, Tier,
+        checked_root, place, programs_of, root_settings, runs_from_root, GivenRoot, PathsFrom,
+        PlaceFacts, Placed, Refused, RootBy, RootLook, RootSettings, Tier,
     };
 
     const OWN: &str = r"C:\Installs\Ours";
@@ -325,6 +372,55 @@ mod tests {
         assert_eq!(root_settings(true, false), RootSettings::Own);
         assert_eq!(root_settings(false, true), RootSettings::Global);
         assert_eq!(root_settings(false, false), RootSettings::Own);
+    }
+
+    /// An absolute root of this platform's own form, so that its parts split as the system's do.
+    fn absolute_root() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"X:\Installs\Ours")
+        } else {
+            PathBuf::from("/installs/Ours")
+        }
+    }
+
+    /// Root mode checks its own root; acui.toml only the root of a standard pair (the owner's
+    /// everyday console opens without `--root`); any other pair names none, and then nothing is
+    /// asked beyond the plain status (`connected_build::vouching_folder`).
+    #[test]
+    fn the_checked_root_is_the_roots_own_or_a_standard_pairs_and_no_other() {
+        let root = absolute_root();
+        let config = root.join("actingd.config.json");
+        let exe = root.join("runtime").join("actingcommand-actingd.exe");
+        let same = |one: &Path, other: &Path| one == other;
+        let pair = |named: Option<&Path>, program: Option<&Path>| {
+            checked_root(PathsFrom::Legacy { config: named, exe: program }, &same)
+        };
+        assert_eq!(checked_root(PathsFrom::Root(root.as_path()), &same), Some(root.clone()));
+        assert_eq!(pair(Some(config.as_path()), Some(exe.as_path())), Some(root.clone()));
+        let shouted = root.join("Runtime").join("ACTINGCOMMAND-ACTINGD.EXE");
+        assert_eq!(pair(Some(config.as_path()), Some(shouted.as_path())), Some(root.clone()));
+        assert_eq!(programs_of(&root), root.join("runtime"));
+
+        let elsewhere = root.join("tools").join("actingcommand-actingd.exe");
+        let other_program = root.join("runtime").join("actingcommand-other.exe");
+        let other_config = root.join("other.config.json");
+        let relative_exe = Path::new("Ours").join("runtime").join("actingcommand-actingd.exe");
+        let relative_config = Path::new("Ours").join("actingd.config.json");
+        for (named, program) in [
+            (Some(config.as_path()), Some(elsewhere.as_path())),
+            (Some(config.as_path()), Some(other_program.as_path())),
+            (Some(other_config.as_path()), Some(exe.as_path())),
+            (Some(relative_config.as_path()), Some(relative_exe.as_path())),
+            (None, Some(exe.as_path())),
+            (Some(config.as_path()), None),
+            (None, None),
+        ] {
+            assert_eq!(pair(named, program), None, "{named:?} {program:?}");
+        }
+        // The configuration is the caller's to compare, as the system resolves it.
+        let never = |_: &Path, _: &Path| false;
+        let checked = checked_root(PathsFrom::Legacy { config: Some(config.as_path()), exe: Some(exe.as_path()) }, &never);
+        assert_eq!(checked, None);
     }
 
     #[test]

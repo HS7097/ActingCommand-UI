@@ -77,6 +77,9 @@ pub fn request() -> LiveViewRequest {
         max_fps: tuned.live_view_max_fps(),
         ttl_ms: TTL_MS,
         window_for: None,
+        // Runtime 0.12.205 (`runtime-client` 54): an iPhone's window is not asked for; without the
+        // member such a window stays `live_view_unsupported`, as before.
+        ios_window: false,
     }
 }
 
@@ -243,6 +246,21 @@ pub fn window_device(
         DeviceKind::Emulator => emulator_on,
         DeviceKind::IosHandset => false,
     }
+}
+
+/// Whether the view-only window may be offered from an empty preview at all: only while this run
+/// checks its Runtime against an installation folder (`place::checked_root`: in root mode the
+/// root, from acui.toml the root of a standard pair) and every connection passes that check, the
+/// same basis the status read asks its later revisions on (`connected_build::vouching_folder`).
+/// The preview's own evidence (`LiveView::watch_empty`) and the window's own connection
+/// (`LiveView::open_window`) are still verified against the running build, as before.
+pub fn offers_empty_window(checked_root: Option<&Path>) -> bool {
+    empty_window_basis(checked_root, crate::CONNECTION_GUARD.get().is_some())
+}
+
+/// `offers_empty_window` with the connection check's presence (`guarded`) given.
+fn empty_window_basis(checked_root: Option<&Path>, guarded: bool) -> bool {
+    crate::connected_build::vouching_folder(checked_root, guarded).is_some()
 }
 
 /// Evidence from the ordinary preview, not a grant to open or control a device.
