@@ -28,8 +28,9 @@
 //! same folder when the entries are chosen.
 //!
 //! A phone's instance is bound to its phone in step 7, between the configuration's candidate
-//! (step 6) and its check (step 8), which refuses a phone without a binding
-//! (`device_binding_missing`): the root's own Lab binds each by the device key the phone page
+//! (step 6) and its check (step 8), which fails a phone left without a binding
+//! (`device_binding_missing`: a refusal of a Runtime before 0.12.205, a note of one from it, which
+//! [`runtime::CheckConfig::unbound`] reads): the root's own Lab binds each by the device key the phone page
 //! listed it with, under the same run's key salt ([`Request::key_salt`]), against the candidate
 //! (`devices`). The bind writes in the state root `<root>\state`, which step 1 created empty: its
 //! `private` folder and in it `device-bindings.json`, the one file that holds the phones'
@@ -2097,7 +2098,7 @@ fn attach_runners(run: &mut Run<'_>, set: &VerifiedSet, wanted: &[Wanted], candi
     let checked = runtime::check_config(&root, &path)?;
     run.answered(Said::new("check-config 答复（接上外部程序以后）", "check-config answered (with the external programs)"), &checked.answer)?;
     if !checked.passed {
-        return Err(Said::new("Runtime 不接受接上外部程序以后的配置", "the Runtime refuses the configuration with the external programs").with(checked.answer.reason()));
+        return Err(check_refused(&checked, Said::new("Runtime 不接受接上外部程序以后的配置", "the Runtime refuses the configuration with the external programs")));
     }
     let text = fs::read_to_string(&path).map_err(|error| io_said("读不回配置候选", "the candidate cannot be read back", &path, error))?;
     let document: Value =
@@ -2160,12 +2161,28 @@ fn write_new(path: &Path, text: &str) -> Result<(), Said> {
 /// none was given, then put in place. With `full` (instances and the first-start pause), the
 /// checked candidate is kept there instead, and the same configuration without its instances is
 /// checked and put in place for the first start.
+/// What a check-config that did not pass tells a person: `what`, and the Runtime's answer; a
+/// phone's instance it notes unbound is named first ([`runtime::CheckConfig::unbound`]), since the
+/// wizard installs none unbound and a Runtime from 0.12.205 passes such a candidate with a note.
+fn check_refused(checked: &runtime::CheckConfig, what: Said) -> Said {
+    if checked.unbound.is_empty() {
+        return what.with(checked.answer.reason());
+    }
+    let aliases = checked.unbound.join("、");
+    let english = checked.unbound.join(", ");
+    Said::new(
+        format!("这些手机应用没有绑定到手机：{aliases}。向导不装没绑定的手机应用：回到「手机」页给它们选好手机，或者不装这几个应用"),
+        format!("these phone applications are bound to no phone: {english}. The wizard installs no phone application unbound: choose their phones on the Phones page again, or leave them out"),
+    )
+    .with(checked.answer.reason())
+}
+
 fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool, full: Option<&Path>) -> Result<Said, Said> {
     let root = run.root.clone();
     let mut checked = runtime::check_config(&root, part)?;
     run.answered(Said::new("check-config 答复", "check-config answered"), &checked.answer)?;
     if !checked.passed {
-        return Err(Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration").with(checked.answer.reason()));
+        return Err(check_refused(&checked, Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration")));
     }
     let mut mumu = None;
     if !pinned {
@@ -2180,7 +2197,7 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
             checked = runtime::check_config(&root, part)?;
             run.answered(Said::new("check-config 答复", "check-config answered"), &checked.answer)?;
             if !checked.passed {
-                return Err(Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration").with(checked.answer.reason()));
+                return Err(check_refused(&checked, Said::new("Runtime 不接受这份配置", "the Runtime refuses the configuration")));
             }
             mumu = Some(found);
         }
@@ -2214,7 +2231,7 @@ fn check_config(run: &mut Run<'_>, part: &Path, config_path: &Path, pinned: bool
                 &first.answer,
             )?;
             if !first.passed {
-                return Err(Said::new("Runtime 不接受首次启动用的配置", "the Runtime refuses the first start's configuration").with(first.answer.reason()));
+                return Err(check_refused(&first, Said::new("Runtime 不接受首次启动用的配置", "the Runtime refuses the first start's configuration")));
             }
             fs::rename(part, config_path)
                 .map_err(|error| io_said("配置改不了名", "the configuration cannot be renamed into place", config_path, error))?;
