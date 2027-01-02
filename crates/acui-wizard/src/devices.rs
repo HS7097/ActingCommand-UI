@@ -46,7 +46,6 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::time::Duration;
 
 use serde_json::Value;
 
@@ -54,6 +53,7 @@ use crate::child::{outcome_of, outcome_text, whole_line, NoOutput, OnHeld, OnTim
 use crate::key_salt::KeySalt;
 use crate::runtime::{self, Answer};
 use crate::text::Said;
+use crate::tuning;
 
 /// The variable of the Lab's environment that holds the run's key salt.
 pub const KEY_SALT_VARIABLE: &str = "ACSETUP_DEVICE_KEY_SALT";
@@ -72,12 +72,10 @@ pub const BINDINGS_FILE: &str = "device-bindings.json";
 /// transport of today).
 pub const USB: &str = "usb";
 pub const DEVICE: &str = "device";
-/// `help` reads only the table its build embeds.
-pub const HELP_TIMEOUT: Duration = Duration::from_secs(60);
-/// A listing runs `adb devices -l` once, which may start the adb server first.
-pub const LIST_TIMEOUT: Duration = Duration::from_secs(3 * 60);
-/// A bind lists once more and writes: never ended.
-pub const BIND_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+// Time limits, each `acsetup.toml`'s (`tuning`): `help` reads only the table its build embeds
+// (`wizard_lab_help_seconds`, every page's `help` alike); a listing runs `adb devices -l` once,
+// which may start the adb server first (`wizard_phones_list_seconds`); a bind lists once more and
+// writes, and is never ended (`wizard_phones_bind_seconds`).
 
 fn words(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
@@ -122,8 +120,9 @@ pub struct Asked {
 /// The root's Lab asked for its rows `devices` and `devices bind` (see the module's description).
 /// An answer that is no success, or names no parameters, counts as a row that takes none.
 pub fn ask(root: &Path) -> Result<Asked, Said> {
-    let list = runtime::lab(root, &words(&["help", "devices"]), HELP_TIMEOUT, OnTimeout::End)?;
-    let bind = runtime::lab(root, &words(&["help", "devices", "bind"]), HELP_TIMEOUT, OnTimeout::End)?;
+    let help = tuning::get().lab_help();
+    let list = runtime::lab(root, &words(&["help", "devices"]), help, OnTimeout::End)?;
+    let bind = runtime::lab(root, &words(&["help", "devices", "bind"]), help, OnTimeout::End)?;
     let names = |answer: &Answer, row: &str| {
         if answer.ok() {
             answer.line.as_ref().and_then(|line| param_names(line, row))
@@ -239,7 +238,7 @@ pub fn list(root: &Path, salt: &KeySalt) -> Result<Answer, Said> {
     let mut list = words(&["devices", "--root"]);
     list.push(root.as_os_str().to_os_string());
     list.extend(words(&["--key-salt-env", KEY_SALT_VARIABLE]));
-    let answer = runtime::lab_salted(root, &list, salt, KEY_SALT_VARIABLE, LIST_TIMEOUT, OnTimeout::End, OnHeld::Take)
+    let answer = runtime::lab_salted(root, &list, salt, KEY_SALT_VARIABLE, tuning::get().phones_list(), OnTimeout::End, OnHeld::Take)
         .map_err(|failed| failed.reason)?;
     taken(answer)
 }
@@ -255,7 +254,7 @@ pub fn bind(root: &Path, alias: &str, device_key: &str, candidate: &Path, salt: 
     list.push(candidate.as_os_str().to_os_string());
     list.extend(words(&["--bound-via", BOUND_VIA, "--root"]));
     list.push(root.as_os_str().to_os_string());
-    let answer = runtime::lab_salted(root, &list, salt, KEY_SALT_VARIABLE, BIND_TIMEOUT, OnTimeout::Leave, OnHeld::Take)?;
+    let answer = runtime::lab_salted(root, &list, salt, KEY_SALT_VARIABLE, tuning::get().phones_bind(), OnTimeout::Leave, OnHeld::Take)?;
     taken(answer).map_err(NoOutput::from)
 }
 

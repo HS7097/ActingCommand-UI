@@ -2420,7 +2420,9 @@ pub const PAUSE_WATCH_READS: u32 = 3;
 /// 0.12.73, which still lifted a pause whose stage failed. A pause still on its way at ten minutes
 /// is past anything the console has seen, and it is no longer said to be watched, nor confirmed,
 /// but left to what the card shows.
-pub const PAUSE_WATCH_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// This is the default; the settings file's `pause_watch_minutes` may set another
+/// (`acui_model::tuning`), which `pause_verdict` and the console's watch go by.
+pub const PAUSE_WATCH_LIMIT: Duration = acui_model::tuning::DEFAULT.pause_watch();
 
 /// What one `Status` shows of the scope of a pause whose answer said nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2496,14 +2498,15 @@ pub fn pause_verdict(
     watched: Duration,
     settles: Duration,
 ) -> PauseVerdict {
+    let limit = acui_model::tuning::get().pause_watch();
     match seen {
         PauseSeen::Other => PauseVerdict::Overtaken,
         PauseSeen::Holds => PauseVerdict::Held,
-        PauseSeen::Staging if watched >= PAUSE_WATCH_LIMIT => PauseVerdict::StillStaging,
+        PauseSeen::Staging if watched >= limit => PauseVerdict::StillStaging,
         PauseSeen::Staging => PauseVerdict::Watching,
         PauseSeen::Absent if shown => PauseVerdict::LiftedLater,
         // At the end of the watch, however few reads have landed: the watch ends on a verdict.
-        PauseSeen::Absent if watched >= PAUSE_WATCH_LIMIT => PauseVerdict::NotHeld,
+        PauseSeen::Absent if watched >= limit => PauseVerdict::NotHeld,
         PauseSeen::Absent if reads >= PAUSE_WATCH_READS && watched >= settles => {
             PauseVerdict::NotHeld
         }

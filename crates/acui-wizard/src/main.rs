@@ -25,6 +25,7 @@ use acui_wizard::occupancy::{self, OtherRoot};
 use acui_wizard::plan::{lab_entries, parse_plan};
 use acui_wizard::root::size_text;
 use acui_wizard::set::{verify_set, VerifiedSet};
+use acui_wizard::tuning::{self, FILE_NAME};
 use acui_wizard::winpath::strip_verbatim;
 use acui_wizard::{cleanup, install, watchdog_task_said, Event, Request, Said, Step};
 
@@ -39,20 +40,35 @@ acsetup — ActingCommand 安装向导 / setup wizard (0.12)
       列出 MuMu 里的模拟器和别的 ActingCommand 用着的模拟器（只读）
       / lists MuMu's emulators and those another ActingCommand uses (read only)
   acsetup install --set <文件夹 / folder> --root <新的安装文件夹 / new install folder> --plan <plan.json>
-      照计划安装 / installs as the plan says
+      照计划安装 / installs as the plan says";
 
-退出码 / exit codes: 0 完成 / done, 1 失败 / failed, 2 用法 / usage";
+const EXIT_CODES: &str = "退出码 / exit codes: 0 完成 / done, 1 失败 / failed, 2 用法 / usage";
+
+/// The usage: the commands, the settings file's keys as the wizard reads them, the exit codes.
+fn usage_text() -> String {
+    format!("{USAGE}\n\n{}\n\n{EXIT_CODES}", tuning::help_text())
+}
 
 const SET_LIMIT: u64 = 1 << 20;
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // `acsetup.toml` beside this program, read once for the whole run, the window's or the
+    // command line's, before any wait is taken; the wizard never writes it.
+    let kept = tuning::set(tuning::beside_program());
     if arguments.is_empty() {
+        // The window says what the file held that could not be taken on its first page.
         return gui::run();
     }
     desktop::attach_console();
+    if !kept {
+        eprintln!("{FILE_NAME} 已经读过一次，这次不再读 / {FILE_NAME} was read already and is not read again");
+    }
+    for issue in tuning::issues() {
+        eprintln!("{issue}");
+    }
     let Some(command) = arguments.first().and_then(|word| word.to_str()).map(str::to_owned) else {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage_text());
         return ExitCode::from(2);
     };
     let flags = match parse_flags(&arguments[1..]) {
@@ -61,7 +77,7 @@ fn main() -> ExitCode {
     };
     match command.as_str() {
         "-h" | "--help" | "help" if arguments.len() == 1 => {
-            println!("{USAGE}");
+            println!("{}", usage_text());
             ExitCode::SUCCESS
         }
         "check-set" => match only(&flags, &["--set"]).and_then(|()| required(&flags, "--set")) {
@@ -86,7 +102,7 @@ fn main() -> ExitCode {
 }
 
 fn usage(problem: &str) -> ExitCode {
-    eprintln!("{problem}\n\n{USAGE}");
+    eprintln!("{problem}\n\n{}", usage_text());
     ExitCode::from(2)
 }
 
@@ -215,7 +231,7 @@ fn print_set(set: &VerifiedSet) {
 
 fn discover(given: Option<PathBuf>) -> ExitCode {
     let mut notes = Vec::new();
-    let discovery = mumu::discover(given.as_deref(), &mut |said: Said| notes.push(said));
+    let discovery = mumu::discover(given.as_deref(), tuning::get().mumu_query(), &mut |said: Said| notes.push(said));
     let others = occupancy::scan(&mut |said: Said| notes.push(said));
     for note in &notes {
         println!("  {note}");

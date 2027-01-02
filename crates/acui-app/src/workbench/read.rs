@@ -12,7 +12,7 @@
 //!
 //! `acui-slow` also reads the `StartReport`, which only a new start changes: once for each
 //! owner epoch, when the event loop names it, and never on a clock of its own. One that
-//! fails is named again `START_RETRY` later, `START_TRIES` times in all for the epoch.
+//! fails is named again `start_report_retry_seconds` later, `start_report_tries` times in all for the epoch.
 //!
 //! And while an account's daily task list shows (UI-3f1), the `ScheduleExplanation` of that
 //! one account with its candidate rows, on the explanation's clock: the event loop names the
@@ -22,7 +22,7 @@
 //! `PackScheduleView`), on a slower clock of their own: they change only as a person presses one,
 //! as another tool writes them, or as a row of them ends, and each read holds the fact write gate
 //! a moment. Not at all in an owner epoch whose Runtime said it has none, the slot says so, but
-//! once more as the list is shown anew `PACKS_PROBE_AFTER` or longer after it said so, until an
+//! once more as the list is shown anew `packs_probe_after_seconds` or longer after it said so, until an
 //! answer says so again or shows the switches.
 //!
 //! Or, while that account's Goals tab shows instead (Workflow #455, #463 V3), its `GoalView`, on
@@ -53,6 +53,11 @@
 //! Two lines of the technical log are what a limit on reads is checked by: a read
 //! that took long, as it happens, and every read's count and longest time at the
 //! end of the run (`Tally`).
+//!
+//! Every time here is the settings file's to change (`acui_model::tuning`, `every`): each
+//! read's clock, its clock after a failure and the status's while minimized, the start report's
+//! tries, how long an answer counts, and each connection's io timeout. Unless it says otherwise,
+//! they are the numbers this table always had.
 
 use std::any::Any;
 use std::io;
@@ -74,24 +79,43 @@ use crate::report;
 
 /// `READS` has one row for each `Read`, in its order: `Tally` counts by it.
 const READ_KINDS: usize = 8;
-pub(super) const STATUS_INTERVAL: Duration = secs(3);
 
 #[rustfmt::skip]
 static READS: [Cadence; READ_KINDS] = [
-    Cadence { read: Read::Status,  lane: Lane::Live, every: Some(Every { shown: STATUS_INTERVAL, minimized: Some(secs(30)), failed: secs(5) }) },
-    Cadence { read: Read::Explain, lane: Lane::Slow, every: Some(Every { shown: secs(15), minimized: None,           failed: secs(30) }) },
-    Cadence { read: Read::Config,  lane: Lane::Slow, every: Some(Every { shown: secs(30), minimized: None,           failed: secs(30) }) },
+    Cadence { read: Read::Status,  lane: Lane::Live },
+    Cadence { read: Read::Explain, lane: Lane::Slow },
+    Cadence { read: Read::Config,  lane: Lane::Slow },
     // Once for each owner epoch, when the event loop names it.
-    Cadence { read: Read::Start,   lane: Lane::Slow, every: None },
+    Cadence { read: Read::Start,   lane: Lane::Slow },
     // Only while an account's task list shows: the slot names it (`TasksFor`).
-    Cadence { read: Read::Tasks,   lane: Lane::Slow, every: Some(Every { shown: secs(15), minimized: None,           failed: secs(30) }) },
+    Cadence { read: Read::Tasks,   lane: Lane::Slow },
     // The same list's switches, while the slot names them too (`List::Tasks`).
-    Cadence { read: Read::Packs,   lane: Lane::Slow, every: Some(Every { shown: secs(60), minimized: None,           failed: secs(60) }) },
+    Cadence { read: Read::Packs,   lane: Lane::Slow },
     // Only while an account's Goals tab shows, on the switches' clock (`List::Goals`).
-    Cadence { read: Read::Goals,   lane: Lane::Slow, every: Some(Every { shown: secs(60), minimized: None,           failed: secs(60) }) },
+    Cadence { read: Read::Goals,   lane: Lane::Slow },
     // Only while the live view shows the accounts its slot names (`PanelFor`).
-    Cadence { read: Read::Panel,   lane: Lane::Panel, every: Some(Every { shown: secs(30), minimized: None,         failed: secs(60) }) },
+    Cadence { read: Read::Panel,   lane: Lane::Panel },
 ];
+
+/// How often `read` is made by its thread's own clock, by the settings file
+/// (`acui_model::tuning`): the status every 3 s, 30 s while minimized and 5 s after a failure; the
+/// explanation 15 s, 30 s; the fact snapshot 30 s, 30 s; an account's task list 15 s, 30 s; its
+/// switches and its goals 60 s, 60 s; the resource readings 30 s, 60 s, unless it says otherwise.
+/// `None`: only when a poke names it, the start report's way.
+fn every(read: Read) -> Option<Every> {
+    let tuned = acui_model::tuning::get();
+    let (shown, minimized, failed) = match read {
+        Read::Status => (tuned.status_every(), Some(tuned.status_minimized_every()), tuned.status_retry()),
+        Read::Explain => (tuned.explain_every(), None, tuned.explain_retry()),
+        Read::Config => (tuned.config_every(), None, tuned.config_retry()),
+        Read::Start => return None,
+        Read::Tasks => (tuned.tasks_every(), None, tuned.tasks_retry()),
+        Read::Packs => (tuned.packs_every(), None, tuned.packs_retry()),
+        Read::Goals => (tuned.goals_every(), None, tuned.goals_retry()),
+        Read::Panel => (tuned.panel_every(), None, tuned.panel_retry()),
+    };
+    Some(Every { shown, minimized, failed })
+}
 
 /// The accounts whose resource readings the panel's lane reads while the live view shows them
 /// (#524 509r2), and `anew`, the event loop's count of the times it named others or the view was
@@ -128,31 +152,20 @@ pub enum List {
     Goals { read: bool },
 }
 
-/// How many times in one owner epoch the start report is asked for, and how long after a
-/// failure it is asked again.
-pub const START_TRIES: u8 = 3;
-pub const START_RETRY: Duration = secs(30);
+// How many times in one owner epoch the start report is asked for, and how long after a failure
+// it is asked again: `start_report_tries` and `start_report_retry_seconds` (3 and 30 s).
+//
+// A schedule explanation not read again for `explain_too_old_seconds` (60 s), the cards' or an
+// account's task list's, no longer counts as what the schedule says now: at least twice its
+// read's time, so a read that waits behind a slow one is not called unreadable. An account's
+// switches and its goals likewise after `packs_too_old_seconds` and `goals_too_old_seconds`
+// (180 s), at least three of their reads' times. How long after a Runtime said it has no
+// switches the list shown anew reads its view once more (`Switches::probe`):
+// `packs_probe_after_seconds` (60 s), one of their reads' times; what said so may have been a
+// connection that ended just before its answer and was made again in the same owner epoch.
 
 /// A read longer than this leaves a line in the technical log.
 const LONG_READ: Duration = secs(2);
-
-/// A schedule explanation not read again for this long, the cards' or an account's task
-/// list's, no longer counts as what the schedule says now. Far above the slow thread's own
-/// times, so a read that waits behind a slow one is not called unreadable.
-pub const EXPLAIN_TOO_OLD: Duration = secs(60);
-
-/// An account's switches not read again for this long no longer count as what holds now: three
-/// of their reads' times, so a read that waits behind a slow one is not called unreadable.
-pub const PACKS_TOO_OLD: Duration = secs(180);
-
-/// How long after a Runtime said it has no switches the list shown anew reads its view once more
-/// (`Switches::probe`): one of their reads' times. What said so may have been a connection that
-/// ended just before its answer and was made again in the same owner epoch.
-pub const PACKS_PROBE_AFTER: Duration = secs(60);
-
-/// An account's goals not read again for this long no longer count as what holds now, as for its
-/// switches.
-pub const GOALS_TOO_OLD: Duration = secs(180);
 
 /// How long a thread with nothing due sleeps: a window coming back pokes it.
 const NOTHING_DUE: Duration = secs(3600);
@@ -161,12 +174,10 @@ const fn secs(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
 }
 
-/// One read's place in the table.
+/// One read's place in the table; how often it is made is `every`'s.
 struct Cadence {
     read: Read,
     lane: Lane,
-    /// How often; `None`: only when a poke names it.
-    every: Option<Every>,
 }
 
 /// How often a read is made by its thread's own clock.
@@ -237,12 +248,15 @@ impl Lane {
     /// The connection's io timeout. The resource readings' is the picture's (`PREVIEW_IO`): on
     /// 12-25 a handset's `PoolView` took 10 to 14 s nine times while the Runtime answered slowly,
     /// and at 10 s each was cut off as `runtime_receipt_header_failed`, its socket's read timing
-    /// out before the receipt's deadline (runtime-client b621056f `ipc.rs:245-272`).
+    /// out before the receipt's deadline (runtime-client b621056f `ipc.rs:245-272`). By the
+    /// settings file (`acui_model::tuning`): `io_live_seconds`, `io_slow_seconds` and
+    /// `io_panel_seconds`, 5, 20 and 20 s unless it says otherwise.
     fn io(self) -> Duration {
+        let tuned = acui_model::tuning::get();
         match self {
-            Self::Live => secs(5),
-            Self::Slow => secs(20),
-            Self::Panel => secs(20),
+            Self::Live => tuned.io_live(),
+            Self::Slow => tuned.io_slow(),
+            Self::Panel => tuned.io_panel(),
         }
     }
 }
@@ -261,7 +275,7 @@ impl Poke {
     /// Whether it asks for `read`. The start report is asked for by name only.
     pub fn asks(self, read: Read) -> bool {
         match self {
-            Self::All => READS[read as usize].every.is_some(),
+            Self::All => every(read).is_some(),
             Self::Only(only) => only == read,
             Self::List => matches!(read, Read::Tasks | Read::Packs | Read::Goals),
         }
@@ -381,16 +395,16 @@ impl Due {
         if waits {
             return None;
         }
-        let Some(clock) = &self.cadence.every else {
+        let Some(clock) = every(self.cadence.read) else {
             return self.poked.then_some(now);
         };
-        let every = match (shown, self.failed) {
+        let pace = match (shown, self.failed) {
             (true, false) => clock.shown,
             (true, true) => clock.failed,
             (false, _) => clock.minimized?,
         };
         match self.last {
-            Some(last) if !self.poked => Some(last + every),
+            Some(last) if !self.poked => Some(last + pace),
             _ => Some(now),
         }
     }

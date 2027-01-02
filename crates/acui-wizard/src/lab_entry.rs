@@ -34,6 +34,7 @@ use crate::devices;
 use crate::manifest::Program;
 use crate::runtime::{self, Answer};
 use crate::text::Said;
+use crate::tuning;
 
 /// The two programs of the Tools an agent's MCP client uses: the Lab's MCP server and the MCP
 /// entry's second generation, each by its path in the Tools manifest (Runtime
@@ -84,7 +85,7 @@ pub struct Asked {
 /// that is no success, or does not list `mcp`, counts as a Lab that cannot leave the entries out.
 pub fn ask(root: &Path) -> Result<Asked, Said> {
     let words = ["help", ADOPT_ROW].map(std::ffi::OsString::from);
-    let answer = runtime::lab(root, &words, devices::HELP_TIMEOUT, OnTimeout::End)?;
+    let answer = runtime::lab(root, &words, tuning::get().lab_help(), OnTimeout::End)?;
     let takes_mcp = answer.ok() && answer.line.as_ref().is_some_and(takes_mcp);
     Ok(Asked { takes_mcp, answer })
 }

@@ -18,7 +18,7 @@
 //! A button can be pressed only while the reads and the account's own presses let it
 //! (`Model::rescue_view`): never while another work of the same device is out from here, an
 //! operation, a refresh of its picture or a switch of its backends (`Model::device_busy`), and
-//! not for `RESCUE_COOLDOWN` after an operation lands, whatever it came to, or after a restart
+//! not for `device_action_cooldown_seconds` after an operation lands, whatever it came to, or after a restart
 //! let it go; the window never counts that down. So a press that lands after its button went
 //! off sends nothing. Stopping or restarting the emulator and restarting the game close the
 //! game, and take two presses: the first only asks, and the question goes once anything else of
@@ -53,9 +53,9 @@ use crate::launcher::spawn_worker;
 use crate::report;
 use crate::ui::{self, Ui};
 
-/// How long an account's device buttons stay off after an operation of it lands, or after a
-/// restart let one go.
-pub const RESCUE_COOLDOWN: Duration = Duration::from_secs(5);
+// How long an account's device buttons stay off after an operation of it lands, or after a
+// restart let one go: `device_action_cooldown_seconds` of the settings file (`acui_model::tuning`),
+// 5 s unless it says otherwise.
 
 /// The operations' threads, also what their lines in the technical log are under.
 const SELF_CHECK_THREAD: &str = "acui-act-selfcheck";
@@ -653,7 +653,7 @@ pub fn restarted(ui: &Ui) {
 
 /// `alias`'s operation under `ticket` cools down: its buttons come back once this runs out.
 fn cool_down(alias: String, ticket: RescueTicket) {
-    Timer::single_shot(RESCUE_COOLDOWN, move || {
+    Timer::single_shot(acui_model::tuning::get().device_action_cooldown(), move || {
         let Some(ui) = ui::current() else {
             return;
         };

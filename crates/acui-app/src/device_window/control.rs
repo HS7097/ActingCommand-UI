@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use acui_model::shown_frame::VideoPress;
 use acui_model::window_gesture::{finish, Gesture as Motion, Position};
 use acui_source::live_view::{Capabilities, ControlError, ControlState, Gesture};
 use slint::{ComponentHandle, Image, RenderingState, Timer, TimerMode};
@@ -146,10 +147,13 @@ impl Controls {
 /// FemtoVG calls AfterRendering *before* presenting its surface. Only record the pair
 /// here; do not call window code, set properties or wait in either renderer callback.
 /// The zero timer runs on the next event-loop turn, after the renderer has returned.
+/// The video frame on the image as a draw begins is on screen once that draw finishes
+/// (`Panel::on_screen`, Rust state only); without this notifier no frame is ever on screen.
 fn install_display(panel: &Rc<Panel>) {
     let weak = Rc::downgrade(panel);
     let mut drawing = None;
     let mut posted = None;
+    let mut video = None;
     let installed = panel.window.window().set_rendering_notifier(move |event, _| {
         let Some(panel) = weak.upgrade() else { return };
         let c = &panel.control;
@@ -159,15 +163,21 @@ fn install_display(panel: &Rc<Panel>) {
         match event {
             RenderingState::RenderingSetup | RenderingState::RenderingTeardown => {
                 drawing = None;
+                video = None;
+                panel.on_screen.borrow_mut().clear();
                 c.invalidate();
                 c.display.set(Display::Probing);
             }
             RenderingState::BeforeRendering => {
+                video = Some(panel.video_on_image());
                 let display = c.display.get();
                 drawing = matches!(display, Display::Probing | Display::Pending(_))
                     .then_some((c.revision.get(), display));
             }
             RenderingState::AfterRendering => {
+                if let Some(frame) = video.take() {
+                    panel.on_screen.borrow_mut().drawn(frame, Instant::now());
+                }
                 let Some((revision, display)) = drawing.take() else { return };
                 if posted == Some(revision) || c.revision.get() != revision || c.display.get() != display {
                     return;
@@ -206,6 +216,8 @@ pub(super) fn install(panel: &Rc<Panel>) {
         if let Some(panel) = weak.upgrade() {
             panel.control.invalidate();
             panel.window.set_input_enabled(false);
+            // Minimized, nothing is on screen; the draw on restoring shows the video again.
+            panel.on_screen.borrow_mut().clear();
         }
     });
     let weak = Rc::downgrade(panel);
@@ -231,6 +243,9 @@ pub(super) fn install(panel: &Rc<Panel>) {
     panel.window.on_picture_press(move |event, x, y, width, height| {
         let Some(panel) = weak.upgrade() else { return };
         let position = Position { x, y, width, height };
+        // TODO(video-press, Runtime 0.12.206): a press on the live video while the window holds
+        // control is sent from here once that request's members are fixed, with the frame_seq and
+        // geometry_seq of `panel.video_at_press(position, Instant::now())`, the frame on screen.
         let Some((frame, caps)) = panel.ready().filter(|(basis, _)| position.pixel(basis.size).is_some()) else {
             panel.control.press.set(None);
             return;
@@ -303,6 +318,19 @@ impl Panel {
             return None;
         };
         Some((basis, caps))
+    }
+
+    /// The click path's one reading of the live video: the video frame on screen at a press on
+    /// the picture at `position` (`picture-press`'s coordinates in the fitted image), that press
+    /// in the frame's own pixels, and how long the frame had been on screen at `pressed`. None
+    /// while the window closes, is hidden or minimized, with no video frame drawn, and for a
+    /// press in the margins around the image. Never a frame read or set but not yet drawn.
+    #[allow(dead_code)] // Nothing sends it yet: Runtime 0.12.206's press on the video, a later slice.
+    fn video_at_press(&self, position: Position, pressed: Instant) -> Option<VideoPress> {
+        if self.closing.get() || !self.visible() {
+            return None;
+        }
+        self.on_screen.borrow().at_press(position, pressed)
     }
 
     pub(super) fn video_hint<'a>(&self, labels: &'a Labels) -> &'a str {

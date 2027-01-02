@@ -15,14 +15,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use acui_host::child::{outcome_text, OnTimeout};
 use acui_host::lab::{lab, words};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::devices::{param_names, HELP_TIMEOUT};
+use crate::devices::param_names;
+use crate::tuning;
 use crate::engine::{checked_bundle_zip, pre_lay_tools, unpack_bundle, LaidFor};
 use crate::plan::standby_problem;
 use crate::set::{VerifiedBundle, VerifiedSet};
@@ -159,7 +159,7 @@ fn list_in(root: &Path, set: &VerifiedSet, bundle: &VerifiedBundle) -> Result<Li
         return Err(Said::new("待机包的解压路径无效", "invalid unpacking path for the standby list").with(game));
     }
     pre_lay_tools(set, root, LaidFor::Standby, &mut |_| {}).map_err(|failure| failure.reason)?;
-    let help = lab(root, &words(&["help", "standby", "packages"]), HELP_TIMEOUT, OnTimeout::End)?;
+    let help = lab(root, &words(&["help", "standby", "packages"]), tuning::get().lab_help(), OnTimeout::End)?;
     let params = help.line.as_ref().and_then(|line| param_names(line, "standby packages"));
     if !help.ok() || !params.is_some_and(|params| params.iter().any(|name| name == "root")) {
         return Err(Said::new(
@@ -174,7 +174,8 @@ fn list_in(root: &Path, set: &VerifiedSet, bundle: &VerifiedBundle) -> Result<Li
     let game_root = unpack_bundle(bundle, &packages, |_| {})?;
     let mut args = words(&["standby", "packages", "--root"]);
     args.push(game_root.into_os_string());
-    let answer = lab(root, &args, Duration::from_secs(180), OnTimeout::End)?;
+    // Read only, so ended at its time (`wizard_standby_check_seconds`).
+    let answer = lab(root, &args, tuning::get().standby_check(), OnTimeout::End)?;
     if !answer.ok() || answer.outcome.code.as_deref() != Some("lab_operation_completed")
         || !matches!(answer.outcome.category.as_deref(), Some("success" | "info" | "warning"))
     {

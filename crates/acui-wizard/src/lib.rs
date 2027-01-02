@@ -25,6 +25,9 @@
 //! It never writes the console's global settings file, never touches another installation,
 //! and never deletes installation files: a failed step stops the install and leaves what it wrote, and
 //! says what to stop and remove before the folder is deleted ([`cleanup`]).
+//!
+//! How long it waits for each program it runs is its own settings file's, `acsetup.toml` beside
+//! `acsetup.exe`, which it only reads ([`tuning`]); without the file, the waits it always had.
 
 pub mod archive;
 pub mod config;
@@ -41,6 +44,7 @@ pub mod runners;
 pub mod runtime;
 pub mod set;
 pub mod standby;
+pub mod tuning;
 
 // What the console shares (Workflow #492 slice B), under the paths the wizard always named.
 pub use acui_host::{alias, apps, child, digest, key_salt, mumu, occupancy, platform, text, winpath};

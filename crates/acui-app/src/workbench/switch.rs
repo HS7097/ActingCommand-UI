@@ -20,7 +20,7 @@
 //! that has no such write (`not_implemented`) is kept for its owner epoch, as one whose view said
 //! so is, and has no switch in it; but what said so may have been a connection that ended just
 //! before its answer and was made again in the same epoch, so the list shown anew (its tab opened,
-//! another account) `PACKS_PROBE_AFTER` or longer after it reads the view once more
+//! another account) `packs_probe_after_seconds` or longer after it reads the view once more
 //! (`Switches::probe`): an answer that says so again keeps it from then on, one that shows the
 //! switches lets it go.
 //!
@@ -53,7 +53,7 @@ use acui_source::workbench::pack::{edit, EditAnswer, PackChange, PackOutcome, Pa
 
 use super::failure_line;
 use super::paint;
-use super::read::{panic_message, PACKS_PROBE_AFTER};
+use super::read::panic_message;
 use super::rescue::RescueTicket;
 use crate::identity;
 use crate::launcher::spawn_worker;
@@ -177,7 +177,7 @@ impl Switches {
     /// The Runtime of owner epoch `epoch` said at `now` that it has no switches, its view or a
     /// write: none when that is no news, it having said so and no read asking it once more; else
     /// whether it says so again, to a read that asked it once more (`probe`). The view is read no
-    /// more in that epoch from now, but as the list is shown anew `PACKS_PROBE_AFTER` from now or
+    /// more in that epoch from now, but as the list is shown anew `packs_probe_after_seconds` from now or
     /// later.
     pub fn view_unsupported(&mut self, epoch: &str, now: Instant) -> Option<bool> {
         let again = match &self.unsupported {
@@ -201,14 +201,14 @@ impl Switches {
     }
 
     /// The list is shown anew in owner epoch `epoch` at `now`, its tab opened or another account's:
-    /// whether its view is read once more, its Runtime having said `PACKS_PROBE_AFTER` ago or
+    /// whether its view is read once more, its Runtime having said `packs_probe_after_seconds` ago or
     /// longer that it has no switches. It is read from now on, as when nothing said so, until an
     /// answer says so again (`view_unsupported`) or shows the switches (`view_supported`).
     pub fn probe(&mut self, epoch: &str, now: Instant) -> bool {
         let Some(said) = self.unsupported.as_mut() else {
             return false;
         };
-        let due = now.saturating_duration_since(said.at) >= PACKS_PROBE_AFTER;
+        let due = now.saturating_duration_since(said.at) >= acui_model::tuning::get().packs_probe_after();
         if said.epoch != epoch || said.probing || !due {
             return false;
         }

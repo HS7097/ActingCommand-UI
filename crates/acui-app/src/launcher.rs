@@ -61,7 +61,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acui_source::{
     installed_start, probe_runtime, record_start, request_shutdown, Admission, ClientFailure,
-    RuntimeFacts, SHUTDOWN_ATTEMPTS,
+    RuntimeFacts,
 };
 use serde_json::Value;
 
@@ -1290,7 +1290,8 @@ pub fn shutdown(ui: &Ui) {
     let sent = spawn_worker("acui-shutdown", move || {
         let outcome = request_shutdown(&root, |attempt| {
             let technical = phrase(move |labels| {
-                let (attempt, total) = (attempt.to_string(), SHUTDOWN_ATTEMPTS.to_string());
+                let total = acui_model::tuning::get().shutdown_busy_tries().to_string();
+                let attempt = attempt.to_string();
                 fill(labels.shutdown_busy_retry, &[&attempt, &total])
             });
             let line = LauncherLine::new(LauncherKind::Stopping, technical, false);
@@ -1327,7 +1328,8 @@ pub fn shutdown(ui: &Ui) {
         let technical = phrase(move |labels| {
             let mut line = said(labels);
             if attempts > 0 {
-                let (attempts, total) = (attempts.to_string(), SHUTDOWN_ATTEMPTS.to_string());
+                let total = acui_model::tuning::get().shutdown_busy_tries().to_string();
+                let attempts = attempts.to_string();
                 line.push_str(" · ");
                 line.push_str(&fill(labels.shutdown_attempts, &[&attempts, &total]));
             }

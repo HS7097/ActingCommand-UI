@@ -41,7 +41,7 @@ use crate::skin::{self, Closing, Skins, WindowKey};
 use crate::strings::{fill, Labels, Language};
 use crate::workbench::model::{AccountsNote, Model};
 use crate::workbench::{self, Reading};
-use crate::{LedgerWindow, Look, Scale, Strings, WorkbenchWindow};
+use crate::{Feel, LedgerWindow, Look, Scale, Strings, WorkbenchWindow};
 
 /// #524 509l: whether the system shows apps dark, as Windows keeps it now; not where that
 /// cannot be read, which shows light there.
@@ -71,6 +71,10 @@ macro_rules! apply_appearance {
         let picture = ui.backdrop_picture();
         window.global::<Look>().set_has_picture(picture.is_some());
         window.global::<Look>().set_picture(picture.unwrap_or_default());
+        // How a held button and a dropdown handle, by the settings file (`acui_model::tuning`).
+        let tuned = acui_model::tuning::get();
+        window.global::<Feel>().set_hold(tuned.hold_to_confirm_ms());
+        window.global::<Feel>().set_list_rows(tuned.dropdown_rows());
         skin::apply_before_show(window.global::<Look>(), ui, $key);
     }};
 }
@@ -273,6 +277,9 @@ impl Ui {
         };
         let handle = LedgerHandle::new(id, window, open);
         apply_appearance!(&handle.window, self, WindowKey::Ledger(id));
+        // The export row's reach as the window opens: `report_export_default` of the settings
+        // file (`acui_model::tuning`), the last 24 hours unless it says otherwise.
+        handle.window.set_export_window(acui_model::tuning::get().report_export_index());
         ledger::install_callbacks(&handle);
         handle.window.window().on_close_requested(move || match current() {
             Some(ui) => ui.close_ledger(id),
@@ -579,7 +586,7 @@ impl Ui {
 
     /// #524 509s: reads the picture the settings file names, if any, off this thread: at the
     /// start, and as one is picked or the gradient picked again. The gradient shows until it
-    /// lands; one that does not land within `backdrop::LOAD_TIMEOUT`, or cannot be had, leaves the
+    /// lands; one that does not land within `backdrop::load_timeout`, or cannot be had, leaves the
     /// gradient, and says why at the top of the windows and in the log.
     pub fn load_backdrop(&self) {
         let (path, generation) = {
@@ -607,7 +614,7 @@ impl Ui {
             return;
         }
         let timer = Timer::default();
-        timer.start(TimerMode::SingleShot, backdrop::LOAD_TIMEOUT, move || {
+        timer.start(TimerMode::SingleShot, backdrop::load_timeout(), move || {
             if let Some(ui) = current() {
                 ui.backdrop_timed_out(generation);
             }

@@ -42,7 +42,7 @@
 //! again. A restart lets go of a request out: its answer, when it lands, is the log's only.
 //!
 //! The button stays off while a stop of the account is out, or waits for a run that still stops,
-//! and for `RESCUE_COOLDOWN` after an answer lands or a restart let one go; after one not known,
+//! and for `device_action_cooldown_seconds` after an answer lands or a restart let one go; after one not known,
 //! no longer than that: while the run is there, a press is a new stop. A Runtime that answered it
 //! has no stop (`not_implemented`, one before 0.12.53) keeps it off until another owner epoch; one
 //! that has no task switches (a close's view or close row `not_implemented`, before 0.12.55; or the
@@ -83,7 +83,7 @@ use super::failure_line;
 use super::model::Link;
 use super::paint;
 use super::read::panic_message;
-use super::rescue::{Rescue, RescueTicket, RESCUE_COOLDOWN};
+use super::rescue::{Rescue, RescueTicket};
 use super::switch::Switches;
 use crate::identity;
 use crate::launcher::spawn_worker;
@@ -1111,7 +1111,7 @@ pub fn lane_lost(ui: &Ui) {
 
 /// `alias`'s stop under `ticket` cools down: its button comes back once this runs out.
 fn cool_down(alias: String, ticket: RescueTicket) {
-    Timer::single_shot(RESCUE_COOLDOWN, move || {
+    Timer::single_shot(acui_model::tuning::get().device_action_cooldown(), move || {
         let Some(ui) = ui::current() else {
             return;
         };

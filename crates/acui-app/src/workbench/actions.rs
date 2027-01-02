@@ -158,7 +158,6 @@ use acui_source::workbench::{
     ConfigRead, ConfigRefusal, InstanceLive, Obstacle, PauseOutcome, PauseSeen, PauseVerdict,
     PresetMember, PresetSetting, RefusalWhy, SettingSource, SettingValue, SettingsRead,
     ACCOUNT_PAUSE_SETTLES, CONSOLE_PAUSE_ACCOUNT, CONSOLE_PAUSE_ALL, GLOBAL_PAUSE_SETTLES,
-    PAUSE_WATCH_LIMIT,
 };
 use acui_source::{
     resume_paused, resumed_device, ClientFailure, PauseFact, PauseStage, PauseTarget,
@@ -376,7 +375,7 @@ pub enum AccountSaid {
     /// there takes the line back.
     PauseLiftedLater,
     /// They showed it still draining or handing its device back ten minutes after the press
-    /// (`PAUSE_WATCH_LIMIT`), which ends the watch: neither confirmed nor failed, as the card
+    /// (`pause_watch_minutes`), which ends the watch: neither confirmed nor failed, as the card
     /// shows. A read showing it handed back or gone takes the line back.
     PauseStillStaging,
     /// No connection: nothing was sent. In root mode, because the Runtime up is not the
@@ -402,7 +401,7 @@ struct AccountSlot {
 /// times are from; whether a read showed a pause of its scope; how many reads have landed since
 /// that answer, when the watch began; and what the last of them came to. It is kept past a
 /// verdict that the pause did not hold or is still on its way, so that a later read showing
-/// otherwise says so, but never past [`PAUSE_WATCH_LIMIT`] from the press; one that holds ends it,
+/// otherwise says so, but never past `pause_watch_minutes` from the press; one that holds ends it,
 /// and so do another party's pause there, which only the press's own reason is not
 /// (`PauseSeen::of`), and a pause lifted after a read showed it, which no later read brings back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -496,12 +495,13 @@ impl PauseWatch {
 
     /// Whether the watch is over once a read at `now` came to `verdict`: a pause that holds,
     /// another party's pause there, a pause lifted after a read showed it, or
-    /// [`PAUSE_WATCH_LIMIT`] since the press ends it, the last verdict standing.
+    /// `pause_watch_minutes` of the settings file (`acui_model::tuning`, ten unless it says
+    /// otherwise) since the press ends it, the last verdict standing.
     fn over(&self, verdict: PauseVerdict, now: Instant) -> bool {
         matches!(
             verdict,
             PauseVerdict::Held | PauseVerdict::Overtaken | PauseVerdict::LiftedLater
-        ) || now.saturating_duration_since(self.pressed) >= PAUSE_WATCH_LIMIT
+        ) || now.saturating_duration_since(self.pressed) >= acui_model::tuning::get().pause_watch()
     }
 }
 
@@ -649,10 +649,10 @@ impl BackendDraft {
     }
 }
 
-/// What the form's two fields hold as it opens: a night, as text in them, not a hint over an
-/// empty field, so that ticking a day and pressing "add" adds what they show.
-const QUIET_FORM_START: &str = "23:00";
-const QUIET_FORM_END: &str = "07:00";
+// What the form's two fields hold as it opens: a night, as text in them, not a hint over an
+// empty field, so that ticking a day and pressing "add" adds what they show: `quiet_form_start` and
+// `quiet_form_end` of the settings file (`acui_model::tuning`), 23:00 and 07:00 unless it says
+// otherwise.
 
 /// The form of a quiet time to add, of one list at a time, an account's own on its rules panel or
 /// every account's on the settings page: what its boxes and its two fields hold, which is not in
@@ -663,7 +663,7 @@ struct QuietForm {
     owner: Option<QuietOf>,
     /// The days the time starts on, `days[0]` Monday through `days[6]` Sunday.
     days: [bool; 7],
-    /// Its start and end, hours and minutes: `QUIET_FORM_START` and `QUIET_FORM_END` as it
+    /// Its start and end, hours and minutes: `quiet_form_start` and `quiet_form_end` as it
     /// opens, then as typed.
     start: String,
     end: String,
@@ -3918,7 +3918,7 @@ fn quiet_paint(ui: &Ui, target: QuietTarget) {
 
 /// "Add a time…": the form of a quiet time to add opens for the list the editor `target` shows,
 /// while it reads and the Runtime takes a change of it: no day ticked, "whole day" not ticked,
-/// and its fields holding `QUIET_FORM_START` and `QUIET_FORM_END`. One open for it already stays
+/// and its fields holding `quiet_form_start` and `quiet_form_end`. One open for it already stays
 /// as it is; one closed by a time added opens so again.
 pub fn quiet_form_opened(ui: &Ui, target: QuietTarget) {
     let shown = quiet_pressed(ui, target);
@@ -3930,8 +3930,8 @@ pub fn quiet_form_opened(ui: &Ui, target: QuietTarget) {
         if form.owner.as_ref() != Some(&shown.of) {
             *form = QuietForm {
                 owner: Some(shown.of),
-                start: QUIET_FORM_START.to_owned(),
-                end: QUIET_FORM_END.to_owned(),
+                start: acui_model::tuning::get().quiet_form_start(),
+                end: acui_model::tuning::get().quiet_form_end(),
                 ..QuietForm::default()
             };
         }

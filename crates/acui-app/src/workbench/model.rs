@@ -47,7 +47,7 @@ use super::picture::{
     Doing, LinkNow, Offline, PictureView, Pictures, PreviewGate, RefreshHold, RefreshView,
 };
 use super::preview::{Order, Target};
-use super::read::{Lane, Read, EXPLAIN_TOO_OLD, GOALS_TOO_OLD, PACKS_TOO_OLD, START_TRIES};
+use super::read::{Lane, Read};
 use super::rescue::{Rescue, RescueHold, RescueView, Watch};
 use super::settings::{self, AutostartView, SettingsView, StartView};
 use super::stop::{Review, StopTarget, Stops};
@@ -331,7 +331,7 @@ pub enum AccountsNote {
 }
 
 /// What this owner epoch's start report came to. It is asked once, and again after a
-/// failure while tries are left (`START_TRIES`).
+/// failure while tries are left (`start_report_tries`).
 #[derive(Default)]
 struct StartSlice {
     read: Option<StartRead>,
@@ -741,7 +741,7 @@ impl Model {
     /// What this owner epoch's start report says of the settings.
     pub fn start_view(&self) -> StartView {
         let start = &self.start;
-        let gave_up = start.failures >= START_TRIES;
+        let gave_up = start.failures >= acui_model::tuning::get().start_report_tries();
         let read = start.read.as_ref();
         settings::start_view(&self.link, read, gave_up, start.acknowledged, &self.instances)
     }
@@ -752,7 +752,7 @@ impl Model {
         matches!(self.link, Link::Online { .. })
             && self.start.read.is_none()
             && !self.start.asked
-            && self.start.failures < START_TRIES
+            && self.start.failures < acui_model::tuning::get().start_report_tries()
     }
 
     pub fn start_asked(&mut self) {
@@ -864,7 +864,7 @@ impl Model {
     pub(super) fn phone_status_current(&self) -> bool {
         self.shown && !self.config_failed() && self.rules_config().is_some()
             && self.status_at.and_then(|at| Instant::now().checked_duration_since(at))
-                .is_some_and(|age| age < super::read::STATUS_INTERVAL * 2)
+                .is_some_and(|age| age < acui_model::tuning::get().status_fresh())
     }
 
     pub(super) fn phone_source(&self) -> Option<ScanSource> {
@@ -896,13 +896,14 @@ impl Model {
     }
 
     /// Repaint once more when the last projection ages out. A stalled reader
-    /// cannot keep a holder on screen beyond two normal status intervals.
+    /// cannot keep a holder on screen beyond `status_fresh_seconds` of the settings
+    /// file (`acui_model::tuning`), two normal status intervals unless it says otherwise.
     pub(super) fn tick_takeovers(&mut self) -> bool {
         if !self.instances.iter().any(|instance| instance.takeover.is_some()) {
             return false;
         }
         if !self.shown || self.live_fault.is_some()
-            || self.status_at.is_none_or(|at| at.elapsed() >= super::read::STATUS_INTERVAL * 2)
+            || self.status_at.is_none_or(|at| at.elapsed() >= acui_model::tuning::get().status_fresh())
         {
             self.clear_takeovers();
         }
@@ -1458,7 +1459,7 @@ impl Model {
     fn tasks_late(&self, now: Instant) -> bool {
         let since = self.tasks.read_at.max(self.tasks.asked_at);
         self.shown
-            && since.is_some_and(|since| now.saturating_duration_since(since) > EXPLAIN_TOO_OLD)
+            && since.is_some_and(|since| now.saturating_duration_since(since) > acui_model::tuning::get().explain_too_old())
     }
 
     /// One read of the switches of `alias` (UI-3f2), held to the account the list follows and the
@@ -1527,7 +1528,7 @@ impl Model {
     fn packs_late(&self, now: Instant) -> bool {
         let since = self.packs.read_at.max(self.packs.asked_at);
         self.shown
-            && since.is_some_and(|since| now.saturating_duration_since(since) > PACKS_TOO_OLD)
+            && since.is_some_and(|since| now.saturating_duration_since(since) > acui_model::tuning::get().packs_too_old())
     }
 
     /// What the reads leave of the switches of `alias`, whose list shows, at `now`: none while no
@@ -1860,7 +1861,7 @@ impl Model {
     fn goals_late(&self, now: Instant) -> bool {
         let since = self.goals.read_at.max(self.goals.asked_at);
         self.shown
-            && since.is_some_and(|since| now.saturating_duration_since(since) > GOALS_TOO_OLD)
+            && since.is_some_and(|since| now.saturating_duration_since(since) > acui_model::tuning::get().goals_too_old())
     }
 
     /// The Goals tab of the account whose picture the right column names (Workflow #455, #463 V3),
@@ -2791,7 +2792,7 @@ impl Model {
     fn explain_late(&self, now: Instant) -> bool {
         let since = self.explain.read_at.max(self.explain_asked_at);
         self.shown
-            && since.is_some_and(|since| now.saturating_duration_since(since) > EXPLAIN_TOO_OLD)
+            && since.is_some_and(|since| now.saturating_duration_since(since) > acui_model::tuning::get().explain_too_old())
     }
 
     /// The slow thread was told to read now.
@@ -2947,7 +2948,7 @@ impl Model {
             }
         }
         if let Some(phones) = &mut self.phones {
-            if owner_changed || !was_current || started.elapsed() >= super::read::STATUS_INTERVAL * 2
+            if owner_changed || !was_current || started.elapsed() >= acui_model::tuning::get().status_fresh()
                 || !self.instances.iter().map(|i| (&i.instance_id, &i.alias))
                     .eq(instances.iter().map(|i| (&i.instance_id, &i.alias)))
             {

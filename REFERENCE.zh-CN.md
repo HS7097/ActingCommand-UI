@@ -1203,6 +1203,143 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 （见「启动器」一节的「有条件恢复」）。理由本身是操作方自己的数据：监控台从不改写，账本窗口技术行下方
 的暂停行仍照原样显示理由。
 
+### 体验参数
+
+主人 01-02 的规矩：会影响使用体验的数都要能改，至少能在设置文件里改。下面这些键没有哪个框写，设置页也不加行；
+开台时读一次，改了要重开监控台。写法和 `preview_frame_gap_seconds` 一样：一行一个 `key = value`，键名平铺，
+单位写进键名（`_seconds`、`_ms`、`_minutes`、`_px`、`_mb`），不认 `[组]` 表头。不写就是默认值，也就是监控台
+一直用的数，画面和行为都不变。取值不是范围内的整数（或不是这个键的写法）、或者和它跟着的键对不上，都按默认
+处理、原行保留，并在每个窗口顶部的黄字里写明文件、行号、键、值和为什么；同一个键写了几行，以最后一行为准，
+后一行不收就回到默认值。
+
+跟着别的键的：`status_fresh_seconds` 要大于 `status_every_seconds`，不写就是它的两倍；`explain_too_old_seconds`
+至少是 `explain_every_seconds` 的两倍，`packs_too_old_seconds` 和 `goals_too_old_seconds` 至少是各自读取间隔的
+三倍，不写就取默认值和这个倍数里大的那个；`io_edit_seconds` 不写就等于 `io_slow_seconds`；账本窗的任务框读列表
+始终用 `io_slow_seconds`。`panel_pool_tick_seconds` 和 `panel_names_every_seconds` 是总览裁定的值，只能往上调：
+小于下限的值不收，黄字写明「监控台问得太勤会压到 Runtime 的请求（大库上有的读很贵）」，用下限。
+
+界面上跟着这些值变的字：账本窗离线打开超时的提示写 `ledger_offline_open_seconds`（默认「60 秒」）；实时画面
+放弃重开的那句写 `live_view_reopen_window_seconds` 和 `live_view_reopen_most`（默认「一分钟里重开了三次」）；
+账本窗忙碌行的「最多约 N 秒」按 `ledger_page_io_seconds`、`ledger_page_retry_ms`、`ledger_offline_open_seconds`、
+`ledger_offline_read_seconds` 和 `ledger_facts_read_seconds` 算（默认：在线一页 161、离线一页 30、离线打开 90、
+在线打开 115、端口表 30）；「请求关闭」的「忙碌重试 n/5」和「第 n/5 次」写 `shutdown_busy_tries`；背景图太大、读太久的两句写
+`backdrop_max_mb` 和 `backdrop_load_seconds`。
+
+新鲜度：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `status_fresh_seconds` | 6（`status_every_seconds` 的两倍） | 2–60，且大于 `status_every_seconds` | 手机页的一次读取和读到的列表多久内算数；工作台上「谁在接管」多久没更新就撤掉；也是单调钟和墙钟允许差多少 |
+| `picture_stale_seconds` | 30 | 5–600 | 小画面角上什么时候标「旧画面」 |
+| `explain_too_old_seconds` | 60 | 30–900，且不小于 `explain_every_seconds` 的两倍 | 调度说明多久没更新，就不再当成现在的说法 |
+| `packs_too_old_seconds` | 180 | 60–1800，且不小于 `packs_every_seconds` 的三倍 | 任务开关多久没读到，就显示读不到 |
+| `goals_too_old_seconds` | 180 | 60–1800，且不小于 `goals_every_seconds` 的三倍 | 目标多久没读到，就显示读不到 |
+| `packs_probe_after_seconds` | 60 | 15–600 | Runtime 说过「没有开关」之后，再打开列表时过多久重新问一次 |
+| `picture_lookup_again_seconds` | 10 | 0–120 | 刚看过的应用再点回来，这段时间内接着原处读，不重新找帧 |
+| `pause_watch_minutes` | 10 | 3–60 | 暂停没回话时，卡片上「还在看它落没落地」最多说多久 |
+
+刷新节拍：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `status_every_seconds` | 3 | 1–30 | 卡片状态、顶栏多久一新 |
+| `status_minimized_every_seconds` | 30 | 5–600 | 窗口最小化时多久读一次状态 |
+| `status_retry_seconds` | 5 | 1–60 | 状态读失败后多久再试 |
+| `explain_every_seconds` | 15 | 5–300 | 卡片上「为什么在等」多久一新 |
+| `explain_retry_seconds` | 30 | 5–300 | 同上，失败后 |
+| `config_every_seconds` | 30 | 10–600 | 别处改了配置，卡片和设置页多久能看到 |
+| `config_retry_seconds` | 30 | 10–600 | 同上，失败后 |
+| `tasks_every_seconds` | 15 | 5–300 | 应用的今日任务列表多久一新（只在显示时读） |
+| `tasks_retry_seconds` | 30 | 5–300 | 同上，失败后 |
+| `packs_every_seconds` | 60 | 15–600 | 任务列表旁的开关多久一新 |
+| `packs_retry_seconds` | 60 | 15–600 | 同上，失败后 |
+| `goals_every_seconds` | 60 | 15–600 | 目标页多久一新 |
+| `goals_retry_seconds` | 60 | 15–600 | 同上，失败后 |
+| `panel_every_seconds` | 30 | 10–600 | 实时画面旁的资源读数多久一新（还受 `panel_pool_tick_seconds` 限制） |
+| `panel_retry_seconds` | 60 | 10–600 | 同上，失败后 |
+| `start_report_tries` | 3 | 1–10 | 每个 Runtime 纪元里启动报告最多读几次，读不到就不再显示 |
+| `start_report_retry_seconds` | 30 | 5–300 | 启动报告读失败后多久再试 |
+| `picture_poll_fast_seconds` | 2 | 1–30 | 应用在跑任务时，小画面多久问一次有没有新帧 |
+| `picture_poll_idle_seconds` | 10 | 2–300 | 应用闲着时多久问一次 |
+| `picture_retry_seconds` | `[5, 15, 30]` | 一行三个整数，每个 1–600，后一个不小于前一个 | 小画面连着失败 1 次、2 次、3 次以上后各等多久 |
+| `picture_select_settle_ms` | 300 | 0–2000 | 用键盘在卡片间走动时，停多久才开始读画面 |
+| `picture_refresh_cooldown_seconds` | 5 | 0–60 | 「刷新画面」按完多久才能再按 |
+| `device_action_cooldown_seconds` | 5 | 0–60 | 体检、重启模拟器、关任务这些设备按钮落地后灰多久 |
+| `panel_pool_tick_seconds` | 30 | 30–600，只能往上调 | 两次资源读数之间至少隔多久；一次读一个应用，轮流来 |
+| `panel_names_every_seconds` | 600 | 600–3600，只能往上调 | 资源面板的名字、目标、事实多久重读 |
+
+实时画面和设备窗：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `live_view_max_fps` | 60 | 1–60 | 实时画面和设备窗每秒最多几帧，调低省 CPU；读画面头的节拍跟着它（约半帧，60 帧时 8 ms） |
+| `live_view_max_edge` | 1280 | 320–1280 | 画面长边多少像素：清晰度和带宽的取舍 |
+| `live_view_stale_ms` | 2000 | 1000–10000 | 心跳停多久就认为写者停了：画面关掉或标成旧的 |
+| `live_view_reopen_gap_seconds` | 5 | 1–60 | 断了以后至少隔多久才重开 |
+| `live_view_reopen_window_seconds` | 60 | 10–600 | 在多长时间里数重开次数；画面稳住这么久就清零 |
+| `live_view_reopen_most` | 3 | 1–10 | 这段时间里重开几次就放弃，只显示存下的帧 |
+| `live_view_io_seconds` | 10 | 5–60 | 开画面、每个请求等回执多久 |
+| `device_window_first_frame_wait_seconds` | 10 | 3–120 | 设备窗开了多久还没第一帧，就改说「在等画面」 |
+| `device_window_claim_poll_ms` | 750 | 250–5000 | 等控制权批下来时多久问一次 |
+| `device_window_long_tap_ms` | 500 | 200–2000 | 在设备窗里按多久算长按 |
+| `device_window_swipe_min_px` | 4 | 1–32 | 按下后挪多远算滑动、不算点 |
+
+连接等待：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `io_live_seconds` | 5 | 2–60 | 状态读等回执多久，超了卡片就说读不到 |
+| `io_slow_seconds` | 20 | 5–60 | 说明、配置、任务、开关、目标读取的等待；账本窗的任务框也用它 |
+| `io_panel_seconds` | 20 | 15–60 | 资源读数的等待 |
+| `io_picture_seconds` | 20 | 5–60 | 小画面读帧、读页的等待 |
+| `io_edit_seconds` | 20（等于 `io_slow_seconds`） | 5–60 | 改目标、改记录时等回执多久 |
+| `io_device_seconds` | 30 | 10–60 | 体检、开关模拟器时连接的余量 |
+| `io_phone_seconds` | 10 | 5–60 | 手机页读配置用的连接 |
+| `stop_wait_seconds` | 5 | 1–30 | 「关掉这个任务」时请 Runtime 最多等几秒再回话 |
+| `shutdown_busy_tries` | 5 | 1–20 | 「请求关闭」遇到忙最多发几次 |
+| `shutdown_busy_wait_ms` | 1000 | 250–10000 | 两次请求之间隔多久 |
+
+账本窗：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `ledger_follow_seconds` | 5 | 1–60 | 「跟最新」多久看一次账本动没动 |
+| `ledger_cursor_rest_ms` | 400 | 100–2000 | 时间游标松手后停多久才重载 |
+| `ledger_busy_quiet_ms` | 1000 | 0–5000 | 请求跑多久才出「正在读」那一行 |
+| `ledger_fill_budget_ms` | 1000 | 250–10000 | 一次补行在读完第一窗后最多再读多久 |
+| `ledger_fill_windows` | 16 | 1–64 | 一次补行最多读几窗 |
+| `ledger_burst_min` | 3 | 2–50 | 连着几条一样的才折成一组 |
+| `ledger_burst_gap_seconds` | 120 | 1–3600 | 一组里相邻两条最多隔多久 |
+| `ledger_page_io_seconds` | 20 | 5–60 | 在线读一页等多久；这一页同步跑在界面上，等得越长，窗口可能卡得越久 |
+| `ledger_page_retry_ms` | 1000 | 0–10000 | 超时后等多久才重试 |
+| `ledger_offline_open_seconds` | 60 | 10–600 | 离线打开账本最多等多久 |
+| `ledger_offline_read_seconds` | 30 | 10–300 | 离线读一页、读端口表最多等多久 |
+| `ledger_facts_read_seconds` | 30 | 10–300 | 离线回放事实最多等多久 |
+| `frame_read_seconds` | 30 | 5–120 | 读一张帧最多等多久（账本窗和小画面都用） |
+
+操作手感：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `hold_to_confirm_ms` | 800 | 300–3000 | 全部暂停、全部执勤、请求关闭这些要按住的按钮按多久 |
+| `dropdown_rows` | 8 | 4–20 | 下拉框一次最多露几行 |
+| `quiet_form_start` | `"23:00"` | 时:分（`7:05` 也行，全角冒号也行） | 添加安静时段的表单打开时预填的开始 |
+| `quiet_form_end` | `"07:00"` | 同上 | 预填的结束 |
+| `report_export_default` | `"24h"` | `"1h"`、`"24h"` 或 `"168h"` | 账本窗导出问题报告时默认选哪一项 |
+| `backdrop_load_seconds` | 10 | 2–60 | 背景图多久读不出来就保留渐变 |
+| `backdrop_max_mb` | 40 | 1–200 | 多大的图片拒收 |
+| `backdrop_max_side_px` | 2560 | 1280–3840 | 背景图缩到多大：大屏上的清晰度和内存的取舍 |
+
+列表上限：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `panel_tile_rows` | 3 | 1–20 | 资源小块没展开时露几条 |
+| `tasks_also_most` | 2 | 0–10 | 任务行下面最多再列几句，多出来的只说「还有」 |
+| `goals_keys_shown` | 100 | 20–1000 | 目标页的挑选框最多列几个 |
+| `goals_options_shown` | 100 | 20–1000 | 排序变量的选项最多列几个 |
+| `goals_search_from` | 9 | 0–1000 | 选项达到几个才出搜索框（0 就总是出） |
+
 ## 启动器
 
 在工作台上：顶栏是状态灯和最新一次状态读取得出的 Runtime 状态（人话），然后是「启动」按钮，只在
@@ -1742,7 +1879,8 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
 
 1. **欢迎**：将要安装什么，开始前要准备什么（Windows 10 或 11 的 64 位版、大约要多少磁盘空间）。游戏用包里写的
    名字：核对之前，向导只从每个标准包 zip 里读那个很小的
-   `applications.json` 取名字，读不出时写文件夹名。
+   `applications.json` 取名字，读不出时写文件夹名。`acsetup.toml` 里有收不下的，也在这一页用黄字写出来，一条一句
+   （见「设置文件 acsetup.toml」）。
 2. **用途**：这一套给什么用。**MuMu 模拟器**默认勾上，和没有这一页时一样，并写明要先准备什么（装好 MuMu，版本
    不低于 Runtime 要求的，游戏已在里面装好并登录好）。**安卓真机**也能勾，并写明现在能做什么：能连接、能看画面；
    跑任务要等后续版本（它的策略行写 `available` false：Runtime 照常准备、自检这部手机，但从不派任务给它；画面靠监控台的
@@ -1765,7 +1903,7 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
    （按 1024 算，与资源管理器一致）；安装记录和命令行写 GiB、MiB。
 5. **游戏**：勾选要装的游戏，安装集里有的都列出来，默认全勾。
 6. **模拟器**（第 2 页勾了 MuMu 才有）：只读地找 MuMu（找法与 Runtime 相同：正在运行的 MuMu、注册表里的卸载项、Program Files 里的
-   MuMu 文件夹），再运行 `MuMuManager.exe info -v all` 列出里面的模拟器（无窗口、10 秒为限），不打开也不关闭
+   MuMu 文件夹），再运行 `MuMuManager.exe info -v all` 列出里面的模拟器（无窗口，默认 10 秒为限，见 `wizard_mumu_query_seconds`），不打开也不关闭
    任何模拟器。所有模拟器默认都不勾，由人自己勾要交出去的那几台；一台都没勾就按「下一步」会先问一句（勾了安卓真机时
    不问，直接到第 7 页，实例可以由手机来）。
    这一页说明向导从这里起说的「实例」：每台勾选的模拟器在 ActingCommand 里叫一个实例；实例指一台模拟器或一部手机，
@@ -1830,7 +1968,7 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
     几样逐项写怎么收拾。向导启动过、可能开着却没有已确认的暂停的 Runtime（没要暂停、还没挂上暂停，或者接上应用的
     那次启动、最后一次读状态没能确认暂停），在显示失败之前先由向导正式关闭，清单上写它已经停下；还可能开着的，写它
     是挂着首次暂停，还是暂停没有确认、可能已经在操作游戏，以及怎么停（打开 `<根>\ui\acui.exe` 长按「请求关闭」，或运行
-    `"<根>\tools\actinglab.exe" shutdown --wait 60s`）；第 14 步在停下 Runtime 之后失败的，
+    `"<根>\tools\actinglab.exe" shutdown --wait 60s`，秒数是 `wizard_shutdown_wait_seconds` 的）；第 14 步在停下 Runtime 之后失败的，
     写明它已经停下、不用再停，首次暂停留到下次启动。装过看门狗的，写 `"<根>\tools\actinglab.exe" watchdog
     uninstall`；建过快捷方式的，列出路径；第 7 页铺下的 Tools（里面的 adb 可能还在后台开着，在重启电脑
     之前占着某个文件）；绑定手机在 `<根>\state\private` 里留下的东西：每次绑定之后，不管它答了什么，在那里找到的每个
@@ -1887,7 +2025,7 @@ install`）。没勾的步骤显示「跳过」。所有子程序都不开窗口
 同一份配置去掉应用（盐、状态根、MuMu 位置都不变，也过一遍 `check-config`）；Runtime 带着它启动、挂上暂停之后，
 第 14 步分三段接上应用，每段都核答复：
 
-1. 正式关闭：`actinglab --json shutdown --wait 60s`（这个根自己的 Lab；UI v0.12.73 及更早用的是
+1. 正式关闭：`actinglab --json shutdown --wait 60s`（这个根自己的 Lab，秒数是 `wizard_shutdown_wait_seconds` 的；UI v0.12.73 及更早用的是
    `actingctl request-shutdown`），要答
    `runtime_shutdown_completed`（不用 `actinglab down`：它的关闭会挂一个自己的保持，监控台解不开）；
 2. Runtime 停着时运行 `actinglab config replace install-wizard.config.json --sha <它的 SHA-256>`：只用这一版的
@@ -1941,6 +2079,9 @@ acsetup install --set <安装集文件夹> --root <新的安装文件夹> --plan
     照计划安装，步骤与窗口第 11 页相同
 ```
 
+`acsetup --help` 除了这几条，还按向导自己读的那张表列出 `acsetup.toml` 的每个键、默认值和可取范围；每条命令都先在
+stderr 用两种语言写出这个文件里收不下的东西（见「设置文件 acsetup.toml」）。
+
 退出码：0 完成，1 失败（stderr 写明哪一步、为什么，以及和失败页一样逐项写怎么收拾），2 用法。计划文件是窗口在第 1 到 10 页收集的那些选择（用途和手机除外）
 （`actingcommand.install-wizard-plan.v1`）：`language`（`zh` 或 `en`）、`games`（游戏文件夹名）、可选的
 `mumu_root`、`instances`（每台的 `index`、`alias`、`game`、`server`，可选 `touch_backend`、`capture_backend`、
@@ -1982,6 +2123,55 @@ python tools/make_install_set.py --out <新文件夹> --label <安装集的名�
 `Win32_System_WinRT_Composition`、`Win32_System_WinRT_Graphics_Direct2D`、`Win32_UI_HiDpi`、
 `Win32_UI_WindowsAndMessaging`：子类化与命中测试、DWM 属性、玻璃窗、Composition 及其 Direct2D 互操作）、
 `windows-core`（`#[implement]` 宏按名引用）和 `windows-numerics`（Composition 的向量），版本都是 Slint 已锁定的。
+
+### 设置文件 acsetup.toml
+
+主人 01-02 的规矩对向导也一样：向导等它运行的每个程序等多久，都能在文件里改。文件是 `acsetup.exe` 旁边的
+`acsetup.toml`，可以没有；向导只读不写，启动时读一次（窗口和每条命令都一样），改了要重开向导。没有这个文件，
+每个等待都是向导一直用的值，行为不变。写法和监控台的体验参数一样（见「体验参数」）：一行一个 `key = value`，键名平铺，
+单位写进键名（`_seconds`、`_minutes`、`_ms`），不认 `[组]` 表头，`#` 注释单独占一行（写在值后面的注释算值的一部分），
+值外面的一对引号会去掉；范围内的整数才收，读法就是监控台自己的那一份（`acui-model` 的 `src/tuning/reader.rs`，向导按文件
+路径直接取，不算依赖）；同一个键写了几行，以最后一行为准，最后一行不收就回到默认值。
+
+收不下的都按默认处理（`wizard_shutdown_minutes` 则按它跟着的值），并用两种语言写明文件、行号、键、值、为什么、这次用多少：
+窗口第一页用黄字写，每条命令在输出之前写到 stderr，安装日志 `install-wizard.log` 里也写。收不下的包括：不是范围内整数的值、
+向导没有的键、不是 `key = value` 的行（`[组]` 表头也算），以及文件在却读不出（这时所有等待都用默认值）。不会悄悄挪进范围。
+安装日志还写读的是哪个文件、改了哪些等待，或者没有这个文件。
+
+`wizard_shutdown_minutes` 是关闭总共等多久，要比 `wizard_shutdown_wait_seconds` 多出至少一分钟来连接和答复，按整分钟往上取：
+不写就取默认值和这个下限里大的那个；写得比下限短就不收，跟着等待走。失败页和命令行列出的 `shutdown --wait` 命令写的是
+`wizard_shutdown_wait_seconds`。
+
+每个键都是整数，单位见键名。只读的程序到点就结束；会改动安装的从不结束：过了时限，安装停下，写明程序可能还在跑、
+向导没有结束它。Runtime 自己的程序：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `wizard_shutdown_wait_seconds` | 60 | 10–600 | Lab 的 `shutdown --wait` 等 Runtime 关闭等多久（接上应用之前的关闭、失败后的关闭、失败页写的那条命令）；Lab 不设上限 |
+| `wizard_check_config_minutes` | 15 | 5–120 | 每次对候选配置跑 `check-config` 最多等多久 |
+| `wizard_pack_check_minutes` | 5 | 1–60 | 对一个游戏跑 `standard-pack check` 最多等多久 |
+| `wizard_adopt_minutes` | 15 | 5–120 | `adopt` 等多久 |
+| `wizard_up_minutes` | 25 | 20–120 | 每次 `up` 等多久；Runtime 自己启动时等内存最多 120 秒、等就绪最多 900 秒 |
+| `wizard_pause_minutes` | 10 | 2–60 | 首次启动的暂停等多久 |
+| `wizard_config_replace_minutes` | 20 | 15–120 | `config replace` 等多久 |
+| `wizard_shutdown_minutes` | 3（至少 `wizard_shutdown_wait_seconds` 再加一分钟） | 2–30，且比 `wizard_shutdown_wait_seconds` 多出一分钟 | 关闭总共等多久 |
+| `wizard_status_minutes` | 3 | 1–30 | 最后一次 `status` 最多等多久 |
+| `wizard_watchdog_minutes` | 5 | 1–60 | `watchdog install` 等多久 |
+
+Lab 的其他命令、MuMu 和窗口：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `wizard_lab_help_seconds` | 60 | 15–600 | 各页和安装前检查问安装集的 Lab 每一条 `help` 最多等多久（手机、Lab 入口、外部程序、待机包） |
+| `wizard_phones_list_seconds` | 180 | 60–900 | 列出手机最多等多久（可能要先起 adb 服务） |
+| `wizard_phones_bind_seconds` | 180 | 60–900 | 绑一部手机等多久（从不结束） |
+| `wizard_runner_place_minutes` | 10 | 2–120 | 放外部程序的宿主等多久（从不结束） |
+| `wizard_runner_inspect_seconds` | 120 | 30–1800 | 看一次外部程序的文件夹最多等多久（第 8 页和安装时） |
+| `wizard_runner_plan_minutes` | 5 | 1–60 | 接上外部程序之前做计划最多等多久 |
+| `wizard_runner_add_minutes` | 5 | 1–60 | 接上外部程序等多久（从不结束） |
+| `wizard_standby_check_seconds` | 180 | 60–900 | 读一个游戏的待机包最多等多久（第 8 页） |
+| `wizard_mumu_query_seconds` | 10 | 3–120 | 问 `MuMuManager.exe` 的两次查询每次最多等多久（第 6 页、安装前检查和 `acsetup discover`；默认就是 Runtime 自己的时限） |
+| `wizard_folder_check_pause_ms` | 300 | 100–2000 | 安装位置框停止输入多久才开始检查（第 4 页） |
 
 ## 智能体用的 MCP
 
@@ -2032,7 +2222,7 @@ Runtime 的旧命令行 `actingctl`、它的 `mcp-serve` 和入口的第一代�
 
 `slint` 1.17.x，`default-features = false`；账本对监控台只读（监控台发出的请求——启动按钮、关闭
 请求、恢复请求——由 Runtime 自己记账；状态读取不留账本记录），控制入口只有启动器的两个按钮（启动 /
-请求关闭，见上）、启动器的解锁入口（经确认的 `actingd unlock-owner`）与账本窗口里经确认的有条件恢复（见「启动器」一节末尾），没有审批入口；监控台的 crate 只有两个带测试：`acui-model` 四条单元测试（测的是 `stop_marked` 里那个纯函数判定 `stopped`，UI-3e3），`acui-source` 六条单元测试（测的是 `pack::switch`，即按下任务开关时写什么的纯函数判定，UI-3f2），别的不带测试。CI 构建工作区之后，只跑带纯函数单元测试的 crate，现在是 `cargo test --locked -p acui-model -p acui-source -p acui-wizard`（`acui-wizard` 是安装向导，测的是安装集、安装位置、布局映射、配置生成、名字规则、监控台与 Runtime 的接口配套、子程序不继承哪些环境变量、Runtime 答复的读法、别的安装绑了哪些模拟器、失败后要收拾什么这些只算数的纯函数）；界面和整个工作区不跑测试。启动器在
+请求关闭，见上）、启动器的解锁入口（经确认的 `actingd unlock-owner`）与账本窗口里经确认的有条件恢复（见「启动器」一节末尾），没有审批入口；监控台的 crate 只有两个带测试：`acui-model` 四条单元测试（测的是 `stop_marked` 里那个纯函数判定 `stopped`，UI-3e3），`acui-source` 六条单元测试（测的是 `pack::switch`，即按下任务开关时写什么的纯函数判定，UI-3f2），别的不带测试。CI 构建工作区之后，只跑带纯函数单元测试的 crate，现在是 `cargo test --locked -p acui-model -p acui-source -p acui-wizard`（`acui-wizard` 是安装向导，测的是安装集、安装位置、布局映射、配置生成、名字规则、监控台与 Runtime 的接口配套、子程序不继承哪些环境变量、Runtime 答复的读法、别的安装绑了哪些模拟器、失败后要收拾什么、设置文件 `acsetup.toml` 怎么读这些只算数的纯函数）；界面和整个工作区不跑测试。启动器在
 `crates/acui-app/src/launcher.rs`，路径从哪来在 `install.rs`，技术日志与启动失败窗口在 `report.rs`，
 探测、请求关闭、记下启动按钮、在线开台时的状态与事实读取、有条件恢复这几个客户端操作在 `acui-source`
 （`probe_runtime` / `request_shutdown` / `record_start` / `instance_facts` / `resume_paused`）。
@@ -2046,7 +2236,7 @@ Runtime 的旧命令行 `actingctl`、它的 `mcp-serve` 和入口的第一代�
 另有三个 crate 在这四层之外。`acui-glass` 是 Win7 Aero 外框的原生一半，`acui-app` 经它不认识 Slint 的安全接口
 使用；监控台窗口的 Win32、WinRT 代码及其 unsafe 都在这里，Windows 以外只回答做不到。`acui-wizard`（二进制
 `acsetup`）是 0.12 安装向导：一个后端库，加上共用它的窗口和命令行，不依赖上面任何一层，依赖见「安装向导 acsetup」
-一节。`acui-host` 放向导和监控台共用的、关于这台机器的那些东西。
+一节；读 `acsetup.toml` 用的整数读法是按文件路径直接取 `acui-model` 的 `src/tuning/reader.rs`，不算依赖。`acui-host` 放向导和监控台共用的、关于这台机器的那些东西。
 
 ## 图标
 

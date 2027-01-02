@@ -7,7 +7,6 @@
 //! window's frame slot and comes back here to be painted (`frame_read`).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use acui_model::{
     stop_marked, BasisVia, DisplayRow, Fold, FrameGroup, FrameTarget, InstanceCard, Mark,
@@ -51,8 +50,8 @@ use crate::ui::Ui;
 use crate::workbench::paint::obstacle_text;
 use crate::{ArtifactItem, FieldLine, LedgerWindow, OverlayItem, RowItem, Strings, TargetItem};
 
-/// How long a request runs before the busy line shows.
-const BUSY_QUIET: Duration = Duration::from_secs(1);
+// How long a request runs before the busy line shows: `ledger_busy_quiet_ms` of the settings file
+// (`acui_model::tuning`), a second unless it says otherwise.
 
 /// The port box's items, and what each item after the first one picks: the
 /// first means every instance. Offline, one per port, ascending, naming the
@@ -746,10 +745,10 @@ fn cursor_text(labels: &Labels, model: &ViewModel) -> String {
 
 /// The busy line: what the window's reader is reading, how long it has
 /// waited, and about how long a read of that kind may take; empty while it
-/// waits for a request, and for a request's first `BUSY_QUIET`, so a quick one
+/// waits for a request, and for a request's first `ledger_busy_quiet_ms`, so a quick one
 /// never flashes a line that pushes the window's rows down and back.
 pub fn busy_text(labels: &Labels, state: &LedgerState) -> String {
-    let Some(busy) = state.busy.as_ref().filter(|busy| busy.started.elapsed() >= BUSY_QUIET)
+    let Some(busy) = state.busy.as_ref().filter(|busy| busy.started.elapsed() >= acui_model::tuning::get().ledger_busy_quiet())
     else {
         return String::new();
     };
@@ -1995,7 +1994,8 @@ fn source_text(labels: &Labels, state: &LedgerState, auto: bool) -> String {
         }
         if failure.code == "ledger_read_budget_exceeded" {
             text.push_str(" · ");
-            text.push_str(labels.source_unopened_budget_hint);
+            let deadline = acui_model::tuning::get().ledger_offline_open().as_secs().to_string();
+            text.push_str(&fill(labels.source_unopened_budget_hint, &[&deadline]));
         }
     }
     text

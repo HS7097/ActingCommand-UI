@@ -10,6 +10,7 @@
 //! filled again in every window when the language changes, and directly for
 //! the lines the console fills. A worker thread never holds a table; it hands back a `Phrase`.
 
+use acui_model::tuning::Span;
 use acui_rows::outcome::{explain, Category, Tongue};
 
 /// `zh` or `en`, as the settings file and `--lang` spell it.
@@ -425,7 +426,8 @@ pub struct Labels {
     /// detail; the hint only follows `ledger_io` with io kind `not_found`.
     pub source_unopened: &'static str,
     pub source_unopened_hint: &'static str,
-    /// Follows `ledger_read_budget_exceeded`: the offline opening's own 60 s deadline.
+    /// Follows `ledger_read_budget_exceeded`: the offline opening's own deadline, in seconds
+    /// (`ledger_offline_open_seconds`, 60 unless the settings file says otherwise).
     pub source_unopened_budget_hint: &'static str,
     /// The ledger's io kind; appended to the unopened line.
     pub io_kind_text: &'static str,
@@ -3313,7 +3315,10 @@ pub struct Labels {
     pub live_down_platform: &'static str,
     pub live_down_reopening: &'static str,
     pub live_down_ended: &'static str,
+    /// How many opens in how long did not hold (`opens_within`): `live_view_reopen_most` within
+    /// `live_view_reopen_window_seconds`, three in a minute unless the settings file says otherwise.
     pub live_down_gave_up: &'static str,
+    pub opens_within: fn(usize, Span) -> String,
     pub live_down_no_thread: &'static str,
     pub live_waiting: &'static str,
     pub live_waiting_first: &'static str,
@@ -3888,6 +3893,17 @@ pub struct Labels {
     pub settings_malformed: &'static str,
     pub settings_reasons_unusable: &'static str,
     pub settings_path_key_ignored: &'static str,
+    /// A line of a number a person feels not taken (`acui_model::tuning::Refusal`): file, line,
+    /// key, value, then the least and the most; the floor twice; the key it must be above and
+    /// that key's value; how many times, the key and its value; the least and the most of each
+    /// item; nothing; the words it takes.
+    pub settings_refused_range: &'static str,
+    pub settings_refused_floor: &'static str,
+    pub settings_refused_above: &'static str,
+    pub settings_refused_times: &'static str,
+    pub settings_refused_steps: &'static str,
+    pub settings_refused_clock: &'static str,
+    pub settings_refused_word: &'static str,
     pub settings_save_blocked: &'static str,
     pub settings_save_failed: &'static str,
     /// The technical log: its path; the variables its directory comes from;
@@ -4560,7 +4576,7 @@ pub const ZH: Labels = Labels {
     source_offline_failed: "未打开 · 自动：连接 Runtime 失败 {}（{}），读不了在线账本；离线账本不会自动打开",
     source_unopened: "账本未能打开：{}（{}）· {}",
     source_unopened_hint: "状态根里还没有账本，多半是 Runtime 从未在这里启动过；可用启动器的「启动」",
-    source_unopened_budget_hint: "离线打开没能在 60 秒内完成（详情里的 phase 指出停在哪一步）：可按「重新打开」再试，或在 Runtime 运行时在线读",
+    source_unopened_budget_hint: "离线打开没能在 {} 秒内完成（详情里的 phase 指出停在哪一步）：可按「重新打开」再试，或在 Runtime 运行时在线读",
     io_kind_text: " · IO 类别 {}",
     ledger_unopened: "账本未打开",
     list_unopened: "账本未打开：没有读取任何事件，原因见应用卡",
@@ -6547,7 +6563,8 @@ pub const ZH: Labels = Labels {
     live_down_platform: "这个系统上没有实时画面",
     live_down_reopening: "刚断开，正在重新打开",
     live_down_ended: "已经结束（{}）",
-    live_down_gave_up: "一分钟里重开了三次都没稳住，先不开了；重新点一下这个应用再试",
+    live_down_gave_up: "{}都没稳住，先不开了；重新点一下这个应用再试",
+    opens_within: zh_opens_within,
     live_down_no_thread: "实时画面的线程没了，详情见技术日志",
     live_waiting: "实时画面开着，还没来新的一帧：{}；先显示存下的画面",
     live_waiting_first: "等第一帧",
@@ -6930,6 +6947,13 @@ pub const ZH: Labels = Labels {
     settings_malformed: "设置文件 {} 第 {} 行不是「键 = 值」的写法，已跳过；这一行原样保留",
     settings_reasons_unusable: "设置文件 {} 第 {} 行的 resume_elsewhere_reasons 用不了（{}）：要写成一行字符串数组，每一项都得是 Runtime 认的暂停理由（1–64 个字符，只能有 a-z、0-9、_、.、-）。改好之前，除了监控台自己用「全部暂停」和「暂停这个应用的调度」加的暂停，这里不给任何暂停恢复；这一行原样保留",
     settings_path_key_ignored: "设置文件 {} 第 {} 行的 {} 不起作用：这个监控台装在安装文件夹里，路径一律从安装文件夹取；这一行原样保留",
+    settings_refused_range: "设置文件 {} 第 {} 行的 {} = {} 不是 {} 到 {} 之间的整数，本次按默认处理；这一行原样保留",
+    settings_refused_floor: "设置文件 {} 第 {} 行的 {} = {}：这个值不能小于 {}，监控台问得太勤会压到 Runtime 的请求（大库上有的读很贵），已用 {}；这一行原样保留",
+    settings_refused_above: "设置文件 {} 第 {} 行的 {} = {} 要大于 {}（现在是 {}），本次按默认处理；这一行原样保留",
+    settings_refused_times: "设置文件 {} 第 {} 行的 {} = {} 至少要是 {} 倍的 {}（现在是 {}），本次按默认处理；这一行原样保留",
+    settings_refused_steps: "设置文件 {} 第 {} 行的 {} = {} 不是一行三个整数（例如 [5, 15, 30]，每个在 {} 到 {} 之间，后一个不小于前一个），本次按默认处理；这一行原样保留",
+    settings_refused_clock: "设置文件 {} 第 {} 行的 {} = {} 不是「时:分」的时刻（例如 23:00），本次按默认处理；这一行原样保留",
+    settings_refused_word: "设置文件 {} 第 {} 行的 {} = {} 不是 {} 之一，本次按默认处理；这一行原样保留",
     settings_save_blocked: "设置没有保存：设置文件 {} 开台时读不出，为免覆盖原文件，本次不写",
     settings_save_failed: "设置没能保存进 {}：{}",
     log_written: "技术日志：{}",
@@ -7600,7 +7624,7 @@ pub const EN: Labels = Labels {
     source_offline_failed: "Not opened · auto: connecting to the Runtime failed with {} ({}), so the ledger cannot be read online; the offline ledger is not opened by itself",
     source_unopened: "ledger could not be opened: {} ({}) · {}",
     source_unopened_hint: "the state root has no ledger yet, most likely because the Runtime has never been started here; use Start in the launcher",
-    source_unopened_budget_hint: "the offline opening did not finish within 60 s (the detail's phase says where it stopped): press Reopen to try again, or read online while the Runtime runs",
+    source_unopened_budget_hint: "the offline opening did not finish within {} s (the detail's phase says where it stopped): press Reopen to try again, or read online while the Runtime runs",
     io_kind_text: " · io kind {}",
     ledger_unopened: "Ledger Not Opened",
     list_unopened: "Ledger not opened: no events were read; the application card says why",
@@ -9593,7 +9617,8 @@ pub const EN: Labels = Labels {
     live_down_platform: "this system has no live view",
     live_down_reopening: "it was cut off and is being opened again",
     live_down_ended: "it ended ({})",
-    live_down_gave_up: "it was opened three times in a minute without holding, so not again for now; pick this application again to try",
+    live_down_gave_up: "it was {} without holding, so not again for now; pick this application again to try",
+    opens_within: en_opens_within,
     live_down_no_thread: "the live view's thread is gone; see the technical log",
     live_waiting: "The live view is open with no new frame yet: {}; the stored picture shows",
     live_waiting_first: "waiting for the first frame",
@@ -9976,6 +10001,13 @@ pub const EN: Labels = Labels {
     settings_malformed: "The settings file {}, line {}: not of the form key = value; skipped, and the line is kept as it is",
     settings_reasons_unusable: "The settings file {}, line {}: resume_elsewhere_reasons cannot be used ({}): it must be a one-line array of strings, each a pause reason the Runtime takes (1–64 characters of a-z, 0-9, _, . and -). Until it is fixed, this console offers no resume for any pause except those it set itself with Pause All and Pause This Application's Scheduling; the line is kept as it is",
     settings_path_key_ignored: "The settings file {}, line {}: {} has no effect, since this console belongs to an installation folder and takes every path from it; the line is kept as it is",
+    settings_refused_range: "The settings file {}, line {}: {} = {} is not a whole number from {} to {}; the default is used, and the line is kept as it is",
+    settings_refused_floor: "The settings file {}, line {}: {} = {}, which cannot be below {}: a console that asks too often weighs on the Runtime's requests (some reads are expensive on a large ledger), so {} is used; the line is kept as it is",
+    settings_refused_above: "The settings file {}, line {}: {} = {} must be more than {} (now {}); the default is used, and the line is kept as it is",
+    settings_refused_times: "The settings file {}, line {}: {} = {} must be at least {} times {} (now {}); the default is used, and the line is kept as it is",
+    settings_refused_steps: "The settings file {}, line {}: {} = {} is not one line of three whole numbers (such as [5, 15, 30], each from {} to {}, none less than the one before); the default is used, and the line is kept as it is",
+    settings_refused_clock: "The settings file {}, line {}: {} = {} is not a time of day in hours and minutes (such as 23:00); the default is used, and the line is kept as it is",
+    settings_refused_word: "The settings file {}, line {}: {} = {} is not one of {}; the default is used, and the line is kept as it is",
     settings_save_blocked: "Settings not saved: the settings file {} could not be read at the start, so this run does not write it",
     settings_save_failed: "Saving the settings to {} failed: {}",
     log_written: "Technical log: {}",
@@ -10158,6 +10190,40 @@ fn pick(table: &[(&'static str, &'static str)], key: &str) -> Option<&'static st
         .iter()
         .find(|(wire, _)| *wire == key)
         .map(|(_, label)| *label)
+}
+
+/// `opens` opens within `within`, as the live view's line that gave up says it: 「一分钟里重开了三次」
+/// at the settings file's defaults.
+fn zh_opens_within(opens: usize, within: Span) -> String {
+    const TIMES: [&str; 10] = ["一次", "两次", "三次", "四次", "五次", "六次", "七次", "八次", "九次", "十次"];
+    let times = opens
+        .checked_sub(1)
+        .and_then(|at| TIMES.get(at))
+        .map_or_else(|| format!("{opens} 次"), |word| (*word).to_owned());
+    let span = match within {
+        Span::Minutes(1) => "一分钟".to_owned(),
+        Span::Minutes(minutes) => format!("{minutes} 分钟"),
+        Span::Seconds(seconds) => format!("{seconds} 秒"),
+    };
+    format!("{span}里重开了{times}")
+}
+
+/// The same in English: "opened three times in a minute" at the defaults.
+fn en_opens_within(opens: usize, within: Span) -> String {
+    const TIMES: [&str; 10] = [
+        "once", "twice", "three times", "four times", "five times", "six times", "seven times",
+        "eight times", "nine times", "ten times",
+    ];
+    let times = opens
+        .checked_sub(1)
+        .and_then(|at| TIMES.get(at))
+        .map_or_else(|| format!("{opens} times"), |word| (*word).to_owned());
+    let span = match within {
+        Span::Minutes(1) => "a minute".to_owned(),
+        Span::Minutes(minutes) => format!("{minutes} minutes"),
+        Span::Seconds(seconds) => format!("{seconds} seconds"),
+    };
+    format!("opened {times} in {span}")
 }
 
 /// Substitutes `{}` in a table string, left to right. The tables are the only

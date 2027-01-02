@@ -194,9 +194,11 @@ export global Wiz {
     in property <string> dialog-no;
     // A folder dialog is open.
     in property <bool> picking;
-    // 1 Welcome.
+    // 1 Welcome; `welcome-settings`, what acsetup.toml held that could not be taken, one sentence
+    // each, none when it held nothing wrong.
     in property <string> welcome-what;
     in property <string> welcome-space;
+    in property <[string]> welcome-settings;
     // 2 Usage: the MuMu and Android boxes (the iOS box cannot be ticked yet), and with nothing
     // ticked what the install will be.
     in property <bool> usage-mumu;
@@ -660,6 +662,8 @@ component WelcomePage inherits ScrollView {
         spacing: 12px;
         alignment: start;
         Body { text: Strings.welcome-body; }
+        // A value of acsetup.toml not taken: it stops nothing, its default is used.
+        for note in Wiz.welcome-settings: Caution { text: note; }
         Card {
             VerticalLayout {
                 padding: Look.pad;
