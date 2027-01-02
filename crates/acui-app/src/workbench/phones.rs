@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use acui_rows::format_second;
 use acui_source::phone_devices::{
-    self, reread_before, review_left, review_open, review_window, window_words, Ask, Binding, Choice, Kept,
+    self, reread_before, review_left, review_open, shared_models, review_window, window_words, Ask, Binding, Choice, Kept,
     Lang, Listing, Pair, Phone, ReadTime, Review, Said, ScanSource, Shown, Subject, System, Target, Usb,
     Written,
 };
@@ -1028,6 +1028,14 @@ fn view(model: &Model, panel: &Panel, labels: &Labels, data: &mut PhonesData, li
         let offered = review.candidates(list.rows());
         if !offered.is_empty() {
             data.review_choices = labels.phones_review_choices.into();
+        }
+        // Two or more of one model differ here only by place, which a replug or a new read changes.
+        let shared: Vec<String> = shared_models(&offered).iter()
+            .map(|(model, count)| fill(labels.phones_review_same_model_count, &[model.as_str(), count.to_string().as_str()]))
+            .collect();
+        if !shared.is_empty() {
+            data.review_same_model =
+                fill(labels.phones_review_same_model, &[shared.join(labels.phones_review_same_model_separator).as_str()]).into();
         }
         lists.candidates.extend(offered.iter().map(|candidate| {
             let picked = panel.choice == Some(Choice::Phone(candidate.at));

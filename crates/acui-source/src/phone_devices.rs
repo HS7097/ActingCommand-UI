@@ -39,7 +39,7 @@ use crate::RuntimeFacts;
 mod binding;
 mod comparison;
 pub use binding::{
-    change, interrupted, read_reply, reread_before, review_left, review_open, review_window, window_words, Ask,
+    change, interrupted, read_reply, reread_before, review_left, shared_models, review_open, review_window, window_words, Ask,
     Candidate, Choice, Kept, Offers, ReadBack, Reply, Review, Shown, Subject, Written, GROUP_REVISION,
     SINGLE_REVISION,
 };

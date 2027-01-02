@@ -712,6 +712,8 @@ export struct PhonesData {
     // The heading over the phones the review offers, listed in its card (the window's
     // `phone-candidates`), each its own pick, the same selection as the USB list's.
     review-choices: string,
+    // Set only when two or more of the offered phones share a model word.
+    review-same-model: string,
     // "Read Again and Keep Selection" when it is offered (near the review's end, or after it
     // closed), beside it what it does; what was picked, or how such a read came out, amber when the
     // pick was not kept.
@@ -5761,6 +5763,10 @@ component PhonesPage {
                         act(key) => {
                             root.act(key);
                         }
+                    }
+                    if root.data.review-same-model != "": Notice {
+                        text: root.data.review-same-model;
+                        warning: true;
                     }
                     Notice {
                         text: root.data.review-pause;

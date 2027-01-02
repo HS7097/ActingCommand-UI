@@ -189,6 +189,23 @@ struct Parts {
     unbind: bool,
 }
 
+/// The model words a review's candidates share, in the order first offered, each with how many
+/// candidates carry it; only words on two or more. Such phones differ on the card only by their
+/// place in this read, which a replug or a new read can change. A phone with no model word is not
+/// counted: nothing says it is the same model.
+pub fn shared_models(candidates: &[Candidate]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for candidate in candidates {
+        let Some(model) = candidate.model.as_deref() else { continue };
+        match counts.iter_mut().find(|(seen, _)| seen == model) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((model.to_owned(), 1)),
+        }
+    }
+    counts.retain(|(_, count)| *count > 1);
+    counts
+}
+
 /// A phone a review offers, as its card lists it beside the USB list: its place in the read's USB
 /// list, its system and the bridge's short model word (Android only). Never its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1467,6 +1484,25 @@ mod tests {
     /// The card lists the phones the review offers, the USB list's picks: of the same system, free
     /// in effect and in the file, ready, not the one bound now, in list order, each by its place and
     /// the bridge's model word, and never a key.
+    #[test]
+    fn the_card_names_each_model_two_or_more_candidates_share() {
+        let phone = |at: usize, model: Option<&str>| Candidate { at, system: System::Android, model: model.map(str::to_owned) };
+        let offered = [
+            phone(0, Some("Neutral 7")),
+            phone(1, Some("Other 2")),
+            phone(4, Some("Neutral 7")),
+            phone(5, None),
+            phone(6, None),
+            phone(7, Some("Other 2")),
+            phone(9, Some("Neutral 7")),
+            phone(10, Some("Single 1")),
+        ];
+        assert_eq!(shared_models(&offered), [("Neutral 7".to_owned(), 3), ("Other 2".to_owned(), 2)]);
+        assert!(shared_models(&offered[..2]).is_empty());
+        assert!(shared_models(&offered[3..5]).is_empty());
+        assert!(shared_models(&[]).is_empty());
+    }
+
     #[test]
     fn the_card_lists_each_offered_phone_by_its_place_and_model_and_no_other() {
         let apps = [app("alpha", None, Some(1)), app("beta", None, Some(5)), app("gamma", None, None)];

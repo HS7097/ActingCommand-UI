@@ -1503,6 +1503,11 @@ pub struct Labels {
     /// as the USB list's): the heading, and one phone, 「第 n 台 · 型号」, the bridge's model word or
     /// else the system.
     pub phones_review_choices: &'static str,
+    /// Under the card's phones when two or more share a model word: those models with their
+    /// counts (the count line, joined by the separator), and that only the place tells them apart.
+    pub phones_review_same_model: &'static str,
+    pub phones_review_same_model_count: &'static str,
+    pub phones_review_same_model_separator: &'static str,
     pub phones_candidate: &'static str,
     /// A new ticket read of the same review that keeps what is picked, offered once the review is
     /// near its end (`phones_review_reread_seconds`) or over: the button; beside it what it does and
@@ -5350,6 +5355,9 @@ pub const ZH: Labels = Labels {
     phones_review_unpaused: "没有暂停（或读不到暂停状态）：{}。绑好后调度会直接在这台手机上派任务，用手机上登着的账号做，可能花掉东西。要稳妥，先回主页暂停它再来。",
     phones_review_account: "监控台不核对目标手机上登的是哪个游戏账号。",
     phones_review_choices: "可选的手机（同系统、未绑定）：",
+    phones_review_same_model: "有同型号的手机：{}。它们在这里只能按「第几台」区分；重新插拔或重新读取后次序可能会变，按住确认前请再核一遍是第几台。",
+    phones_review_same_model_count: "{} 共 {} 台",
+    phones_review_same_model_separator: "、",
     phones_candidate: "第 {} 台 · {}",
     phones_reread: "重新读取并保留所选",
     phones_reread_after: "再读取一次 USB 设备并索取新的核对票，不会发送更改。所选的手机还在新列表里就重新选上，之后仍要核对并按住确认。",
@@ -8419,6 +8427,9 @@ pub const EN: Labels = Labels {
     phones_review_unpaused: "Not paused (or its pause cannot be read): {}. Once bound, scheduling sends tasks on this phone at once, under whatever account the phone is signed in to, and may spend resources. To be safe, pause it on the main page first.",
     phones_review_account: "The console does not check which game account is signed in on the target phone.",
     phones_review_choices: "Phones you can pick (same system, not bound):",
+    phones_review_same_model: "Some phones share a model: {}. Only their place in this list tells them apart; replugging or reading again can change the order, so check the place again before you hold Confirm.",
+    phones_review_same_model_count: "{} ×{}",
+    phones_review_same_model_separator: ", ",
     phones_candidate: "USB {} · {}",
     phones_reread: "Read Again and Keep Selection",
     phones_reread_after: "Reads USB devices once more with a new review ticket and sends no change. If the phone you picked is in the new list, it is selected again; you still check it and hold Confirm.",
