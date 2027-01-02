@@ -50,8 +50,9 @@ use crate::{runtime_connection, ClientFailure, NoConnection};
 
 /// How long the Runtime is asked to wait for the run's end before it answers (`wait_ms`), the
 /// first request's and the follow-up's alike: a run whose next checkpoint comes within it answers
-/// at once with its reset, and a follow-up, sent once the run left `Status`, finds it ended.
-pub const STOP_WAIT: Duration = Duration::from_secs(5);
+/// at once with its reset, and a follow-up, sent once the run left `Status`, finds it ended. The
+/// default of `stop_wait_seconds` of the settings file (`acui_model::tuning`), which a stop goes by.
+pub const STOP_WAIT: Duration = acui_model::tuning::DEFAULT.stop_wait();
 
 /// The codes a refusal of a stop is told apart by: a run no client may stop; a run the instance
 /// neither runs nor stopped last (the host's own spelling, of a crate this one does not use); a
@@ -182,7 +183,7 @@ pub fn stop_run(root: &Path, alias: &str, run: RunKey) -> StopOutcome {
 /// row went out on, once the close row took, or when the view does not list the run's package
 /// (`super::pack::close_then_stop`). Sent once, whatever comes back.
 pub(super) fn stop_on(client: &RuntimeClient, alias: &str, run: RunKey) -> StopOutcome {
-    match client.stop_instance_run(alias, run.0, STOP_WAIT) {
+    match client.stop_instance_run(alias, run.0, acui_model::tuning::get().stop_wait()) {
         Ok(answer) => stopped(answer),
         Err(error) => failed(error),
     }

@@ -143,8 +143,9 @@ pub const fn caption_shown(look: CaptionLook, color_taken: bool) -> Shown {
 }
 
 /// #524 509s: the longest side a background picture is kept at, in pixels: enough for a window
-/// across a 2560 px screen, the picture filling it and cut at its edges.
-pub const PICTURE_MAX_SIDE: u32 = 2560;
+/// across a 2560 px screen, the picture filling it and cut at its edges. The default of
+/// `backdrop_max_side_px` of the settings file (`crate::tuning`), which the console goes by.
+pub const PICTURE_MAX_SIDE: u32 = crate::tuning::DEFAULT.backdrop_max_side_px();
 
 /// #524 509s: the size a picture of `width` × `height` is scaled down to so that neither side is
 /// over `max_side`, its proportions kept (each side at least 1 px); as it is when it fits already.

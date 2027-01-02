@@ -22,9 +22,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use acui_model::{Filters, Located, QueryError, ViewModel, FILL_ROWS, FILL_WINDOWS, MAX_WIDTH};
+use acui_model::{Filters, Located, QueryError, ViewModel, FILL_ROWS, MAX_WIDTH};
 use acui_rows::outcome::{
     CONSOLE_TIME_LOCATE_FAILED, CONSOLE_TIME_SPAN_PAGE_LIMIT, CONSOLE_WINDOW_PAGE_LIMIT,
 };
@@ -41,8 +41,10 @@ use crate::ledger::state::{
 };
 use crate::{launcher, report};
 
-/// How long one fill may keep reading windows after the first.
-const FILL_BUDGET: Duration = Duration::from_secs(1);
+// How long one fill may keep reading windows after the first, and how many it reads at most:
+// `ledger_fill_budget_ms` and `ledger_fill_windows` of the settings file (`acui_model::tuning`),
+// a second and 16 unless it says otherwise.
+
 /// The most point reads one locate of the time cursor asks (#429 T3): each
 /// one page of limit 1, `from_sequence` = `to_sequence`, at the pin, without
 /// run recovery and without any time condition.
@@ -65,23 +67,17 @@ const MAX_WINDOW_PAGES: usize = 64;
 /// and nothing wider: the read fails rather than go on.
 const FIRST_POSITION: u64 = 1;
 
-/// About how long a read of each kind may take at most, in seconds, as the
-/// busy line states it; from acui-source's own bounds. One online page: the
-/// page connection's 20 s io timeout, eight times over, plus the 1 s backoff
-/// before its one retry. One offline page: the 30 s each later read of the
-/// snapshot sets itself.
-const ONLINE_PAGE_SECONDS: u64 = 161;
-const OFFLINE_PAGE_SECONDS: u64 = 30;
-/// Opening offline: the ledger's own 60 s opening, then the 30 s fact replay.
-/// Opening online (and `auto`, which opens no other face): the three
-/// connections, each its connect, `Health` and `BindChannel` (5 s, 20 s and
-/// 5 s each: 90 s), then the status read and the fact read the pin is taken
-/// from (5 s each, the fact read after the main connection's rebuild when the
-/// status read latched it: 25 s). No page is asked to open.
-const OFFLINE_OPEN_SECONDS: u64 = 90;
-const ONLINE_OPEN_SECONDS: u64 = 115;
-/// The offline port map's binding read.
-const BINDINGS_SECONDS: u64 = 30;
+// About how long a read of each kind may take at most, in seconds, as the busy line states it;
+// from acui-source's own bounds, as this run's settings file sets them
+// (`acui_model::tuning::Tuning::ledger_bounds`): one online page, the page connection's io
+// timeout eight times over plus the backoff before its one retry (161 s at the defaults); one
+// offline page, the deadline each later read of the snapshot sets itself (30 s); opening offline,
+// the ledger's own opening, then the fact replay (90 s); opening online (and `auto`, which opens
+// no other face), the three connections' connect, `Health` and `BindChannel`, then the status read
+// and the fact read the pin is taken from (115 s), no page being asked to open; the offline port
+// map's binding read (30 s). What follows waits on the main or the material connection alone, at
+// the client's 5 s, which no key sets.
+
 /// One exchange on the main connection (5 s), after its rebuild at worst
 /// (three times 5 s).
 const POLL_SECONDS: u64 = 20;
@@ -324,8 +320,8 @@ impl Worker {
     /// at the pin. `None` when it did not open: the state says why.
     fn open(&self, opening: &Opening) -> Result<Option<(ReadSource, RequestTag)>, Superseded> {
         let bound = match opening.mode {
-            SourceMode::Offline => OFFLINE_OPEN_SECONDS,
-            SourceMode::Auto | SourceMode::Online => ONLINE_OPEN_SECONDS,
+            SourceMode::Offline => acui_model::tuning::get().ledger_bounds().offline_open,
+            SourceMode::Auto | SourceMode::Online => acui_model::tuning::get().ledger_bounds().online_open,
         };
         self.busy(Busy::new(BusyKind::Opening, bound, false))?;
         let session = match Session::open(&opening.state_root, opening.mode) {
@@ -360,7 +356,7 @@ impl Worker {
             }
         };
         if !source.follows() {
-            self.busy(Busy::new(BusyKind::Bindings, BINDINGS_SECONDS, false))?;
+            self.busy(Busy::new(BusyKind::Bindings, acui_model::tuning::get().ledger_bounds().bindings, false))?;
         }
         let facts = SourceFacts::of(&source);
         let mut port_map = match source.instance_bindings() {
@@ -469,7 +465,7 @@ impl Worker {
 
     /// Fills the timeline from the latest end at the pinned snapshot: backward
     /// windows, each read whole, until `FILL_ROWS` more rows show, position 1
-    /// is read, `FILL_WINDOWS` windows were read, or `FILL_BUDGET` has passed —
+    /// is read, `ledger_fill_windows` windows were read, or `ledger_fill_budget_ms` has passed —
     /// at least one window each time. Every page query costs the Runtime a
     /// read and a verification (online, on its ledger reader pool), so what the
     /// budget leaves is for "read earlier"; the top bar states what was read. `earlier` continues below
@@ -569,19 +565,23 @@ impl Worker {
         let Some(target) = target else {
             return Ok(fill);
         };
-        for read in 0..FILL_WINDOWS {
+        let fill_windows = acui_model::tuning::get().ledger_fill_windows();
+        for read in 0..fill_windows {
             let next = self.current(tag, |state| {
                 let Some(model) = state.model.as_ref() else {
                     return None;
                 };
-                if read > 0 && (model.row_count() >= target || started.elapsed() >= FILL_BUDGET) {
+                if read > 0
+                    && (model.row_count() >= target
+                        || started.elapsed() >= acui_model::tuning::get().ledger_fill_budget())
+                {
                     return None;
                 }
                 let Some(window) = model.next_window() else {
                     return None;
                 };
                 let query = model.window_query(window);
-                let kind = BusyKind::Reading { read: read + 1, of: FILL_WINDOWS };
+                let kind = BusyKind::Reading { read: read + 1, of: fill_windows };
                 state.set_busy(Busy::new(kind, page_seconds(online), true));
                 Some((window, query))
             })?;
@@ -942,7 +942,7 @@ impl Worker {
             }
             // Filters that do not form a query already show why; following
             // reads nothing under them and does not state it a second time.
-            let reads = if model.query().is_ok() { FILL_WINDOWS } else { 0 };
+            let reads = if model.query().is_ok() { acui_model::tuning::get().ledger_fill_windows() } else { 0 };
             (true, Some(reads))
         })?;
         let (painted, reads) = plan;
@@ -957,7 +957,7 @@ impl Worker {
         let mut pin_time = None;
         let mut failed = false;
         for read in 0..reads {
-            if read > 0 && started.elapsed() >= FILL_BUDGET {
+            if read > 0 && started.elapsed() >= acui_model::tuning::get().ledger_fill_budget() {
                 break;
             }
             let next = self.current(tag, |state| {
@@ -969,7 +969,7 @@ impl Worker {
                 };
                 let query = model.window_query(window);
                 let kind = BusyKind::Reading { read: read + 1, of: reads };
-                state.set_busy(Busy::new(kind, ONLINE_PAGE_SECONDS, true));
+                state.set_busy(Busy::new(kind, acui_model::tuning::get().ledger_bounds().online_page, true));
                 Some((window, query))
             })?;
             let Some((window, query)) = next else {
@@ -1157,11 +1157,12 @@ impl Worker {
 }
 
 /// About how long one page may take, on the face the session reads.
-const fn page_seconds(online: bool) -> u64 {
+fn page_seconds(online: bool) -> u64 {
+    let bounds = acui_model::tuning::get().ledger_bounds();
     if online {
-        ONLINE_PAGE_SECONDS
+        bounds.online_page
     } else {
-        OFFLINE_PAGE_SECONDS
+        bounds.offline_page
     }
 }
 

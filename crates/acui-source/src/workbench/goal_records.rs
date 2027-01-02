@@ -62,7 +62,7 @@ use serde_json::{Map, Value};
 
 use super::goals::{
     in_language, set_by, GoalAct, GoalChange, GoalLine, GoalWrite, GoalsPage, Loses, Pending,
-    Press, SetBy, WriteProblem, EDIT_IO,
+    Press, SetBy, WriteProblem,
 };
 use super::{configure_config, pack};
 use crate::{runtime_connection, ClientFailure, RUNTIME_RESULT_UNEXPECTED};
@@ -84,8 +84,9 @@ const OPERATION: &str = "runtime_goal_page_view";
 /// The most records an application holds over all its records entries (`runtime-interface.md`
 /// 770 at aa6765dd: more is `record_out_of_limits`, 0 to 128).
 pub const APPLICATION_RECORDS: u64 = 128;
-/// How many characters the picker lists at most ([`key_matches`]).
-pub const KEYS_SHOWN: usize = 100;
+/// How many characters the picker lists at most ([`key_matches`]): the default of `goals_keys_shown`
+/// of the settings file (`acui_model::tuning`), which the picker goes by.
+pub const KEYS_SHOWN: usize = acui_model::tuning::DEFAULT.goals_keys_shown();
 /// What the key of a records entry's line and of a record's line begin with ([`records_key`],
 /// [`record_key`]).
 pub const RECORDS_KEY: &str = "records:";
@@ -841,7 +842,7 @@ impl LineBadge {
 /// The connection of the picker's reads: a person's, with the full receipt, at a write's io
 /// timeout, since each page takes the Runtime's evaluation locks.
 fn pick_connection(root: &Path) -> Result<RuntimeClient, ClientFailure> {
-    let config = configure_config(root).with_io_timeout(EDIT_IO);
+    let config = configure_config(root).with_io_timeout(acui_model::tuning::get().io_edit());
     runtime_connection(config).map_err(ClientFailure::from)
 }
 
@@ -1864,7 +1865,7 @@ pub fn key_matches(keys: &[KeyOption], query: &str, all: bool) -> (Vec<usize>, u
         if !(shown && finds) {
             continue;
         }
-        if found.len() == KEYS_SHOWN {
+        if found.len() == acui_model::tuning::get().goals_keys_shown() {
             more += 1;
         } else {
             found.push(at);

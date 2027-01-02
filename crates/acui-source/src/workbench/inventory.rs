@@ -48,18 +48,22 @@ use super::goals::{
 use super::{pack, ReadLane};
 use crate::{ClientFailure, NoConnection};
 
-/// How many of an application's resources its tile shows before it is opened.
-pub const TILE_ROWS: usize = 3;
+/// How many of an application's resources its tile shows before it is opened. The default of
+/// `panel_tile_rows` of the settings file (`acui_model::tuning`), which the tile goes by.
+pub const TILE_ROWS: usize = acui_model::tuning::DEFAULT.panel_tile_rows();
 
 /// How long the names, goals and facts read from an account's `GoalView` stand before the panel
-/// asks for them again: the coordinator's ruling of 12-12, at most once in ten minutes.
-pub const NAMES_EVERY: Duration = Duration::from_secs(600);
+/// asks for them again: the coordinator's ruling of 12-12, at most once in ten minutes. The
+/// settings file's `panel_names_every_seconds` may make it longer, never shorter
+/// (`acui_model::tuning`, a floor).
+pub const NAMES_EVERY: Duration = acui_model::tuning::DEFAULT.panel_names_every();
 
 /// #524 509v: the least time between two `PoolView`s of this lane, whatever their applications:
 /// each projects every application under the scheduler's locks, which the scheduler's tick and the
 /// readings' publication wait on (the coordinator's ruling of 12-13). One application a tick, in
-/// turn ([`pool_turn`]); to be set again once the read is timed in production.
-pub const POOL_TICK: Duration = Duration::from_secs(30);
+/// turn ([`pool_turn`]); to be set again once the read is timed in production. The settings file's
+/// `panel_pool_tick_seconds` may make it longer, never shorter (`acui_model::tuning`, a floor).
+pub const POOL_TICK: Duration = acui_model::tuning::DEFAULT.panel_pool_tick();
 
 /// Workflow #522 BOOK-B5-1: the first `runtime-client` revision whose `PoolView` takes
 /// `with_book`. A Runtime that declares less cannot decode such a request and ends the connection,
@@ -82,7 +86,7 @@ pub fn pool_turn(
     if let Some(fresh) = aliases.iter().position(|alias| !asked.contains_key(alias)) {
         return Some(fresh);
     }
-    if last.is_some_and(|last| now.saturating_duration_since(last) < POOL_TICK) {
+    if last.is_some_and(|last| now.saturating_duration_since(last) < acui_model::tuning::get().panel_pool_tick()) {
         return None;
     }
     aliases
@@ -162,7 +166,9 @@ impl ReadLane {
         let epoch = code(&client.runtime_info().owner_epoch());
         let now = Instant::now();
         let stale = self.names.get(alias).is_none_or(|held| {
-            held.epoch != epoch || held.anew != anew || now.duration_since(held.at) >= NAMES_EVERY
+            held.epoch != epoch
+                || held.anew != anew
+                || now.duration_since(held.at) >= acui_model::tuning::get().panel_names_every()
         });
         let names = if stale {
             let (answer, keys) = match client.goal_view(alias) {
@@ -559,7 +565,7 @@ pub fn tile_rows(rows: &[ResourceRow]) -> Vec<ResourceRow> {
         .filter(|row| row.standing)
         .chain(materials().filter(read))
         .chain(materials().filter(|row| !read(row)))
-        .take(TILE_ROWS)
+        .take(acui_model::tuning::get().panel_tile_rows())
         .cloned()
         .collect()
 }

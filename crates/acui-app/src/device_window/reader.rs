@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use acui_source::live_view::{
     Beat, ControlError, ControlState, LiveFrameRead, LivePause, LiveState, LiveView, Tick,
-    WindowFailure, HEARTBEAT_STALE,
+    WindowFailure,
 };
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
@@ -218,6 +218,9 @@ fn instruction(
 fn read(
     id: u64, view: &mut LiveView, commands: Receiver<Command>, closing: &AtomicBool, pending: &Pending,
 ) -> Result<(), Reason> {
+    // The settings file's times (`acui_model::tuning`): the beat, how long the heartbeat may stand
+    // still (`live_view_stale_ms`), and how often a claim is asked after (`device_window_claim_poll_ms`).
+    let tuned = acui_model::tuning::get();
     let mut unreadable_for = Duration::ZERO;
     let mut waiting_since = Instant::now();
     let mut last_frame = None;
@@ -225,9 +228,15 @@ fn read(
     let mut claim: Option<ControlState> = None;
     let mut poll_at = waiting_since;
     loop {
-        let interval = if state == State::Video && !matches!(claim, Some(ControlState::Held { .. })) { 8 } else { 40 };
+        // The header about every half frame at the cap while video comes (`live_view_beat`), and every
+        // 40 ms while none does or control is held.
+        let interval = if state == State::Video && !matches!(claim, Some(ControlState::Held { .. })) {
+            tuned.live_view_beat()
+        } else {
+            Duration::from_millis(40)
+        };
         let started = Instant::now();
-        let order = match commands.recv_timeout(Duration::from_millis(interval)) {
+        let order = match commands.recv_timeout(interval) {
             Ok(Command::Close) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
             Ok(command) => Some(command),
             Err(RecvTimeoutError::Timeout) => None,
@@ -262,7 +271,7 @@ fn read(
             if closing.load(Ordering::Acquire) {
                 return Ok(());
             }
-            poll_at = Instant::now() + Duration::from_millis(750);
+            poll_at = Instant::now() + tuned.device_window_claim_poll();
             if matches!(order, Some(Command::Release)) {
                 state = State::Opening;
                 waiting_since = Instant::now();
@@ -275,7 +284,7 @@ fn read(
             // Count consecutive unsuccessful probes, not time spent blocked on an
             // IPC request. A collision just after a slow capture is not a dead writer.
             unreadable_for += watching;
-            if unreadable_for >= HEARTBEAT_STALE {
+            if unreadable_for >= tuned.live_view_stale() {
                 return Err(Reason::Failed("no stable header".to_owned()));
             }
             continue;
@@ -311,7 +320,7 @@ fn read(
             state = State::Video;
             send(id, pending, State::Video, Some(picture(frame)?));
         } else if state == State::Video
-            && last_frame.is_some_and(|then| now.saturating_duration_since(then) >= HEARTBEAT_STALE)
+            && last_frame.is_some_and(|then| now.saturating_duration_since(then) >= tuned.live_view_stale())
         {
             state = State::Stale;
             send(id, pending, State::Stale, None);
@@ -324,7 +333,7 @@ fn read(
 // A live connection can have a healthy heartbeat while its first picture is still pending.
 // Surface the delay without launching another stream or falling back to a stored frame.
 fn waiting(id: u64, pending: &Pending, state: &mut State, since: Instant, now: Instant) {
-    if now.saturating_duration_since(since) >= Duration::from_secs(10) {
+    if now.saturating_duration_since(since) >= acui_model::tuning::get().device_window_first_frame_wait() {
         if *state != State::Waiting {
             *state = State::Waiting;
             send(id, pending, State::Waiting, None);

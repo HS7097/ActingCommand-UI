@@ -11,7 +11,7 @@
 //! writes (`actions`): an answer that lands counts no write for the reads (`super::wrote`), since
 //! a captured frame changes nothing they show. The button is off while the reads say a refresh
 //! would get in a task's or the device's way, or fail (`Model::refresh_view`), while one is out,
-//! and for `REFRESH_COOLDOWN` after it lands, whatever it came to, or after a restart let it go;
+//! and for `picture_refresh_cooldown_seconds` after it lands, whatever it came to, or after a restart let it go;
 //! the window never counts that down. Only the account picked has the button: an answer for
 //! another lands in its own slot, and shows when that account is picked again.
 //!
@@ -28,7 +28,7 @@ use slint::Timer;
 use super::failure_line;
 use super::paint;
 use super::picture::{RefreshTicket, Refreshed};
-use super::preview::{self, RefreshCount, REFRESH_COOLDOWN};
+use super::preview::{self, RefreshCount};
 use super::read::panic_message;
 use crate::identity;
 use crate::launcher::spawn_worker;
@@ -220,7 +220,7 @@ pub fn restarted(ui: &Ui) {
 
 /// `alias`'s refresh under `ticket` cools down: its button comes back once this runs out.
 fn cool_down(alias: String, ticket: RefreshTicket) {
-    Timer::single_shot(REFRESH_COOLDOWN, move || {
+    Timer::single_shot(acui_model::tuning::get().picture_refresh_cooldown(), move || {
         let Some(ui) = ui::current() else {
             return;
         };

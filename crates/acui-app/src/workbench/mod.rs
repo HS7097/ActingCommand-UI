@@ -130,7 +130,6 @@ use self::model::{Link, News, Page, RightTab};
 use self::preview::{Order, PreviewTally};
 use self::read::{
     Lane, Landing, List, Listed, PanelFor, Paneled, Poke, Read, Shared, Tally, TasksFor,
-    START_RETRY, START_TRIES,
 };
 use self::tools::{EntriesRead, Job, NamesRead, ToolFailure, WatchdogRead};
 use crate::launcher;
@@ -838,12 +837,14 @@ fn start_landed(ui: &Ui, read: Result<StartRead, String>) {
         }
         Err(why) => {
             let tries = ui.model.borrow_mut().start_failed();
-            let again = tries < START_TRIES;
+            let tuned = acui_model::tuning::get();
+            let most = tuned.start_report_tries();
+            let again = tries < most;
             let then = if again { "asked again later" } else { "not asked again this owner epoch" };
-            let line = format!("start report failed ({tries} of {START_TRIES}), {then}: {why}");
+            let line = format!("start report failed ({tries} of {most}), {then}: {why}");
             report::log(thread, &line);
             if again {
-                Timer::single_shot(START_RETRY, || {
+                Timer::single_shot(tuned.start_report_retry(), || {
                     if let Some(ui) = crate::ui::current() {
                         ask_start(&ui);
                     }

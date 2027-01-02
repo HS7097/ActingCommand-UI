@@ -57,8 +57,9 @@ use crate::{
 };
 
 /// The lane's io timeout: how long a page or a material range waits for its receipt,
-/// and the bound of its connect, as for the ledger window's page connection.
-pub const PREVIEW_IO: Duration = Duration::from_secs(20);
+/// and the bound of its connect, as for the ledger window's page connection. The default of
+/// `io_picture_seconds` of the settings file (`acui_model::tuning`), which the lane goes by.
+pub const PREVIEW_IO: Duration = acui_model::tuning::DEFAULT.io_picture();
 /// The rows of one poll. The five kinds of record it asks for come nowhere near this many
 /// in the seconds between two polls; a page that holds more is not used
 /// ([`Poll::complete`]).
@@ -391,7 +392,8 @@ pub struct PreviewLane {
 
 impl PreviewLane {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { lane: ReadLane::new(root, PREVIEW_IO), sampling: None, sampling_unread: None }
+        let io = acui_model::tuning::get().io_picture();
+        Self { lane: ReadLane::new(root, io), sampling: None, sampling_unread: None }
     }
 
     /// Why the pages ask for no sampling evidence, once for each owner epoch whose Runtime's build
