@@ -1215,8 +1215,8 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 跟着别的键的：`status_fresh_seconds` 要大于 `status_every_seconds`，不写就是它的两倍；`explain_too_old_seconds`
 至少是 `explain_every_seconds` 的两倍，`packs_too_old_seconds` 和 `goals_too_old_seconds` 至少是各自读取间隔的
 三倍，不写就取默认值和这个倍数里大的那个；`io_edit_seconds` 不写就等于 `io_slow_seconds`；账本窗的任务框读列表
-始终用 `io_slow_seconds`。`panel_pool_tick_seconds` 和 `panel_names_every_seconds` 是总览裁定的值，只能往上调：
-小于下限的值不收，黄字写明「监控台问得太勤会压到 Runtime 的请求（大库上有的读很贵）」，用下限。
+始终用 `io_slow_seconds`。`panel_pool_tick_seconds` 和 `panel_names_every_seconds` 有下限（10 秒、120 秒），是总览在生产上量过这两个读以后定的：
+小于下限的值不收，黄字写明「监控台问得太勤会压到 Runtime 的请求（大库上有的读很贵）」，用默认值。
 
 界面上跟着这些值变的字：账本窗离线打开超时的提示写 `ledger_offline_open_seconds`（默认「60 秒」）；实时画面
 放弃重开的那句写 `live_view_reopen_window_seconds` 和 `live_view_reopen_most`（默认「一分钟里重开了三次」）；
@@ -1265,8 +1265,8 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `picture_select_settle_ms` | 300 | 0–2000 | 用键盘在卡片间走动时，停多久才开始读画面 |
 | `picture_refresh_cooldown_seconds` | 5 | 0–60 | 「刷新画面」按完多久才能再按 |
 | `device_action_cooldown_seconds` | 5 | 0–60 | 体检、重启模拟器、关任务这些设备按钮落地后灰多久 |
-| `panel_pool_tick_seconds` | 30 | 30–600，只能往上调 | 两次资源读数之间至少隔多久；一次读一个应用，轮流来 |
-| `panel_names_every_seconds` | 600 | 600–3600，只能往上调 | 资源面板的名字、目标、事实多久重读 |
+| `panel_pool_tick_seconds` | 30 | 10–600，不低于 10 | 两次资源读数之间至少隔多久；一次读一个应用，轮流来 |
+| `panel_names_every_seconds` | 600 | 120–3600，不低于 120 | 资源面板的名字、目标、事实多久重读 |
 
 实时画面和设备窗：
 
