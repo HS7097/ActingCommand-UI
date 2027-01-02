@@ -5580,7 +5580,7 @@ mod tests {
                 lab: lab_words(&hot)
             }
         );
-        assert!(result.said().expect("said").zh.contains("没有重启"));
+        assert!(result.said().expect("said").zh.contains("不重启就生效"));
 
         // Applied though refused: the Runtime used the new file already, so checked and kept.
         let in_use = json!({
