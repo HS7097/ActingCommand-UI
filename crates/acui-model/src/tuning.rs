@@ -109,6 +109,15 @@ whole_keys! {
     DeviceWindowRenewBefore = "device_window_renew_before_ms", 500, 0..=2000, false;
     DeviceWindowRenewGap = "device_window_renew_gap_ms", 1000, 250..=10000, false;
     DeviceWindowFreshGuard = "device_window_fresh_guard_ms", 150, 0..=1000, false;
+    // Under control on the live video (`crate::video_press`; Runtime 5ebf5782
+    // `contracts/live-view.md:296-445`): how often a takeover that waits is asked after, how long
+    // presses wait for a newer geometry after a turn ("a second or two", `:434-436`), and how many
+    // presses in a row, each with no new frame within how long, are a video that may hang
+    // (`:438-440`).
+    DeviceWindowVideoPoll = "device_window_video_poll_seconds", 5, 2..=60, false;
+    DeviceWindowTurnWait = "device_window_turn_wait_ms", 2000, 500..=2000, false;
+    DeviceWindowStallWait = "device_window_stall_wait_ms", 2000, 500..=10000, false;
+    DeviceWindowStallPresses = "device_window_stall_presses", 3, 2..=10, false;
     // Connection waits. `io_edit_seconds` is `io_slow_seconds` unless the file names it.
     IoLive = "io_live_seconds", 5, 2..=60, false;
     IoSlow = "io_slow_seconds", 20, 5..=60, false;
@@ -167,6 +176,12 @@ pub const QUIET_FORM_END: &str = "quiet_form_end";
 pub const REPORT_EXPORT_DEFAULT: &str = "report_export_default";
 /// The reaches the export row offers, in its order, as `--since` spells them.
 pub const EXPORT_WORDS: &[&str] = &["1h", "24h", "168h"];
+/// Whether a device window that may act on its live video does (Runtime 0.12.206, `runtime-client`
+/// 57): `on`, or `off`, the default, with which every device window takes control on captures as
+/// before.
+pub const DEVICE_WINDOW_VIDEO_PRESS: &str = "device_window_video_press";
+/// The two words of a switch, off first.
+pub const SWITCH_WORDS: &[&str] = &["off", "on"];
 
 /// Why a line of one of these keys was not taken. Its default is used, the line is kept, and the
 /// settings file's note says this.
@@ -201,6 +216,8 @@ pub struct Tuning {
     quiet_end: u16,
     /// In `EXPORT_WORDS`.
     report_export: u8,
+    /// `DEVICE_WINDOW_VIDEO_PRESS` is `on`.
+    video_press: bool,
 }
 
 /// Every value as the console always had it.
@@ -211,6 +228,7 @@ pub const DEFAULT: Tuning = Tuning {
     quiet_start: 23 * 60,
     quiet_end: 7 * 60,
     report_export: 1,
+    video_press: false,
 };
 
 const fn defaults() -> [u64; COUNT] {
@@ -394,6 +412,17 @@ impl Tuning {
                 None => {
                     self.report_export = DEFAULT.report_export;
                     Err(Refusal::Word { words: EXPORT_WORDS })
+                }
+            }),
+            // A word not understood leaves the switch off, whatever an earlier line said.
+            DEVICE_WINDOW_VIDEO_PRESS => (DEVICE_WINDOW_VIDEO_PRESS, match SWITCH_WORDS.iter().position(|word| *word == value) {
+                Some(index) => {
+                    self.video_press = index == 1;
+                    Ok(())
+                }
+                None => {
+                    self.video_press = DEFAULT.video_press;
+                    Err(Refusal::Word { words: SWITCH_WORDS })
                 }
             }),
             _ => return None,
@@ -679,6 +708,34 @@ impl Tuning {
         self.value(At::DeviceWindowFreshGuard)
     }
 
+    /// Whether a device window whose Runtime and video allow it takes control on its live video
+    /// (`device_window_video_press = "on"`); off unless the file says so.
+    pub const fn device_window_video_press(&self) -> bool {
+        self.video_press
+    }
+
+    /// How often a takeover on the live video that waits is asked after.
+    pub const fn device_window_video_poll(&self) -> Duration {
+        self.seconds(At::DeviceWindowVideoPoll)
+    }
+
+    /// How many milliseconds presses on the live video wait for a newer geometry after the
+    /// Runtime refused one for a turned or resized screen, at most.
+    pub const fn device_window_turn_wait_ms(&self) -> u64 {
+        self.value(At::DeviceWindowTurnWait)
+    }
+
+    /// How many milliseconds after a press on the live video a new frame is waited for before the
+    /// press counts towards a video that may hang.
+    pub const fn device_window_stall_wait_ms(&self) -> u64 {
+        self.value(At::DeviceWindowStallWait)
+    }
+
+    /// How many presses in a row, none followed by a new frame, are a video that may hang.
+    pub const fn device_window_stall_presses(&self) -> u32 {
+        self.small(At::DeviceWindowStallPresses)
+    }
+
     // Connection waits.
 
     pub const fn io_live(&self) -> Duration {
@@ -896,9 +953,10 @@ mod tests {
         for (index, entry) in WHOLE.iter().enumerate() {
             assert!((entry.least..=entry.most).contains(&entry.default), "{}", entry.key);
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
-            assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
+            assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT, DEVICE_WINDOW_VIDEO_PRESS]
+                .contains(&entry.key));
         }
-        assert_eq!(COUNT, 83);
+        assert_eq!(COUNT, 87);
     }
 
     #[test]
@@ -930,6 +988,10 @@ mod tests {
             (500, 500, 1000),
         );
         assert_eq!(t.device_window_fresh_guard_ms(), 150);
+        assert!(!t.device_window_video_press());
+        assert_eq!(t.device_window_video_poll(), Duration::from_secs(5));
+        assert_eq!((t.device_window_turn_wait_ms(), t.device_window_stall_wait_ms()), (2000, 2000));
+        assert_eq!(t.device_window_stall_presses(), 3);
         assert_eq!((t.io_slow(), t.io_edit()), (Duration::from_secs(20), Duration::from_secs(20)));
         assert_eq!(t.shutdown_busy_tries(), 5);
         assert_eq!(t.shutdown_busy_wait(), Duration::from_secs(1));
@@ -1088,6 +1150,40 @@ mod tests {
         let (tuning, refused) = read(&[(REPORT_EXPORT_DEFAULT, "2h")]);
         assert_eq!(tuning.report_export_index(), 1);
         assert_eq!(refused, vec![(REPORT_EXPORT_DEFAULT, Refusal::Word { words: EXPORT_WORDS })]);
+    }
+
+    #[test]
+    fn control_on_the_live_video_is_on_only_when_the_file_says_on() {
+        let (tuning, refused) = read(&[(DEVICE_WINDOW_VIDEO_PRESS, "on")]);
+        assert!(refused.is_empty());
+        assert!(tuning.device_window_video_press());
+        let (tuning, refused) = read(&[(DEVICE_WINDOW_VIDEO_PRESS, "on"), (DEVICE_WINDOW_VIDEO_PRESS, "off")]);
+        assert!(refused.is_empty());
+        assert!(!tuning.device_window_video_press());
+        // A word not understood leaves it off, even after a line that turned it on.
+        for wrong in ["yes", "true", "1", "On", ""] {
+            let (tuning, refused) = read(&[(DEVICE_WINDOW_VIDEO_PRESS, "on"), (DEVICE_WINDOW_VIDEO_PRESS, wrong)]);
+            assert!(!tuning.device_window_video_press(), "{wrong:?}");
+            assert_eq!(refused, vec![(DEVICE_WINDOW_VIDEO_PRESS, Refusal::Word { words: SWITCH_WORDS })], "{wrong:?}");
+        }
+        // Its numbers, in their ranges and out of them.
+        let (tuning, refused) = read(&[
+            ("device_window_video_poll_seconds", "2"),
+            ("device_window_turn_wait_ms", "500"),
+            ("device_window_stall_wait_ms", "10000"),
+            ("device_window_stall_presses", "10"),
+        ]);
+        assert!(refused.is_empty());
+        assert_eq!(tuning.device_window_video_poll(), Duration::from_secs(2));
+        assert_eq!((tuning.device_window_turn_wait_ms(), tuning.device_window_stall_wait_ms()), (500, 10_000));
+        assert_eq!(tuning.device_window_stall_presses(), 10);
+        let (tuning, refused) = read(&[("device_window_video_poll_seconds", "1"), ("device_window_turn_wait_ms", "2001")]);
+        assert_eq!(tuning.device_window_video_poll(), Duration::from_secs(5));
+        assert_eq!(tuning.device_window_turn_wait_ms(), 2000);
+        assert_eq!(refused, vec![
+            ("device_window_video_poll_seconds", Refusal::Range { least: 2, most: 60 }),
+            ("device_window_turn_wait_ms", Refusal::Range { least: 500, most: 2000 }),
+        ]);
     }
 
     #[test]

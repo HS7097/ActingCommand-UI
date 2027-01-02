@@ -60,6 +60,13 @@ pub fn attended(window: &impl HasWindowHandle) -> Option<bool> {
     backend::attended(window)
 }
 
+/// Where the pointer is on the screen, in the system's pixels, while a person is at `window` as
+/// [`attended`] reads it: a device window under control on its live video says that somebody is
+/// there only when this moves. None while nobody is, and where it cannot be read (as [`attended`]).
+pub fn pointer_at(window: &impl HasWindowHandle) -> Option<(i32, i32)> {
+    backend::pointer_at(window)
+}
+
 /// #524 509p: what came of asking the system to draw a window's title bar dark or not, and its
 /// colour black or the system's own: each attribute's answer, a refusal in words for the log
 /// (which attribute, and what the system returned).

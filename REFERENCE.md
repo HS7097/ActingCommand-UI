@@ -2012,6 +2012,11 @@ Live view and device window:
 | `device_window_renew_before_ms` | 500 | 0–2000 | Under control: how long before a picture runs out (by the deadline the Runtime gives it) a click on it is no longer sent, and the window takes the next while you are at it (the window in front, the pointer on it) |
 | `device_window_renew_gap_ms` | 1000 | 250–10000 | Under control: the least time from one picture the window took to the next it takes by itself. Longer spares the phone, which takes no input while it captures |
 | `device_window_fresh_guard_ms` | 150 | 0–1000 | Under control: a click within this long after a new picture is put on screen is not sent, since you have not seen it yet; the window asks you to look first and takes no other picture for it |
+| `device_window_video_press` | `"off"` | `"off"` or `"on"` | `"on"`: a device window whose Runtime allows it takes control on its live video (see below); `"off"`: every device window takes control on input captures as before. Any other value is said in amber and leaves it off |
+| `device_window_video_poll_seconds` | 5 | 2–60 | On the live video: how often a takeover that waits asks whether the device is free |
+| `device_window_turn_wait_ms` | 2000 | 500–2000 | On the live video: after a click refused for a rotated or resized screen, how long clicks wait for the new picture at most |
+| `device_window_stall_wait_ms` | 2000 | 500–10000 | On the live video: how long after a click a new picture is waited for before the click counts towards a video that may have stopped |
+| `device_window_stall_presses` | 3 | 2–10 | On the live video: how many clicks in a row, none followed by a new picture, make the window say that the video may have stopped and offer Close and Reopen |
 
 Under control the device window has no button that takes a picture. It takes one once control is
 granted, one after each confirmed action (`device_window_after_input_ms` later, whether or not you
@@ -2026,6 +2031,30 @@ pictures: release and close. After each picture or action the window asks the Ru
 control still lasts, and at once when the Runtime takes it back by itself; when control ends
 (nothing done for a while, the control lost, the device group unavailable), the window says that
 control ended.
+
+**Control on the live video** (`device_window_video_press = "on"`; [Runtime 5ebf5782](https://github.com/HS7097/ActingCommand-Runtime/blob/5ebf5782a3ec5cf89ed1055147036898f5333d31/contracts/live-view.md#L296-L445)).
+Off by default. It is used only when the connected Runtime's own build manifest declares client
+revision 57 and the window's video is a stream (an iPhone's window never is); otherwise, and with the
+switch off, the window works as described above. Take Control then asks for the device on the video
+itself: no capture is taken, the video keeps playing, and while the takeover waits the window asks every
+`device_window_video_poll_seconds` and shows how long it waits at most. Once granted, press with the left
+mouse button on the video: one action is sent when the button comes up, a click, a hold or a drag
+(`device_window_long_tap_ms` and `device_window_swipe_min_px` decide which), on the frame that was on screen
+as the button went down, the end of a drag that left the picture taken to its edge. There is no Back
+button. A click while the last one still waits for its answer is not sent and is never sent later; the
+window says so. The Runtime replays the gesture from its start after it arrives, so a long hold is answered
+that much later. When the Runtime refuses a click, nothing was done and nothing is sent again: the window
+says why (the picture changed, fell behind by about so many seconds, the screen turned, the hold was too
+long for the device) and, after a rotated or resized screen, takes clicks again once the new picture shows,
+`device_window_turn_wait_ms` at most. Moving the pointer in the window while less than half of the time
+last granted is left tells the Runtime that somebody is there; a still pointer does not, and nothing does
+so on a timer. If the application is on another display, or the device's touch cannot work on the video,
+the window hands this control back and takes the device over on input captures instead; if that is refused
+too, the device can only be viewed. When control ends (time up, taken back by more urgent work, the computer
+too busy), the window keeps showing the video and you can take control again. After
+`device_window_stall_presses` clicks with no new picture, the window says that the video may have stopped
+and offers **Close and Reopen**. With the switch on, the window's connection asks for full receipts, so that
+a refusal can say its seconds.
 
 Connection waits:
 

@@ -1,29 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Runtime `contracts/live-view.md`, "Window control" (revision 48). The worker owns the
+//! Runtime `contracts/live-view.md`, "Window control" (revision 48), and since revision 57 "Control on
+//! the live video" (Runtime 5ebf5782 `contracts/live-view.md:296-445`). The worker owns the
 //! connection, the takeover and at most one image reference. None is transferable to a
 //! second window. No operation is reissued here, even when a receipt is lost.
+//!
+//! A request on the live video can wait tens of seconds for its answer (the touch opened, a gesture
+//! played from its beginning; `contracts/input-receipt-wait.md`), and the window's one connection
+//! takes no other request meanwhile. It is made on a thread of its own while the window's worker
+//! reads the surface on, so that the video goes on: nothing but the surface is read meanwhile, and
+//! the window is renewed first when the request may wait long (`live-view.md:328-331`).
 
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use acui_rows::{
     code, page_source_complete, EventQuery, EventType, InstanceId, ProjectionPayload,
     ProjectionProfile, PublicEventPayload, RuntimeEventQueryPageRequest,
 };
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     EffectDisposition, EventAction, FrameId, LiveViewControlAction as Action,
-    LiveViewControlAnswer as Answer, LiveViewGesture, RequestId, RuntimeReceipt,
-    RuntimeReceiptState, RuntimeResult,
+    LiveViewControlAnswer as Answer, LiveViewGesture, LiveViewPressPicture, RequestId,
+    RuntimeReceipt, RuntimeReceiptState, RuntimeResult,
 };
 use actingcommand_live_view_surface::{FrameRead, FrameSource};
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 
 use super::{frame_of, LiveView};
-use crate::live_view::{Capabilities, ControlError, ControlFrame, ControlState, Gesture};
+use crate::live_view::{
+    Capabilities, ControlError, ControlFrame, ControlState, Gesture, Pressed, Present, Said, Watch,
+};
 use crate::Spelling;
 
 const INVALID: &str = "live_view_control_invalid";
 const UNSUPPORTED: &str = "live_view_control_unsupported";
 const STALE: &str = "live_view_control_frame_stale";
+/// The thread a request on the live video is made on.
+const ASKING: &str = "acui-video-control";
+
+/// Which kind a window's control is of, for good once asked for (`contracts/live-view.md:302-304`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// `take_over`: the window acts on the captures it refreshes.
+    Captures,
+    /// `take_over_video`: the window presses on its live video.
+    Video,
+}
 
 pub(super) struct Window {
     alias: String,
@@ -31,6 +54,7 @@ pub(super) struct Window {
     claim: Option<(RequestId, ControlState)>,
     frame: Option<Basis>,
     locked: bool,
+    kind: Kind,
 }
 
 struct Basis {
@@ -104,11 +128,17 @@ impl Window {
             claim: None,
             frame: None,
             locked: false,
+            kind: Kind::Captures,
         }
     }
 
-    pub(super) fn held(&self) -> bool {
+    fn held(&self) -> bool {
         matches!(self.claim, Some((_, ControlState::Held { .. })))
+    }
+
+    /// Held on captures: the window's surface shows them, and no video.
+    pub(super) fn on_captures(&self) -> bool {
+        self.kind == Kind::Captures && self.held()
     }
 
     fn grant(&self) -> Result<(RequestId, Capabilities), ControlError> {
@@ -117,6 +147,30 @@ impl Window {
         };
         before(expires_at_unix_ms, "live_view_control_expired")?;
         Ok((id, capabilities))
+    }
+
+    /// The takeover on the live video this window asked for, waiting or held.
+    fn video_claim(&self) -> Result<(RequestId, ControlState), ControlError> {
+        self.claim
+            .filter(|_| self.kind == Kind::Video)
+            .ok_or_else(|| refused(INVALID, "this window has no takeover on its video"))
+    }
+
+    /// The control on the live video this window holds. Its deadline is not judged here: the
+    /// Runtime renews it without saying so (`contracts/live-view.md:371-372`), and the window asks
+    /// for it once the one it knows has come.
+    fn video_grant(&self) -> Result<RequestId, ControlError> {
+        match self.video_claim()? {
+            (id, ControlState::Held { .. }) => Ok(id),
+            _ => Err(refused("live_view_control_busy", "the takeover on the video still waits")),
+        }
+    }
+
+    /// The grant's end as an answer of the live video gave it.
+    fn held_until(&mut self, expires: u64) {
+        if let Some((_, ControlState::Held { expires_at_unix_ms, .. })) = &mut self.claim {
+            *expires_at_unix_ms = expires;
+        }
     }
 }
 
@@ -130,11 +184,40 @@ fn before(expires: u64, expired_code: &str) -> Result<(), ControlError> {
 }
 
 fn refused(reason: &str, detail: impl Into<String>) -> ControlError {
-    ControlError { unknown: false, code: reason.to_owned(), detail: detail.into() }
+    ControlError { unknown: false, code: reason.to_owned(), detail: detail.into(), said: Said::default() }
 }
 
 fn uncertain(detail: impl Into<String>) -> ControlError {
-    ControlError { unknown: true, code: "runtime_result_unexpected".to_owned(), detail: detail.into() }
+    ControlError {
+        unknown: true,
+        code: "runtime_result_unexpected".to_owned(),
+        detail: detail.into(),
+        said: Said::default(),
+    }
+}
+
+/// A word of a refusal's outcome.
+fn word(outcome: &Outcome, key: &str) -> Option<String> {
+    outcome.value(key).and_then(|value| value.as_str()).map(str::to_owned)
+}
+
+/// A number of a refusal's outcome, which only a receipt of full detail keeps.
+fn number(outcome: &Outcome, key: &str) -> Option<u64> {
+    outcome.value(key).and_then(|value| value.as_u64())
+}
+
+/// What a refusal of control on the live video says beside its code (Runtime 5ebf5782
+/// `crates/actingcommand-contract/src/outcome/keys.rs`, "Control on a window's live video"; one word
+/// at most of the three is there).
+fn said_of(outcome: &Outcome) -> Said {
+    Said {
+        part: word(outcome, "live_view_geometry_part")
+            .or_else(|| word(outcome, "live_view_late_cause"))
+            .or_else(|| word(outcome, "live_view_video_problem")),
+        limit_ms: number(outcome, "limit_ms"),
+        elapsed_ms: number(outcome, "elapsed_ms"),
+        required_ms: number(outcome, "required_ms"),
+    }
 }
 
 /// Preserve the host's actual reason, not just the client's generic rejection code. A
@@ -160,6 +243,7 @@ fn rejected(
             request.as_ref().map(code), receipt.map(RuntimeReceipt::state),
             receipt.and_then(RuntimeReceipt::terminal).map(|event| event.sequence),
         ),
+        said: receipt.map(|reply| said_of(reply.outcome())).unwrap_or_default(),
     };
     // A failed gesture can still have reached the device. Only an explicit negative
     // effect on the original terminal settles that question. Never reconnect to read it.
@@ -261,13 +345,80 @@ impl LiveView {
     /// Wait on the original connection. After an unknown result the caller can only close.
     fn instruct(&mut self, action: Action) -> Result<RuntimeReceipt, ControlError> {
         let view_id = self.opened.view_id;
-        let Some(window) = &mut self.control else {
+        let Some(window) = &self.control else {
             return Err(refused(UNSUPPORTED, "requires a revision 48 window"));
         };
         if window.locked {
             return Err(uncertain("previous window instruction unconfirmed"));
         }
-        let result = self.client.live_view_control(&window.alias, view_id, action)
+        let answer = self.client.live_view_control(&window.alias, view_id, action);
+        self.settle(action, answer)
+    }
+
+    /// [`Self::instruct`] for the live video: the request is made on a thread of its own, on this
+    /// window's connection, while this one reads the surface on and hands every beat to `watch`,
+    /// until `watch` wants no more. Where no thread can be started it is made here, with no beat
+    /// meanwhile. An answer that never came locks the window as an unknown result does.
+    fn instruct_watching(&mut self, action: Action, watch: Watch<'_>) -> Result<RuntimeReceipt, ControlError> {
+        let view_id = self.opened.view_id;
+        let Some(window) = &self.control else {
+            return Err(refused(UNSUPPORTED, "requires a revision 48 window"));
+        };
+        if window.locked {
+            return Err(uncertain("previous window instruction unconfirmed"));
+        }
+        let alias = window.alias.clone();
+        let (client, asking_alias) = (self.client.clone(), alias.clone());
+        let (answered, answer_of) = mpsc::channel();
+        let asked = thread::Builder::new().name(ASKING.to_owned()).spawn(move || {
+            let answer = client.live_view_control(&asking_alias, view_id, action);
+            // Nobody reads it only once the window's worker unwound: its connection goes with it.
+            let _ = answered.send(answer);
+        });
+        let answer = match asked {
+            Ok(asking) => {
+                let beat = acui_model::tuning::get().live_view_beat();
+                let mut watching = true;
+                let answer = loop {
+                    match answer_of.recv_timeout(beat) {
+                        Ok(answer) => break Some(answer),
+                        Err(RecvTimeoutError::Timeout) => {
+                            if watching {
+                                let tick = self.tick(Instant::now());
+                                watching = watch(tick);
+                            }
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break None,
+                    }
+                };
+                // It has sent its answer, or unwound without one.
+                let joined = asking.join().is_ok();
+                answer.filter(|_| joined)
+            }
+            Err(_) => Some(self.client.live_view_control(&alias, view_id, action)),
+        };
+        let Some(answer) = answer else {
+            if let Some(window) = &mut self.control {
+                window.frame = None;
+                window.locked = true;
+            }
+            return Err(uncertain("the request on the live video ended without an answer"));
+        };
+        self.settle(action, answer)
+    }
+
+    /// What became of `action`: its receipt, matched to it, or the refusal or failure, which
+    /// locks the window when its effect is unknown.
+    fn settle(
+        &mut self,
+        action: Action,
+        answer: Result<RuntimeReceipt, RuntimeClientError>,
+    ) -> Result<RuntimeReceipt, ControlError> {
+        let view_id = self.opened.view_id;
+        let Some(window) = &mut self.control else {
+            return Err(refused(UNSUPPORTED, "requires a revision 48 window"));
+        };
+        let result = answer
             .map_err(|error| rejected(&self.client, window.instance, action, error))
             .and_then(|receipt| {
                 if receipt.matches_live_view_control(view_id, &action)
@@ -285,11 +436,123 @@ impl LiveView {
         result
     }
 
+    /// Renews the window's lease now, before a request that can wait long on its connection
+    /// (`contracts/live-view.md:328-331`): a window that lapses meanwhile takes the takeover with it.
+    /// A renewal refused sends nothing more.
+    fn renew_first(&mut self) -> Result<(), ControlError> {
+        let now = Instant::now();
+        self.client.renew_live_view(self.opened.view_id).map_err(|error| ControlError {
+            unknown: false,
+            code: error.code().spelling().to_owned(),
+            detail: format!("renew before the request: {error}"),
+            said: Said::default(),
+        })?;
+        self.lease.renewed(now);
+        Ok(())
+    }
+
     pub fn take_over(&mut self) -> Result<ControlState, ControlError> {
-        if self.window()?.claim.is_some() {
+        let window = self.window()?;
+        if window.claim.is_some() {
             return Err(refused("live_view_control_busy", "this window already requested control"));
         }
+        window.kind = Kind::Captures;
         self.read_claim(Action::TakeOver {})
+    }
+
+    /// Takes the device over on the window's live video (`take_over_video`, revision 57), the window
+    /// renewed first. Only a window that acts on its video asks (`LiveView::video_control`).
+    pub fn take_over_video(&mut self, watch: Watch<'_>) -> Result<ControlState, ControlError> {
+        if !self.video {
+            return Err(refused(UNSUPPORTED, "this window does not act on its live video"));
+        }
+        let window = self.window()?;
+        if window.claim.is_some() {
+            return Err(refused("live_view_control_busy", "this window already requested control"));
+        }
+        window.kind = Kind::Video;
+        self.renew_first()?;
+        let receipt = self.instruct_watching(Action::TakeOverVideo {}, watch)?;
+        self.claim_of(&receipt)
+    }
+
+    /// Asks after the takeover on the live video, the window renewed first: whether it waits or
+    /// holds, and until when. It renews nothing of the grant (`contracts/live-view.md:317`).
+    pub fn poll_video(&mut self, watch: Watch<'_>) -> Result<ControlState, ControlError> {
+        let (control_id, _) = self.window()?.video_claim()?;
+        self.renew_first()?;
+        let receipt = self.instruct_watching(Action::Poll { control_id }, watch)?;
+        self.claim_of(&receipt)
+    }
+
+    /// One press on the frame of the live video numbered `frame_seq` and `geometry_seq`, in that
+    /// frame's pixels (`press`): the window renewed first for a gesture that lasts. A `back` is
+    /// refused here, as the Runtime refuses it (`contracts/live-view.md:339`).
+    pub fn press(
+        &mut self,
+        frame_seq: u64,
+        geometry_seq: u64,
+        gesture: Gesture,
+        watch: Watch<'_>,
+    ) -> Result<Pressed, ControlError> {
+        let control_id = self.window()?.video_grant()?;
+        let (gesture, lasts) = match gesture {
+            Gesture::Tap { x, y } => (LiveViewGesture::Tap { x, y }, false),
+            Gesture::LongTap { x, y, duration_ms } => (LiveViewGesture::LongTap { x, y, duration_ms }, true),
+            Gesture::Swipe { from_x, from_y, to_x, to_y, duration_ms } => {
+                (LiveViewGesture::Swipe { from_x, from_y, to_x, to_y, duration_ms }, true)
+            }
+            Gesture::Back => return Err(refused(UNSUPPORTED, "no back on the live video")),
+        };
+        if lasts {
+            self.renew_first()?;
+        }
+        let action = Action::Press { control_id, frame_seq, geometry_seq, gesture };
+        let receipt = self.instruct_watching(action, watch)?;
+        let Some(RuntimeResult::LiveViewControlled {
+            answer: Answer::Pressed { expires_at_unix_ms, picture, .. },
+        }) = receipt.result() else {
+            self.window()?.locked = true;
+            return Err(uncertain("no press answer"));
+        };
+        let pressed = Pressed {
+            expires_at_unix_ms: *expires_at_unix_ms,
+            pictured: matches!(picture, LiveViewPressPicture::Bound { .. }),
+        };
+        self.window()?.held_until(pressed.expires_at_unix_ms);
+        Ok(pressed)
+    }
+
+    /// Says that somebody is at the window (`presence`). Only a person moving the pointer in it may
+    /// send one, never a timer (`contracts/live-view.md:374-378`).
+    pub fn presence(&mut self, watch: Watch<'_>) -> Result<Present, ControlError> {
+        let control_id = self.window()?.video_grant()?;
+        let receipt = self.instruct_watching(Action::Presence { control_id }, watch)?;
+        let Some(RuntimeResult::LiveViewControlled {
+            answer: Answer::Present { expires_at_unix_ms, renewed, .. },
+        }) = receipt.result() else {
+            self.window()?.locked = true;
+            return Err(uncertain("no presence answer"));
+        };
+        let present = Present { expires_at_unix_ms: *expires_at_unix_ms, renewed: *renewed };
+        self.window()?.held_until(present.expires_at_unix_ms);
+        Ok(present)
+    }
+
+    /// Hands the control on the live video back, or cancels its wait, and goes on watching
+    /// (`release`): the video it never stopped.
+    pub fn release_video(&mut self, watch: Watch<'_>) -> Result<(), ControlError> {
+        let (control_id, _) = self.window()?.video_claim()?;
+        self.window()?.claim = None;
+        self.instruct_watching(Action::Release { control_id }, watch).map(|_| ())
+    }
+
+    /// The Runtime said that the control on the live video is over (a poll refused, a press refused
+    /// as expired, lost or invalid): this window holds none, and may take the device over again.
+    pub fn forget_control(&mut self) {
+        if let Some(window) = self.control.as_mut().filter(|window| window.kind == Kind::Video) {
+            window.claim = None;
+        }
     }
 
     pub fn poll_control(&mut self) -> Result<ControlState, ControlError> {
@@ -300,6 +563,11 @@ impl LiveView {
 
     fn read_claim(&mut self, action: Action) -> Result<ControlState, ControlError> {
         let receipt = self.instruct(action)?;
+        self.claim_of(&receipt)
+    }
+
+    /// The takeover a `waiting` or `held` answer says, kept as this window's claim.
+    fn claim_of(&mut self, receipt: &RuntimeReceipt) -> Result<ControlState, ControlError> {
         let Some(RuntimeResult::LiveViewControlled { answer }) = receipt.result() else {
             return Err(uncertain("no takeover answer"));
         };

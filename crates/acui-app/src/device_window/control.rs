@@ -9,6 +9,10 @@
 //! screen nears its end. One refresh is in flight at most, and while it is the old picture stays,
 //! marked as not yet usable. A press not sent keeps a usable capture on screen; one before the last
 //! input's result shows changes nothing; one on a capture just put on screen says to look first.
+//!
+//! With `device_window_video_press = "on"` in the settings file, a window whose Runtime and video
+//! allow it takes control on its live video instead (Runtime 0.12.206; `super::video`): no capture at
+//! all, the video goes on, and each press names the frame that was on screen as its button went down.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,6 +20,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::shown_frame::VideoPress;
+use acui_model::video_press::{Guard, Hold, Stall};
 use acui_model::window_capture::{self, Capture, DownOn, Moment, Outcome, Pace, Shows, Standing};
 use acui_model::window_gesture::{finish, Gesture as Motion, Position};
 use acui_source::live_view::{Capabilities, ControlError, ControlState, Gesture};
@@ -28,6 +33,7 @@ use crate::{DeviceTool, DeviceWindow};
 
 /// The Runtime's refusal of a capture or a gesture that was not fresh.
 const STALE: &str = "live_view_control_frame_stale";
+const UNSUPPORTED: &str = "live_view_control_unsupported";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Command {
@@ -36,10 +42,25 @@ pub(super) enum Command {
     Refresh,
     Input(Capture, Gesture),
     Close,
+    /// Control on the live video (`runtime-client` 57): the takeover, one press, and the word that
+    /// somebody is there.
+    TakeVideo,
+    Press(Press),
+    Presence,
+}
+
+/// One press on the live video: the frame on screen as its button went down, by its numbers, and the
+/// gesture in that frame's pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Press {
+    pub frame_seq: u64,
+    pub geometry_seq: u64,
+    pub gesture: Gesture,
 }
 
 pub(super) enum Reply {
-    Available,
+    /// The window may be controlled; `video`: on its live video.
+    Available { video: bool },
     Claim(ControlState),
     Capture(Picture, u64),
     Committed,
@@ -49,6 +70,16 @@ pub(super) enum Reply {
     Failed { error: ControlError, order: Option<Command>, lasts: bool },
     /// A deadline passed: of the wait for control, or of the control held.
     Expired { held: bool },
+    /// On the live video: a press was made, the grant ending then.
+    Pressed { expires_at_unix_ms: u64 },
+    /// On the live video: what `presence` answered.
+    Present { expires_at_unix_ms: u64, renewed: bool },
+    /// The control on the live video is over, the window watching on: the Runtime's refusal that
+    /// said so.
+    Over(Option<ControlError>),
+    /// The live video cannot be pressed on for this device, or any more: the window takes the device
+    /// over on captures at once, for good.
+    Captures(ControlError),
 }
 
 /// A press on the picture as its button went down.
@@ -60,6 +91,17 @@ struct Down {
     on: DownOn,
 }
 
+/// A press on the live video as its button went down.
+#[derive(Clone, Copy)]
+struct VideoDown {
+    began: Instant,
+    position: Position,
+    /// The frame on screen at the down and the point on it; none when none was drawn.
+    at: Option<VideoPress>,
+    /// Presses were held back at the down: a newer geometry or frame awaited.
+    held_back: bool,
+}
+
 /// What a button of the side card does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
@@ -67,6 +109,8 @@ enum Tool {
     Release,
     Close,
     Back,
+    /// Close the window and open it again: the live video may hang.
+    Reopen,
 }
 
 enum Note {
@@ -85,6 +129,20 @@ enum Note {
     Expired,
     /// The control held ended: its time ran out (none), or the Runtime ended it.
     Ended(Option<ControlError>),
+    /// On the live video: a press not sent, the last one not answered yet.
+    Unanswered,
+    /// On the live video: a press not sent, presses held back for a newer geometry or frame.
+    HeldBack,
+    /// On the live video: a request refused (a press's when `press`), the window as it was.
+    VideoRefused { press: bool, error: ControlError },
+    /// The live video cannot be pressed on: at the takeover (`takeover`), or any more.
+    Captures { takeover: bool },
+    /// The control on the live video is over, the window watching on: a wait (`waited`) or a grant,
+    /// its time run out (none) or the Runtime's refusal.
+    Over { waited: bool, why: Option<ControlError> },
+    /// A takeover on captures after the live video was refused as unsupported was refused so too:
+    /// this device can only be watched (the coordinator's notes of 01-03, §九 1).
+    ViewOnly,
 }
 
 /// A fresh window first proves that its renderer actually sends notifications.
@@ -108,8 +166,8 @@ impl Display {
 pub(super) struct Controls {
     tx: Sender<Command>,
     supported: Cell<bool>,
-    claim: Cell<Option<ControlState>>,
-    busy: Cell<Option<Command>>,
+    pub(super) claim: Cell<Option<ControlState>>,
+    pub(super) busy: Cell<Option<Command>>,
     display: Cell<Display>,
     revision: Cell<u64>,
     press: Cell<Option<((), Down)>>,
@@ -131,6 +189,23 @@ pub(super) struct Controls {
     timer: Timer,
     settle: Timer,
     renew: Timer,
+    /// The window acts on its live video (`Reply::Available`), until it took the device over on
+    /// captures instead.
+    pub(super) video_ok: Cell<bool>,
+    /// The claim asked for or held is of the live video's kind.
+    pub(super) on_video: Cell<bool>,
+    /// The grant on the live video as its answers give it.
+    pub(super) hold: Cell<Option<Hold>>,
+    video_press: Cell<Option<((), VideoDown)>>,
+    /// What holds presses on the live video back.
+    pub(super) guard: Cell<Option<Guard>>,
+    pub(super) stall: Cell<Stall>,
+    /// A `presence` waits for its answer.
+    pub(super) presence_out: Cell<bool>,
+    /// Where the pointer was at the last look while a person was at the window.
+    pub(super) pointer: Cell<Option<(i32, i32)>>,
+    /// The takeover on the live video was refused as unsupported and the window went on captures.
+    fell_back: Cell<bool>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -170,11 +245,29 @@ impl Controls {
             last_end: Cell::new(None), shown_at: Cell::new(0), awaiting: Cell::new(false),
             follow_at: Cell::new(None), unpaired: Cell::new(false), timer: Timer::default(),
             settle: Timer::default(), renew: Timer::default(),
+            video_ok: Cell::new(false), on_video: Cell::new(false), hold: Cell::new(None),
+            video_press: Cell::new(None), guard: Cell::new(None), stall: Cell::new(Stall::default()),
+            presence_out: Cell::new(false), pointer: Cell::new(None), fell_back: Cell::new(false),
         }
     }
 
     pub fn held(&self) -> bool {
         matches!(self.claim.get(), Some(ControlState::Held { .. }))
+    }
+
+    /// Held on captures: the window shows the captures it refreshes, and no video.
+    pub fn on_captures(&self) -> bool {
+        self.held() && !self.on_video.get()
+    }
+
+    /// Held on the live video.
+    pub fn on_video_held(&self) -> bool {
+        self.held() && self.on_video.get()
+    }
+
+    /// The claim, waiting or held, is of the live video's kind.
+    pub(super) fn video_claim(&self) -> Option<ControlState> {
+        self.claim.get().filter(|_| self.on_video.get())
     }
 
     /// No capture on screen is an input target any more. A press under way stays: as its button
@@ -189,6 +282,18 @@ impl Controls {
     fn cancel_presses(&self) {
         self.press.set(None);
         self.button.set(None);
+        self.video_press.set(None);
+    }
+
+    /// Nothing of a control on the live video is left: no hold, no guard, no presence under way.
+    fn end_video(&self) {
+        self.on_video.set(false);
+        self.hold.set(None);
+        self.guard.set(None);
+        self.stall.set(Stall::default());
+        self.presence_out.set(false);
+        self.pointer.set(None);
+        self.video_press.set(None);
     }
 
     pub fn end(&self) {
@@ -200,6 +305,7 @@ impl Controls {
         self.awaiting.set(false);
         self.follow_at.set(None);
         self.unpaired.set(false);
+        self.end_video();
         self.timer.stop();
         self.settle.stop();
         self.renew.stop();
@@ -307,9 +413,11 @@ pub(super) fn install(panel: &Rc<Panel>) {
         let Some((action, on)) = mouse(&panel.control.button, event, action, on) else { return };
         match action {
             Tool::Close => panel.dismiss(true),
+            Tool::Take if panel.control.video_ok.get() => panel.submit(Command::TakeVideo),
             Tool::Take => panel.submit(Command::Take),
             Tool::Release => panel.submit(Command::Release),
             Tool::Back => panel.back(on),
+            Tool::Reopen => panel.reopen(),
         }
     });
     let weak = Rc::downgrade(panel);
@@ -322,9 +430,11 @@ pub(super) fn install(panel: &Rc<Panel>) {
     panel.window.on_picture_press(move |event, x, y, width, height| {
         let Some(panel) = weak.upgrade() else { return };
         let position = Position { x, y, width, height };
-        // TODO(video-press, Runtime 0.12.206): a press on the live video while the window holds
-        // control is sent from here once that request's members are fixed, with the frame_seq and
-        // geometry_seq of `panel.video_at_press(position, Instant::now())`, the frame on screen.
+        // On the live video the press names the frame on screen (`super::video`).
+        if panel.control.on_video.get() {
+            panel.video_edge(event, position);
+            return;
+        }
         let target = panel.takes_presses().then_some(());
         let on = match panel.down_on() {
             DownOn::Capture(capture) if position.pixel(capture.size).is_none() => DownOn::Nothing,
@@ -355,11 +465,12 @@ impl Panel {
                 }
                 _ => None,
             },
+            DeviceTool::Reopen if self.stall_suspected() => Some(Tool::Reopen),
             _ => None,
         }
     }
 
-    fn visible(&self) -> bool {
+    pub(super) fn visible(&self) -> bool {
         let window = self.window.window();
         window.is_visible() && !window.is_minimized()
     }
@@ -371,6 +482,9 @@ impl Panel {
         let ControlState::Held { expires_at_unix_ms, capabilities } = c.claim.get()? else {
             return None;
         };
+        if c.on_video.get() {
+            return None;
+        }
         let shown = self.shown.borrow();
         let frame = shown.as_ref()?;
         let now = now_ms();
@@ -392,14 +506,23 @@ impl Panel {
         Some((capture, caps))
     }
 
-    /// Whether a press on the picture reaches the window at all: control held, the renderer
-    /// proven, a capture on the image, a pairing not refused. Whether it is sent is decided as its
-    /// button comes up.
+    /// Whether a press on the picture reaches the window at all: control held on captures, the
+    /// renderer proven, a capture on the image, a pairing not refused. Whether it is sent is decided
+    /// as its button comes up.
     fn takes_presses(&self) -> bool {
         let c = &self.control;
-        !self.closing.get() && self.visible() && c.supported.get() && c.held() && c.display.get().verified()
+        !self.closing.get() && self.visible() && c.supported.get() && c.on_captures() && c.display.get().verified()
             && !c.unpaired.get()
             && self.shown.borrow().as_ref().is_some_and(|frame| !frame.from_stream && frame.frame_id.is_some())
+    }
+
+    /// Whether a press on the picture reaches the window while it holds control on its live video:
+    /// the renderer proven, the window shown, and the video live. Whether it is sent is decided as
+    /// its button comes up (`super::video`).
+    pub(super) fn video_takes_presses(&self) -> bool {
+        let c = &self.control;
+        !self.closing.get() && self.visible() && c.supported.get() && c.on_video_held()
+            && c.display.get().verified() && *self.state.borrow() == State::Video
     }
 
     /// What a button going down now goes down on: the usable capture on screen, unless it was
@@ -431,8 +554,7 @@ impl Panel {
     /// in the frame's own pixels, and how long the frame had been on screen at `pressed`. None
     /// while the window closes, is hidden or minimized, with no video frame drawn, and for a
     /// press in the margins around the image. Never a frame read or set but not yet drawn.
-    #[allow(dead_code)] // Nothing sends it yet: Runtime 0.12.206's press on the video, a later slice.
-    fn video_at_press(&self, position: Position, pressed: Instant) -> Option<VideoPress> {
+    pub(super) fn video_at_press(&self, position: Position, pressed: Instant) -> Option<VideoPress> {
         if self.closing.get() || !self.visible() {
             return None;
         }
@@ -445,7 +567,7 @@ impl Panel {
         } else if self.control.claim.get().is_some() {
             labels.device_wait_turn
         } else if self.control.supported.get() && self.control.display.get().verified() {
-            labels.device_take_hint
+            if self.control.video_ok.get() { labels.device_take_hint_video } else { labels.device_take_hint }
         } else {
             labels.device_live
         }
@@ -456,7 +578,7 @@ impl Panel {
         matches!(*self.control.note.borrow(), Some(Note::Ended(_)))
     }
 
-    fn repaint(&self) {
+    pub(super) fn repaint(&self) {
         if let Some(ui) = ui::current() {
             self.paint(ui.labels());
         }
@@ -468,7 +590,9 @@ impl Panel {
     /// and nothing for a pairing the Runtime could not prove (`acui_model::window_capture`).
     fn renew_if_due(&self) {
         let c = &self.control;
-        if self.closing.get() || !c.supported.get() || !c.held() || !c.display.get().verified() || !self.visible() {
+        if self.closing.get() || !c.supported.get() || !c.on_captures() || !c.display.get().verified()
+            || !self.visible()
+        {
             return;
         }
         let shown = match c.display.get() {
@@ -565,19 +689,93 @@ impl Panel {
         }
     }
 
-    fn submit(&self, command: Command) {
+    /// A press on the live video has come up at `up`: sent naming the frame on screen as its button
+    /// went down, or not at all. One still unanswered drops it with a word, never to be sent later;
+    /// so do presses held back.
+    fn video_pressed(&self, down: VideoDown, up: Position) {
         let c = &self.control;
-        if self.closing.get() || !c.supported.get() || c.busy.get().is_some() {
+        // No frame was on screen at the down: there was nothing to press on.
+        let Some(at) = down.at else { return };
+        let dropped = if c.busy.get().is_some() {
+            Some(Note::Unanswered)
+        } else if down.held_back || self.video_guarded(now_ms()) {
+            Some(Note::HeldBack)
+        } else {
+            None
+        };
+        if let Some(note) = dropped {
+            c.note.replace(Some(note));
+            self.repaint();
+            return;
+        }
+        let tuned = acui_model::tuning::get();
+        let motion = acui_model::video_press::gesture(
+            at, down.position, up, down.began.elapsed(), tuned.device_window_long_tap_ms(),
+            tuned.device_window_swipe_min_px(),
+        );
+        let gesture = match motion {
+            Some(Motion::Tap(p)) => Gesture::Tap { x: p.x, y: p.y },
+            Some(Motion::LongTap(p, duration_ms)) => Gesture::LongTap { x: p.x, y: p.y, duration_ms },
+            Some(Motion::Swipe(a, b, duration_ms)) => Gesture::Swipe {
+                from_x: a.x, from_y: a.y, to_x: b.x, to_y: b.y, duration_ms,
+            },
+            None => {
+                c.note.replace(Some(Note::Disabled));
+                self.repaint();
+                return;
+            }
+        };
+        let key = at.frame.key;
+        self.submit(Command::Press(Press { frame_seq: key.frame_seq, geometry_seq: key.geometry_seq, gesture }));
+    }
+
+    /// A press's button on the live video went down or came up at `position`.
+    fn video_edge(&self, event: slint::language::PointerEvent, position: Position) {
+        let c = &self.control;
+        let pressed = Instant::now();
+        let target = self.video_takes_presses().then_some(());
+        let origin = VideoDown {
+            began: pressed,
+            position,
+            at: self.video_at_press(position, pressed),
+            held_back: self.video_guarded(now_ms()),
+        };
+        let Some(((), down)) = mouse(&c.video_press, event, target, origin) else { return };
+        self.video_pressed(down, position);
+    }
+
+    pub(super) fn submit(&self, command: Command) {
+        let c = &self.control;
+        if self.closing.get() || !c.supported.get() {
+            return;
+        }
+        // Presence goes beside a press, never instead of one, and never twice at once.
+        if command == Command::Presence {
+            if c.presence_out.get() || c.busy.get().is_some() || !c.on_video_held() {
+                return;
+            }
+            c.presence_out.set(true);
+            if c.tx.send(command).is_err() {
+                c.end();
+                self.state.replace(State::Lost);
+                crate::report::log(super::THREAD, "control request not submitted: reader stopped");
+            }
+            return;
+        }
+        if c.busy.get().is_some() {
             return;
         }
         let offered = match command {
             Command::Take => c.display.get().verified() && self.visible()
                 && c.claim.get().is_none() && *self.state.borrow() == State::Video,
+            Command::TakeVideo => c.video_ok.get() && c.display.get().verified() && self.visible()
+                && c.claim.get().is_none() && *self.state.borrow() == State::Video,
             Command::Release => matches!(c.claim.get(), Some(ControlState::Waiting { .. })),
             Command::Refresh => c.display.get().verified() && self.visible()
-                && c.claim.get().is_some_and(|s| c.held() && deadline(s) > now_ms()),
+                && c.claim.get().is_some_and(|s| c.on_captures() && deadline(s) > now_ms()),
             Command::Input(capture, _) => self.ready().is_some_and(|(shown, _)| shown == capture),
-            Command::Close => false,
+            Command::Press(_) => self.video_takes_presses(),
+            Command::Close | Command::Presence => false,
         };
         if !offered {
             return;
@@ -594,9 +792,14 @@ impl Panel {
                 c.cancel_presses();
                 self.window.set_input_enabled(false);
             }
+            Command::TakeVideo => {
+                c.cancel_presses();
+                self.window.set_input_enabled(false);
+                c.on_video.set(true);
+            }
             // Until a capture since it is on screen, a press not sent changes nothing.
             Command::Input(..) => c.awaiting.set(true),
-            Command::Close => {}
+            Command::Press(_) | Command::Close | Command::Presence => {}
         }
         c.busy.set(Some(command));
         // A capture asked for leaves what the last press came to on show.
@@ -617,7 +820,7 @@ impl Panel {
     fn follow_input(self: &Rc<Self>, wait_ms: u64) {
         let c = &self.control;
         c.invalidate();
-        if !c.held() {
+        if !c.on_captures() {
             return;
         }
         c.follow_at.set(Some(now_ms().saturating_add(wait_ms)));
@@ -641,12 +844,15 @@ impl Panel {
             return;
         }
         match reply {
-            Reply::Available => c.supported.set(true),
+            Reply::Available { video } => {
+                c.supported.set(true);
+                c.video_ok.set(video);
+            }
             Reply::Claim(claim) => {
                 match c.busy.get() {
                     // A poll may have been in flight when the person cancelled the wait.
                     Some(Command::Release) => return,
-                    Some(Command::Take) => c.busy.set(None),
+                    Some(Command::Take | Command::TakeVideo) => c.busy.set(None),
                     // A poll of the grant while a refresh or an input is under way answers
                     // for the grant alone.
                     _ => {}
@@ -661,10 +867,15 @@ impl Panel {
                     c.timer.start(TimerMode::Repeated, Duration::from_millis(200), move || {
                         let Some(panel) = weak.upgrade() else { return };
                         panel.renew_if_due();
+                        panel.video_tick();
                         panel.repaint();
                     });
                 }
-                if c.held() && !matches!(before, Some(ControlState::Held { .. })) {
+                if c.on_video.get() {
+                    if let ControlState::Held { expires_at_unix_ms, .. } = claim {
+                        self.video_held(expires_at_unix_ms);
+                    }
+                } else if c.held() && !matches!(before, Some(ControlState::Held { .. })) {
                     self.shown.take();
                     self.window.set_frame(Image::default());
                     self.submit(Command::Refresh);
@@ -699,21 +910,71 @@ impl Panel {
                 c.note.replace(Some(Note::Committed));
                 self.follow_input(pace().after_input_ms);
             }
+            Reply::Pressed { expires_at_unix_ms } => {
+                c.busy.set(None);
+                self.video_pressed_answer(expires_at_unix_ms);
+                c.note.replace(Some(Note::Committed));
+            }
+            Reply::Present { expires_at_unix_ms, renewed } => {
+                c.presence_out.set(false);
+                self.video_present(expires_at_unix_ms, renewed);
+            }
+            Reply::Over(why) => {
+                let waited = matches!(c.claim.get(), Some(ControlState::Waiting { .. }));
+                c.claim.set(None);
+                c.busy.set(None);
+                c.cancel_presses();
+                c.end_video();
+                c.timer.stop();
+                self.window.set_input_enabled(false);
+                c.note.replace(Some(Note::Over { waited, why }));
+            }
+            Reply::Captures(error) => {
+                let takeover = c.claim.get().is_none();
+                crate::report::log(super::THREAD, &format!("on captures instead of the live video: {}", error.code));
+                c.claim.set(None);
+                c.cancel_presses();
+                c.end_video();
+                c.video_ok.set(false);
+                c.fell_back.set(takeover && error.code == UNSUPPORTED);
+                // The worker asks for the takeover on captures at once.
+                c.busy.set(Some(Command::Take));
+                self.window.set_input_enabled(false);
+                c.note.replace(Some(Note::Captures { takeover }));
+            }
             Reply::Released => {
+                let video = c.on_video.get();
                 c.end();
                 c.supported.set(true);
                 c.note.replace(Some(Note::Released));
-                self.shown.take();
-                self.window.set_frame(Image::default());
-                self.state.replace(State::Opening);
+                // Released on captures, the video comes anew; the live video never stopped.
+                if !video {
+                    self.shown.take();
+                    self.window.set_frame(Image::default());
+                    self.state.replace(State::Opening);
+                }
             }
             Reply::Dismiss => {
                 self.dismiss(true);
                 return;
             }
+            // What a presence refused came to says nothing to the person: the grant's end stays
+            // shown, and a poll follows where the grant may have changed.
+            Reply::Failed { order: Some(Command::Presence), lasts: true, .. } => c.presence_out.set(false),
+            Reply::Failed { error, order: Some(Command::Press(press)), lasts: true } => {
+                c.busy.set(None);
+                self.video_press_refused(press, &error);
+                c.note.replace(Some(Note::VideoRefused { press: true, error }));
+            }
+            Reply::Failed { error, order: Some(Command::TakeVideo), lasts: true } => {
+                c.busy.set(None);
+                c.on_video.set(false);
+                c.note.replace(Some(Note::VideoRefused { press: false, error }));
+            }
             Reply::Failed { error, order, lasts } => {
                 let held = c.held();
                 c.busy.set(None);
+                c.presence_out.set(false);
                 c.invalidate();
                 if matches!(order, Some(Command::Refresh)) {
                     c.last_end.set(Some(now_ms()));
@@ -747,6 +1008,11 @@ impl Panel {
                         Some(Command::Refresh) if lasts => {
                             c.note.replace(Some(Note::Picture(error)));
                         }
+                        // The takeover on captures after the live video was refused as
+                        // unsupported: this device can only be watched.
+                        Some(Command::Take) if c.fell_back.get() && error.code == UNSUPPORTED => {
+                            c.note.replace(Some(Note::ViewOnly));
+                        }
                         _ => {
                             c.note.replace(Some(Note::Failed(error)));
                         }
@@ -762,9 +1028,44 @@ impl Panel {
         self.repaint();
     }
 
+    /// What the window says of the last thing it did or was told, and whether that is a failure.
+    fn note_text(&self, labels: &Labels, ready: bool, held: bool, verified: bool, available: bool) -> (bool, String) {
+        let c = &self.control;
+        match c.note.borrow().as_ref() {
+            Some(Note::Committed) => (false, labels.device_committed.to_owned()),
+            Some(Note::Released) => (false, labels.device_released.to_owned()),
+            // The owner's words once the new picture is there; while it is still coming, that
+            // it is coming.
+            Some(Note::Again) if ready => (false, labels.device_again.to_owned()),
+            Some(Note::Again) => (false, labels.device_again_coming.to_owned()),
+            Some(Note::TooSoon) => (false, labels.device_fresh_guard.to_owned()),
+            Some(Note::Expired) => (true, labels.device_expired.to_owned()),
+            Some(Note::Ended(why)) => (true, ended(labels, why.as_ref())),
+            Some(Note::Disabled) => (true, labels.device_gesture_off.to_owned()),
+            Some(Note::Failed(e) | Note::Picture(e)) if e.unknown => (true, fill(labels.device_uncertain, &[&e.code])),
+            Some(Note::Picture(e)) if e.code == STALE => (true, labels.device_no_capture.to_owned()),
+            Some(Note::Failed(e) | Note::Picture(e)) => (true, refusal(labels, e)),
+            Some(Note::Unanswered) => (false, labels.device_unanswered.to_owned()),
+            Some(Note::HeldBack) => (false, labels.device_held_back.to_owned()),
+            Some(Note::VideoRefused { press, error }) => (true, super::video::refusal(labels, *press, error)),
+            Some(Note::Captures { takeover: true }) => (false, labels.device_captures.to_owned()),
+            Some(Note::Captures { takeover: false }) => (false, labels.device_recapture.to_owned()),
+            Some(Note::Over { waited, why }) => (true, super::video::over(labels, *waited, why.as_ref())),
+            Some(Note::ViewOnly) => (true, labels.device_view_only.to_owned()),
+            None if !held && !verified && (available || c.display.get() == Display::Unsupported) =>
+                (true, labels.device_no_render.to_owned()),
+            None => (false, String::new()),
+        }
+    }
+
     pub(super) fn paint_control(&self, labels: &Labels) -> bool {
         let c = &self.control;
+        if let Some(claim) = c.video_claim() {
+            return self.paint_video(labels, claim);
+        }
         let window = &self.window;
+        window.set_drag_out(false);
+        window.set_reopen_visible(false);
         let now = now_ms();
         let busy = c.busy.get().is_some();
         let claim = c.claim.get();
@@ -779,27 +1080,11 @@ impl Panel {
         }
         let ready = self.ready();
         let remaining = |until: u64| window_capture::seconds_left(until, now).to_string();
-        let (error, result) = match c.note.borrow().as_ref() {
-            Some(Note::Committed) => (false, labels.device_committed.to_owned()),
-            Some(Note::Released) => (false, labels.device_released.to_owned()),
-            // The owner's words once the new picture is there; while it is still coming, that
-            // it is coming.
-            Some(Note::Again) if ready.is_some() => (false, labels.device_again.to_owned()),
-            Some(Note::Again) => (false, labels.device_again_coming.to_owned()),
-            Some(Note::TooSoon) => (false, labels.device_fresh_guard.to_owned()),
-            Some(Note::Expired) => (true, labels.device_expired.to_owned()),
-            Some(Note::Ended(why)) => (true, ended(labels, why.as_ref())),
-            Some(Note::Disabled) => (true, labels.device_gesture_off.to_owned()),
-            Some(Note::Failed(e) | Note::Picture(e)) if e.unknown => (true, fill(labels.device_uncertain, &[&e.code])),
-            Some(Note::Picture(e)) if e.code == STALE => (true, labels.device_no_capture.to_owned()),
-            Some(Note::Failed(e) | Note::Picture(e)) => (true, refusal(labels, e)),
-            None if !held && !verified && (available || c.display.get() == Display::Unsupported) =>
-                (true, labels.device_no_render.to_owned()),
-            None => (false, String::new()),
-        };
+        let (error, result) = self.note_text(labels, ready.is_some(), held, verified, available);
         window.set_result_error(error);
         window.set_result_text(result.into());
         window.set_controlled(held);
+        window.set_back_visible(false);
         window.set_back_text(labels.device_back.into());
         window.set_switch_text(if !available { "" } else if held {
             labels.device_return
@@ -818,7 +1103,6 @@ impl Panel {
                 labels.device_ended_mode
             } else { labels.device_watch }.into());
             window.set_source_text(if *self.state.borrow() == State::Video { labels.device_video } else { "" }.into());
-            window.set_back_visible(false);
             window.set_input_enabled(false);
             window.set_frame_usable(false);
             window.set_frame_note("".into());
@@ -861,12 +1145,76 @@ impl Panel {
         window.set_empty_text(message.into());
         true
     }
+
+    /// The side card and the picture while the window waits for, or holds, control on its live
+    /// video: the wait's end as the upper bound it is, the grant's end, whether a press is taken now
+    /// and why not. False while it waits: the window's own state says the rest.
+    fn paint_video(&self, labels: &Labels, claim: ControlState) -> bool {
+        let c = &self.control;
+        let window = &self.window;
+        let now = now_ms();
+        let held = matches!(claim, ControlState::Held { .. });
+        let busy = c.busy.get().is_some();
+        let available = c.supported.get() && !self.closing.get();
+        let verified = c.display.get().verified();
+        let (error, result) = self.note_text(labels, false, held, verified, available);
+        let seconds = window_capture::seconds_left(deadline(claim), now).to_string();
+        window.set_result_error(error);
+        window.set_result_text(result.into());
+        window.set_controlled(held);
+        window.set_back_visible(false);
+        window.set_drag_out(true);
+        window.set_switch_text(if !available { "" } else if held { labels.device_return } else { labels.device_cancel }.into());
+        window.set_switch_enabled(available && (held || (now < deadline(claim) && !busy)));
+        window.set_remaining_text(fill(if held { labels.device_until } else { labels.device_wait_most }, &[&seconds]).into());
+        window.set_mode_text(if held { labels.device_grant } else { labels.device_queue }.into());
+        window.set_source_text(labels.device_video.into());
+        let stalled = self.stall_suspected();
+        window.set_reopen_visible(stalled);
+        window.set_reopen_text(labels.device_reopen.into());
+        if !held {
+            window.set_input_enabled(false);
+            window.set_frame_usable(false);
+            window.set_frame_note("".into());
+            return false;
+        }
+        let live = *self.state.borrow() == State::Video;
+        let takes = self.video_takes_presses();
+        let guarded = self.video_guarded(now);
+        window.set_frame_ready(live);
+        window.set_touch_enabled(true);
+        window.set_input_enabled(takes);
+        let usable = takes && !guarded && !busy;
+        window.set_frame_usable(usable);
+        window.set_frame_note(if usable || !live {
+            ""
+        } else if busy {
+            labels.device_sending
+        } else if guarded {
+            labels.device_frame_wait
+        } else {
+            labels.device_no_render
+        }.into());
+        let message = if !verified {
+            labels.device_no_render.to_owned()
+        } else if !live {
+            labels.device_video_paused.to_owned()
+        } else if stalled {
+            labels.device_stall.to_owned()
+        } else {
+            fill(labels.device_video_instructions, &[&labels.device_gestures[..3].join(" · ")])
+        };
+        window.set_status_error(!verified || !live);
+        window.set_status_text(message.as_str().into());
+        window.set_empty_text(message.into());
+        true
+    }
 }
 
 /// What a refusal says.
 fn refusal(labels: &Labels, e: &ControlError) -> String {
     match e.code.as_str() {
-        "live_view_control_unsupported" => labels.device_not_paired.to_owned(),
+        UNSUPPORTED => labels.device_not_paired.to_owned(),
         STALE => labels.device_again.to_owned(),
         "live_view_control_expired" => labels.device_expired.to_owned(),
         "live_view_control_point_outside" | "invalid_live_view_control" => labels.device_gesture_off.to_owned(),

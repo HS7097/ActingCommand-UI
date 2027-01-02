@@ -23,6 +23,9 @@ pub mod shown_frame;
 /// The capture a device window acts on under control: whether a press on it is sent, when the
 /// window renews it by itself, and the arithmetic of the Runtime's deadlines.
 pub mod window_capture;
+/// Control on a device window's live video (Runtime 0.12.206): what a press is, what a refusal leads
+/// to, the grant's time and presence, the waits after a turn, and a video that may hang.
+pub mod video_press;
 /// A device row's "resume the whole instance" (#524 509x): its members one after another, and the
 /// lines of those it did not resume, with no words of its own.
 pub mod device_resume;

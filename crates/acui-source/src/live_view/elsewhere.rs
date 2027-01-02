@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use super::{
     Beat, ControlError, ControlFrame, ControlState, Gesture, LiveFrameRead, LiveStatus, NotOpened,
-    Opened,
+    Opened, Pressed, Present, Watch,
 };
 use crate::reads_45::Reads45;
 use crate::workbench::InstanceKey;
@@ -82,6 +82,40 @@ impl LiveView {
     }
 
     pub fn release_control(&mut self) -> Result<(), ControlError> {
+        match self.never {}
+    }
+
+    pub fn video_control(&self) -> bool {
+        false
+    }
+
+    pub fn take_over_video(&mut self, _watch: Watch<'_>) -> Result<ControlState, ControlError> {
+        match self.never {}
+    }
+
+    pub fn poll_video(&mut self, _watch: Watch<'_>) -> Result<ControlState, ControlError> {
+        match self.never {}
+    }
+
+    pub fn press(
+        &mut self,
+        _frame_seq: u64,
+        _geometry_seq: u64,
+        _gesture: Gesture,
+        _watch: Watch<'_>,
+    ) -> Result<Pressed, ControlError> {
+        match self.never {}
+    }
+
+    pub fn presence(&mut self, _watch: Watch<'_>) -> Result<Present, ControlError> {
+        match self.never {}
+    }
+
+    pub fn release_video(&mut self, _watch: Watch<'_>) -> Result<(), ControlError> {
+        match self.never {}
+    }
+
+    pub fn forget_control(&mut self) {
         match self.never {}
     }
 

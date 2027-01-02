@@ -17,9 +17,9 @@ use actingcommand_live_view_surface::{
 use actingcommand_runtime_client::RuntimeClient;
 
 use super::{
-    connect, request, runtime_takes_views, state_read, window_request, Beat,
+    connect, connect_as, request, runtime_takes_views, state_read, video_control, window_request, Beat,
     CapReason, EmptyPreview, HeartbeatWatch, LeaseClock, LiveEnd, LiveFrameRead, LivePause, LiveSource,
-    LiveState, LiveStatus, MapFailure, NotOpened, Opened, WindowFailure,
+    LiveState, LiveStatus, MapFailure, NotOpened, Opened, WindowFailure, VIDEO_CONTROL_REVISION,
 };
 use crate::reads_45::Reads45;
 use crate::workbench::InstanceKey;
@@ -45,6 +45,9 @@ pub struct LiveView {
     video_only: bool,
     /// Present only for a window opened on a Runtime that advertises control.
     control: Option<Window>,
+    /// The window acts on its live video (`super::video_control`): its takeover is `take_over_video`,
+    /// and while held its video goes on.
+    video: bool,
 }
 
 /// What one beat of a view found.
@@ -74,7 +77,7 @@ impl LiveView {
         let request = request();
         let opened = client.open_live_view(alias, request)
             .map_err(|error| NotOpened::Refused(ClientFailure::from(error)))?;
-        Self::map_view(client, opened, request, now, reads_45, None).map_err(|failure| {
+        Self::map_view(client, opened, request, now, reads_45, None, false).map_err(|failure| {
             let closed = match failure.closed {
                 Ok(()) => String::from("closed"),
                 Err(close) => format!("close unconfirmed: {close:?}"),
@@ -92,7 +95,10 @@ impl LiveView {
         epoch: &str,
         still_open: impl FnOnce() -> bool,
     ) -> Result<Option<Self>, WindowFailure> {
-        let client = connect(root).map_err(WindowFailure::NotSent)?;
+        // With control on the live video turned on, the window's receipts are of full detail, so that
+        // a refusal says its milliseconds; with it off the window asks as it always did.
+        let switch = acui_model::tuning::get().device_window_video_press();
+        let client = connect_as(root, switch).map_err(WindowFailure::NotSent)?;
         if epoch.is_empty() || code(&client.runtime_info().owner_epoch()) != epoch {
             return Err(WindowFailure::NotSent(NotOpened::NoConnection(
                 CONSOLE_RUNTIME_OWNER_CHANGED.to_owned(),
@@ -101,8 +107,9 @@ impl LiveView {
         // A legacy state root can point somewhere other than the configured
         // executable. Never probe that Runtime with a newer window request.
         let id = key.instance_id();
-        let revision = crate::connected_build::ConnectedBuild::verify(&client, None)
-            .map(|build| build.client);
+        let build = crate::connected_build::ConnectedBuild::verify(&client, None);
+        let speaks_57 = build.as_ref().is_ok_and(|build| build.includes_client(VIDEO_CONTROL_REVISION));
+        let revision = build.map(|build| build.client);
         let (request, supports_control) = window_request(id, revision).map_err(WindowFailure::NotSent)?;
         let control = supports_control.then(|| Window::new(alias, id));
         if !still_open() {
@@ -121,7 +128,8 @@ impl LiveView {
                 receipt, request_id.as_ref().map(code), ClientFailure::from(error.clone()), related,
             )
         })?;
-        Self::map_view(client, opened, request, now, true, control)
+        let video = video_control(switch, speaks_57, control.is_some(), LiveSource::of(opened.source));
+        Self::map_view(client, opened, request, now, true, control, video)
             .map(Some)
             .map_err(WindowFailure::Mapping)
     }
@@ -133,6 +141,7 @@ impl LiveView {
         now: Instant,
         reads_45: bool,
         control: Option<Window>,
+        video: bool,
     ) -> Result<Self, MapFailure> {
         let video_only = request.window_for.is_some();
         let reader = match SurfaceName::parse(&opened.surface.name)
@@ -166,7 +175,13 @@ impl LiveView {
             reads_45,
             video_only,
             control,
+            video,
         })
+    }
+
+    /// Whether this window acts on its live video (`super::video_control`), as it opened.
+    pub fn video_control(&self) -> bool {
+        self.video && self.control.is_some()
     }
 
     /// The view as its open answered it.
@@ -222,9 +237,10 @@ impl LiveView {
             let vacant = beat == Beat::Moving && header.latest_frame_seq.is_none() && self.shown.is_none();
             empty.observe(vacant.then_some((status, header.heartbeat_unix_ms)), now);
         }
-        // A grant switches this window alone to explicit captures. Only refresh_control can
-        // deliver one for input. Watching and waiting still accept only video pictures.
-        if self.control.as_ref().is_some_and(Window::held) {
+        // A grant on captures switches this window alone to explicit captures. Only refresh_control
+        // can deliver one for input. Watching and waiting still accept only video pictures, and so
+        // does a grant on the live video, whose video goes on (`contracts/live-view.md:315-316`).
+        if self.control.as_ref().is_some_and(Window::on_captures) {
             if matches!(
                 status.state,
                 LiveState::FollowingWork { until_unix_ms: None } | LiveState::Ended { .. }

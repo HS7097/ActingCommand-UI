@@ -89,7 +89,7 @@ mod tests {
         let declared: serde_json::Value =
             serde_json::from_str(include_str!("../../../component-interfaces.json"))
                 .expect("the declaration parses");
-        assert_eq!(declared["speaks"]["runtime-client"], serde_json::json!([12, 53]));
+        assert_eq!(declared["speaks"]["runtime-client"], serde_json::json!([12, 57]));
         assert!(Reads45::default().asks("previous", || Ok(45)));
     }
 }

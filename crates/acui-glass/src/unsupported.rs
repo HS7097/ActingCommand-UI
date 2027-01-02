@@ -26,6 +26,11 @@ pub fn attended(_window: &impl HasWindowHandle) -> Option<bool> {
     None
 }
 
+/// Nor where the pointer is.
+pub fn pointer_at(_window: &impl HasWindowHandle) -> Option<(i32, i32)> {
+    None
+}
+
 /// No title bar attribute is asked here.
 pub fn set_caption(
     _window: &impl HasWindowHandle,

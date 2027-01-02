@@ -4,6 +4,7 @@
 
 mod reader;
 mod control;
+mod video;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +53,9 @@ pub(crate) struct Windows {
     open_unconfirmed: RefCell<Option<WindowFailure>>,
     pub close_unconfirmed: Cell<bool>,
     pub control_unconfirmed: Cell<bool>,
+    /// A window closed to be opened again (its live video may hang): its id and device, opened anew
+    /// once its reader has closed its view.
+    reopen: RefCell<Option<(u64, Target)>>,
 }
 
 struct Panel {
@@ -190,7 +194,11 @@ impl Windows {
             }
             return;
         };
-        let target = entry.target;
+        self.launch(ui, entry.target, from_empty);
+    }
+
+    /// Shows the window of `target` that is open, or opens one with its own connection and reader.
+    fn launch(&self, ui: &Ui, target: Target, from_empty: bool) {
         let existing = self.open.borrow().values().find(|panel| {
             !panel.closing.get() && panel.target == target
                 && !matches!(*panel.state.borrow(), State::Failed(_) | State::Lost)
@@ -269,6 +277,7 @@ impl Windows {
     }
 
     fn finished(&self, ui: &Ui, id: u64, finish: reader::Finish) {
+        let done = matches!(finish, reader::Finish::Done);
         // Latch the result before retiring this reader, even if the panel is gone.
         match finish {
             reader::Finish::Done => {}
@@ -288,6 +297,17 @@ impl Windows {
             }
         }
         self.reading.borrow_mut().remove(&id);
+        // A window closed to be opened again opens once its view is closed, nothing unresolved.
+        let again = self.reopen.borrow().as_ref().is_some_and(|(closed, _)| *closed == id);
+        if again {
+            if let Some((_, target)) = self.reopen.take() {
+                if done && !self.opening_blocked() {
+                    self.launch(ui, target, false);
+                } else {
+                    report::log(THREAD, &format!("window {id} not opened again: its close did not settle"));
+                }
+            }
+        }
         self.paint_empty(ui);
     }
 
@@ -336,6 +356,17 @@ impl Panel {
         });
     }
 
+    /// Closes this window to open it again on the same device: its live video may hang, and a new
+    /// view of it ends that where no other view has the same video (Runtime 5ebf5782
+    /// `contracts/live-view.md:438-445`; the coordinator's notes of 01-03, §九 5). The new window opens
+    /// once this one's reader has closed its view.
+    fn reopen(&self) {
+        if let Some(ui) = ui::current() {
+            ui.device_windows.reopen.replace(Some((self.id, self.target.clone())));
+        }
+        self.dismiss(true);
+    }
+
     fn stop(&self) {
         if self.closing.replace(true) {
             return;
@@ -365,7 +396,7 @@ impl Panel {
     /// The video frame set on the image for showing, drawn or not yet: none while the window
     /// closes, while a grant shows its control captures, and in any state but video.
     fn video_on_image(&self) -> Option<FrameKey> {
-        if self.closing.get() || self.control.held() || *self.state.borrow() != State::Video {
+        if self.closing.get() || self.control.on_captures() || *self.state.borrow() != State::Video {
             return None;
         }
         let shown = self.shown.borrow();
@@ -417,7 +448,7 @@ impl Panel {
         }
         if matches!(state, State::Lost | State::Failed(_)) {
             self.control.end();
-        } else if self.control.held() {
+        } else if self.control.on_captures() {
             // A video callback already queued as the grant arrived is not its input frame.
             return;
         }

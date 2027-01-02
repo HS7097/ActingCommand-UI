@@ -44,6 +44,11 @@ pub const LIVE_VIEW_REVISION: u64 = 34;
 pub const WINDOW_REVISION: u64 = 47;
 /// The first revision with the separate `LiveViewControl` instruction.
 pub const CONTROL_REVISION: u64 = 48;
+/// The first revision whose `LiveViewControl` takes `take_over_video`, `press` and `presence`
+/// (Runtime 5ebf5782 `contracts/live-view.md:296-309`, "Control on the live video"). A Runtime that
+/// declares less ends the connection at an action it does not know, and the window with it, so none is
+/// sent unless the connected Runtime's own manifest declares it (`live-view.md:306-307`).
+pub const VIDEO_CONTROL_REVISION: u64 = 57;
 // Each of these but the lease is the default of a key of the settings file (`acui_model::tuning`),
 // which the console goes by: `live_view_io_seconds`, `live_view_max_edge`, `live_view_max_fps`,
 // `live_view_stale_ms`, `live_view_reopen_gap_seconds`, `live_view_reopen_window_seconds` and
@@ -101,6 +106,15 @@ fn window_request(
         view.ttl_ms = actingcommand_contract::MAX_LIVE_VIEW_TTL_MS;
     }
     Ok((view, control))
+}
+
+/// Whether a device window acts on its live video (Runtime 5ebf5782 `contracts/live-view.md:306-309`):
+/// the settings file turns it on (`switch`, `device_window_video_press`), the connected Runtime's own
+/// build manifest declares `runtime-client` 57 (`speaks_57`), the window may be controlled at all
+/// (`control`, revision 48), and its open answered `source: stream`. An iPhone's window answers
+/// `work` and keeps to captures; so does every window with the switch off.
+pub fn video_control(switch: bool, speaks_57: bool, control: bool, source: LiveSource) -> bool {
+    switch && speaks_57 && control && source == LiveSource::Stream
 }
 
 /// Where a view's frames come from as it opened.
@@ -410,7 +424,42 @@ pub struct ControlError {
     pub unknown: bool,
     pub code: String,
     pub detail: String,
+    /// What the refusal's outcome says beside its code, when the receipt carried it.
+    pub said: Said,
 }
+
+/// The values of a refusal of control on the live video (Runtime 5ebf5782 `contracts/live-view.md:
+/// 413-432`): the word beside its code (`live_view_geometry_part`, `live_view_late_cause` or
+/// `live_view_video_problem`), which every receipt keeps, and the milliseconds, which only a receipt
+/// of full detail does (the coordinator's notes of 01-03, §九 2; a window on the live video asks for
+/// it).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    pub part: Option<String>,
+    pub limit_ms: Option<u64>,
+    pub elapsed_ms: Option<u64>,
+    pub required_ms: Option<u64>,
+}
+
+/// A press the Runtime made (`pressed`): the grant's end after it, and whether a picture of the
+/// frame pressed on is being stored (`picture` `bound`), for the log alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pressed {
+    pub expires_at_unix_ms: u64,
+    pub pictured: bool,
+}
+
+/// What `presence` answered (`present`): the grant's end, and whether this call moved it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Present {
+    pub expires_at_unix_ms: u64,
+    pub renewed: bool,
+}
+
+/// What the caller does with each beat of a window's surface read while a request on its live
+/// video waits for its answer on the window's one connection, which takes no other request
+/// meanwhile: false once it wants no more beats (the window closes, or the surface said it ended).
+pub type Watch<'a> = &'a mut dyn FnMut(Result<Tick, NotOpened>) -> bool;
 
 /// Runtime 0.12.198: of a view's state as its surface says it, what the console takes of the Runtime
 /// of its owner epoch: the deadline of the run a view follows only where that Runtime declares
@@ -524,11 +573,22 @@ fn require_revision(minimum: u64) -> Result<u64, NotOpened> {
 pub(crate) fn connect(
     root: &Path,
 ) -> Result<actingcommand_runtime_client::RuntimeClient, NotOpened> {
-    runtime_connection(
-        RuntimeClientConfig::new(root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
-            .with_io_timeout(acui_model::tuning::get().live_view_io()),
-    )
-    .map_err(|failure| match failure {
+    connect_as(root, false)
+}
+
+/// [`connect`], its receipts of full detail when `full`: a device window's with control on the
+/// live video turned on, whose refusals say their milliseconds only so (Runtime 5ebf5782
+/// `crates/actingcommand-contract/src/runtime.rs:6204-6214`: codes only for `source: ui` unless the
+/// request asks).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn connect_as(
+    root: &Path,
+    full: bool,
+) -> Result<actingcommand_runtime_client::RuntimeClient, NotOpened> {
+    let config = RuntimeClientConfig::new(root, RuntimeChannel::Ui, EventActor::Ui, EventSource::Ui)
+        .with_io_timeout(acui_model::tuning::get().live_view_io());
+    let config = if full { config.with_detail(actingcommand_contract::outcome::Detail::Full) } else { config };
+    runtime_connection(config).map_err(|failure| match failure {
         NoConnection::Failed(error) => NotOpened::Refused(ClientFailure::from(error)),
         other => NotOpened::NoConnection(other.console_code().unwrap_or("no_connection").to_owned()),
     })

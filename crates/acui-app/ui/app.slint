@@ -2620,6 +2620,9 @@ component AccountCardView {
 // core/input.rs:2013-2053,2162-2232). Only forward complete mouse-only edges.
 component DeviceMouseArea inherits TouchArea {
     in property <string> intent;
+    // A press that went down on the area stays armed as the pointer leaves it, and its up outside
+    // is reported too: the end of a drag on the live video is taken to the picture's edge.
+    in property <bool> drag-out;
     out property <bool> armed;
     callback edge(PointerEvent);
     callback cancelled();
@@ -2647,7 +2650,7 @@ component DeviceMouseArea inherits TouchArea {
         return reject;
     }
     pointer-event(event) => {
-        if (!self.enabled || !self.inside || event.touch-finger-id != 0
+        if (!self.enabled || (!self.inside && !(self.drag-out && self.armed)) || event.touch-finger-id != 0
             || event.kind == PointerEventKind.cancel
             || (event.kind != PointerEventKind.move && event.button != PointerEventButton.left)) {
             self.disarm();
@@ -2672,7 +2675,7 @@ component DeviceMouseArea inherits TouchArea {
     }
 }
 
-export enum DeviceTool { control, back }
+export enum DeviceTool { control, back, reopen }
 
 // No keyboard, accessibility-default or native button callback bypasses the mouse guard.
 component DeviceMouseButton inherits Rectangle {
@@ -2903,6 +2906,11 @@ export component DeviceWindow inherits Window {
     in property <bool> frame-usable;
     in property <string> frame-note;
     in property <string> empty-text;
+    // Under control on the live video: a drag may end off the picture, and, while the video may
+    // hang, a button closes the window and opens it again.
+    in property <bool> drag-out;
+    in property <bool> reopen-visible;
+    in property <string> reopen-text;
     callback tool-press(DeviceTool, PointerEvent);
     // Coordinates in the displayed image, and its width and height, in logical pixels.
     callback picture-press(PointerEvent, float, float, float, float);
@@ -2987,6 +2995,7 @@ export component DeviceWindow inherits Window {
                         width: screen.width;
                         height: screen.height;
                         enabled: root.can-touch;
+                        drag-out: root.drag-out;
                         mouse-cursor: root.frame-usable ? MouseCursor.crosshair : MouseCursor.default;
                         cancelled => { root.press-cancelled(); }
                         edge(event) => {
@@ -3048,6 +3057,12 @@ export component DeviceWindow inherits Window {
                         text: root.back-text;
                         enabled: root.can-act;
                         edge(event) => { root.tool-press(DeviceTool.back, event); }
+                        cancelled => { root.press-cancelled(); }
+                    }
+                    if root.controlled && root.reopen-visible: DeviceMouseButton {
+                        text: root.reopen-text;
+                        enabled: !root.minimized;
+                        edge(event) => { root.tool-press(DeviceTool.reopen, event); }
                         cancelled => { root.press-cancelled(); }
                     }
                     // Further tools belong here, outside the image and its input surface.

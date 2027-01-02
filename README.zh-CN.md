@@ -48,7 +48,7 @@
 
 ## 接口匹配
 
-[构建依赖](Cargo.toml) 固定在 [Runtime 7cc0893a](https://github.com/HS7097/ActingCommand-Runtime/commit/7cc0893a59fe4741b38d8294e8c87e42e6240565)。本次构建的[接口范围](component-interfaces.json)即下表的已发布 UI .98。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+[构建依赖](Cargo.toml) 固定在 [Runtime 5ebf5782](https://github.com/HS7097/ActingCommand-Runtime/commit/5ebf5782a3ec5cf89ed1055147036898f5333d31)。本次构建的[接口范围](component-interfaces.json)即下表的已发布 UI .98。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
 
 实连 Runtime 自己的构建清单声明[客户端接口 53](https://github.com/HS7097/ActingCommand-Runtime/blob/7cc0893a59fe4741b38d8294e8c87e42e6240565/contracts/runtime-config.md#L2604-L2653) 时，应用「自动规则」里的待机包一节、共享设备一节和「真机设备」页会只读显示待机状态：歇没歇着、歇在哪里、被搁置的待机包到什么时候、下一件活，以及设备空闲时停在哪个应用。这是 Runtime 内存里的记录，不去看设备。空闲检查正忙时保留上次读到的并注明。这里不改任何设置。
 
@@ -60,7 +60,7 @@
 
 **本版源码的设备窗口**：点击「实时画面」里的图像，打开可缩放的独立窗口。[观看](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L24-L60)需要 Runtime 客户端接口修订 47 或更高，以及运行中的模拟器或已绑定的安卓手机。仅观看不会暂停任务，切换主窗口的应用也不会改变这个窗口的目标。
 
-默认「仅观看」。使用[客户端接口修订 48](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L63-L112) 时，点「接管操控」后等待授权。在支持的 MuMu 或安卓设备上，用鼠标左键在每张[新操作截图](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L131-L155)上点按、长按或拖动一次。监控台自己换图，窗口里没有刷新按钮：接管后、每次操作有结果后，以及窗口在前台、鼠标停在上面而画面快过期时，都会自动取一张；画面已过期才按下的不发，只换新图，请看清再点一次；新图刚换上的一瞬间按下的也不发。这几个时长可在 `acui.toml` 里调（见使用参考）。暂不接收触屏手势。结果未确认时，先核对设备和账本，勿重复操作。「交还并关闭」只归还本窗口的控制权。
+默认「仅观看」。使用[客户端接口修订 48](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L63-L112) 时，点「接管操控」后等待授权。在支持的 MuMu 或安卓设备上，用鼠标左键在每张[新操作截图](https://github.com/HS7097/ActingCommand-Runtime/blob/f099952d7d7c93f0cc8cb0e6c032edffaf75511c/contracts/live-view.md#L131-L155)上点按、长按或拖动一次。监控台自己换图，窗口里没有刷新按钮：接管后、每次操作有结果后，以及窗口在前台、鼠标停在上面而画面快过期时，都会自动取一张；画面已过期才按下的不发，只换新图，请看清再点一次；新图刚换上的一瞬间按下的也不发。这几个时长可在 `acui.toml` 里调（见使用参考）。暂不接收触屏手势。结果未确认时，先核对设备和账本，勿重复操作。「交还并关闭」只归还本窗口的控制权。在 `acui.toml` 里写 `device_window_video_press = "on"`（默认关闭），而且 Runtime 声明[客户端接口修订 57](https://github.com/HS7097/ActingCommand-Runtime/blob/5ebf5782a3ec5cf89ed1055147036898f5333d31/contracts/live-view.md#L296-L445) 时，「接管操控」直接在实时视频上进行：不取截图，视频照常播放，每次点按、长按或拖动在松开鼠标时发出，落在按下那一刻屏幕上的那一帧上。
 
 | 接口 | [UI .98](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.98/component-interfaces.json) | [Runtime .204](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.204/distribution/windows/component-interfaces.json) | [Runtime .205](https://github.com/HS7097/ActingCommand-Runtime/blob/v0.12.205/distribution/windows/component-interfaces.json) | 规则 |
 |---|---|---|---|---|

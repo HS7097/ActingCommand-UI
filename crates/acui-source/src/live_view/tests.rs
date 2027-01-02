@@ -330,3 +330,21 @@ fn the_deadline_of_a_followed_run_is_read_of_45_only() {
         assert_eq!(following_until(other), None, "{other:?}");
     }
 }
+
+/// Runtime 0.12.206 (`runtime-client` 57): a window acts on its live video only with the settings
+/// file's switch on, a Runtime whose own manifest declares 57, a window that may be controlled, and
+/// an open that answered `source: stream`; any other window takes control on captures as before.
+#[test]
+fn only_a_stream_window_of_a_runtime_of_57_with_the_switch_on_acts_on_its_video() {
+    assert_eq!(VIDEO_CONTROL_REVISION, 57);
+    assert!(video_control(true, true, true, LiveSource::Stream));
+    for (switch, speaks_57, control, source) in [
+        (false, true, true, LiveSource::Stream),
+        (true, false, true, LiveSource::Stream),
+        (true, true, false, LiveSource::Stream),
+        (true, true, true, LiveSource::Work),
+        (true, true, true, LiveSource::Idle),
+    ] {
+        assert!(!video_control(switch, speaks_57, control, source), "{switch} {speaks_57} {control} {source:?}");
+    }
+}
