@@ -2942,7 +2942,8 @@ but that bridge, which the question then names (closing is held off while it is 
 1. **Welcome**: what will be installed and what to have ready (64-bit Windows 10 or 11, about how much disk
    space). The games are named as their packs name them: before the
    set is checked, the wizard reads only the small `applications.json` of each standard pack zip for its
-   name, and shows the folder name when that cannot be read.
+   name, and shows the folder name when that cannot be read. What `acsetup.toml` held that could not be
+   taken is said here in amber, one sentence each (see "Settings file acsetup.toml").
 2. **Usage**: what ActingCommand is set up for. **MuMu emulator** is ticked by default, as the wizard was
    before this page, and says what it needs (MuMu installed, at least the version the Runtime takes, with
    the game installed and signed in). **Android phone** can be ticked too, and says what it does today:
@@ -2978,7 +2979,7 @@ but that bridge, which the question then names (closing is held off while it is 
 5. **Games**: tick the games to install; every game of the set is listed, all ticked by default.
 6. **Emulator** (with MuMu ticked on page 2): MuMu is found read-only (as the Runtime finds it: a running MuMu, the registry's uninstall
    entries, the MuMu folders in Program Files) and `MuMuManager.exe info -v all` lists its emulators (no
-   window, within 10 seconds); no emulator is opened or closed. No emulator is ticked to begin with: the
+   window, within 10 seconds by default, `wizard_mumu_query_seconds`); no emulator is opened or closed. No emulator is ticked to begin with: the
    person ticks the ones to hand over, and Next with none ticked asks first (with Android phone ticked it
    goes on to page 7 instead, where the phones may bring instances). The page says what the
    wizard calls an instance from here on: each emulator ticked becomes one instance in ActingCommand; an
@@ -3072,7 +3073,7 @@ but that bridge, which the question then names (closing is held off while it is 
     closed formally before the failure is shown, and the list says it is stopped; a Runtime that may still
     run is listed with whether it is under the first pause, or that the pause is not confirmed and it may be
     playing, and how to stop it (open `<root>\ui\acui.exe` and hold "Request Shutdown", or run
-    `"<root>\tools\actinglab.exe" shutdown --wait 60s`); when step 14 failed
+    `"<root>\tools\actinglab.exe" shutdown --wait 60s`, the seconds of `wizard_shutdown_wait_seconds`); when step 14 failed
     after its close, the Runtime is already stopped and keeps the first pause for its next start. Then a
     watchdog it installed (`"<root>\tools\actinglab.exe" watchdog uninstall`), the
     shortcuts it created (their paths), the Tools page 7 laid (an adb they hold may still run in the
@@ -3153,8 +3154,8 @@ configuration without the applications (the same salt, state root and MuMu folde
 too); once the Runtime runs it and the pause is set, step 14 connects the applications in three parts, each
 answer checked:
 
-1. the formal close, `actinglab --json shutdown --wait 60s` (the root's own Lab; UI v0.12.73 and earlier
-   ran `actingctl request-shutdown`),
+1. the formal close, `actinglab --json shutdown --wait 60s` (the root's own Lab, the seconds
+   `wizard_shutdown_wait_seconds`'s; UI v0.12.73 and earlier ran `actingctl request-shutdown`),
    which must answer `runtime_shutdown_completed` (not `actinglab down`: its stop keeps a hold of its own
    that the console does not lift);
 2. `actinglab config replace install-wizard.config.json --sha <its SHA-256>` with no Runtime running: it
@@ -3223,6 +3224,10 @@ acsetup install --set <install set folder> --root <new install folder> --plan <p
     installs as the plan says, with the steps of page 11
 ```
 
+`acsetup --help` lists these and the keys of `acsetup.toml`, each with its default and range, from the
+table the wizard reads by; every command writes first to stderr, in both languages, what that file held
+that could not be taken (see "Settings file acsetup.toml").
+
 Exit codes: 0 done, 1 failed (stderr says which step and why, and lists how to undo what the install did,
 as the failure page does), 2 usage. The plan file holds what the
 window gathers on pages 1 to 10, the usage and the phones aside (`actingcommand.install-wizard-plan.v1`): `language` (`zh` or `en`), `games`
@@ -3275,6 +3280,64 @@ turns on Slint's `raw-window-handle-06` feature to reach the native window, and 
 `Win32_UI_WindowsAndMessaging`: the subclass and hit test, the DWM attributes, the glass's window, Composition
 and its Direct2D interop), `windows-core` (which the `#[implement]` macro names) and `windows-numerics`
 (Composition's vectors), all at the versions Slint already locks.
+
+### Settings file acsetup.toml
+
+The owner's rule of 01-02 holds for the wizard too: how long it waits for each program it runs can be
+changed in a file. The file is `acsetup.toml` beside `acsetup.exe`; it is optional, the wizard only reads
+it, once as it starts (the window and every command alike), and never writes it; a change takes effect
+when the wizard is started again. Without it every wait is the one the wizard has always used, so nothing
+acts otherwise. It is written as the console's tuning keys are (see "Tuning keys"): one `key = value` a
+line, flat keys with the unit in the name (`_seconds`, `_minutes`, `_ms`), no `[group]` headers, a `#`
+comment on a line of its own (a comment after a value is part of the value), one pair of quotes round a
+value stripped; a whole number in range is taken, read by the console's own reader (`acui-model`
+`src/tuning/reader.rs`, which the wizard takes by its path, not as a dependency); of a key given more than
+once the last line counts, and a last line not taken leaves the default.
+
+What the file holds that cannot be taken keeps the default (or, for `wizard_shutdown_minutes`, what it
+follows) and is said, in both languages, with the file, the line, the key, the value, why, and what the
+run uses: in amber on the window's first page, on stderr before any command's output, and in the install
+log `install-wizard.log`. That is a value not a whole number in range, a key the wizard has none of, a line
+that is no `key = value` (a `[group]` header too), and a file there that cannot be read (every wait then
+keeps its default). Nothing is moved into range. The install log also says which file was read and the
+waits it changed, or that there is none.
+
+`wizard_shutdown_minutes`, the close's whole time, leaves a minute beyond `wizard_shutdown_wait_seconds`
+to connect and answer in, in whole minutes rounded up: not written, it is its default or that, whichever
+is more; written shorter, it is refused and follows the wait. The failure page's and the command line's
+`shutdown --wait` command says `wizard_shutdown_wait_seconds`.
+
+Each is a whole number in the unit its name ends with. A program that only reads is ended at its time;
+one that changes the root is never ended: past its time the install stops and says the program may still
+run and was not ended. The Runtime's own programs:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `wizard_shutdown_wait_seconds` | 60 | 10–600 | How long the Lab's `shutdown --wait` waits for the Runtime to close (the close before the applications are connected, the close after a failure, and the command the failure page names); the Lab sets no most |
+| `wizard_check_config_minutes` | 15 | 5–120 | How long each `check-config` of a candidate configuration may take |
+| `wizard_pack_check_minutes` | 5 | 1–60 | How long `standard-pack check` of a game may take |
+| `wizard_adopt_minutes` | 15 | 5–120 | How long `adopt` is waited for |
+| `wizard_up_minutes` | 25 | 20–120 | How long each `up` is waited for; the Runtime's own start waits up to 120 s for memory and 900 s for readiness |
+| `wizard_pause_minutes` | 10 | 2–60 | How long the first start's pause is waited for |
+| `wizard_config_replace_minutes` | 20 | 15–120 | How long `config replace` is waited for |
+| `wizard_shutdown_minutes` | 3 (at least `wizard_shutdown_wait_seconds` and a minute) | 2–30, and a minute beyond `wizard_shutdown_wait_seconds` | How long the close is waited for in all |
+| `wizard_status_minutes` | 3 | 1–30 | How long the last `status` may take |
+| `wizard_watchdog_minutes` | 5 | 1–60 | How long `watchdog install` is waited for |
+
+The Lab's other rows, MuMu and the window:
+
+| Key | Default | Takes | What it changes |
+|---|---|---|---|
+| `wizard_lab_help_seconds` | 60 | 15–600 | How long each `help` the pages and the checks ask the set's Lab may take (the phones, the Lab's entries, the external programs, the standby list) |
+| `wizard_phones_list_seconds` | 180 | 60–900 | How long listing the phones may take (it may start the adb server first) |
+| `wizard_phones_bind_seconds` | 180 | 60–900 | How long a phone's bind is waited for (never ended) |
+| `wizard_runner_place_minutes` | 10 | 2–120 | How long placing an external program's host is waited for (never ended) |
+| `wizard_runner_inspect_seconds` | 120 | 30–1800 | How long a look at an external program's folder may take (page 8 and the install) |
+| `wizard_runner_plan_minutes` | 5 | 1–60 | How long the plan of attaching it may take |
+| `wizard_runner_add_minutes` | 5 | 1–60 | How long attaching it is waited for (never ended) |
+| `wizard_standby_check_seconds` | 180 | 60–900 | How long reading a game's standby packages may take (page 8) |
+| `wizard_mumu_query_seconds` | 10 | 3–120 | How long each of the two `MuMuManager.exe` queries may take (page 6, the checks and `acsetup discover`; by default the Runtime's own bound) |
+| `wizard_folder_check_pause_ms` | 300 | 100–2000 | How long typing in the install folder's box must pause before the folder is checked (page 4) |
 
 ## MCP for agents
 
@@ -3349,8 +3412,8 @@ and then runs just the crates that hold unit tests of pure functions, now
 `cargo test --locked -p acui-model -p acui-source -p acui-wizard` (`acui-wizard` is the setup wizard, with
 tests of the pure functions that only compute: the install set, the folder rules, the layout mapping, the
 configuration, the name rules, the console's interface edges, the variables a child does not inherit,
-what the Runtime's answers say, which emulators another installation binds and what a failure left to
-undo); the UI and the workspace as a whole are not tested. The
+what the Runtime's answers say, which emulators another installation binds, what a failure left to
+undo and how its settings file `acsetup.toml` is read); the UI and the workspace as a whole are not tested. The
 launcher is in
 `crates/acui-app/src/launcher.rs`, where the paths come from in `install.rs`, the technical log and the
 startup-failure window in `report.rs`, and the client operations — probe, request shutdown, recording
@@ -3370,7 +3433,8 @@ Three more crates sit outside these four layers. `acui-glass` is the native half
 used by `acui-app` through a safe face that knows nothing of Slint: all the console's Win32 and WinRT window
 code and its unsafe code for them are there, and off Windows it only says it cannot. `acui-wizard` (binary
 `acsetup`) is the 0.12 setup wizard: a back-end library with the window and the command line that share
-it; it depends on none of the four layers (its dependencies are under "Setup wizard acsetup").
+it; it depends on none of the four layers (its dependencies are under "Setup wizard acsetup"), and takes
+`acui-model`'s whole-number reader (`src/tuning/reader.rs`) by that file's path for its `acsetup.toml`.
 `acui-host` holds what the wizard and the console share about this machine.
 
 ## Icon

@@ -17,6 +17,11 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+/// The whole-number reader, in a file of its own that the setup wizard's `acsetup.toml` reads
+/// with too.
+mod reader;
+pub use reader::whole;
+
 /// One key of a whole number: its name as the file spells it, the value it has unless the file
 /// says otherwise, and the least and the most it takes. With `floor`, the least is a floor that
 /// keeps the console from asking the Runtime too often, and a value under it is said to be so.
@@ -223,13 +228,6 @@ pub fn set(tuning: Tuning) -> bool {
 /// What this run's settings file said, or the defaults before [`set`].
 pub fn get() -> &'static Tuning {
     TUNED.get().unwrap_or(&DEFAULTS)
-}
-
-/// `value`, as the settings file has it, as a whole number from `least` to `most`; `None` when
-/// it is not one. The one reader of every such key, `preview_frame_gap_seconds`'s too.
-pub fn whole(value: &str, least: u64, most: u64) -> Option<u64> {
-    let number: u64 = value.parse().ok()?;
-    (least..=most).contains(&number).then_some(number)
 }
 
 /// A time of day as a person types it, `23:00` or `7:05` (a full-width colon as well), as its
@@ -880,15 +878,6 @@ mod tests {
         assert_eq!((t.backdrop_max_bytes(), t.backdrop_max_side_px()), (40 * 1024 * 1024, 2560));
         assert_eq!((t.panel_tile_rows(), t.tasks_also_most()), (3, 2));
         assert_eq!((t.goals_keys_shown(), t.goals_options_shown(), t.goals_search_from()), (100, 100, 9));
-    }
-
-    #[test]
-    fn the_reader_takes_a_whole_number_in_range_only() {
-        assert_eq!(whole("5", 2, 60), Some(5));
-        assert_eq!((whole("2", 2, 60), whole("60", 2, 60)), (Some(2), Some(60)));
-        for wrong in ["1", "61", "", "5.0", "-5", "five", "5 s", " 5", "0x5"] {
-            assert_eq!(whole(wrong, 2, 60), None, "{wrong:?}");
-        }
     }
 
     #[test]

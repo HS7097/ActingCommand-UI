@@ -1879,7 +1879,8 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
 
 1. **欢迎**：将要安装什么，开始前要准备什么（Windows 10 或 11 的 64 位版、大约要多少磁盘空间）。游戏用包里写的
    名字：核对之前，向导只从每个标准包 zip 里读那个很小的
-   `applications.json` 取名字，读不出时写文件夹名。
+   `applications.json` 取名字，读不出时写文件夹名。`acsetup.toml` 里有收不下的，也在这一页用黄字写出来，一条一句
+   （见「设置文件 acsetup.toml」）。
 2. **用途**：这一套给什么用。**MuMu 模拟器**默认勾上，和没有这一页时一样，并写明要先准备什么（装好 MuMu，版本
    不低于 Runtime 要求的，游戏已在里面装好并登录好）。**安卓真机**也能勾，并写明现在能做什么：能连接、能看画面；
    跑任务要等后续版本（它的策略行写 `available` false：Runtime 照常准备、自检这部手机，但从不派任务给它；画面靠监控台的
@@ -1902,7 +1903,7 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
    （按 1024 算，与资源管理器一致）；安装记录和命令行写 GiB、MiB。
 5. **游戏**：勾选要装的游戏，安装集里有的都列出来，默认全勾。
 6. **模拟器**（第 2 页勾了 MuMu 才有）：只读地找 MuMu（找法与 Runtime 相同：正在运行的 MuMu、注册表里的卸载项、Program Files 里的
-   MuMu 文件夹），再运行 `MuMuManager.exe info -v all` 列出里面的模拟器（无窗口、10 秒为限），不打开也不关闭
+   MuMu 文件夹），再运行 `MuMuManager.exe info -v all` 列出里面的模拟器（无窗口，默认 10 秒为限，见 `wizard_mumu_query_seconds`），不打开也不关闭
    任何模拟器。所有模拟器默认都不勾，由人自己勾要交出去的那几台；一台都没勾就按「下一步」会先问一句（勾了安卓真机时
    不问，直接到第 7 页，实例可以由手机来）。
    这一页说明向导从这里起说的「实例」：每台勾选的模拟器在 ActingCommand 里叫一个实例；实例指一台模拟器或一部手机，
@@ -1967,7 +1968,7 @@ PP-OCR 的 Apache-2.0 许可）写在 `vision.licenses` 里，带了模型就至
     几样逐项写怎么收拾。向导启动过、可能开着却没有已确认的暂停的 Runtime（没要暂停、还没挂上暂停，或者接上应用的
     那次启动、最后一次读状态没能确认暂停），在显示失败之前先由向导正式关闭，清单上写它已经停下；还可能开着的，写它
     是挂着首次暂停，还是暂停没有确认、可能已经在操作游戏，以及怎么停（打开 `<根>\ui\acui.exe` 长按「请求关闭」，或运行
-    `"<根>\tools\actinglab.exe" shutdown --wait 60s`）；第 14 步在停下 Runtime 之后失败的，
+    `"<根>\tools\actinglab.exe" shutdown --wait 60s`，秒数是 `wizard_shutdown_wait_seconds` 的）；第 14 步在停下 Runtime 之后失败的，
     写明它已经停下、不用再停，首次暂停留到下次启动。装过看门狗的，写 `"<根>\tools\actinglab.exe" watchdog
     uninstall`；建过快捷方式的，列出路径；第 7 页铺下的 Tools（里面的 adb 可能还在后台开着，在重启电脑
     之前占着某个文件）；绑定手机在 `<根>\state\private` 里留下的东西：每次绑定之后，不管它答了什么，在那里找到的每个
@@ -2024,7 +2025,7 @@ install`）。没勾的步骤显示「跳过」。所有子程序都不开窗口
 同一份配置去掉应用（盐、状态根、MuMu 位置都不变，也过一遍 `check-config`）；Runtime 带着它启动、挂上暂停之后，
 第 14 步分三段接上应用，每段都核答复：
 
-1. 正式关闭：`actinglab --json shutdown --wait 60s`（这个根自己的 Lab；UI v0.12.73 及更早用的是
+1. 正式关闭：`actinglab --json shutdown --wait 60s`（这个根自己的 Lab，秒数是 `wizard_shutdown_wait_seconds` 的；UI v0.12.73 及更早用的是
    `actingctl request-shutdown`），要答
    `runtime_shutdown_completed`（不用 `actinglab down`：它的关闭会挂一个自己的保持，监控台解不开）；
 2. Runtime 停着时运行 `actinglab config replace install-wizard.config.json --sha <它的 SHA-256>`：只用这一版的
@@ -2078,6 +2079,9 @@ acsetup install --set <安装集文件夹> --root <新的安装文件夹> --plan
     照计划安装，步骤与窗口第 11 页相同
 ```
 
+`acsetup --help` 除了这几条，还按向导自己读的那张表列出 `acsetup.toml` 的每个键、默认值和可取范围；每条命令都先在
+stderr 用两种语言写出这个文件里收不下的东西（见「设置文件 acsetup.toml」）。
+
 退出码：0 完成，1 失败（stderr 写明哪一步、为什么，以及和失败页一样逐项写怎么收拾），2 用法。计划文件是窗口在第 1 到 10 页收集的那些选择（用途和手机除外）
 （`actingcommand.install-wizard-plan.v1`）：`language`（`zh` 或 `en`）、`games`（游戏文件夹名）、可选的
 `mumu_root`、`instances`（每台的 `index`、`alias`、`game`、`server`，可选 `touch_backend`、`capture_backend`、
@@ -2119,6 +2123,55 @@ python tools/make_install_set.py --out <新文件夹> --label <安装集的名�
 `Win32_System_WinRT_Composition`、`Win32_System_WinRT_Graphics_Direct2D`、`Win32_UI_HiDpi`、
 `Win32_UI_WindowsAndMessaging`：子类化与命中测试、DWM 属性、玻璃窗、Composition 及其 Direct2D 互操作）、
 `windows-core`（`#[implement]` 宏按名引用）和 `windows-numerics`（Composition 的向量），版本都是 Slint 已锁定的。
+
+### 设置文件 acsetup.toml
+
+主人 01-02 的规矩对向导也一样：向导等它运行的每个程序等多久，都能在文件里改。文件是 `acsetup.exe` 旁边的
+`acsetup.toml`，可以没有；向导只读不写，启动时读一次（窗口和每条命令都一样），改了要重开向导。没有这个文件，
+每个等待都是向导一直用的值，行为不变。写法和监控台的体验参数一样（见「体验参数」）：一行一个 `key = value`，键名平铺，
+单位写进键名（`_seconds`、`_minutes`、`_ms`），不认 `[组]` 表头，`#` 注释单独占一行（写在值后面的注释算值的一部分），
+值外面的一对引号会去掉；范围内的整数才收，读法就是监控台自己的那一份（`acui-model` 的 `src/tuning/reader.rs`，向导按文件
+路径直接取，不算依赖）；同一个键写了几行，以最后一行为准，最后一行不收就回到默认值。
+
+收不下的都按默认处理（`wizard_shutdown_minutes` 则按它跟着的值），并用两种语言写明文件、行号、键、值、为什么、这次用多少：
+窗口第一页用黄字写，每条命令在输出之前写到 stderr，安装日志 `install-wizard.log` 里也写。收不下的包括：不是范围内整数的值、
+向导没有的键、不是 `key = value` 的行（`[组]` 表头也算），以及文件在却读不出（这时所有等待都用默认值）。不会悄悄挪进范围。
+安装日志还写读的是哪个文件、改了哪些等待，或者没有这个文件。
+
+`wizard_shutdown_minutes` 是关闭总共等多久，要比 `wizard_shutdown_wait_seconds` 多出至少一分钟来连接和答复，按整分钟往上取：
+不写就取默认值和这个下限里大的那个；写得比下限短就不收，跟着等待走。失败页和命令行列出的 `shutdown --wait` 命令写的是
+`wizard_shutdown_wait_seconds`。
+
+每个键都是整数，单位见键名。只读的程序到点就结束；会改动安装的从不结束：过了时限，安装停下，写明程序可能还在跑、
+向导没有结束它。Runtime 自己的程序：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `wizard_shutdown_wait_seconds` | 60 | 10–600 | Lab 的 `shutdown --wait` 等 Runtime 关闭等多久（接上应用之前的关闭、失败后的关闭、失败页写的那条命令）；Lab 不设上限 |
+| `wizard_check_config_minutes` | 15 | 5–120 | 每次对候选配置跑 `check-config` 最多等多久 |
+| `wizard_pack_check_minutes` | 5 | 1–60 | 对一个游戏跑 `standard-pack check` 最多等多久 |
+| `wizard_adopt_minutes` | 15 | 5–120 | `adopt` 等多久 |
+| `wizard_up_minutes` | 25 | 20–120 | 每次 `up` 等多久；Runtime 自己启动时等内存最多 120 秒、等就绪最多 900 秒 |
+| `wizard_pause_minutes` | 10 | 2–60 | 首次启动的暂停等多久 |
+| `wizard_config_replace_minutes` | 20 | 15–120 | `config replace` 等多久 |
+| `wizard_shutdown_minutes` | 3（至少 `wizard_shutdown_wait_seconds` 再加一分钟） | 2–30，且比 `wizard_shutdown_wait_seconds` 多出一分钟 | 关闭总共等多久 |
+| `wizard_status_minutes` | 3 | 1–30 | 最后一次 `status` 最多等多久 |
+| `wizard_watchdog_minutes` | 5 | 1–60 | `watchdog install` 等多久 |
+
+Lab 的其他命令、MuMu 和窗口：
+
+| 键 | 默认 | 可取 | 管什么 |
+|---|---|---|---|
+| `wizard_lab_help_seconds` | 60 | 15–600 | 各页和安装前检查问安装集的 Lab 每一条 `help` 最多等多久（手机、Lab 入口、外部程序、待机包） |
+| `wizard_phones_list_seconds` | 180 | 60–900 | 列出手机最多等多久（可能要先起 adb 服务） |
+| `wizard_phones_bind_seconds` | 180 | 60–900 | 绑一部手机等多久（从不结束） |
+| `wizard_runner_place_minutes` | 10 | 2–120 | 放外部程序的宿主等多久（从不结束） |
+| `wizard_runner_inspect_seconds` | 120 | 30–1800 | 看一次外部程序的文件夹最多等多久（第 8 页和安装时） |
+| `wizard_runner_plan_minutes` | 5 | 1–60 | 接上外部程序之前做计划最多等多久 |
+| `wizard_runner_add_minutes` | 5 | 1–60 | 接上外部程序等多久（从不结束） |
+| `wizard_standby_check_seconds` | 180 | 60–900 | 读一个游戏的待机包最多等多久（第 8 页） |
+| `wizard_mumu_query_seconds` | 10 | 3–120 | 问 `MuMuManager.exe` 的两次查询每次最多等多久（第 6 页、安装前检查和 `acsetup discover`；默认就是 Runtime 自己的时限） |
+| `wizard_folder_check_pause_ms` | 300 | 100–2000 | 安装位置框停止输入多久才开始检查（第 4 页） |
 
 ## 智能体用的 MCP
 
@@ -2169,7 +2222,7 @@ Runtime 的旧命令行 `actingctl`、它的 `mcp-serve` 和入口的第一代�
 
 `slint` 1.17.x，`default-features = false`；账本对监控台只读（监控台发出的请求——启动按钮、关闭
 请求、恢复请求——由 Runtime 自己记账；状态读取不留账本记录），控制入口只有启动器的两个按钮（启动 /
-请求关闭，见上）、启动器的解锁入口（经确认的 `actingd unlock-owner`）与账本窗口里经确认的有条件恢复（见「启动器」一节末尾），没有审批入口；监控台的 crate 只有两个带测试：`acui-model` 四条单元测试（测的是 `stop_marked` 里那个纯函数判定 `stopped`，UI-3e3），`acui-source` 六条单元测试（测的是 `pack::switch`，即按下任务开关时写什么的纯函数判定，UI-3f2），别的不带测试。CI 构建工作区之后，只跑带纯函数单元测试的 crate，现在是 `cargo test --locked -p acui-model -p acui-source -p acui-wizard`（`acui-wizard` 是安装向导，测的是安装集、安装位置、布局映射、配置生成、名字规则、监控台与 Runtime 的接口配套、子程序不继承哪些环境变量、Runtime 答复的读法、别的安装绑了哪些模拟器、失败后要收拾什么这些只算数的纯函数）；界面和整个工作区不跑测试。启动器在
+请求关闭，见上）、启动器的解锁入口（经确认的 `actingd unlock-owner`）与账本窗口里经确认的有条件恢复（见「启动器」一节末尾），没有审批入口；监控台的 crate 只有两个带测试：`acui-model` 四条单元测试（测的是 `stop_marked` 里那个纯函数判定 `stopped`，UI-3e3），`acui-source` 六条单元测试（测的是 `pack::switch`，即按下任务开关时写什么的纯函数判定，UI-3f2），别的不带测试。CI 构建工作区之后，只跑带纯函数单元测试的 crate，现在是 `cargo test --locked -p acui-model -p acui-source -p acui-wizard`（`acui-wizard` 是安装向导，测的是安装集、安装位置、布局映射、配置生成、名字规则、监控台与 Runtime 的接口配套、子程序不继承哪些环境变量、Runtime 答复的读法、别的安装绑了哪些模拟器、失败后要收拾什么、设置文件 `acsetup.toml` 怎么读这些只算数的纯函数）；界面和整个工作区不跑测试。启动器在
 `crates/acui-app/src/launcher.rs`，路径从哪来在 `install.rs`，技术日志与启动失败窗口在 `report.rs`，
 探测、请求关闭、记下启动按钮、在线开台时的状态与事实读取、有条件恢复这几个客户端操作在 `acui-source`
 （`probe_runtime` / `request_shutdown` / `record_start` / `instance_facts` / `resume_paused`）。
@@ -2183,7 +2236,7 @@ Runtime 的旧命令行 `actingctl`、它的 `mcp-serve` 和入口的第一代�
 另有三个 crate 在这四层之外。`acui-glass` 是 Win7 Aero 外框的原生一半，`acui-app` 经它不认识 Slint 的安全接口
 使用；监控台窗口的 Win32、WinRT 代码及其 unsafe 都在这里，Windows 以外只回答做不到。`acui-wizard`（二进制
 `acsetup`）是 0.12 安装向导：一个后端库，加上共用它的窗口和命令行，不依赖上面任何一层，依赖见「安装向导 acsetup」
-一节。`acui-host` 放向导和监控台共用的、关于这台机器的那些东西。
+一节；读 `acsetup.toml` 用的整数读法是按文件路径直接取 `acui-model` 的 `src/tuning/reader.rs`，不算依赖。`acui-host` 放向导和监控台共用的、关于这台机器的那些东西。
 
 ## 图标
 

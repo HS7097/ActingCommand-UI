@@ -2,7 +2,8 @@
 //! The MuMu emulator instances on this machine, found before any Runtime runs: the Runtime
 //! 0.12.58 has no offline discovery (`actingctl emulator discover` needs a running actingd), so
 //! the wizard runs the same two read-only `MuMuManager.exe` queries the Runtime runs, `version`
-//! and `info -v all`, each without a window and within 10 seconds (Runtime
+//! and `info -v all`, each without a window and within the bound its caller gives, the Runtime's
+//! 10 seconds unless the wizard's `acsetup.toml` says otherwise ([`QUERY_TIMEOUT`]; Runtime
 //! `crates/device/src/mumu_manager.rs` `discover_mumu_instances`, `query_version`,
 //! `query_instances`, `MUMU_MANAGER_COMMAND_TIMEOUT`). It never starts, stops or connects to an
 //! emulator.
@@ -31,6 +32,8 @@ pub const MANAGER_EXE: &str = "MuMuManager.exe";
 pub const DEVICE_PROCESS: &str = "MuMuNxDevice.exe";
 /// The Runtime's floor for `MuMuManager version` (`MUMU_MANAGER_MINIMUM_VERSION`).
 pub const MINIMUM_VERSION: [u32; 4] = [6, 3, 2, 0];
+/// The Runtime's own bound of one query (`MUMU_MANAGER_COMMAND_TIMEOUT`): the default of the
+/// bound [`discover`] is given, which this crate reads from no file.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_NAME_BYTES: usize = 256;
 const MAX_SHORT_TEXT_BYTES: usize = 64;
@@ -384,12 +387,12 @@ pub fn locate(given: Option<&Path>, log: &mut dyn FnMut(Said)) -> Result<Option<
     unique(vendor, MumuSource::VendorEnumeration, log)
 }
 
-fn query(manager: &Path, args: &[&str]) -> Result<String, Said> {
+fn query(manager: &Path, args: &[&str], timeout: Duration) -> Result<String, Said> {
     let mut spec = Spec::new(manager);
     for arg in args {
         spec = spec.arg(*arg);
     }
-    let output = child::run(&spec, QUERY_TIMEOUT, OnTimeout::End)?;
+    let output = child::run(&spec, timeout, OnTimeout::End)?;
     if output.code != Some(0) {
         return Err(Said::new("MuMuManager 报错", "MuMuManager failed").with(format!(
             "{} → exit {}: {} {}",
@@ -403,8 +406,9 @@ fn query(manager: &Path, args: &[&str]) -> Result<String, Said> {
         .map_err(|_| Said::new("MuMuManager 的输出不是 UTF-8", "MuMuManager's output is not UTF-8").with(spec.text()))
 }
 
-/// Finds MuMu and lists its instances, read only (see the module's description).
-pub fn discover(given: Option<&Path>, log: &mut dyn FnMut(Said)) -> Discovery {
+/// Finds MuMu and lists its instances, read only (see the module's description), each query of
+/// `MuMuManager.exe` ended at `timeout`.
+pub fn discover(given: Option<&Path>, timeout: Duration, log: &mut dyn FnMut(Said)) -> Discovery {
     let mut discovery = Discovery {
         absent: false,
         found: None,
@@ -432,7 +436,7 @@ pub fn discover(given: Option<&Path>, log: &mut dyn FnMut(Said)) -> Discovery {
         found.manager.display(),
         found.source.said().en
     )));
-    let version = match query(&found.manager, &["version"]).and_then(|stdout| parse_version(&stdout)) {
+    let version = match query(&found.manager, &["version"], timeout).and_then(|stdout| parse_version(&stdout)) {
         Ok(version) => version,
         Err(problem) => {
             discovery.found = Some(found);
@@ -446,7 +450,7 @@ pub fn discover(given: Option<&Path>, log: &mut dyn FnMut(Said)) -> Discovery {
         discovery.problem = Some(problem);
         return discovery;
     }
-    match query(&found.manager, &["info", "-v", "all"]).and_then(|stdout| parse_info_all(&stdout)) {
+    match query(&found.manager, &["info", "-v", "all"], timeout).and_then(|stdout| parse_info_all(&stdout)) {
         Ok(instances) => discovery.instances = instances,
         Err(problem) => discovery.problem = Some(problem),
     }
