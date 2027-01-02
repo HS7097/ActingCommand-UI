@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Workflow #518. Only an explicit USB read may also compare the running
 //! registrations with the file. The list itself never proves ownership.
+//!
+//! G1a and G1b (Runtime 70ec0553 `contracts/device-binding.md:779-860`): a press beside an
+//! application asks one more USB read with a review ticket; a phone picked from that read (or
+//! unbinding) and one hold send one conditional write through the Lab. The review is taken by that
+//! hold and never sent again; any change of the page's evidence voids it. The ticket and the keys
+//! stay inside `acui_source::phone_devices::Review`.
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -10,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use acui_rows::format_second;
 use acui_source::phone_devices::{
-    self, Binding, Lang, Listing, Pair, Phone, ReadTime, Said, ScanSource, System, Target, Usb,
+    self, Ask, Binding, Choice, Lang, Listing, Pair, Phone, ReadTime, Review, Said, ScanSource, Shown,
+    Subject, System, Target, Usb, Written,
 };
 
 use super::model::{Model, Page};
@@ -22,11 +29,12 @@ use crate::ui::{current, Ui};
 use crate::{PhoneInfo, PhonesData, WorkbenchWindow};
 
 const THREAD: &str = "acui-phones";
+const WRITE_THREAD: &str = "acui-phone-binding";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Read {
     Configured,
-    Usb,
+    Usb(Ask),
 }
 
 struct Request {
@@ -54,12 +62,38 @@ struct Report {
     snapshot: Snapshot,
 }
 
+impl Report {
+    fn listing(&self) -> Option<&Listing> {
+        match &self.snapshot {
+            Snapshot::Usb(list) => Some(list),
+            Snapshot::Configured(_) => None,
+        }
+    }
+
+    /// A review may be confirmed only while its read is still corroborated and at most two status
+    /// intervals old.
+    fn timely(&self, now: ReadTime) -> bool {
+        self.request.active.load(Ordering::Acquire) && self.completed.fresh(now, limit())
+    }
+}
+
+/// A write, from its hold to its end. It outlives every read of the page, not the page.
+enum Write {
+    /// The read it came from (voiding it stops a write not yet sent), the page's own flag (a closed
+    /// page reads nothing back), and what it does.
+    Pending { read: Arc<Request>, open: Arc<AtomicBool>, what: Said },
+    Done(Shown),
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
     pending: Option<Arc<Request>>,
     report: Option<Report>,
     expired: bool,
     error: Option<Said>,
+    /// What is picked in the open review; any change of the page drops it.
+    choice: Option<Choice>,
+    write: Option<Write>,
 }
 
 fn read_time() -> ReadTime {
@@ -75,15 +109,25 @@ impl Drop for Panel {
         if let Some(request) = &self.pending {
             request.active.store(false, Ordering::Release);
         }
+        if let Some(Write::Pending { open, .. }) = &self.write {
+            open.store(false, Ordering::Release);
+        }
     }
 }
 
 impl Panel {
-    /// A reconnect to the same owner cannot revive either kind of read.
+    /// A reconnect to the same owner cannot revive either kind of read, nor a review.
     pub(super) fn expire_read(&mut self) {
         if let Some(request) = &self.pending {
             request.active.store(false, Ordering::Release);
         }
+        if let Some(report) = &self.report {
+            report.request.active.store(false, Ordering::Release);
+        }
+        if let Some(Write::Pending { read, .. }) = &self.write {
+            read.active.store(false, Ordering::Release);
+        }
+        self.choice = None;
         if self.report.take().is_some() || self.pending.is_some() {
             self.expired = true;
         }
@@ -105,6 +149,19 @@ impl Panel {
         }
         !request.active.load(Ordering::Acquire)
     }
+
+    fn writing(&self) -> bool {
+        matches!(self.write, Some(Write::Pending { .. }))
+    }
+
+    /// An end only the Lab or a fresh look settles: no other change is offered on this page.
+    fn sticky(&self) -> bool {
+        matches!(&self.write, Some(Write::Done(shown)) if shown.sticky)
+    }
+
+    fn review(&self) -> Option<&Review> {
+        self.report.as_ref()?.listing()?.review()
+    }
 }
 
 pub fn install(window: &WorkbenchWindow) {
@@ -125,17 +182,32 @@ pub fn install(window: &WorkbenchWindow) {
     });
     window.on_phones_scan(|| {
         if let Some(ui) = current() {
-            refresh(&ui, Read::Usb);
+            refresh(&ui, Read::Usb(Ask::Plain));
+        }
+    });
+    window.on_phones_act(|key| {
+        if let Some(ui) = current() {
+            act(&ui, key.as_str());
+        }
+    });
+    window.on_phones_confirm(|| {
+        if let Some(ui) = current() {
+            confirm(&ui);
         }
     });
 }
 
+/// Not while a write runs: its end is shown on this page.
 pub fn back(ui: &Ui) {
+    if ui.model.borrow().phones.as_ref().is_some_and(Panel::writing) {
+        return;
+    }
     ui.model.borrow_mut().phones = None;
     paint(ui);
 }
 
-/// Losing evidence only withdraws a result. Never schedule a replacement.
+/// Losing evidence only withdraws a result. Never schedule a replacement. An open review is
+/// painted each tick, for its time left.
 pub(super) fn check_freshness(ui: &Ui) {
     let mut model = ui.model.borrow_mut();
     if model.phones.is_none() {
@@ -146,11 +218,12 @@ pub(super) fn check_freshness(ui: &Ui) {
     if !panel.expired && panel.invalidate_if_stale(source.as_ref(), read_time()) {
         panel.expire_read();
     }
-    if !panel.expired {
+    let reviewing = panel.review().is_some();
+    if !panel.expired && !reviewing {
         return;
     }
     drop(model);
-    if ui.workbench().is_some_and(|window| !window.get_phones().failed) {
+    if reviewing || ui.workbench().is_some_and(|window| !window.get_phones().failed) {
         paint(ui);
     }
 }
@@ -159,10 +232,14 @@ fn refresh(ui: &Ui, read: Read) {
     let mut model = ui.model.borrow_mut();
     let source = model.phone_source();
     let Some(panel) = &mut model.phones else { return };
-    if panel.pending.is_some() {
+    if panel.pending.is_some() || panel.writing() {
         return;
     }
     panel.error = None;
+    panel.choice = None;
+    if !panel.sticky() {
+        panel.write = None;
+    }
     let started = read_time();
     let Some(source) = source.filter(|source| {
         started.valid() && (read == Read::Configured
@@ -191,9 +268,12 @@ fn refresh(ui: &Ui, read: Read) {
             if !request.live(read_time()) {
                 return Err(Said::new(ZH.phones_expired, EN.phones_expired));
             }
-            if read == Read::Configured {
-                return phone_devices::configured(&state, &request.source).map(Snapshot::Configured);
-            }
+            let ask = match &request.read {
+                Read::Configured => {
+                    return phone_devices::configured(&state, &request.source).map(Snapshot::Configured);
+                }
+                Read::Usb(ask) => ask,
+            };
             let (Some(root), Ok(paths)) = place else {
                 return Err(Said::new(ZH.phones_no_lab, EN.phones_no_lab));
             };
@@ -202,7 +282,7 @@ fn refresh(ui: &Ui, read: Read) {
             }
             crate::install::check_start_root(&root, &state)
                 .map_err(|_| Said::new(ZH.phones_wrong_root, EN.phones_wrong_root))?;
-            phone_devices::list(&root, &state, &request.source, || request.live(read_time()))
+            phone_devices::list(&root, &state, &request.source, ask, || request.live(read_time()))
                 .map(Snapshot::Usb)
         }))
         .unwrap_or_else(|_| Err(Said::new(ZH.phones_interrupted, EN.phones_interrupted)))
@@ -237,9 +317,186 @@ fn settle(ui: &Ui, token: &Arc<Request>, result: Result<(Snapshot, ReadTime), Sa
             && token.source.accepts(source.as_ref(), token.started, completed, read_time(), limit()) =>
         {
             panel.report = Some(Report { request: Arc::clone(token), completed, snapshot });
+            panel.choice = None;
         }
         Ok(_) => panel.expired = true,
         Err(why) => panel.error = Some(why),
+    }
+    drop(model);
+    paint(ui);
+    ui.paint_log_notes();
+}
+
+/// The review a press beside `target` asks for, when the read on the page offers one: an ungrouped
+/// application matching in effect and in the file (51), or the first member of a named group whose
+/// members all are bound and match (52), on a comparison that matches whole.
+fn offer(listing: &Listing, target: &Target) -> Option<Ask> {
+    let (_, checked) = listing.comparison()?;
+    let offers = listing.offers();
+    if !checked.same {
+        return None;
+    }
+    match &target.group {
+        None => (offers.single && checked.instances.get(&target.alias)?.same)
+            .then(|| Ask::Single(target.alias.clone())),
+        Some(group) => {
+            let mut members = listing.targets().iter().filter(|t| t.group.as_ref() == Some(group));
+            let first = members.next()?;
+            let bound = std::iter::once(first).chain(members).all(|member| {
+                checked.instances.get(&member.alias)
+                    .is_some_and(|pair| pair.same && pair.effective != Binding::Unbound)
+            });
+            (offers.group && bound && first.alias == target.alias).then(|| Ask::Group(group.clone()))
+        }
+    }
+}
+
+/// A row's button or a review's choice: `app:<alias>` asks a review, `usb:<place>` or `unbind` picks,
+/// `cancel` drops the review.
+fn act(ui: &Ui, key: &str) {
+    let mut model = ui.model.borrow_mut();
+    let Some(panel) = &mut model.phones else { return };
+    if panel.pending.is_some() || panel.writing() {
+        return;
+    }
+    if let Some(alias) = key.strip_prefix("app:") {
+        let ask = if panel.sticky() {
+            None
+        } else {
+            panel.report.as_ref().and_then(Report::listing).and_then(|listing| {
+                listing.targets().iter().find(|t| t.alias == alias).and_then(|target| offer(listing, target))
+            })
+        };
+        drop(model);
+        if let Some(ask) = ask {
+            refresh(ui, Read::Usb(ask));
+        }
+        return;
+    }
+    let choice = match key {
+        "cancel" => None,
+        "unbind" => Some(Choice::Unbind),
+        other => match other.strip_prefix("usb:").and_then(|at| at.parse::<usize>().ok()) {
+            Some(at) => Some(Choice::Phone(at)),
+            None => return,
+        },
+    };
+    match choice {
+        None => {
+            panel.choice = None;
+            if let Some(Report { snapshot: Snapshot::Usb(listing), .. }) = &mut panel.report {
+                listing.take_review();
+            }
+        }
+        Some(choice) if panel.review().is_some_and(|review| review.offers(choice)) => {
+            panel.choice = Some(choice);
+        }
+        Some(_) => {}
+    }
+    drop(model);
+    paint(ui);
+}
+
+/// The change one hold sends, in both languages, the phone by its place in the read.
+fn describe(review: &Review, choice: Choice, listing: &Listing) -> Said {
+    let words = |labels: &Labels| {
+        let phone = |at: usize| {
+            let name = listing.rows().get(at).map(phone_name).unwrap_or_default();
+            fill(labels.phones_usb_phone, &[&(at + 1).to_string(), &name])
+        };
+        match (review.subject(), choice) {
+            (Subject::Single { alias, .. }, Choice::Phone(at)) => fill(labels.phones_what_bind, &[alias, &phone(at)]),
+            (Subject::Single { alias, .. }, Choice::Unbind) => fill(labels.phones_what_unbind, &[alias]),
+            (Subject::Group { group, members }, Choice::Phone(at)) => {
+                fill(labels.phones_what_group, &[group, &members.len().to_string(), &phone(at)])
+            }
+            (Subject::Group { group, .. }, Choice::Unbind) => fill(labels.phones_what_unbind, &[group]),
+        }
+    };
+    Said::new(words(&ZH), words(&EN))
+}
+
+/// The hold: every gate the page can see, then the review taken out and sent once off the window's
+/// thread, where `phone_devices::change` checks the rest again before the Lab runs.
+fn confirm(ui: &Ui) {
+    let now = read_time();
+    let mut model = ui.model.borrow_mut();
+    let source = model.phone_source();
+    let epoch = model.online_epoch().map(str::to_owned);
+    let Some(panel) = &mut model.phones else { return };
+    let choice = panel.choice.take();
+    let blocked = panel.pending.is_some() || panel.writing() || panel.expired || panel.sticky()
+        || panel.invalidate_if_stale(source.as_ref(), now);
+    let Some(seen) = panel.report.as_mut().filter(|_| !blocked) else {
+        drop(model);
+        paint(ui);
+        return;
+    };
+    let timely = seen.timely(now);
+    let read = Arc::clone(&seen.request);
+    let completed = seen.completed;
+    let Snapshot::Usb(listing) = &mut seen.snapshot else { return };
+    let offered = choice.filter(|choice| {
+        timely && listing.review().is_some_and(|review| {
+            epoch.as_deref() == Some(review.epoch()) && review.offers(*choice)
+        })
+    });
+    let (Some(choice), Some(review)) = (offered, offered.and_then(|_| listing.take_review())) else {
+        drop(model);
+        paint(ui);
+        return;
+    };
+    let what = describe(&review, choice, listing);
+    let open = Arc::new(AtomicBool::new(true));
+    panel.report = None;
+    panel.write = Some(Write::Pending { read: Arc::clone(&read), open: Arc::clone(&open), what: what.clone() });
+    drop(model);
+    paint(ui);
+    let Ok(launcher) = &ui.launcher else {
+        let written = Written::NotSent(Said::new(ZH.runners_no_settings, EN.runners_no_settings));
+        settle_write(ui, &open, written.shown(&what));
+        return;
+    };
+    let state = launcher.state_root.clone();
+    let place = (launcher.checked_root.clone(), launcher.tool_paths());
+    let (mine, described) = (Arc::clone(&open), what.clone());
+    let spawned = spawn_worker(WRITE_THREAD, move || {
+        let root = place.0.clone();
+        let page = Arc::clone(&open);
+        let written = catch_unwind(AssertUnwindSafe(|| {
+            let (Some(root), Ok(paths)) = place else {
+                return Written::NotSent(Said::new(ZH.phones_no_lab, EN.phones_no_lab));
+            };
+            if !crate::install::same_place(&root, &paths.root) || crate::install::check_start_root(&root, &state).is_err() {
+                return Written::NotSent(Said::new(ZH.phones_wrong_root, EN.phones_wrong_root));
+            }
+            let confirmed = || read.active.load(Ordering::Acquire) && completed.fresh(read_time(), limit());
+            let still_open = || page.load(Ordering::Acquire);
+            let mut log = |line: String| report::log(WRITE_THREAD, &line);
+            phone_devices::change(&root, &state, &read.source, review, choice, &confirmed, &still_open, &mut log)
+        }))
+        .unwrap_or_else(|_| phone_devices::interrupted(root.as_deref()));
+        let shown = written.shown(&what);
+        report::post(WRITE_THREAD, move || {
+            if let Some(ui) = current() {
+                settle_write(&ui, &open, shown);
+            }
+        });
+    });
+    if let Err(error) = spawned {
+        let why = Said::new(fill(ZH.thread_failed, &[&error.to_string()]), fill(EN.thread_failed, &[&error.to_string()]));
+        settle_write(ui, &mine, Written::NotSent(why).shown(&described));
+    }
+}
+
+fn settle_write(ui: &Ui, open: &Arc<AtomicBool>, shown: Shown) {
+    report::log(WRITE_THREAD, &format!("phone binding ended: {}", shown.said));
+    let mut model = ui.model.borrow_mut();
+    if let Some(panel) = &mut model.phones {
+        if matches!(&panel.write, Some(Write::Pending { open: own, .. }) if Arc::ptr_eq(own, open)) {
+            panel.write = Some(Write::Done(shown));
+            panel.choice = None;
+        }
     }
     drop(model);
     paint(ui);
@@ -334,6 +591,7 @@ fn application(
         note: format!("{} · {}", target.backend.in_lang(lang), target.health.in_lang(lang)).into(),
         why: details.into(),
         warning: live.is_none() || comparison.is_some_and(|(pair, _)| !pair.same),
+        ..PhoneInfo::default()
     }
 }
 
@@ -360,6 +618,7 @@ fn usb_row(phone: &Phone, index: usize, comparison: Option<(&Usb, bool)>, labels
         note: state.into(),
         why: details.into(),
         warning: comparison.is_some_and(|(row, _)| !row.same),
+        ..PhoneInfo::default()
     }
 }
 
@@ -382,6 +641,58 @@ pub fn paint(ui: &Ui) {
     }
 }
 
+/// The open review's card: its subject, where the phone is now and the time left, unbinding when
+/// offered, and the held confirm with what it does or why it is off.
+#[allow(clippy::too_many_arguments)]
+fn review_card(
+    review: &Review,
+    choice: Option<Choice>,
+    listing: &Listing,
+    report: &Report,
+    now: ReadTime,
+    labels: &Labels,
+    lang: Lang,
+    data: &mut PhonesData,
+) {
+    let timely = report.timely(now);
+    data.review = true;
+    data.review_title = match review.subject() {
+        Subject::Single { alias, .. } => fill(labels.phones_review_single, &[alias]),
+        Subject::Group { group, members } => {
+            let names: Vec<&str> = members.iter().map(|(alias, _)| alias.as_str()).collect();
+            fill(labels.phones_review_group, &[group, &names.join(labels.goals_list_separator)])
+        }
+    }
+    .into();
+    let mut note = fill(labels.phones_review_current, &[&binding(review.current(), labels)]);
+    note.push('\n');
+    let choices = review.choices();
+    if choices.is_empty() {
+        note.push_str(labels.phones_review_none);
+    } else {
+        let left = report.completed.elapsed(now, limit())
+            .map_or(0, |age| limit().saturating_sub(age).as_millis().div_ceil(1000));
+        note.push_str(&fill(labels.phones_review_window, &[&limit().as_secs().to_string(), &left.to_string()]));
+    }
+    data.review_note = note.into();
+    let unbinding = review.offers(Choice::Unbind);
+    if unbinding {
+        data.unbind = if choice == Some(Choice::Unbind) { labels.phones_unbind_picked } else { labels.phones_unbind }.into();
+    }
+    data.cancel = labels.phones_cancel.into();
+    data.confirm = labels.phones_confirm.into();
+    match choice {
+        Some(choice) if timely && review.offers(choice) => {
+            data.confirm_enabled = true;
+            data.confirm_after = fill(labels.phones_confirm_after, &[describe(review, choice, listing).in_lang(lang)]).into();
+        }
+        _ if !timely => data.confirm_off = labels.phones_review_stale.into(),
+        _ if choices.is_empty() => {}
+        _ if unbinding => data.confirm_off = labels.phones_confirm_pick_unbind.into(),
+        _ => data.confirm_off = labels.phones_confirm_pick.into(),
+    }
+}
+
 fn view(
     model: &Model,
     panel: &Panel,
@@ -394,26 +705,39 @@ fn view(
         Language::Zh => Lang::Zh,
         Language::En => Lang::En,
     };
+    let now = read_time();
     data.open = true;
     data.back = labels.phones_back.into();
     data.refresh = labels.phones_status_refresh.into();
     data.scan = labels.phones_scan.into();
     data.read_only = labels.phones_read_only.into();
-    data.busy = panel.pending.is_some();
+    data.busy = panel.pending.is_some() || panel.writing();
+    data.write_busy = panel.writing();
+    match &panel.write {
+        Some(Write::Pending { what, .. }) => data.write_status = fill(labels.phones_writing, &[what.in_lang(lang)]).into(),
+        Some(Write::Done(shown)) => {
+            data.write_status = shown.said.in_lang(lang).into();
+            data.write_failed = shown.failed;
+        }
+        None => {}
+    }
     if let Some(why) = &panel.error {
         data.status = why.in_lang(lang).into();
         data.failed = true;
     } else if model.online_epoch().is_none() {
         data.status = labels.phones_offline.into();
         data.failed = true;
-    } else if panel.expired || panel.invalidate_if_stale(model.phone_source().as_ref(), read_time()) {
+    } else if panel.expired || panel.invalidate_if_stale(model.phone_source().as_ref(), now) {
         data.status = labels.phones_expired.into();
         data.failed = true;
     } else if let Some(request) = &panel.pending {
-        data.status = match request.read {
+        data.status = match &request.read {
             Read::Configured => labels.phones_reading.into(),
-            Read::Usb => labels.phones_scanning.into(),
+            Read::Usb(Ask::Plain) => labels.phones_scanning.into(),
+            Read::Usb(_) => labels.phones_ticketing.into(),
         };
+    } else if panel.report.is_none() && matches!(panel.write, Some(Write::Done(_))) {
+        data.status = labels.phones_after_write.into();
     }
     if data.failed || data.busy {
         return;
@@ -439,6 +763,13 @@ fn view(
         data.different = !result.same;
         result
     });
+    // A change is offered only beside a comparison of this owner, and never after an end only the
+    // Lab settles.
+    let offering = listing.filter(|list| comparison.is_some() && !panel.sticky() && list.offers() != Default::default());
+    if offering.is_some() {
+        data.read_only = labels.phones_write_note.into();
+    }
+    let review = listing.and_then(Listing::review).filter(|review| model.online_epoch() == Some(review.epoch()));
     let global = model.pauses_seen().iter().any(|pause| pause.alias.is_none());
     let mut groups = BTreeSet::new();
     let mut members = Vec::new();
@@ -451,7 +782,17 @@ fn view(
         let pair = comparison.and_then(|checked| {
             checked.instances.get(&target.alias).map(|pair| (pair, checked.file_present))
         });
-        apps.push(application(model, target, pair, global, labels, lang));
+        let mut info = application(model, target, pair, global, labels, lang);
+        if let Some(ask) = offering.and_then(|list| offer(list, target)) {
+            info.key = format!("app:{}", target.alias).into();
+            info.action = match ask {
+                Ask::Group(_) => labels.phones_change_group,
+                _ => labels.phones_change,
+            }
+            .into();
+            info.action_enabled = true;
+        }
+        apps.push(info);
     }
     if targets.is_empty() {
         members.push(labels.phones_empty.to_owned());
@@ -460,6 +801,7 @@ fn view(
     if let Some(list) = listing {
         data.notes = list.warnings().iter().map(|why| why.in_lang(lang)).collect::<Vec<_>>().join("\n").into();
     }
+    let timely = report.timely(now);
     match listing.map(Listing::rows) {
         Some(rows) if rows.is_empty() => data.usb_hint = labels.phones_no_usb.into(),
         Some(rows) => {
@@ -468,10 +810,21 @@ fn view(
                 let row = comparison.and_then(|checked| {
                     checked.usb.get(index).map(|row| (row, checked.file_present))
                 });
-                usb_row(phone, index, row, labels)
+                let mut info = usb_row(phone, index, row, labels);
+                if review.is_some_and(|review| review.offers(Choice::Phone(index))) {
+                    let picked = panel.choice == Some(Choice::Phone(index));
+                    info.key = format!("usb:{index}").into();
+                    info.action = if picked { labels.phones_picked } else { labels.phones_pick }.into();
+                    info.action_enabled = timely;
+                    info.picked = picked;
+                }
+                info
             }));
         }
         None if !data.busy && !data.failed => data.usb_hint = labels.phones_scan_hint.into(),
         None => {}
+    }
+    if let (Some(review), Some(list)) = (review, listing) {
+        review_card(review, panel.choice, list, report, now, labels, lang, data);
     }
 }

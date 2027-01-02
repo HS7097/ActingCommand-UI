@@ -87,6 +87,20 @@ pub fn lock_at_rest(root: &Path, pause: Duration) -> InstallState {
     install_state(root)
 }
 
+/// The id of the unfinished operation `<root>\install\current.json` names
+/// (`{operation_id, kind, started_at_unix_ms}`, Runtime 70ec0553 `contracts/install-cli.md:34`),
+/// for a person to settle it by: `None` when there is no marker or it names no plain id.
+pub fn unfinished_operation(root: &Path) -> Option<String> {
+    operation_id_of(&std::fs::read(root.join("install").join("current.json")).ok()?)
+}
+
+fn operation_id_of(bytes: &[u8]) -> Option<String> {
+    let marker: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    marker.get("operation_id")?.as_str().filter(|id| {
+        !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    }).map(str::to_owned)
+}
+
 /// The writer lock as tried.
 enum Lock {
     /// Not held, or there is no lock file.
@@ -153,6 +167,15 @@ mod tests {
     impl Drop for Root {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.0).expect("the root removed");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_operation_id_of_the_marker_is_named() {
+        let marker = br#"{"operation_id": "cfg-1700000000000-a1", "kind": "config_replace", "started_at_unix_ms": 1}"#;
+        assert_eq!(operation_id_of(marker).as_deref(), Some("cfg-1700000000000-a1"));
+        for bytes in [&br#"{"kind": "config_replace"}"#[..], br#"{"operation_id": "a b"}"#, br#"{"operation_id": 7}"#, b"{", b""] {
+            assert_eq!(operation_id_of(bytes), None);
         }
     }
 
