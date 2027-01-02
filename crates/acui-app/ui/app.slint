@@ -922,10 +922,13 @@ export struct RunnersHereData {
 }
 
 // A shared device rests on one application, independently of that application's standby package.
+// Workflow #526 standby read: `live`, read-only, the member the Runtime tells the device to rest on
+// now, by the newest status, with a grey note while its idle check was busy.
 export struct RestMemberData {
     shown: bool,
     title: string,
     current: string,
+    live: string,
     blocked: string,
     review: string,
     confirm: string,
@@ -945,6 +948,9 @@ export struct RestMemberData {
 // action. Its two buttons, one press each: whether they show, their words, whether each can be
 // pressed, beside each what it does, under it why it is off. While a change runs, since when; what
 // the last one came to, red when it failed, amber when nothing changed, with the Lab's own words.
+// Workflow #526 standby read: `live`, read-only, how the Runtime holds the application's standby now
+// by the newest status (whether it rests and on what, the package set aside and until when, the next
+// work, the member its device rests on); `live-note`, in grey, that this status's idle check was busy.
 export struct StandbyData {
     shown: bool,
     title: string,
@@ -957,6 +963,8 @@ export struct StandbyData {
     current-warning: string,
     rests: string,
     rests-warning: bool,
+    live: string,
+    live-note: string,
     empty: string,
     empty-failed: bool,
     all-shown: bool,
@@ -5744,6 +5752,9 @@ component RestMemberSection {
         if root.data.current != "": Notice {
             text: root.data.current;
         }
+        if root.data.live != "": Notice {
+            text: root.data.live;
+        }
         if root.data.blocked != "": Notice {
             text: root.data.blocked;
             warning: true;
@@ -5830,6 +5841,13 @@ component StandbySection {
         if root.data.rests != "": Notice {
             text: root.data.rests;
             warning: root.data.rests-warning;
+        }
+        if root.data.live != "": Notice {
+            text: root.data.live;
+        }
+        if root.data.live-note != "": Notice {
+            text: root.data.live-note;
+            font-size: Scale.grey-font;
         }
         if root.data.empty != "": Notice {
             text: root.data.empty;

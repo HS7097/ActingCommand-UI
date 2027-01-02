@@ -225,6 +225,11 @@ pub fn paint(ui: &Ui, rules: Option<&RulesView>) {
             Ok(Some(group)) => {
                 data.shown = true;
                 rows = choices(labels, &group, held, review.as_ref(), &mut data);
+                // Workflow #526 standby read: read-only, the member the Runtime tells the device to
+                // rest on now, by the newest status of its members' rows.
+                let members: Vec<(&str, &str)> =
+                    group.members.iter().map(|member| (member.id.as_str(), member.alias.as_str())).collect();
+                data.live = crate::workbench::standby::device_rest(&ui.model.borrow(), &members, labels).into();
             }
             Ok(None) => {}
             Err(problem) => {

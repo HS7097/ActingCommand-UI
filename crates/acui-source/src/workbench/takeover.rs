@@ -16,6 +16,40 @@ use crate::{pause_stage, PauseStage, RuntimeFacts};
 
 const EXPIRY_REVISION: u64 = 49;
 
+/// What the Status lane asks beyond the pending move, by the verified build of the connected
+/// Runtime: the pause deadlines (`runtime-client` 49) and the standbys (53,
+/// [`super::standby_state::STANDBY_REVISION`]). A Runtime that declares neither is asked neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Asks {
+    pub(super) expiry: bool,
+    pub(super) standby: bool,
+}
+
+impl Asks {
+    /// What the build `build` of the Runtime of `owner_epoch` is asked: nothing of another's.
+    fn of(build: &ConnectedBuild, owner_epoch: &str) -> Self {
+        let ours = build.epoch() == owner_epoch;
+        Self {
+            expiry: ours && build.includes_client(EXPIRY_REVISION),
+            standby: ours && build.includes_client(super::standby_state::STANDBY_REVISION),
+        }
+    }
+
+    pub(super) const fn any(self) -> bool {
+        self.expiry || self.standby
+    }
+
+    /// The members asked, for the log.
+    pub(super) const fn named(self) -> &'static str {
+        match (self.expiry, self.standby) {
+            (true, true) => "pause deadlines and standby",
+            (true, false) => "pause deadlines",
+            (false, true) => "standby",
+            (false, false) => "nothing more",
+        }
+    }
+}
+
 /// A same-owner handshake can wrap a lost receipt header as unsupported.
 /// Retain the original code, not the values or the transport's message.
 pub(super) fn failure_codes(top: &str, outcome: &Outcome) -> String {
@@ -44,19 +78,18 @@ impl ExpiryRead {
         client: &RuntimeClient,
         rooted: bool,
         warn: &mut dyn FnMut(&str),
-    ) -> bool {
+    ) -> Asks {
         let owner = RuntimeFacts::of(client.runtime_info());
         if !rooted
             || crate::CONNECTION_GUARD.get().is_none()
             || self.unsupported.as_ref() == Some(&owner)
         {
-            return false;
+            return Asks::default();
         }
         self.unsupported = None;
         match ConnectedBuild::verify(client, self.build.as_ref()) {
             Ok(build) => {
-                let ask =
-                    build.epoch() == owner.owner_epoch && build.includes_client(EXPIRY_REVISION);
+                let ask = Asks::of(&build, &owner.owner_epoch);
                 self.build = Some(build);
                 self.warning = None;
                 ask
@@ -64,10 +97,10 @@ impl ExpiryRead {
             Err(why) => {
                 self.build = None;
                 if self.warning.as_ref() != Some(&why) {
-                    warn(&format!("Status without pause deadlines: {why}"));
+                    warn(&format!("Status without pause deadlines or standby: {why}"));
                     self.warning = Some(why);
                 }
-                false
+                Asks::default()
             }
         }
     }
@@ -228,6 +261,24 @@ mod tests {
             failure_codes(plain.code().as_str(), plain),
             "runtime_receipt_header_failed"
         );
+    }
+
+    #[test]
+    fn only_a_build_of_this_owner_that_declares_a_revision_is_asked_it() {
+        let mut build = ConnectedBuild::sample("owner", 83);
+        for (max, expiry, standby) in [
+            (48, false, false),
+            (49, true, false),
+            (52, true, false),
+            (53, true, true),
+            (55, true, true),
+        ] {
+            build.client = max;
+            assert_eq!(Asks::of(&build, "owner"), Asks { expiry, standby }, "{max}");
+        }
+        assert_eq!(Asks::of(&build, "another"), Asks::default());
+        assert!(!Asks::default().any());
+        assert_eq!(Asks { expiry: false, standby: true }.named(), "standby");
     }
 
     #[test]

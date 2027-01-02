@@ -26,6 +26,14 @@
 //! section reads again; settings at another version than the one read change nothing, and are read
 //! again and said so; a package the Runtime refuses is said by the rule it breaks. A change answered
 //! counts as a write for the console's own reads (`super::wrote`), so its settings show it.
+//!
+//! **What the Runtime holds now** (Workflow #526 standby read, Runtime 0.12.205): under the
+//! configured package, read-only, the newest `Status` of the same Runtime says whether the
+//! application rests and on what, the standby package set aside and until when, the next work and
+//! the member its device rests on (`live_lines`). It is asked only of a Runtime whose own build
+//! manifest declares `runtime-client` 53. A status whose idle check was busy keeps the lines shown,
+//! with a grey note that says so; it is never shown as not resting. The phones page and the shared
+//! device's section say the same of their rows (`device_rest`).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -38,9 +46,11 @@ use acui_source::standby::{
     change_standby, read_standby, Application, Change, ChangeAnswer, ChangedKey, Context, KeyChange, Lang,
     Listed, NotAnswered, NotRun, Package, RowRun, Said, Unfit, RESTS_AT_HOME,
 };
-use acui_source::workbench::{SettingName, ShownValue};
+use acui_source::workbench::standby_state::{self, Beside, Say, StandbyAnswer};
+use acui_source::workbench::{InstanceLive, SettingName, ShownValue};
 use slint::SharedString;
 
+use super::model::Model;
 use super::paint::{now_ms, sync};
 use super::read::panic_message;
 use super::settings::value_words;
@@ -537,7 +547,18 @@ pub fn paint(ui: &Ui) {
     let labels = ui.labels();
     let (data, choices) = {
         let model = ui.model.borrow();
-        view(model.standby_panel(), labels)
+        let panel = model.standby_panel();
+        let (mut data, choices) = view(panel, labels);
+        // Workflow #526 standby read: beside it, read-only, how the Runtime holds the application's
+        // standby now, by the status of the same Runtime.
+        if let Some(target) = panel.target.as_deref().filter(|target| model.online_epoch() == Some(target.epoch.as_str())) {
+            let application = listed(panel).map(|read| &read.application);
+            let package = |id: &str| package_words(application, id, labels);
+            let (shown, note) = live_lines(&model, &target.instance_id, &target.alias, labels, &package, true);
+            data.live = shown.join("\n").into();
+            data.live_note = note.into();
+        }
+        (data, choices)
     };
     sync(window.get_standby_choices(), choices, |rows| window.set_standby_choices(rows));
     if window.get_standby() != data {
@@ -550,6 +571,78 @@ fn lang_of(labels: &Labels) -> Lang {
         Language::Zh => Lang::Zh,
         Language::En => Lang::En,
     }
+}
+
+/// Workflow #526 standby read (Runtime 0.12.205, `runtime-client` 53): how the newest `Status`
+/// says the application `id` (`alias`) rests: its lines (`standby_state::lines`, with the member its
+/// device rests on when `with_device`), and, while the idle check was busy, the neutral note that says
+/// so, the lines then being the last ones read. Nothing while that status did not ask, is not fresh
+/// or does not list the application. `package` names a standby package.
+pub(super) fn live_lines(
+    model: &Model,
+    id: &str,
+    alias: &str,
+    labels: &Labels,
+    package: &dyn Fn(&str) -> String,
+    with_device: bool,
+) -> (Vec<String>, String) {
+    let (Some(answer), Some(row)) = (model.standby_answer(), model.phone_instance(alias, id)) else {
+        return (Vec::new(), String::new());
+    };
+    let lang = lang_of(labels);
+    let minute = acui_rows::format_minute;
+    let say = Say { time: &minute, package };
+    let mut shown = Vec::new();
+    if let Some(standby) = &row.standby {
+        let beside = Beside::of(row, model.all_paused());
+        shown.extend(standby_state::lines(standby, beside, &say).iter().map(|said| said.in_lang(lang).to_owned()));
+        if with_device {
+            shown.extend(standby.device.iter().map(|device| standby_state::device_line(device, &say).in_lang(lang).to_owned()));
+        }
+    }
+    let note = match answer {
+        StandbyAnswer::Busy => standby_state::busy_note(row.standby.is_some()).in_lang(lang).to_owned(),
+        StandbyAnswer::Read | StandbyAnswer::NotAsked => String::new(),
+    };
+    (shown, note)
+}
+
+/// Workflow #526 standby read: the member a shared device rests on, as the newest `Status` says it
+/// on the rows of `members` (each id and alias), that it is told none, and while the idle check was
+/// busy the note that says so. Empty while that status did not ask, is not fresh or lists none of them.
+pub(super) fn device_rest(model: &Model, members: &[(&str, &str)], labels: &Labels) -> String {
+    let Some(answer) = model.standby_answer() else {
+        return String::new();
+    };
+    let rows: Vec<&InstanceLive> = members.iter().filter_map(|(id, alias)| model.phone_instance(alias, id)).collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let lang = lang_of(labels);
+    let minute = acui_rows::format_minute;
+    let by_id = |id: &str| id.to_owned();
+    let say = Say { time: &minute, package: &by_id };
+    let told = rows.iter().find_map(|row| row.standby.as_ref()?.device.as_ref());
+    let mut text = match told {
+        Some(device) => standby_state::device_line(device, &say).in_lang(lang).to_owned(),
+        None if rows.iter().any(|row| row.standby.is_some()) => standby_state::no_device_line().in_lang(lang).to_owned(),
+        None => String::new(),
+    };
+    if answer == StandbyAnswer::Busy {
+        let note = standby_state::busy_note(!text.is_empty());
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(note.in_lang(lang));
+    }
+    text
+}
+
+/// A standby package by its title where the read lists it (those it may not name too), else its id.
+fn package_words(application: Option<&Application>, id: &str, labels: &Labels) -> String {
+    application
+        .and_then(|application| application.package(id).or_else(|| application.unfit_package(id).map(|unfit| &unfit.package)))
+        .map_or_else(|| id.to_owned(), |package| named(package, labels))
 }
 
 /// An idle action in words, as the settings page says it.
@@ -660,9 +753,7 @@ fn change_value(key: &ChangedKey, value: Option<&str>, application: Option<&Appl
         return labels.standby_no_value.to_owned();
     };
     match key {
-        ChangedKey::Package => application
-            .and_then(|application| application.package(value).or_else(|| application.unfit_package(value).map(|unfit| &unfit.package)))
-            .map_or_else(|| value.to_owned(), |package| named(package, labels)),
+        ChangedKey::Package => package_words(application, value, labels),
         ChangedKey::Action => action_words(labels, value),
         ChangedKey::Other(_) => value.to_owned(),
     }

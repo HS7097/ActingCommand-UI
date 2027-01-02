@@ -48,7 +48,9 @@
 
 ## 接口匹配
 
-[构建依赖](Cargo.toml) 固定在 [Runtime 3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022)。本次构建的[接口范围](component-interfaces.json)即下表的已发布 UI .96。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+[构建依赖](Cargo.toml) 固定在 [Runtime 7cc0893a](https://github.com/HS7097/ActingCommand-Runtime/commit/7cc0893a59fe4741b38d8294e8c87e42e6240565)。本次构建的范围见[接口范围](component-interfaces.json)，下表是已发布的 UI .96。[单根安装的四项接口检查](crates/acui-wizard/src/manifest.rs)只核修订范围。具体操作还取决于安装中的 Runtime 和 Lab。
+
+实连 Runtime 自己的构建清单声明[客户端接口 53](https://github.com/HS7097/ActingCommand-Runtime/blob/7cc0893a59fe4741b38d8294e8c87e42e6240565/contracts/runtime-config.md#L2604-L2653) 时，应用「自动规则」里的待机包一节、共享设备一节和「真机设备」页会只读显示待机状态：歇没歇着、歇在哪里、被搁置的待机包到什么时候、下一件活，以及设备空闲时停在哪个应用。这是 Runtime 内存里的记录，不去看设备。空闲检查正忙时保留上次读到的并注明。这里不改任何设置。
 
 在「真机设备」页点击「读取 USB 设备」，可在[客户端接口 50 与配套 Lab](https://github.com/HS7097/ActingCommand-Runtime/blob/3376f11006e43ea1fc7dcd927a51bee6b5afc022/contracts/device-binding.md#L507-L535) 上对照这次读取的生效登记、绑定文件和 USB 列表。仅刷新应用状态不列举设备。USB 未列出不表示未绑定；核对不会更改绑定。
 

@@ -48,7 +48,9 @@
 
 ## Interface compatibility
 
-[Build dependencies](Cargo.toml) pin [Runtime 3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .96, which is this build. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+[Build dependencies](Cargo.toml) pin [Runtime 7cc0893a](https://github.com/HS7097/ActingCommand-Runtime/commit/7cc0893a59fe4741b38d8294e8c87e42e6240565). See the [source interface ranges](component-interfaces.json) for this build. The release comparison below describes UI .96. The [four single-root checks](crates/acui-wizard/src/manifest.rs) concern revision ranges. Individual operations also depend on the installed Runtime and Lab.
+
+When the connected Runtime's own build manifest declares [client revision 53](https://github.com/HS7097/ActingCommand-Runtime/blob/7cc0893a59fe4741b38d8294e8c87e42e6240565/contracts/runtime-config.md#L2604-L2653), an application's standby section in Auto Rules, the shared device section and the phone devices page show the standby state read-only: whether the application rests and where, a standby package set aside and until when, the next work and the app its device rests on. This is what the Runtime holds in memory; the device is not checked. While the idle check is busy, the last reading stays with a note. Nothing here changes a setting.
 
 On the phone devices page, **Read USB Devices** can compare active registrations and the binding file with one USB listing on [client revision 50 and a compatible Lab](https://github.com/HS7097/ActingCommand-Runtime/blob/3376f11006e43ea1fc7dcd927a51bee6b5afc022/contracts/device-binding.md#L507-L535). Refreshing application status does not scan USB. An unlisted phone may still be bound. This comparison does not change any binding.
 
