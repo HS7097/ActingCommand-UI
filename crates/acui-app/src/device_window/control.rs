@@ -7,7 +7,8 @@
 //! No button asks for a capture (the owner's word of 01-02): the window asks once after `held`,
 //! once after each input's terminal and a settle, and, while a person is at it, as the capture on
 //! screen nears its end. One refresh is in flight at most, and while it is the old picture stays,
-//! marked as not yet usable.
+//! marked as not yet usable. A press not sent keeps a usable capture on screen; one before the last
+//! input's result shows changes nothing; one on a capture just put on screen says to look first.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,7 +16,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use acui_model::shown_frame::VideoPress;
-use acui_model::window_capture::{self, Capture, Moment, Outcome, Pace};
+use acui_model::window_capture::{self, Capture, DownOn, Moment, Outcome, Pace, Shows, Standing};
 use acui_model::window_gesture::{finish, Gesture as Motion, Position};
 use acui_source::live_view::{Capabilities, ControlError, ControlState, Gesture};
 use slint::{ComponentHandle, Image, RenderingState, Timer, TimerMode};
@@ -55,8 +56,8 @@ pub(super) enum Reply {
 struct Down {
     began: Instant,
     position: Position,
-    /// The capture on screen and usable then; none when none was.
-    on: Option<Capture>,
+    /// What the button went down on (`window_capture::down_on`).
+    on: DownOn,
 }
 
 /// What a button of the side card does.
@@ -73,6 +74,8 @@ enum Note {
     Released,
     /// A press not sent: its picture took no press any more, or another replaced it.
     Again,
+    /// A press not sent: the capture had only just come on screen at its down.
+    TooSoon,
     /// An instruction refused, the control kept.
     Failed(ControlError),
     /// A refresh refused, the control kept: moot once a capture shows.
@@ -92,8 +95,6 @@ enum Display {
     Probing,
     Idle,
     Refreshing,
-    /// An input reached its terminal: the refresh that shows its result follows a settle.
-    Settling,
     Pending(Capture),
     Presented(Capture),
 }
@@ -112,10 +113,21 @@ pub(super) struct Controls {
     display: Cell<Display>,
     revision: Cell<u64>,
     press: Cell<Option<((), Down)>>,
-    button: Cell<Option<(Tool, Option<Capture>)>>,
+    button: Cell<Option<(Tool, DownOn)>>,
     note: RefCell<Option<Note>>,
     /// When the last refresh ended, its capture arrived or it was refused (unix ms).
     last_end: Cell<Option<u64>>,
+    /// When the capture on screen was put there (unix ms), for the guard against a press on a
+    /// capture the person has not seen yet.
+    shown_at: Cell<u64>,
+    /// An input was sent, and no capture since it has been put on screen.
+    awaiting: Cell<bool>,
+    /// When the capture after the last input is due (unix ms). Only a refresh sent, or the end of
+    /// the control, clears it: no render event or hiding cancels it.
+    follow_at: Cell<Option<u64>>,
+    /// The Runtime refused a capture as unsupported: it could not prove that this device's
+    /// captures and touches pair, which no retry changes. Nothing more is asked; hand back.
+    unpaired: Cell<bool>,
     timer: Timer,
     settle: Timer,
     renew: Timer,
@@ -155,8 +167,9 @@ impl Controls {
             tx, supported: Cell::new(false), claim: Cell::new(None), busy: Cell::new(None),
             display: Cell::new(Display::Probing), revision: Cell::new(0),
             press: Cell::new(None), button: Cell::new(None), note: RefCell::new(None),
-            last_end: Cell::new(None), timer: Timer::default(), settle: Timer::default(),
-            renew: Timer::default(),
+            last_end: Cell::new(None), shown_at: Cell::new(0), awaiting: Cell::new(false),
+            follow_at: Cell::new(None), unpaired: Cell::new(false), timer: Timer::default(),
+            settle: Timer::default(), renew: Timer::default(),
         }
     }
 
@@ -184,6 +197,9 @@ impl Controls {
         self.busy.set(None);
         self.invalidate();
         self.cancel_presses();
+        self.awaiting.set(false);
+        self.follow_at.set(None);
+        self.unpaired.set(false);
         self.timer.stop();
         self.settle.stop();
         self.renew.stop();
@@ -250,6 +266,10 @@ fn install_display(panel: &Rc<Panel>) {
                         Display::Probing if panel.visible() => c.display.set(Display::Idle),
                         Display::Pending(capture) if panel.capabilities(capture).is_some() => {
                             c.display.set(Display::Presented(capture));
+                            c.shown_at.set(now_ms());
+                            // A capture since the last input is on screen: its result, or all
+                            // there is to see of it.
+                            c.awaiting.set(false);
                             panel.arm_renew();
                         }
                         _ => c.invalidate(),
@@ -282,8 +302,8 @@ pub(super) fn install(panel: &Rc<Panel>) {
     panel.window.on_tool_press(move |tool, event| {
         let Some(panel) = weak.upgrade() else { return };
         let action = panel.tool_action(tool);
-        // For Back, the capture usable as its button goes down; the one kept is the down's.
-        let on = panel.ready().map(|(capture, _)| capture);
+        // For Back, what its button goes down on; the one kept is the down's.
+        let on = panel.down_on();
         let Some((action, on)) = mouse(&panel.control.button, event, action, on) else { return };
         match action {
             Tool::Close => panel.dismiss(true),
@@ -306,8 +326,10 @@ pub(super) fn install(panel: &Rc<Panel>) {
         // control is sent from here once that request's members are fixed, with the frame_seq and
         // geometry_seq of `panel.video_at_press(position, Instant::now())`, the frame on screen.
         let target = panel.takes_presses().then_some(());
-        let on = panel.ready().map(|(capture, _)| capture)
-            .filter(|capture| position.pixel(capture.size).is_some());
+        let on = match panel.down_on() {
+            DownOn::Capture(capture) if position.pixel(capture.size).is_none() => DownOn::Nothing,
+            on => on,
+        };
         let origin = Down { began: Instant::now(), position, on };
         let Some(((), down)) = mouse(&panel.control.press, event, target, origin) else { return };
         panel.pressed(down, position);
@@ -371,19 +393,31 @@ impl Panel {
     }
 
     /// Whether a press on the picture reaches the window at all: control held, the renderer
-    /// proven, a capture on the image. Whether it is sent is decided as its button comes up.
+    /// proven, a capture on the image, a pairing not refused. Whether it is sent is decided as its
+    /// button comes up.
     fn takes_presses(&self) -> bool {
         let c = &self.control;
         !self.closing.get() && self.visible() && c.supported.get() && c.held() && c.display.get().verified()
+            && !c.unpaired.get()
             && self.shown.borrow().as_ref().is_some_and(|frame| !frame.from_stream && frame.frame_id.is_some())
     }
 
-    /// An instruction is under way, a capture that arrived is being drawn, or a refresh is set to
-    /// follow an input: a new capture is coming without asking.
-    fn coming(&self) -> bool {
+    /// What a button going down now goes down on: the usable capture on screen, unless it was
+    /// put there too recently to have been seen.
+    fn down_on(&self) -> DownOn {
+        let shown = self.ready().map(|(capture, _)| (capture, self.control.shown_at.get()));
+        window_capture::down_on(shown, now_ms(), pace())
+    }
+
+    /// A refresh or an input is under way, or a capture that arrived is being drawn.
+    fn under_way(&self) -> bool {
         let c = &self.control;
-        c.busy.get().is_some()
-            || matches!(c.display.get(), Display::Refreshing | Display::Settling | Display::Pending(_))
+        c.busy.get().is_some() || matches!(c.display.get(), Display::Refreshing | Display::Pending(_))
+    }
+
+    /// A new capture is coming without asking: one under way, or the one after an input owed.
+    fn coming(&self) -> bool {
+        self.under_way() || self.control.follow_at.get().is_some()
     }
 
     /// The pointer is over this window and the window is in front, read now.
@@ -428,16 +462,13 @@ impl Panel {
         }
     }
 
-    /// While a person is at the window, renew the capture on screen as it stops taking presses,
-    /// or ask for one when none shows: nothing under way, and never within the gap after the
-    /// last refresh (`acui_model::window_capture`).
+    /// The capture owed after an input once it is due, whoever is at the window; otherwise, while
+    /// a person is at the window, renew the capture on screen as it stops taking presses, or ask
+    /// for one when none shows: nothing under way, never within the gap after the last refresh,
+    /// and nothing for a pairing the Runtime could not prove (`acui_model::window_capture`).
     fn renew_if_due(&self) {
         let c = &self.control;
         if self.closing.get() || !c.supported.get() || !c.held() || !c.display.get().verified() || !self.visible() {
-            return;
-        }
-        // A pairing the Runtime could not prove does not prove itself: a press still asks.
-        if matches!(&*c.note.borrow(), Some(Note::Picture(e)) if e.code == "live_view_control_unsupported") {
             return;
         }
         let shown = match c.display.get() {
@@ -447,7 +478,9 @@ impl Panel {
         let moment = Moment {
             now_ms: now_ms(),
             attended: self.attended(),
-            coming: self.coming(),
+            under_way: self.under_way(),
+            follow_at_ms: c.follow_at.get(),
+            unpaired: c.unpaired.get(),
             shown,
             last_end_ms: c.last_end.get(),
         };
@@ -473,15 +506,38 @@ impl Panel {
         });
     }
 
+    /// A press whose button went down on `on` has come up: the capture to send it on and the
+    /// grant's gestures, or none, the press settled otherwise (`window_capture::press_outcome`).
+    fn settle_press(&self, on: DownOn) -> Option<(Capture, Capabilities)> {
+        let c = &self.control;
+        let shown = self.ready();
+        let standing = Standing {
+            shown: shown.map(|(capture, _)| capture),
+            awaiting_result: c.awaiting.get(),
+            coming: self.coming(),
+        };
+        match window_capture::press_outcome(on, standing, now_ms(), pace()) {
+            Outcome::Send(capture) => return shown.filter(|(current, _)| *current == capture),
+            // What the window says of the last input stands: 操作已记录 stays, no retry asked.
+            Outcome::Wait => {}
+            Outcome::TooSoon => {
+                c.note.replace(Some(Note::TooSoon));
+            }
+            Outcome::Again { fetch } => {
+                c.note.replace(Some(Note::Again));
+                if fetch {
+                    self.submit(Command::Refresh);
+                }
+            }
+        }
+        self.repaint();
+        None
+    }
+
     /// A press on the picture has come up at `up`: sent on the capture it went down on, or not at
     /// all.
     fn pressed(&self, down: Down, up: Position) {
-        let shown = self.ready();
-        let outcome = window_capture::press_outcome(down.on, shown.map(|(capture, _)| capture), now_ms(), pace());
-        let (Outcome::Send(capture), Some((_, caps))) = (outcome, shown) else {
-            self.again();
-            return;
-        };
+        let Some((capture, caps)) = self.settle_press(down.on) else { return };
         let gesture = match finish(down.position, up, capture.size, down.began.elapsed()) {
             Some(Motion::Tap(p)) if caps.tap => Gesture::Tap { x: p.x, y: p.y },
             Some(Motion::LongTap(p, duration_ms)) if caps.long_tap =>
@@ -498,29 +554,15 @@ impl Panel {
         self.submit(Command::Input(capture, gesture));
     }
 
-    /// Back has come up, its button having gone down with `on` usable.
-    fn back(&self, on: Option<Capture>) {
-        let shown = self.ready();
-        let outcome = window_capture::press_outcome(on, shown.map(|(capture, _)| capture), now_ms(), pace());
-        match (outcome, shown) {
-            (Outcome::Send(capture), Some((_, caps))) if caps.back => {
-                self.submit(Command::Input(capture, Gesture::Back));
-            }
-            (Outcome::Send(_), Some(_)) => {
-                self.control.note.replace(Some(Note::Disabled));
-                self.repaint();
-            }
-            _ => self.again(),
+    /// Back has come up, its button having gone down on `on`.
+    fn back(&self, on: DownOn) {
+        let Some((capture, caps)) = self.settle_press(on) else { return };
+        if caps.back {
+            self.submit(Command::Input(capture, Gesture::Back));
+        } else {
+            self.control.note.replace(Some(Note::Disabled));
+            self.repaint();
         }
-    }
-
-    /// A press not sent: ask for a capture at once, when none is coming, and for the press again.
-    fn again(&self) {
-        self.control.note.replace(Some(Note::Again));
-        if !self.coming() {
-            self.submit(Command::Refresh);
-        }
-        self.repaint();
     }
 
     fn submit(&self, command: Command) {
@@ -543,12 +585,18 @@ impl Panel {
         // Invalidate before the worker can see the request, not after the receipt.
         c.invalidate();
         match command {
-            Command::Refresh => c.display.set(Display::Refreshing),
+            Command::Refresh => {
+                c.display.set(Display::Refreshing);
+                // This is the capture owed after an input, if one was.
+                c.follow_at.set(None);
+            }
             Command::Take | Command::Release => {
                 c.cancel_presses();
                 self.window.set_input_enabled(false);
             }
-            Command::Input(..) | Command::Close => {}
+            // Until a capture since it is on screen, a press not sent changes nothing.
+            Command::Input(..) => c.awaiting.set(true),
+            Command::Close => {}
         }
         c.busy.set(Some(command));
         // A capture asked for leaves what the last press came to on show.
@@ -563,25 +611,22 @@ impl Panel {
         self.repaint();
     }
 
-    /// An input reached its terminal: after the settle, the capture that shows its result.
-    fn follow_input(self: &Rc<Self>) {
+    /// An input reached its terminal: the capture that shows its result is owed `wait_ms` from now.
+    /// It is owed until a refresh is sent or the control ends: a render event, hiding or a
+    /// minimized window only puts it off until the window can ask (`renew_if_due`).
+    fn follow_input(self: &Rc<Self>, wait_ms: u64) {
         let c = &self.control;
         c.invalidate();
-        if !c.held() || !c.display.get().verified() {
+        if !c.held() {
             return;
         }
-        c.display.set(Display::Settling);
-        let revision = c.revision.get();
+        c.follow_at.set(Some(now_ms().saturating_add(wait_ms)));
         let weak = Rc::downgrade(self);
-        c.settle.start(TimerMode::SingleShot, Duration::from_millis(pace().after_input_ms), move || {
-            let Some(panel) = weak.upgrade() else { return };
-            let c = &panel.control;
-            if c.revision.get() != revision || c.display.get() != Display::Settling {
-                return;
+        c.settle.start(TimerMode::SingleShot, Duration::from_millis(wait_ms.saturating_add(1)), move || {
+            if let Some(panel) = weak.upgrade() {
+                panel.renew_if_due();
+                panel.repaint();
             }
-            c.display.set(Display::Idle);
-            panel.submit(Command::Refresh);
-            panel.repaint();
         });
     }
 
@@ -652,7 +697,7 @@ impl Panel {
             Reply::Committed => {
                 c.busy.set(None);
                 c.note.replace(Some(Note::Committed));
-                self.follow_input();
+                self.follow_input(pace().after_input_ms);
             }
             Reply::Released => {
                 c.end();
@@ -680,13 +725,24 @@ impl Panel {
                     self.window.set_frame(Image::default());
                     c.note.replace(Some(Note::Failed(error)));
                 } else if !lasts && held {
+                    // The Runtime ended the control: end it here at once, before the control
+                    // tick can ask for another capture, and say so until the window closes.
+                    c.end();
+                    self.state.replace(State::Lost);
+                    self.shown.take();
+                    self.window.set_frame(Image::default());
                     c.note.replace(Some(Note::Ended(Some(error))));
                 } else {
                     match order {
-                        // Used once: a stale picture, or a gesture out of it, asks for the next.
+                        // Used once: a stale picture, or a gesture out of it, asks for the next,
+                        // at once, since the Runtime did nothing with it.
                         Some(Command::Input(..)) if lasts => {
                             c.note.replace(Some(if error.code == STALE { Note::Again } else { Note::Failed(error) }));
-                            self.follow_input();
+                            self.follow_input(0);
+                        }
+                        Some(Command::Refresh) if lasts && window_capture::refusal_unpairs(&error.code) => {
+                            c.unpaired.set(true);
+                            c.note.replace(None);
                         }
                         Some(Command::Refresh) if lasts => {
                             c.note.replace(Some(Note::Picture(error)));
@@ -726,7 +782,11 @@ impl Panel {
         let (error, result) = match c.note.borrow().as_ref() {
             Some(Note::Committed) => (false, labels.device_committed.to_owned()),
             Some(Note::Released) => (false, labels.device_released.to_owned()),
-            Some(Note::Again) => (false, labels.device_again.to_owned()),
+            // The owner's words once the new picture is there; while it is still coming, that
+            // it is coming.
+            Some(Note::Again) if ready.is_some() => (false, labels.device_again.to_owned()),
+            Some(Note::Again) => (false, labels.device_again_coming.to_owned()),
+            Some(Note::TooSoon) => (false, labels.device_fresh_guard.to_owned()),
             Some(Note::Expired) => (true, labels.device_expired.to_owned()),
             Some(Note::Ended(why)) => (true, ended(labels, why.as_ref())),
             Some(Note::Disabled) => (true, labels.device_gesture_off.to_owned()),
@@ -772,27 +832,31 @@ impl Panel {
         window.set_input_enabled(self.takes_presses());
         window.set_frame_ready(captured);
         // The old picture stays while the next one comes, marked as not yet usable.
-        window.set_frame_usable(ready.is_some());
-        window.set_frame_note(if ready.is_some() {
-            ""
-        } else if self.coming() {
-            labels.device_coming
-        } else {
-            labels.device_out_of_date
+        let marked = window_capture::shows(ready.is_some(), self.coming(), c.unpaired.get());
+        window.set_frame_usable(marked == Shows::Usable);
+        window.set_frame_note(match marked {
+            Shows::Usable => "",
+            Shows::Coming => labels.device_coming,
+            Shows::OutOfDate => labels.device_out_of_date,
+            Shows::Unpaired => labels.device_unpaired,
         }.into());
         let message = if matches!(c.busy.get(), Some(Command::Input(..))) || now >= expires_at_unix_ms {
             labels.device_busy.to_owned()
         } else if !verified {
             labels.device_no_render.to_owned()
+        } else if marked == Shows::Unpaired {
+            labels.device_unpaired.to_owned()
         } else if !captured {
-            labels.device_first_capture.to_owned()
+            // 正在取画面 only while one is coming.
+            let first = if marked == Shows::Coming { labels.device_first_capture } else { labels.device_no_picture };
+            first.to_owned()
         } else {
             let actions: Vec<_> = [capabilities.tap, capabilities.long_tap, capabilities.swipe, capabilities.back]
                 .into_iter().zip(labels.device_gestures)
                 .filter_map(|(permitted, label)| permitted.then_some(label)).collect();
             fill(labels.device_instructions, &[&actions.join(" · ")])
         };
-        window.set_status_error(!verified);
+        window.set_status_error(!verified || marked == Shows::Unpaired);
         window.set_status_text(message.as_str().into());
         window.set_empty_text(message.into());
         true

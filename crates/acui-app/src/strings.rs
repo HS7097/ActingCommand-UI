@@ -3218,13 +3218,19 @@ pub struct Labels {
     pub device_until: &'static str,
     pub device_no_render: &'static str,
     /// Under control the window asks for its captures itself (the owner's word of 01-02): what
-    /// shows before the first, the mark on a capture while the next is coming or while it is out
-    /// of date, a press not sent (the owner's words), and a capture the Runtime refused.
+    /// shows before the first while it is coming, and while none is, the mark on a capture while
+    /// the next is coming or while it is out of date, a press not sent (the owner's words once the
+    /// new picture is there, and while it is still coming), one on a picture just put on screen, a
+    /// capture the Runtime refused, and a pairing it could not prove, where only handing back is left.
     pub device_first_capture: &'static str,
+    pub device_no_picture: &'static str,
     pub device_coming: &'static str,
     pub device_out_of_date: &'static str,
     pub device_again: &'static str,
+    pub device_again_coming: &'static str,
+    pub device_fresh_guard: &'static str,
     pub device_no_capture: &'static str,
+    pub device_unpaired: &'static str,
     pub device_instructions: &'static str,
     pub device_gestures: [&'static str; 4],
     pub device_take_hint: &'static str,
@@ -6475,10 +6481,14 @@ pub const ZH: Labels = Labels {
     device_until: "剩余 {} 秒",
     device_no_render: "尚未确认画面已显示，暂时无法操作。",
     device_first_capture: "正在取画面…",
+    device_no_picture: "还没有可用的画面。此窗口在前台、鼠标停在它上面时会再取。",
     device_coming: "正在取新画面…",
     device_out_of_date: "画面已过期，暂不能操作。点一下画面即可更新。",
     device_again: "画面已更新，请再点一次",
+    device_again_coming: "正在换新画面，出来后请再点一次",
+    device_fresh_guard: "画面刚换，请看清再点",
     device_no_capture: "这次没有取到可用的画面，稍后会再取。",
+    device_unpaired: "无法核实这台设备的截图和触控是否对应，不能在这里操控。请交还并关闭。",
     device_instructions: "用鼠标左键在画面上操作：{}。此窗口在前台、鼠标停在它上面时，画面会自动更新。",
     device_gestures: ["点按", "长按", "拖动", "返回键"],
     device_take_hint: "仅观看不会暂停任务。接管获准后，你将独占这台设备，用鼠标左键在截图上操作。",
@@ -9509,10 +9519,14 @@ pub const EN: Labels = Labels {
     device_until: "{} s remaining",
     device_no_render: "Input is disabled until this window can confirm that the picture is displayed.",
     device_first_capture: "Getting the picture…",
+    device_no_picture: "No usable picture yet. Another is taken while this window is in front with the pointer on it.",
     device_coming: "Getting a new picture…",
     device_out_of_date: "This picture is out of date. Click it to update.",
     device_again: "The picture was updated. Please click again.",
+    device_again_coming: "A new picture is coming. Click again once it shows.",
+    device_fresh_guard: "The picture just changed. Look, then click.",
     device_no_capture: "No usable picture this time. Another follows.",
+    device_unpaired: "This device's capture and touch input could not be matched, so it cannot be controlled here. Release and close.",
     device_instructions: "Left mouse button on the picture: {}. While this window is in front with the pointer on it, the picture keeps itself up to date.",
     device_gestures: ["Click", "Hold", "Drag", "Back"],
     device_take_hint: "Viewing does not interrupt tasks. Once granted, control is exclusive to this window. Use the left mouse button on the capture.",

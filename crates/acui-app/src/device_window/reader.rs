@@ -185,7 +185,16 @@ fn instruction(
         Some(Command::Release) => view.release_control().map(|()| Reply::Released),
         Some(Command::Refresh) => match view.refresh_control(|| !closing.load(Ordering::Acquire)) {
             Ok(Some(capture)) => Ok(Reply::Capture(picture(capture.frame)?, capture.expires_at_unix_ms)),
-            Ok(None) => return Ok(()),
+            // The source answers none only once `still_open` is false: the window closes, the loop
+            // ends on its next check of `closing`, and a closing panel takes no answer. Were it
+            // ever none otherwise, the window would wait for its capture for good: refuse it, and
+            // the window asks again.
+            Ok(None) if closing.load(Ordering::Acquire) => return Ok(()),
+            Ok(None) => Err(ControlError {
+                unknown: false,
+                code: "live_view_control_frame_stale".to_owned(),
+                detail: "the refresh answered no capture".to_owned(),
+            }),
             Err(error) => Err(error),
         },
         Some(Command::Input(capture, gesture)) => view
@@ -319,7 +328,17 @@ fn read(
             return Err(Reason::Failed("writer heartbeat stopped".to_owned()));
         }
         if matches!(claim, Some(ControlState::Held { .. })) {
-            // A grant is not a video stream. Only a verified refresh reaches the window.
+            // A grant is not a video stream. Only a verified refresh reaches the window. The
+            // surface following no work, or video on it again, is the Runtime taking the control
+            // back by itself (its sweep, a lease lost, a group no longer available): it resumes the
+            // window's video as it detaches the control. Ask it why at once, at the claim poll's
+            // pace at most, and the window says that control ended.
+            let following = matches!(status.state, LiveState::FollowingWork { .. });
+            let video = frame.as_ref().is_some_and(|frame| frame.from_stream);
+            if window_capture::taken_back(following, video) && now >= poll_at {
+                acted = true;
+                poll_at = now + tuned.device_window_claim_poll();
+            }
             continue;
         }
         if let LiveState::Paused { pause, .. } = status.state {

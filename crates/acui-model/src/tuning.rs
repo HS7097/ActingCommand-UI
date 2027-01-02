@@ -104,6 +104,7 @@ whole_keys! {
     DeviceWindowAfterInput = "device_window_after_input_ms", 500, 0..=5000, false;
     DeviceWindowRenewBefore = "device_window_renew_before_ms", 500, 0..=2000, false;
     DeviceWindowRenewGap = "device_window_renew_gap_ms", 1000, 250..=10000, false;
+    DeviceWindowFreshGuard = "device_window_fresh_guard_ms", 150, 0..=1000, false;
     // Connection waits. `io_edit_seconds` is `io_slow_seconds` unless the file names it.
     IoLive = "io_live_seconds", 5, 2..=60, false;
     IoSlow = "io_slow_seconds", 20, 5..=60, false;
@@ -658,6 +659,12 @@ impl Tuning {
         self.value(At::DeviceWindowRenewGap)
     }
 
+    /// How many milliseconds a capture is on screen before a press on it is sent: the person has
+    /// not seen one put there sooner (the coordinator's rule of 01-02).
+    pub const fn device_window_fresh_guard_ms(&self) -> u64 {
+        self.value(At::DeviceWindowFreshGuard)
+    }
+
     // Connection waits.
 
     pub const fn io_live(&self) -> Duration {
@@ -864,7 +871,7 @@ mod tests {
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
             assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
         }
-        assert_eq!(COUNT, 79);
+        assert_eq!(COUNT, 80);
     }
 
     #[test]
@@ -893,6 +900,7 @@ mod tests {
             (t.device_window_after_input_ms(), t.device_window_renew_before_ms(), t.device_window_renew_gap_ms()),
             (500, 500, 1000),
         );
+        assert_eq!(t.device_window_fresh_guard_ms(), 150);
         assert_eq!((t.io_slow(), t.io_edit()), (Duration::from_secs(20), Duration::from_secs(20)));
         assert_eq!(t.shutdown_busy_tries(), 5);
         assert_eq!(t.shutdown_busy_wait(), Duration::from_secs(1));
