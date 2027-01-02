@@ -153,8 +153,12 @@ pub use acui_host::{Lang, Said};
 // it starts, so the Lab is never ended while such a child still runs, which would leave the child
 // behind with no one to end it.
 
-/// `help` reads only the table its build embeds and starts nothing.
-const HELP_TIMEOUT: Duration = Duration::from_secs(120);
+/// `help` reads only the table its build embeds and starts nothing. The read asks three of them
+/// (`instance add`, `emulators`, `instance remove`), each bounded by `add_lab_help_seconds` of
+/// `acui.toml` (`acui_model::tuning`), 120 s unless the file says otherwise.
+fn help_timeout() -> Duration {
+    acui_model::tuning::get().add_lab_help()
+}
 /// `emulators` runs the live build's `actingd discover` and ends it at 60 s itself
 /// (`contracts/lab-operations.json:3930`): three minutes more before the Lab is ended.
 const EMULATORS_TIMEOUT: Duration = Duration::from_secs(240);
@@ -1802,9 +1806,9 @@ pub(crate) fn help_params(answer: &Answer, row: &str) -> Result<Option<Vec<HelpP
 /// The Lab's `help` of the three rows the panel runs, each read once: what it lacks of what the
 /// console calls ([`LabFound::lacking`]), and which rows take `--hot-only` ([`hot_only_of`]).
 fn lab_rows(program: &Path, root: &Path) -> (Result<Vec<String>, Said>, Result<HotOnly, Said>) {
-    let add = run_lab(program, root, &["help", "instance", "add"], HELP_TIMEOUT);
-    let emulators = run_lab(program, root, &["help", "emulators"], HELP_TIMEOUT);
-    let remove = run_lab(program, root, &["help", "instance", "remove"], HELP_TIMEOUT);
+    let add = run_lab(program, root, &["help", "instance", "add"], help_timeout());
+    let emulators = run_lab(program, root, &["help", "emulators"], help_timeout());
+    let remove = run_lab(program, root, &["help", "instance", "remove"], help_timeout());
     let lacking = match (&add, &emulators) {
         (Ok(add), Ok(emulators)) => lab_lacking(add, emulators),
         (Err(why), _) | (_, Err(why)) => Err(why.clone()),

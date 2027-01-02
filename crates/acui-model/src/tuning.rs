@@ -110,6 +110,8 @@ whole_keys! {
     StopWait = "stop_wait_seconds", 5, 1..=30, false;
     ShutdownBusyTries = "shutdown_busy_tries", 5, 1..=20, false;
     ShutdownBusyWait = "shutdown_busy_wait_ms", 1000, 250..=10000, false;
+    // The add panel's read: each `help` it asks the installation's Lab.
+    AddLabHelp = "add_lab_help_seconds", 120, 15..=600, false;
     // The ledger window.
     LedgerFollow = "ledger_follow_seconds", 5, 1..=60, false;
     LedgerCursorRest = "ledger_cursor_rest_ms", 400, 100..=2000, false;
@@ -678,6 +680,13 @@ impl Tuning {
         self.millis(At::ShutdownBusyWait)
     }
 
+    /// How long each `help` the add panel's read asks the installation's Lab may take before it is
+    /// ended: `instance add`, `emulators` and `instance remove`, whose `--hot-only` the add and its
+    /// undo need.
+    pub const fn add_lab_help(&self) -> Duration {
+        self.seconds(At::AddLabHelp)
+    }
+
     // The ledger window.
 
     pub const fn ledger_follow(&self) -> Duration {
@@ -842,7 +851,7 @@ mod tests {
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
             assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
         }
-        assert_eq!(COUNT, 76);
+        assert_eq!(COUNT, 77);
     }
 
     #[test]
@@ -870,6 +879,7 @@ mod tests {
         assert_eq!((t.io_slow(), t.io_edit()), (Duration::from_secs(20), Duration::from_secs(20)));
         assert_eq!(t.shutdown_busy_tries(), 5);
         assert_eq!(t.shutdown_busy_wait(), Duration::from_secs(1));
+        assert_eq!(t.add_lab_help(), Duration::from_secs(120));
         assert_eq!((t.ledger_fill_windows(), t.ledger_burst_min(), t.ledger_burst_gap_ms()), (16, 3, 120_000));
         assert_eq!(t.ledger_offline_open(), Duration::from_secs(60));
         assert_eq!((t.hold_to_confirm_ms(), t.dropdown_rows()), (800, 8));
@@ -897,6 +907,13 @@ mod tests {
         assert_eq!(tuning.stop_wait(), Duration::from_secs(12));
         // Not one of these keys: not taken, and nothing said.
         assert_eq!(Tuning::default().take("install_root", "x"), None);
+        // The add panel's help wait, in its range and out of it.
+        let (tuning, refused) = read(&[("add_lab_help_seconds", "300")]);
+        assert!(refused.is_empty());
+        assert_eq!(tuning.add_lab_help(), Duration::from_secs(300));
+        let (tuning, refused) = read(&[("add_lab_help_seconds", "5")]);
+        assert_eq!(tuning.add_lab_help(), Duration::from_secs(120));
+        assert_eq!(refused, vec![("add_lab_help_seconds", Refusal::Range { least: 15, most: 600 })]);
     }
 
     #[test]
