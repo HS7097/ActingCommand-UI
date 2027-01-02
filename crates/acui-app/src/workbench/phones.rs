@@ -486,7 +486,7 @@ fn confirm(ui: &Ui) {
     paint(ui);
     let Ok(launcher) = &ui.launcher else {
         let written = Written::NotSent(Said::new(ZH.runners_no_settings, EN.runners_no_settings));
-        settle_write(ui, &open, written.shown(&what));
+        settle_write(ui, &open, written.shown(&what), written.log_line());
         return;
     };
     let state = launcher.state_root.clone();
@@ -508,21 +508,23 @@ fn confirm(ui: &Ui) {
             phone_devices::change(&root, &state, &read.source, review, choice, &confirmed, &still_open, &mut log)
         }))
         .unwrap_or_else(|_| phone_devices::interrupted(root.as_deref()));
-        let shown = written.shown(&what);
+        let (shown, logged) = (written.shown(&what), written.log_line());
         report::post(WRITE_THREAD, move || {
             if let Some(ui) = current() {
-                settle_write(&ui, &open, shown);
+                settle_write(&ui, &open, shown, logged);
             }
         });
     });
     if let Err(error) = spawned {
         let why = Said::new(fill(ZH.thread_failed, &[&error.to_string()]), fill(EN.thread_failed, &[&error.to_string()]));
-        settle_write(ui, &mine, Written::NotSent(why).shown(&described));
+        let written = Written::NotSent(why);
+        settle_write(ui, &mine, written.shown(&described), written.log_line());
     }
 }
 
-fn settle_write(ui: &Ui, open: &Arc<AtomicBool>, shown: Shown) {
-    report::log(WRITE_THREAD, &format!("phone binding ended: {}", shown.said));
+/// `logged` is `Written::log_line`: codes and ids only, never what the page shows.
+fn settle_write(ui: &Ui, open: &Arc<AtomicBool>, shown: Shown, logged: String) {
+    report::log(WRITE_THREAD, &logged);
     let mut model = ui.model.borrow_mut();
     if let Some(panel) = &mut model.phones {
         if matches!(&panel.write, Some(Write::Pending { open: own, .. }) if Arc::ptr_eq(own, open)) {

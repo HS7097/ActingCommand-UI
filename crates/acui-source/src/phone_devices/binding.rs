@@ -508,8 +508,68 @@ pub enum Reply {
     /// `install_operation_interrupted`: only `op resume` of its id settles it; the Lab's own
     /// `next.resume` words when it gave plain ones.
     Unresolved { operation_id: Option<String>, resume: Option<Vec<String>>, cause: Option<String> },
-    /// No answer of a known shape: why, for the log.
-    Unknown(String),
+    /// No answer of a known shape, a refusal without its `install_refusal` among them: the
+    /// outcome is not known, and it may have been written. `why` holds codes only; the operation
+    /// the answer names, if any.
+    Unknown { why: String, operation_id: Option<String> },
+}
+
+/// The outcome's codes link by link, with the refusal and problem words each carries: no other
+/// value, no message and no stream, so that no alias, path, key or serial can pass through it.
+fn codes_of(outcome: &Value) -> String {
+    fn walk(outcome: &Value, depth: usize, out: &mut Vec<String>) {
+        if depth > 8 || out.len() >= 32 {
+            return;
+        }
+        let word = |value: &Value| value.as_str().and_then(plain);
+        let mut text = String::new();
+        if let Some(relation) = word(&outcome["relation"]) {
+            text.push_str(relation);
+            text.push_str(": ");
+        }
+        text.push_str(word(&outcome["code"]).unwrap_or("?"));
+        for name in ["install_refusal", "instance_change_problem", "device_binding_problem", "argument_problem"] {
+            if let Some(found) = word(&outcome["values"][name]) {
+                text.push_str(&format!(" {name}={found}"));
+            }
+        }
+        out.push(text);
+        for cause in outcome["causes"].as_array().into_iter().flatten() {
+            walk(cause, depth + 1, out);
+        }
+    }
+    let mut parts = Vec::new();
+    walk(outcome, 0, &mut parts);
+    parts.join("; ")
+}
+
+/// What the console log keeps of a write about to be sent: its row and whether it binds, unbinds or
+/// moves a group. Never the alias, the members, the ticket or the key.
+fn sent_log(subject: &Subject, unbind: bool) -> String {
+    let (row, what) = match (subject, unbind) {
+        (Subject::Single { .. }, false) => (SINGLE_ROW, "bind"),
+        (Subject::Single { .. }, true) => (SINGLE_ROW, "unbind"),
+        (Subject::Group { .. }, _) => (GROUP_ROW, "move"),
+    };
+    format!("phone binding sent once: {row} ({what})")
+}
+
+/// What the console log keeps of the Lab's answer: its exit, the outcome's codes ([`codes_of`]),
+/// and the operation, request and correlation ids. Nothing else of the line.
+fn answer_log(code: Option<i32>, line: Option<&Value>) -> String {
+    let exit = code.map_or_else(|| "none".to_owned(), |code| code.to_string());
+    let Some(line) = line else {
+        return format!("phone binding answered: exit {exit}; no answer line");
+    };
+    let outcome = &line["outcome"];
+    let id = |value: &Value| id_of(value).unwrap_or_else(|| "-".to_owned());
+    let operation = id_of(&outcome["values"]["install_operation_id"]).unwrap_or_else(|| id(&line["operation_id"]));
+    format!(
+        "phone binding answered: exit {exit}; {}; operation {operation}; request {}; correlation {}",
+        codes_of(outcome),
+        id(&line["request_id"]),
+        id(&line["correlation_id"]),
+    )
 }
 
 fn plain(word: &str) -> Option<&str> {
@@ -565,22 +625,29 @@ fn names(line: &Value, subject: &Subject) -> bool {
 /// - Exit 0, `install_command_done` of this row, naming the subject: `changed` and `applied` with an
 ///   `operation_id`, applied; neither and no operation (one application alone), unchanged
 ///   (`install-cli.md:2054-2058, 2102-2106`). Any other members: not known.
-/// - Exit 1 with an error: refused, by its `install_refusal`, else its code.
-/// - Anything else: not known.
+/// - Exit 1, an error of this row with its `install_refusal`: refused. An exit 1 without one (a
+///   usage error among them) is not known: nothing says the file was left as it was.
+/// - Anything else, an outcome that is not whole (no code, no category, values not an object)
+///   among it: not known, with the operation the answer names.
 pub fn read_reply(code: Option<i32>, line: Option<&Value>, subject: &Subject) -> Reply {
     let exit = code.map_or_else(|| "(none)".to_owned(), |code| code.to_string());
     let Some(line) = line else {
-        return Reply::Unknown(format!("exit {exit}, no answer line"));
+        return Reply::Unknown { why: format!("exit {exit}, no answer line"), operation_id: None };
     };
     let outcome = &line["outcome"];
     let words = outcome_text(outcome);
-    let Some(top) = outcome["code"].as_str() else {
-        return Reply::Unknown(format!("exit {exit}, no outcome code"));
-    };
+    let codes = codes_of(outcome);
     let values = &outcome["values"];
+    let named = id_of(&values["install_operation_id"]).or_else(|| id_of(&line["operation_id"]));
+    let unknown = |why: String| Reply::Unknown { why, operation_id: named.clone() };
+    let (Some(top), Some(category), true) =
+        (outcome["code"].as_str(), outcome["category"].as_str(), values.is_object() || values.is_null())
+    else {
+        return unknown(format!("exit {exit}, not a whole outcome: {codes}"));
+    };
     if top == INTERRUPTED {
         return Reply::Unresolved {
-            operation_id: id_of(&values["install_operation_id"]).or_else(|| id_of(&line["operation_id"])),
+            operation_id: named.clone(),
             resume: line.pointer("/next/resume").and_then(words_of),
             cause: cause_of(outcome),
         };
@@ -589,10 +656,11 @@ pub fn read_reply(code: Option<i32>, line: Option<&Value>, subject: &Subject) ->
         Subject::Single { .. } => SINGLE_OPERATION,
         Subject::Group { .. } => GROUP_OPERATION,
     };
-    match (code, outcome["category"].as_str()) {
-        (Some(0), Some("success")) if top == DONE && values["operation"] == operation => {
+    let refused_as = values["install_refusal"].as_str().and_then(plain);
+    match (code, category) {
+        (Some(0), "success") if top == DONE && values["operation"] == operation => {
             if !names(line, subject) {
-                return Reply::Unknown(format!("an answer for another application: {words}"));
+                return unknown(format!("an answer for another application: {codes}"));
             }
             let flag = |member: &str| line[member].as_bool();
             match (flag("changed"), flag("applied"), flag("restart_required"), id_of(&line["operation_id"])) {
@@ -604,18 +672,18 @@ pub fn read_reply(code: Option<i32>, line: Option<&Value>, subject: &Subject) ->
                 {
                     Reply::Unchanged { restart_required }
                 }
-                _ => Reply::Unknown(format!("exit 0 with members of no known shape: {words}")),
+                _ => unknown(format!("exit 0 with members of no known shape: {codes}")),
             }
         }
-        (Some(1), Some("error")) => Reply::Refused {
-            code: plain(values["install_refusal"].as_str().unwrap_or(top)).unwrap_or("unknown").to_owned(),
+        (Some(1), "error") if values["operation"] == operation && refused_as.is_some() => Reply::Refused {
+            code: refused_as.unwrap_or(top).to_owned(),
             cause: cause_of(outcome),
-            operation_id: id_of(&values["install_operation_id"]),
+            operation_id: named.clone(),
             chain: clipped(&words, 1500),
             message: line["message"].as_str().map(str::trim).filter(|text| !text.is_empty())
                 .map(|text| clipped(text, 1500)),
         },
-        _ => Reply::Unknown(format!("exit {exit} with {words}")),
+        _ => unknown(format!("exit {exit} with {codes}")),
     }
 }
 
@@ -754,9 +822,10 @@ impl Written {
     /// The words for the page, `what` the change as the page described it before the hold.
     pub fn shown(&self, what: &Said) -> Shown {
         let shown = |said: Said, failed: bool, sticky: bool| Shown { said, failed, sticky };
+        // Never "nothing was written": the change may or may not be in the file and in effect.
         let unknown = |left_running: bool, operation_id: Option<&str>| {
-            let mut zh = format!("{}：Lab 没有给出可读的回答，结果未知。监控台不会重发。", what.zh);
-            let mut en = format!("{}: the Lab gave no answer that reads, so the outcome is unknown. The console does not send it again.", what.en);
+            let mut zh = format!("{}：结果未知，不会重发。Lab 没有给出能读懂的回答，这次更改可能已经写入，也可能没有。", what.zh);
+            let mut en = format!("{}: result unknown; it will not be sent again. The Lab gave no answer that reads, so the change may or may not have been written.", what.en);
             if left_running {
                 zh.push_str("Lab 仍在运行，监控台没有结束它。");
                 en.push_str(" The Lab is still running; the console did not end it.");
@@ -764,12 +833,12 @@ impl Written {
             match operation_id {
                 Some(id) => {
                     let next = settle_words(id, None);
-                    zh.push_str(&format!("安装记录中有未完成的操作 {id}。{}", next.zh));
-                    en.push_str(&format!(" The installer records an unfinished operation {id}. {}", next.en));
+                    zh.push_str(&format!("操作号 {id}。{}", next.zh));
+                    en.push_str(&format!(" Operation {id}. {}", next.en));
                 }
                 None => {
-                    zh.push_str("安装记录中没有未完成的操作：请刷新应用状态，再读取 USB 设备核对。");
-                    en.push_str(" The installer records no unfinished operation. Refresh application status, then read USB devices to check.");
+                    zh.push_str("没有读到操作号：请用 actinglab op status 查看这个安装的状态和未完成的操作，再按它给的操作号运行 actinglab op resume <操作号>。");
+                    en.push_str(" No operation id was read. Look at this installation's state and any unfinished operation with actinglab op status, then run actinglab op resume <operation id> with the id it names.");
                 }
             }
             shown(Said::new(zh, en), true, true)
@@ -777,7 +846,7 @@ impl Written {
         match self {
             Self::NotSent(why) => shown(Said::new("未发送更改", "Nothing was sent").with_said(why), true, false),
             Self::NoAnswer { left_running, operation_id } => unknown(*left_running, operation_id.as_deref()),
-            Self::Answered { reply: Reply::Unknown(_), .. } => unknown(false, None),
+            Self::Answered { reply: Reply::Unknown { operation_id, .. }, .. } => unknown(false, operation_id.as_deref()),
             Self::Answered { reply: Reply::Applied { operation_id, restart_required }, read_back: seen } => {
                 let answered = flags(true, *restart_required);
                 match seen {
@@ -976,45 +1045,82 @@ pub fn change(
         },
         Choice::Unbind => return Written::NotSent(not_offered()),
     };
+    // The log keeps codes and ids only ([`sent_log`], [`answer_log`], [`Written::log_line`]): no
+    // alias, member, ticket, key, serial or Lab words. The page shows the rest.
     if let Err(why) = ready_to_send(root, state_root, expected, &review, confirmed) {
-        log(format!("phone binding not sent: {why}"));
+        log("phone binding not sent: a check before sending did not hold".to_owned());
         return Written::NotSent(why);
     }
     let spec = write_spec(root, &review, key);
-    log(format!("phone binding sent once: {}", spec.text()));
+    log(sent_log(&review.parts.subject, key.is_none()));
     // Never ended: past `phones_write_wait_seconds` the Lab is left running and the page says so.
     let wait = acui_model::tuning::get().phones_write_wait();
     let answer = match lab::answer_or_left(&spec, wait, OnTimeout::Leave, OnHeld::Take) {
         Ok(answer) => answer,
         Err(failed) => {
-            log(format!("phone binding gave no answer (left running: {}): {}", failed.left_running, failed.reason));
-            return Written::NoAnswer {
-                left_running: failed.left_running,
-                operation_id: install_guard::unfinished_operation(root),
-            };
+            let operation_id = install_guard::unfinished_operation(root);
+            return Written::NoAnswer { left_running: failed.left_running, operation_id };
         }
     };
-    log(format!("phone binding answered: {}", answer.reason()));
     let line = if answer.held { whole_line(&answer.stdout) } else { answer.line.clone() };
+    log(answer_log(answer.code, line.as_ref()));
     let reply = read_reply(answer.code, line.as_ref(), &review.parts.subject);
-    if let Reply::Unknown(why) = &reply {
-        log(format!("phone binding answer not read: {why}"));
-        return Written::NoAnswer { left_running: false, operation_id: install_guard::unfinished_operation(root) };
+    if let Reply::Unknown { operation_id, .. } = &reply {
+        let operation_id = operation_id.clone().or_else(|| install_guard::unfinished_operation(root));
+        return Written::NoAnswer { left_running: false, operation_id };
     }
     let back = matches!(reply, Reply::Applied { .. }).then(|| {
         if !open() {
             return ReadBack::Failed(Said::new("页面已关闭，没有回读", "The page was closed, so nothing was read back"));
         }
         let chosen = key.map(|key| key.0.as_str());
-        let seen = read_back(root, state_root, expected, &review.parts.subject, chosen, open);
-        log(format!("phone binding read back: {}", match &seen {
-            ReadBack::Confirmed => "matches the choice".to_owned(),
-            ReadBack::Differs(what) => format!("differs: {what}"),
-            ReadBack::Failed(why) => format!("failed: {why}"),
-        }));
-        seen
+        read_back(root, state_root, expected, &review.parts.subject, chosen, open)
     });
     Written::Answered { reply, read_back: back }
+}
+
+impl Written {
+    /// What the console log keeps of the end: its kind, its codes and its operation, never a word
+    /// the page shows ([`Written::shown`] has the alias, the phone and the Lab's values).
+    pub fn log_line(&self) -> String {
+        let or_dash = |found: Option<&str>| found.unwrap_or("-").to_owned();
+        let code_or = |found: Option<&str>| found.and_then(plain).unwrap_or("-").to_owned();
+        match self {
+            Self::NotSent(_) => "phone binding ended: not sent".to_owned(),
+            Self::NoAnswer { left_running, operation_id } => format!(
+                "phone binding ended: result unknown, no answer that reads; left running {left_running}; operation {}",
+                or_dash(operation_id.as_deref()),
+            ),
+            Self::Answered { reply, read_back } => match reply {
+                Reply::Applied { operation_id, restart_required } => format!(
+                    "phone binding ended: applied; restart_required {restart_required}; operation {operation_id}; read back {}",
+                    match read_back {
+                        Some(ReadBack::Confirmed) => "matches",
+                        Some(ReadBack::Differs(_)) => "differs",
+                        Some(ReadBack::Failed(_)) => "failed",
+                        None => "none",
+                    },
+                ),
+                Reply::Unchanged { restart_required } => {
+                    format!("phone binding ended: unchanged; restart_required {restart_required}")
+                }
+                Reply::Refused { code, cause, operation_id, .. } => format!(
+                    "phone binding ended: refused {}; cause {}; operation {}",
+                    code_or(Some(code.as_str())),
+                    code_or(cause.as_deref()),
+                    or_dash(operation_id.as_deref()),
+                ),
+                Reply::Unresolved { operation_id, cause, .. } => format!(
+                    "phone binding ended: unresolved; cause {}; operation {}",
+                    code_or(cause.as_deref()),
+                    or_dash(operation_id.as_deref()),
+                ),
+                Reply::Unknown { operation_id, .. } => {
+                    format!("phone binding ended: result unknown; operation {}", or_dash(operation_id.as_deref()))
+                }
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1264,11 +1370,11 @@ mod tests {
         assert_eq!(read_reply(Some(0), Some(&applied), &single()), Reply::Applied { operation_id: "op-1".into(), restart_required: false });
         let mut other = applied.clone();
         other["alias"] = json!("beta");
-        assert!(matches!(read_reply(Some(0), Some(&other), &single()), Reply::Unknown(_)));
-        assert!(matches!(read_reply(Some(0), Some(&applied), &pair()), Reply::Unknown(_)));
+        assert!(matches!(read_reply(Some(0), Some(&other), &single()), Reply::Unknown { .. }));
+        assert!(matches!(read_reply(Some(0), Some(&applied), &pair()), Reply::Unknown { .. }));
         let mut half = applied.clone();
         half["applied"] = json!(false);
-        assert!(matches!(read_reply(Some(0), Some(&half), &single()), Reply::Unknown(_)));
+        assert!(matches!(read_reply(Some(0), Some(&half), &single()), Reply::Unknown { .. }));
 
         let unchanged = json!({"outcome": envelope(DONE, "success", json!({"operation": SINGLE_OPERATION, "installation_changed": false})),
             "alias": "alpha", "changed": false, "applied": false, "restart_required": false});
@@ -1280,13 +1386,13 @@ mod tests {
         assert_eq!(read_reply(Some(0), Some(&moved), &pair()), Reply::Applied { operation_id: "op-1".into(), restart_required: false });
         let mut reordered = moved.clone();
         reordered["members"] = Value::Array(vec![members[1].clone(), members[0].clone()]);
-        assert!(matches!(read_reply(Some(0), Some(&reordered), &pair()), Reply::Unknown(_)));
+        assert!(matches!(read_reply(Some(0), Some(&reordered), &pair()), Reply::Unknown { .. }));
         let mut idle = moved.clone();
         for member in ["changed", "applied"] {
             idle[member] = json!(false);
         }
         assert!(idle.as_object_mut().expect("an object").remove("operation_id").is_some());
-        assert!(matches!(read_reply(Some(0), Some(&idle), &pair()), Reply::Unknown(_)));
+        assert!(matches!(read_reply(Some(0), Some(&idle), &pair()), Reply::Unknown { .. }));
 
         let mut cut = envelope(INTERRUPTED, "fatal", json!({"operation": SINGLE_OPERATION, "install_operation_id": "op-2"}));
         cut["causes"] = json!([{"code": "install_command_refused", "category": "error", "relation": "caused_by",
@@ -1319,9 +1425,98 @@ mod tests {
             code, cause: Some(cause), operation_id: Some(id), chain, ..
         } if code == "config_refused_by_target" && cause == "instance_not_quiet" && id == "op-3"
             && chain.contains("caused_by: instance_change_refused")));
-        assert!(matches!(read_reply(Some(0), Some(&changed), &single()), Reply::Unknown(_)));
-        assert!(matches!(read_reply(Some(1), Some(&applied), &single()), Reply::Unknown(_)));
-        assert!(matches!(read_reply(None, None, &single()), Reply::Unknown(_)));
+        assert!(matches!(read_reply(Some(0), Some(&changed), &single()), Reply::Unknown { .. }));
+        assert!(matches!(read_reply(Some(1), Some(&applied), &single()), Reply::Unknown { .. }));
+        assert!(matches!(read_reply(None, None, &single()), Reply::Unknown { .. }));
+    }
+
+    #[test]
+    fn an_exit_1_without_its_refusal_word_or_a_broken_outcome_is_result_unknown_never_nothing_written() {
+        let what = Said::new("把「alpha」绑定到本次 USB 第 2 台", "bind \"alpha\" to USB 2 in this list");
+        let usage = json!({"outcome": envelope("actingctl_usage_invalid", "error", json!({"argument": "--expect", "argument_problem": "unusable"}))});
+        let other_row = json!({"outcome": envelope("install_command_refused", "error",
+            json!({"operation": GROUP_OPERATION, "install_refusal": "binding_ticket_changed"}))});
+        let journalled = json!({"outcome": envelope("install_command_refused", "error",
+            json!({"operation": SINGLE_OPERATION, "install_operation_id": "op-5"})), "operation_id": "op-5"});
+        let no_category = json!({"outcome": {"code": "install_command_refused"}});
+        let values_list = json!({"outcome": {"code": "install_command_refused", "category": "error", "values": ["install_refusal"]}});
+        for (given, id) in [(&usage, None), (&other_row, None), (&journalled, Some("op-5")), (&no_category, None), (&values_list, None)] {
+            let reply = read_reply(Some(1), Some(given), &single());
+            assert!(matches!(&reply, Reply::Unknown { operation_id, .. } if operation_id.as_deref() == id), "{reply:?}");
+            let shown = Written::Answered { reply, read_back: None }.shown(&what);
+            assert!(shown.failed && shown.sticky);
+            assert!(shown.said.zh.contains("结果未知，不会重发"), "{}", shown.said);
+            assert!(shown.said.en.contains("result unknown; it will not be sent again"), "{}", shown.said);
+            for nothing in ["未更改", "没有写入", "Not changed", "nothing was written"] {
+                assert!(!shown.said.zh.contains(nothing) && !shown.said.en.contains(nothing), "{}", shown.said);
+            }
+            match id {
+                Some(id) => {
+                    assert!(shown.said.zh.contains(&format!("actinglab op status {id}")), "{}", shown.said);
+                    assert!(shown.said.en.contains(&format!("actinglab op resume {id}")), "{}", shown.said);
+                }
+                None => {
+                    assert!(shown.said.zh.contains("actinglab op status"), "{}", shown.said);
+                    assert!(shown.said.en.contains("actinglab op resume <operation id>"), "{}", shown.said);
+                }
+            }
+        }
+        // No answer at all names the installer's unfinished operation when there is one.
+        let lost = Written::NoAnswer { left_running: true, operation_id: Some("op-6".into()) }.shown(&what);
+        assert!(lost.said.zh.contains("结果未知，不会重发") && lost.said.zh.contains("actinglab op resume op-6"), "{}", lost.said);
+    }
+
+    #[test]
+    fn the_log_keeps_codes_and_ids_only_for_a_write_and_a_refusal() {
+        let (ticket_text, device_key, serial, salt) =
+            (ticket("b1:"), key(7), "NEUTRALSERIAL0001", "neutral-salt-0123456789abcdef");
+        let private = [
+            ticket_text.as_str(), device_key.as_str(), "sha256:", serial, salt, "alpha", "pair", "id-a", "id-b",
+            "device-bindings", "may not be bound",
+        ];
+        let applied = json!({
+            "outcome": envelope(DONE, "success", json!({"operation": SINGLE_OPERATION, "install_operation_id": "op-1", "alias": "alpha"})),
+            "alias": "alpha", "changed": true, "applied": true, "restart_required": false,
+            "operation_id": "op-1", "request_id": "req-1", "correlation_id": "cor-1",
+        });
+        let mut outcome = envelope("install_command_refused", "error", json!({
+            "operation": SINGLE_OPERATION, "install_refusal": "binding_target_invalid", "alias": "alpha",
+            "path": "state/private/device-bindings.json",
+        }));
+        outcome["causes"] = json!([{"code": "device_binding_reserved", "category": "error", "relation": "caused_by",
+            "values": {"device_key": device_key, "serial": serial}}]);
+        let refused = json!({"outcome": outcome, "alias": "alpha",
+            "message": format!("{serial} may not be bound: {device_key} {ticket_text} {salt}")});
+        let wrote = Written::Answered {
+            reply: read_reply(Some(0), Some(&applied), &single()),
+            read_back: Some(ReadBack::Differs(Said::new("「alpha」生效 本次 USB 第 2 台", "\"alpha\" active USB 2 in this list"))),
+        };
+        let refusal = Written::Answered { reply: read_reply(Some(1), Some(&refused), &single()), read_back: None };
+        let logged = [
+            sent_log(&single(), false),
+            sent_log(&single(), true),
+            sent_log(&pair(), false),
+            answer_log(Some(0), Some(&applied)),
+            answer_log(Some(1), Some(&refused)),
+            answer_log(None, None),
+            wrote.log_line(),
+            refusal.log_line(),
+            Written::NoAnswer { left_running: true, operation_id: Some("op-6".into()) }.log_line(),
+            Written::NotSent(Said::new("「alpha」", "\"alpha\"")).log_line(),
+        ];
+        for line in &logged {
+            for word in private {
+                assert!(!line.contains(word), "{word:?} in {line:?}");
+            }
+        }
+        // What it does keep: the codes and the ids.
+        assert!(logged[3].contains("operation op-1") && logged[3].contains("request req-1") && logged[3].contains("correlation cor-1"), "{}", logged[3]);
+        assert!(logged[4].contains("install_refusal=binding_target_invalid") && logged[4].contains("caused_by: device_binding_reserved"), "{}", logged[4]);
+        assert!(logged[6].contains("applied") && logged[6].contains("op-1") && logged[6].contains("read back differs"), "{}", logged[6]);
+        assert!(logged[7].contains("refused binding_target_invalid") && logged[7].contains("cause device_binding_reserved"), "{}", logged[7]);
+        assert!(logged[8].contains("result unknown") && logged[8].contains("op-6"), "{}", logged[8]);
+        // The page still shows the Lab's values and message; only the log leaves them out.
+        assert!(refusal.shown(&Said::new("", "")).said.en.contains("may not be bound"));
     }
 
     #[test]
