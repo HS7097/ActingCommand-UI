@@ -204,7 +204,7 @@ fn standard_pair(config: &Path, exe: &Path, same: &dyn Fn(&Path, &Path) -> bool)
     (root.is_absolute()
         && runtime.file_name()?.eq_ignore_ascii_case(RUNTIME)
         && exe.file_name()?.eq_ignore_ascii_case(DAEMON)
-        && same(config, &root.join(ROOT_CONFIG)))
+        && same(config, root.join(ROOT_CONFIG).as_path()))
     .then(|| root.to_path_buf())
 }
 
