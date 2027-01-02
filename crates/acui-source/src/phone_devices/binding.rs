@@ -14,7 +14,7 @@
 //!   `instance group-binding <group> --member <id>... --expect <ticket> --device-key <key>`, the
 //!   members in the ticket's order (`device-binding.md:795-801, 848-854`), after checking again
 //!   that the owner, the build, the root and the applications are those of the read and that the
-//!   read is still timely. The Lab is never ended, and nothing is sent again.
+//!   review is still open ([`REVIEW_WINDOW`]). The Lab is never ended, and nothing is sent again.
 //! - **Answered** (`contracts/install-cli.md:2054-2083, 2102-2123, 4431-4441`): `applied` and
 //!   `restart_required` as the Lab says them. "In effect" only once a fresh `devices --with-runtime`
 //!   shows the chosen binding both active and in the file: the answer has no read-back of its own.
@@ -37,10 +37,30 @@ use serde_json::Value;
 use super::comparison::{incomplete, name};
 use super::{
     busy, check_tool, ipc_error, read_config, read_usb, stale, Binding, Comparison, Listing, Phone,
-    Said, ScanSource, System, Target, OPERATION,
+    ReadTime, Said, ScanSource, System, Target, OPERATION,
 };
 use crate::connected_build::ConnectedBuild;
 use crate::install_guard::{self, InstallState};
+
+/// How long a review stays open after its ticket read finished (the coordinator's ruling on #327).
+/// The contract gives a ticket no lifetime, and the Lab checks it again at the write
+/// (`binding_ticket_changed`, `binding_not_submitted`), so this bounds only how old the list a person
+/// picks from may be. Accepting a read's result keeps its own rule of two status intervals.
+pub const REVIEW_WINDOW: Duration = Duration::from_secs(60);
+
+/// Whether a review whose read finished at `completed` is still open at `now`: the two clocks
+/// agreeing within `tolerance`, as every read's time is held to, and less than [`REVIEW_WINDOW`] old.
+pub fn review_open(completed: ReadTime, now: ReadTime, tolerance: Duration) -> bool {
+    completed.elapsed(now, tolerance).is_some_and(|age| age < REVIEW_WINDOW)
+}
+
+/// The whole seconds left of [`REVIEW_WINDOW`], rounded up: 0 once it is over or the clocks disagree.
+pub fn review_left(completed: ReadTime, now: ReadTime, tolerance: Duration) -> u64 {
+    completed.elapsed(now, tolerance).map_or(0, |age| {
+        let left = REVIEW_WINDOW.saturating_sub(age);
+        left.as_secs() + u64::from(left.subsec_nanos() > 0)
+    })
+}
 
 /// `instance binding` needs it (`lab-operations.json:4287`).
 pub const SINGLE_REVISION: u64 = 51;
@@ -805,8 +825,8 @@ fn not_offered() -> Said {
 
 fn lapsed() -> Said {
     Said::new(
-        "核对已超过两个状态周期（6 秒）或已作废，未发送。请重新读取。",
-        "The review is older than two status intervals (6 s) or was voided. Nothing was sent. Read again.",
+        "这次读取已过一分钟，或状态已变化，未发送。请重新读取 USB 设备。",
+        "This read is more than a minute old, or the status changed. Nothing was sent. Read USB devices again.",
     )
 }
 
@@ -903,7 +923,7 @@ fn read_back(
 }
 
 /// Sends `choice` of `review` once, then reads back after `applied`. `confirmed` says the review is
-/// still timely and unvoided; `open` that the page is there. Each step goes to `log`, the command
+/// still open ([`review_open`]) and unvoided; `open` that the page is there. Each step goes to `log`, the command
 /// line with its secrets redacted. It waits for the Lab: call it off the window's thread.
 #[allow(clippy::too_many_arguments)]
 pub fn change(
@@ -1275,6 +1295,28 @@ mod tests {
             read_back: None,
         }.shown(&what);
         assert!(refused.failed && !refused.sticky && refused.said.en.contains("binding_ticket_changed"));
+        let late = Written::NotSent(lapsed()).shown(&what);
+        assert!(late.failed && !late.sticky && late.said.zh.contains("已过一分钟") && late.said.en.contains("more than a minute old"), "{}", late.said);
+    }
+
+    #[test]
+    fn a_review_stays_open_for_a_minute_after_its_read_unless_the_clocks_disagree() {
+        // A read is accepted only within two status intervals; picking from it is not bound by that.
+        let tolerance = Duration::from_secs(6);
+        let done = ReadTime { at: std::time::Instant::now(), unix_ms: 100_000 };
+        let later = |secs: u64, unix_ms: u64| ReadTime { at: done.at + Duration::from_secs(secs), unix_ms };
+        assert!(review_open(done, later(7, 107_000), tolerance));
+        assert!(review_open(done, later(59, 159_000), tolerance));
+        assert!(!review_open(done, later(60, 160_000), tolerance));
+        assert!(!review_open(done, later(61, 161_000), tolerance));
+        // The wall clock jumped 20 s ahead of the monotonic one, or went back, or reads 0.
+        assert!(!review_open(done, later(10, 130_000), tolerance));
+        assert!(!review_open(done, later(10, 90_000), tolerance));
+        assert!(!review_open(done, later(10, 0), tolerance));
+        assert_eq!(review_left(done, later(7, 107_000), tolerance), 53);
+        assert_eq!(review_left(done, ReadTime { at: done.at + Duration::from_millis(7_400), unix_ms: 107_400 }, tolerance), 53);
+        assert_eq!(review_left(done, later(60, 160_000), tolerance), 0);
+        assert_eq!(review_left(done, later(10, 130_000), tolerance), 0);
     }
 
     #[test]

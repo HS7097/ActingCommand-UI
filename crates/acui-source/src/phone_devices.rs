@@ -38,8 +38,8 @@ use crate::RuntimeFacts;
 mod binding;
 mod comparison;
 pub use binding::{
-    change, interrupted, read_reply, Ask, Choice, Offers, ReadBack, Reply, Review, Shown, Subject,
-    Written, GROUP_REVISION, SINGLE_REVISION,
+    change, interrupted, read_reply, review_left, review_open, Ask, Choice, Offers, ReadBack, Reply,
+    Review, Shown, Subject, Written, GROUP_REVISION, REVIEW_WINDOW, SINGLE_REVISION,
 };
 pub use comparison::{Binding, Comparison, Pair, Usb};
 

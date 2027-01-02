@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use acui_rows::format_second;
 use acui_source::phone_devices::{
-    self, Ask, Binding, Choice, Lang, Listing, Pair, Phone, ReadTime, Review, Said, ScanSource, Shown,
-    Subject, System, Target, Usb, Written,
+    self, review_left, review_open, Ask, Binding, Choice, Lang, Listing, Pair, Phone, ReadTime, Review,
+    Said, ScanSource, Shown, Subject, System, Target, Usb, Written,
 };
 
 use super::model::{Model, Page};
@@ -70,10 +70,11 @@ impl Report {
         }
     }
 
-    /// A review may be confirmed only while its read is still corroborated and at most two status
-    /// intervals old.
+    /// A review may be confirmed only while its read is still corroborated and less than
+    /// [`phone_devices::REVIEW_WINDOW`] old. Accepting the read took two status intervals at most (`settle`); how
+    /// long a person takes to pick and hold is not bound by that: the Lab checks the ticket again.
     fn timely(&self, now: ReadTime) -> bool {
-        self.request.active.load(Ordering::Acquire) && self.completed.fresh(now, limit())
+        self.request.active.load(Ordering::Acquire) && review_open(self.completed, now, limit())
     }
 }
 
@@ -94,6 +95,8 @@ pub(super) struct Panel {
     /// What is picked in the open review; any change of the page drops it.
     choice: Option<Choice>,
     write: Option<Write>,
+    /// A review closed because its read grew a minute old; said until the next read.
+    lapsed: bool,
 }
 
 fn read_time() -> ReadTime {
@@ -128,9 +131,26 @@ impl Panel {
             read.active.store(false, Ordering::Release);
         }
         self.choice = None;
+        self.lapsed = false;
         if self.report.take().is_some() || self.pending.is_some() {
             self.expired = true;
         }
+    }
+
+    /// Closes the open review once its read is [`phone_devices::REVIEW_WINDOW`] old; the list stays. True when it
+    /// closed one now.
+    fn close_lapsed_review(&mut self, now: ReadTime) -> bool {
+        let Some(report) = &mut self.report else { return false };
+        if report.timely(now) {
+            return false;
+        }
+        let Snapshot::Usb(listing) = &mut report.snapshot else { return false };
+        if listing.take_review().is_none() {
+            return false;
+        }
+        self.choice = None;
+        self.lapsed = true;
+        true
     }
 
     // A paint or a click can notice a gap before the timer does. Withdraw
@@ -215,15 +235,17 @@ pub(super) fn check_freshness(ui: &Ui) {
     }
     let source = model.phone_source();
     let Some(panel) = &mut model.phones else { return };
-    if !panel.expired && panel.invalidate_if_stale(source.as_ref(), read_time()) {
+    let now = read_time();
+    if !panel.expired && panel.invalidate_if_stale(source.as_ref(), now) {
         panel.expire_read();
     }
+    let closed = panel.close_lapsed_review(now);
     let reviewing = panel.review().is_some();
-    if !panel.expired && !reviewing {
+    if !panel.expired && !reviewing && !closed {
         return;
     }
     drop(model);
-    if reviewing || ui.workbench().is_some_and(|window| !window.get_phones().failed) {
+    if closed || reviewing || ui.workbench().is_some_and(|window| !window.get_phones().failed) {
         paint(ui);
     }
 }
@@ -237,6 +259,7 @@ fn refresh(ui: &Ui, read: Read) {
     }
     panel.error = None;
     panel.choice = None;
+    panel.lapsed = false;
     if !panel.sticky() {
         panel.write = None;
     }
@@ -470,7 +493,7 @@ fn confirm(ui: &Ui) {
             if !crate::install::same_place(&root, &paths.root) || crate::install::check_start_root(&root, &state).is_err() {
                 return Written::NotSent(Said::new(ZH.phones_wrong_root, EN.phones_wrong_root));
             }
-            let confirmed = || read.active.load(Ordering::Acquire) && completed.fresh(read_time(), limit());
+            let confirmed = || read.active.load(Ordering::Acquire) && review_open(completed, read_time(), limit());
             let still_open = || page.load(Ordering::Acquire);
             let mut log = |line: String| report::log(WRITE_THREAD, &line);
             phone_devices::change(&root, &state, &read.source, review, choice, &confirmed, &still_open, &mut log)
@@ -670,9 +693,8 @@ fn review_card(
     if choices.is_empty() {
         note.push_str(labels.phones_review_none);
     } else {
-        let left = report.completed.elapsed(now, limit())
-            .map_or(0, |age| limit().saturating_sub(age).as_millis().div_ceil(1000));
-        note.push_str(&fill(labels.phones_review_window, &[&limit().as_secs().to_string(), &left.to_string()]));
+        let left = review_left(report.completed, now, limit());
+        note.push_str(&fill(labels.phones_review_window, &[&left.to_string()]));
     }
     data.review_note = note.into();
     let unbinding = review.offers(Choice::Unbind);
@@ -738,6 +760,8 @@ fn view(
         };
     } else if panel.report.is_none() && matches!(panel.write, Some(Write::Done(_))) {
         data.status = labels.phones_after_write.into();
+    } else if panel.lapsed {
+        data.status = labels.phones_review_stale.into();
     }
     if data.failed || data.busy {
         return;
