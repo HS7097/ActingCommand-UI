@@ -704,6 +704,11 @@ export struct PhonesData {
     review: bool,
     review-title: string,
     review-note: string,
+    // Whether the applications changed are paused now, amber when one is not (or is not known to be),
+    // and that the console does not check the account signed in on the phone.
+    review-pause: string,
+    review-pause-warning: bool,
+    review-account: string,
     unbind: string,
     cancel: string,
     confirm: string,
@@ -5659,6 +5664,14 @@ component PhonesPage {
                     spacing: 6px;
                     AddHeading { text: root.data.review-title; }
                     Notice { text: root.data.review-note; }
+                    Notice {
+                        text: root.data.review-pause;
+                        warning: root.data.review-pause-warning;
+                    }
+                    Notice {
+                        text: root.data.review-account;
+                        warning: root.data.review-pause-warning;
+                    }
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: LayoutAlignment.start;

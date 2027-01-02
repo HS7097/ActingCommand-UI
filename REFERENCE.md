@@ -2019,6 +2019,7 @@ Connection waits:
 | `io_edit_seconds` | 20 (`io_slow_seconds`) | 5–60 | How long a change of a goal or a record waits for its receipt |
 | `io_device_seconds` | 30 | 10–60 | The connection's margin for a check and for starting or stopping an emulator |
 | `io_phone_seconds` | 10 | 5–60 | The connection the phone page reads the configuration on |
+| `phones_write_wait_seconds` | 600 | 60–3600 | How long the phone page waits for the Lab's answer to a binding change (Change Phone…, Move Group…). The Lab is never ended: past this it is left running, the page says so and that the outcome is unknown, and nothing is sent again |
 | `stop_wait_seconds` | 5 | 1–30 | How long Close This Task asks the Runtime to wait for the run's end before it answers |
 | `shutdown_busy_tries` | 5 | 1–20 | How many times Request Shutdown is sent while the Runtime says it is busy |
 | `shutdown_busy_wait_ms` | 1000 | 250–10000 | How long between two of those requests |

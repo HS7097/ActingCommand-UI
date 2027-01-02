@@ -859,5 +859,33 @@ fn view(
     }
     if let (Some(review), Some(list)) = (review, listing) {
         review_card(review, panel.choice, list, report, now, labels, lang, data);
+        let (pause, unpaused) = review_pauses(model, review, global, labels);
+        data.review_pause = pause.into();
+        data.review_pause_warning = unpaused;
+        data.review_account = labels.phones_review_account.into();
     }
+}
+
+/// Whether each application the review changes is paused now, by the status the page reads: a
+/// global pause counts; one the status does not show, or shows for another epoch, is not known to be
+/// paused. Words only: a person may bind an application that runs, and is told what that does.
+/// True when one is not known to be paused.
+fn review_pauses(model: &Model, review: &Review, global: bool, labels: &Labels) -> (String, bool) {
+    let (mut paused, mut running) = (Vec::new(), Vec::new());
+    for (alias, id) in review.subject().identities() {
+        let live = model.phone_instance(alias, id)
+            .filter(|_| model.phone_status_current() && model.online_epoch() == Some(review.epoch()));
+        match live {
+            Some(item) if global || item.pause.is_some() => paused.push(alias),
+            _ => running.push(alias),
+        }
+    }
+    let mut lines = Vec::new();
+    if !running.is_empty() {
+        lines.push(fill(labels.phones_review_unpaused, &[&running.join(labels.goals_list_separator)]));
+    }
+    if !paused.is_empty() {
+        lines.push(fill(labels.phones_review_paused, &[&paused.join(labels.goals_list_separator)]));
+    }
+    (lines.join("\n"), !running.is_empty())
 }

@@ -108,6 +108,7 @@ whole_keys! {
     IoEdit = "io_edit_seconds", 20, 5..=60, false;
     IoDevice = "io_device_seconds", 30, 10..=60, false;
     IoPhone = "io_phone_seconds", 10, 5..=60, false;
+    PhonesWriteWait = "phones_write_wait_seconds", 600, 60..=3600, false;
     StopWait = "stop_wait_seconds", 5, 1..=30, false;
     ShutdownBusyTries = "shutdown_busy_tries", 5, 1..=20, false;
     ShutdownBusyWait = "shutdown_busy_wait_ms", 1000, 250..=10000, false;
@@ -674,6 +675,12 @@ impl Tuning {
         self.seconds(At::IoPhone)
     }
 
+    /// How long the phone page waits for the Lab's answer to a binding write (#518). The Lab is
+    /// never ended: past this it is left running and the page says so.
+    pub const fn phones_write_wait(&self) -> Duration {
+        self.seconds(At::PhonesWriteWait)
+    }
+
     pub const fn stop_wait(&self) -> Duration {
         self.seconds(At::StopWait)
     }
@@ -850,7 +857,7 @@ mod tests {
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
             assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
         }
-        assert_eq!(COUNT, 77);
+        assert_eq!(COUNT, 78);
     }
 
     #[test]
@@ -866,6 +873,7 @@ mod tests {
         assert_eq!((t.packs_too_old(), t.goals_too_old()), (Duration::from_secs(180), Duration::from_secs(180)));
         assert_eq!(t.pause_watch(), Duration::from_secs(600));
         assert_eq!(t.phones_review(), Duration::from_secs(60));
+        assert_eq!(t.phones_write_wait(), Duration::from_secs(600));
         assert_eq!(t.start_report_tries(), 3);
         assert_eq!(t.picture_retry(), [5, 15, 30].map(Duration::from_secs));
         assert_eq!(t.picture_select_settle(), Duration::from_millis(300));
@@ -925,6 +933,20 @@ mod tests {
         assert_eq!(tuning.status_fresh(), Duration::from_secs(6));
         assert_eq!(span(tuning.phones_review().as_secs()), Span::Minutes(5));
         assert_eq!(span(DEFAULT.phones_review().as_secs()), Span::Minutes(1));
+    }
+
+    #[test]
+    fn the_wait_for_a_phone_binding_write_is_set_within_its_range() {
+        for (value, seconds) in [("60", 60), ("1200", 1200), ("3600", 3600)] {
+            let (tuning, refused) = read(&[("phones_write_wait_seconds", value)]);
+            assert!(refused.is_empty(), "{value}");
+            assert_eq!(tuning.phones_write_wait(), Duration::from_secs(seconds));
+        }
+        for wrong in ["59", "3601", "0", "ten minutes"] {
+            let (tuning, refused) = read(&[("phones_write_wait_seconds", wrong)]);
+            assert_eq!(tuning.phones_write_wait(), Duration::from_secs(600), "{wrong:?}");
+            assert_eq!(refused, vec![("phones_write_wait_seconds", Refusal::Range { least: 60, most: 3600 })]);
+        }
     }
 
     #[test]

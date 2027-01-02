@@ -29,7 +29,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use acui_host::child::{outcome_text, whole_line, OnHeld, OnTimeout, Spec};
+use acui_host::child::{clipped, outcome_text, whole_line, OnHeld, OnTimeout, Spec};
 use acui_host::lab::{self, INITIATOR_VARIABLE, RESCUE_INITIATOR};
 use acui_model::tuning::{span, Span};
 use actingcommand_contract::{device_key_valid, validate_instance_alias};
@@ -89,8 +89,6 @@ const SINGLE_OPERATION: &str = "install_instance_binding";
 const GROUP_OPERATION: &str = "install_instance_group_binding";
 const DONE: &str = "install_command_done";
 const INTERRUPTED: &str = "install_operation_interrupted";
-/// A write is never ended: past this the Lab is left running and the page says so.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(600);
 const HELP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What a USB read asks for besides the comparison.
@@ -498,7 +496,15 @@ pub enum Reply {
     /// The phone chosen was the one bound already: nothing written (`install-cli.md:2054-2056`).
     Unchanged { restart_required: bool },
     /// Refused; a journalled refusal names its ended operation (`install-cli.md:2079-2080, 4431-4437`).
-    Refused { code: String, cause: Option<String>, operation_id: Option<String> },
+    /// `chain` is the outcome with every link as the Lab gave it (codes, categories, values), and
+    /// `message` the Lab's own words when its line has them: both shown as they are.
+    Refused {
+        code: String,
+        cause: Option<String>,
+        operation_id: Option<String>,
+        chain: String,
+        message: Option<String>,
+    },
     /// `install_operation_interrupted`: only `op resume` of its id settles it; the Lab's own
     /// `next.resume` words when it gave plain ones.
     Unresolved { operation_id: Option<String>, resume: Option<Vec<String>>, cause: Option<String> },
@@ -605,6 +611,9 @@ pub fn read_reply(code: Option<i32>, line: Option<&Value>, subject: &Subject) ->
             code: plain(values["install_refusal"].as_str().unwrap_or(top)).unwrap_or("unknown").to_owned(),
             cause: cause_of(outcome),
             operation_id: id_of(&values["install_operation_id"]),
+            chain: clipped(&words, 1500),
+            message: line["message"].as_str().map(str::trim).filter(|text| !text.is_empty())
+                .map(|text| clipped(text, 1500)),
         },
         _ => Reply::Unknown(format!("exit {exit} with {words}")),
     }
@@ -737,7 +746,7 @@ fn refusal(code: &str, cause: Option<&str>) -> Said {
         ("bindings_changed", _) => Said::new("绑定文件已被其他写者改动，未覆盖。", "Another writer changed the binding file. It was not overwritten."),
         ("runtime_not_running", _) => Said::new("Runtime 没有在运行。", "The Runtime is not running."),
         ("operation_unfinished", _) => Said::new("安装器还有未完成的操作，请先处理它。", "The installer has an unfinished operation. Settle it first."),
-        _ => Said::new("原因见括号中的代码。", "See the code in parentheses."),
+        _ => Said::new("原因见 Lab 给的原文。", "The Lab's own words follow."),
     }
 }
 
@@ -797,10 +806,19 @@ impl Written {
                     format!("Unchanged ({}): the phone chosen is the one bound already, and nothing was written. {}.", what.en, answered.en),
                 ), false, false)
             }
-            Self::Answered { reply: Reply::Refused { code, cause, operation_id }, .. } => {
+            Self::Answered { reply: Reply::Refused { code, cause, operation_id, chain, message }, .. } => {
                 let explain = refusal(code, cause.as_deref());
                 let mut zh = format!("未更改（{}）：Lab 拒绝了这次更改（{code}）。{}", what.zh, explain.zh);
                 let mut en = format!("Not changed ({}): the Lab refused the change ({code}). {}", what.en, explain.en);
+                // The reason as the Lab gave it, every link of it, beside the words above.
+                zh.push_str(&format!("Lab 给的原因：{chain}"));
+                en.push_str(&format!(" The Lab's reason: {chain}"));
+                if let Some(message) = message {
+                    zh.push_str(&format!("；Lab 的说明：{message}"));
+                    en.push_str(&format!("; the Lab's message: {message}"));
+                }
+                zh.push('。');
+                en.push('.');
                 if let Some(id) = operation_id {
                     zh.push_str(&format!("操作 {id} 已结束。"));
                     en.push_str(&format!(" Operation {id} has ended."));
@@ -964,7 +982,9 @@ pub fn change(
     }
     let spec = write_spec(root, &review, key);
     log(format!("phone binding sent once: {}", spec.text()));
-    let answer = match lab::answer_or_left(&spec, WRITE_TIMEOUT, OnTimeout::Leave, OnHeld::Take) {
+    // Never ended: past `phones_write_wait_seconds` the Lab is left running and the page says so.
+    let wait = acui_model::tuning::get().phones_write_wait();
+    let answer = match lab::answer_or_left(&spec, wait, OnTimeout::Leave, OnHeld::Take) {
         Ok(answer) => answer,
         Err(failed) => {
             log(format!("phone binding gave no answer (left running: {}): {}", failed.left_running, failed.reason));
@@ -1130,6 +1150,37 @@ mod tests {
         assert!(review_of(&apps, &read, &Ask::Single("nobody".into())).is_err());
     }
 
+    /// The name a person picks by comes from `devices[i]` and the key sent from
+    /// `runtime_bindings.usb[i]`: `comparison::usb_rows` holds the two to one phone.
+    #[test]
+    fn two_lists_out_of_step_are_refused_and_each_phone_offered_carries_its_own_rows_key() {
+        let apps = [app("alpha", None, Some(1)), app("beta", None, None)];
+        let usb = [(System::Android, "device", 1), (System::Android, "device", 2), (System::Android, "device", 3)];
+        let read = line(&apps, &usb, json!({"binding_ticket": ticket("b1:")}));
+        let reviewed = review_of(&apps, &read, &Ask::Single("beta".into())).expect("a review");
+        let offered: Vec<(usize, String)> = reviewed.phones.iter().map(|(at, secret)| (*at, secret.0.clone())).collect();
+        assert_eq!(offered, [(1, key(2)), (2, key(3))]);
+        for (at, secret) in &reviewed.phones {
+            assert_eq!(read["devices"][*at]["device_key"], secret.0.as_str());
+            assert_eq!(read["runtime_bindings"]["usb"][*at]["device_key"], secret.0.as_str());
+        }
+        // Either list reordered alone: no comparison, so no review and no key to send.
+        for list in ["/runtime_bindings/usb", "/devices"] {
+            let mut stepped = read.clone();
+            stepped.pointer_mut(list).and_then(Value::as_array_mut).expect("a list").swap(1, 2);
+            let scan = read_scan(&stepped, targets(&apps)).expect("the listing reads");
+            assert!(comparison::parse(&stepped, "current", &scan.targets, &scan.phones).is_err(), "{list}");
+        }
+        // Both in the new order together: each phone still offers its own key.
+        let mut both = read.clone();
+        for list in ["/runtime_bindings/usb", "/devices"] {
+            both.pointer_mut(list).and_then(Value::as_array_mut).expect("a list").swap(1, 2);
+        }
+        let reviewed = review_of(&apps, &both, &Ask::Single("beta".into())).expect("a review");
+        let offered: Vec<(usize, String)> = reviewed.phones.iter().map(|(at, secret)| (*at, secret.0.clone())).collect();
+        assert_eq!(offered, [(1, key(3)), (2, key(2))]);
+    }
+
     #[test]
     fn a_different_comparison_or_a_grouped_application_gives_no_single_review() {
         let apps = [app("alpha", None, Some(1)), app("beta", Some("pair"), Some(2)), app("delta", Some("pair"), Some(2))];
@@ -1257,19 +1308,60 @@ mod tests {
             envelope("install_command_refused", "error", values)
         };
         let changed = json!({"outcome": refused("binding_ticket_changed", json!({}))});
-        assert_eq!(read_reply(Some(1), Some(&changed), &single()), Reply::Refused {
-            code: "binding_ticket_changed".into(), cause: None, operation_id: None,
-        });
+        assert!(matches!(read_reply(Some(1), Some(&changed), &single()), Reply::Refused {
+            code, cause: None, operation_id: None, chain, message: None,
+        } if code == "binding_ticket_changed" && chain.starts_with("install_command_refused [error]")));
         let mut rejected = refused("config_refused_by_target", json!({"install_operation_id": "op-3"}));
         rejected["causes"] = json!([{"code": "instance_change_refused", "category": "error", "relation": "caused_by",
             "values": {"instance_change_problem": "instance_not_quiet"}}]);
         let rejected = json!({"outcome": rejected, "alias": "alpha", "changed": false, "applied": false, "operation_id": "op-3"});
-        assert_eq!(read_reply(Some(1), Some(&rejected), &single()), Reply::Refused {
-            code: "config_refused_by_target".into(), cause: Some("instance_not_quiet".into()), operation_id: Some("op-3".into()),
-        });
+        assert!(matches!(read_reply(Some(1), Some(&rejected), &single()), Reply::Refused {
+            code, cause: Some(cause), operation_id: Some(id), chain, ..
+        } if code == "config_refused_by_target" && cause == "instance_not_quiet" && id == "op-3"
+            && chain.contains("caused_by: instance_change_refused")));
         assert!(matches!(read_reply(Some(0), Some(&changed), &single()), Reply::Unknown(_)));
         assert!(matches!(read_reply(Some(1), Some(&applied), &single()), Reply::Unknown(_)));
         assert!(matches!(read_reply(None, None, &single()), Reply::Unknown(_)));
+    }
+
+    #[test]
+    fn every_refusal_shows_its_code_its_cause_chain_and_the_labs_message_as_given() {
+        let what = Said::new("把「alpha」绑定到本次 USB 第 2 台", "bind \"alpha\" to USB 2 in this list");
+        let answer = |word: &str, causes: Value, message: Option<&str>| {
+            let mut outcome = envelope("install_command_refused", "error", json!({"operation": SINGLE_OPERATION, "install_refusal": word}));
+            outcome["causes"] = causes;
+            let mut said = json!({"outcome": outcome});
+            if let Some(message) = message {
+                said["message"] = json!(message);
+            }
+            said
+        };
+        let target = answer(
+            "binding_target_invalid",
+            json!([{"code": "device_binding_reserved", "category": "error", "relation": "caused_by", "values": {"alias": "alpha"},
+                    "causes": [{"code": "policy_device_forbidden", "category": "error", "relation": "caused_by"}]}]),
+            Some("the phone chosen may not be bound"),
+        );
+        let unseen = answer("binding_never_seen_before", json!([{"code": "lab_new_problem", "category": "error", "relation": "caused_by"}]), None);
+        for (given, code, causes) in [
+            (&target, "binding_target_invalid", &["caused_by: device_binding_reserved", "caused_by: policy_device_forbidden"][..]),
+            (&unseen, "binding_never_seen_before", &["caused_by: lab_new_problem"][..]),
+        ] {
+            let reply = read_reply(Some(1), Some(given), &single());
+            assert!(matches!(&reply, Reply::Refused { code: found, .. } if found == code), "{reply:?}");
+            let shown = Written::Answered { reply, read_back: None }.shown(&what);
+            assert!(shown.failed && !shown.sticky);
+            for text in [&shown.said.zh, &shown.said.en] {
+                assert!(text.contains(code), "{text}");
+                for cause in causes {
+                    assert!(text.contains(cause), "{text}");
+                }
+            }
+        }
+        let shown = Written::Answered { reply: read_reply(Some(1), Some(&target), &single()), read_back: None }.shown(&what);
+        assert!(shown.said.zh.contains("Lab 的说明：the phone chosen may not be bound"), "{}", shown.said);
+        assert!(shown.said.en.contains("the Lab's message: the phone chosen may not be bound"), "{}", shown.said);
+        assert!(shown.said.en.contains(r#"{"alias":"alpha"}"#), "{}", shown.said);
     }
 
     #[test]
@@ -1308,7 +1400,10 @@ mod tests {
             assert_eq!(lost.said.zh.contains("仍在运行"), left_running);
         }
         let refused = Written::Answered {
-            reply: Reply::Refused { code: "binding_ticket_changed".into(), cause: None, operation_id: None },
+            reply: Reply::Refused {
+                code: "binding_ticket_changed".into(), cause: None, operation_id: None,
+                chain: "install_command_refused [error]".into(), message: None,
+            },
             read_back: None,
         }.shown(&what);
         assert!(refused.failed && !refused.sticky && refused.said.en.contains("binding_ticket_changed"));

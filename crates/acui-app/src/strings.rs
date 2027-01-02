@@ -1491,6 +1491,12 @@ pub struct Labels {
     pub phones_review_none: &'static str,
     /// The review closed by that window, the same words in its `{}`.
     pub phones_review_stale: &'static str,
+    /// Whether the applications the review changes are paused now, by the status the page reads (a
+    /// global pause counts): those paused, and in amber those not (or not known to be), whose phone
+    /// scheduling would use at once; and, always, that the console does not check the account.
+    pub phones_review_paused: &'static str,
+    pub phones_review_unpaused: &'static str,
+    pub phones_review_account: &'static str,
     pub phones_confirm_pick: &'static str,
     pub phones_confirm_pick_unbind: &'static str,
     pub phones_confirm_after: &'static str,
@@ -5306,6 +5312,9 @@ pub const ZH: Labels = Labels {
     phones_review_window: "这次读取{}内可用：选好后按住确认（还剩 {} 秒）。状态一有变化就要重新读取。",
     phones_review_none: "本次没有可选的手机：须是同系统、已连接、未被任何应用使用的 USB 手机。",
     phones_review_stale: "这次读取已过{}，请重新读取 USB 设备。",
+    phones_review_paused: "现在暂停着：{}。绑好后要等恢复调度才会派任务。",
+    phones_review_unpaused: "没有暂停（或读不到暂停状态）：{}。绑好后调度会直接在这台手机上派任务，用手机上登着的账号做，可能花掉东西。要稳妥，先回主页暂停它再来。",
+    phones_review_account: "监控台不核对目标手机上登的是哪个游戏账号。",
     phones_confirm_pick: "先在 USB 列表里选一台手机。",
     phones_confirm_pick_unbind: "先在 USB 列表里选一台手机，或选择解除绑定。",
     phones_confirm_after: "按住后：{}。不会重启 Runtime，也不会改暂停；一次按住只发送一次。",
@@ -8354,6 +8363,9 @@ pub const EN: Labels = Labels {
     phones_review_window: "This read can be used for {}: choose, then hold Confirm ({} s left). Any change of status needs a new read.",
     phones_review_none: "No phone can be chosen in this read. It must be a connected USB phone of the same system that no application uses.",
     phones_review_stale: "This read is more than {} old. Read USB devices again.",
+    phones_review_paused: "Paused now: {}. Once bound, no task is sent until scheduling resumes.",
+    phones_review_unpaused: "Not paused (or its pause cannot be read): {}. Once bound, scheduling sends tasks on this phone at once, under whatever account the phone is signed in to, and may spend resources. To be safe, pause it on the main page first.",
+    phones_review_account: "The console does not check which game account is signed in on the target phone.",
     phones_confirm_pick: "Pick a phone in the USB list first.",
     phones_confirm_pick_unbind: "Pick a phone in the USB list, or choose Unbind.",
     phones_confirm_after: "On hold: {}. The Runtime is not restarted and no pause changes. One hold sends once.",

@@ -1296,6 +1296,7 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `io_edit_seconds` | 20（等于 `io_slow_seconds`） | 5–60 | 改目标、改记录时等回执多久 |
 | `io_device_seconds` | 30 | 10–60 | 体检、开关模拟器时连接的余量 |
 | `io_phone_seconds` | 10 | 5–60 | 手机页读配置用的连接 |
+| `phones_write_wait_seconds` | 600 | 60–3600 | 手机页改绑定（「更换手机…」「整组换手机…」）等 Lab 回答多久。不会结束 Lab：过了这个时间就让它继续跑，页面说明结果未知，也不会重发 |
 | `stop_wait_seconds` | 5 | 1–30 | 「关掉这个任务」时请 Runtime 最多等几秒再回话 |
 | `shutdown_busy_tries` | 5 | 1–20 | 「请求关闭」遇到忙最多发几次 |
 | `shutdown_busy_wait_ms` | 1000 | 250–10000 | 两次请求之间隔多久 |
