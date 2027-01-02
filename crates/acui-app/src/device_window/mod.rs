@@ -13,6 +13,7 @@ use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use acui_model::shown_frame::{FrameKey, OnScreen};
 use acui_source::live_view::{LiveFrameRead, LivePause, NotOpened, WindowFailure};
 use acui_source::workbench::InstanceKey;
 use slint::language::{PointerEvent, PointerEventButton, PointerEventKind};
@@ -62,8 +63,13 @@ struct Panel {
     stop: Arc<AtomicBool>,
     control: control::Controls,
     state: RefCell<State>,
-    // The identity, size and geometry of exactly what was painted, without a second pixel copy.
+    // The identity, size and geometry of the picture last set on the image, without a second
+    // pixel copy. Set is not yet drawn: `on_screen` is the video frame a finished draw showed.
     shown: RefCell<Option<LiveFrameRead>>,
+    // For a press on the live video: written only by the render notifier's finished draws
+    // (`control::install_display`) and cleared as soon as the image holds no video. A panel's
+    // target never changes; another target is another panel, with nothing on screen.
+    on_screen: RefCell<OnScreen>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -220,6 +226,7 @@ impl Windows {
             control: control::Controls::new(sender),
             state: RefCell::new(State::Opening),
             shown: RefCell::new(None),
+            on_screen: RefCell::new(OnScreen::default()),
         });
         panel.refresh(ui);
         control::install(&panel);
@@ -331,6 +338,7 @@ impl Panel {
         if self.closing.replace(true) {
             return;
         }
+        self.on_screen.borrow_mut().clear();
         self.stop.store(true, Ordering::Release);
         self.control.close(&self.window);
     }
@@ -352,7 +360,27 @@ impl Panel {
         self.paint(labels);
     }
 
+    /// The video frame set on the image for showing, drawn or not yet: none while the window
+    /// closes, while a grant shows its control captures, and in any state but video.
+    fn video_on_image(&self) -> Option<FrameKey> {
+        if self.closing.get() || self.control.held() || *self.state.borrow() != State::Video {
+            return None;
+        }
+        let shown = self.shown.borrow();
+        let frame = shown.as_ref().filter(|frame| frame.from_stream)?;
+        Some(FrameKey {
+            frame_seq: frame.frame_seq,
+            geometry_seq: frame.geometry_seq,
+            size: (frame.width, frame.height),
+        })
+    }
+
     fn paint(&self, labels: &Labels) {
+        // Every change of state or grant is painted: once the image holds no video (it stopped,
+        // paused, went stale or ended, or a grant switched to captures) none is on screen for a press.
+        if self.video_on_image().is_none() {
+            self.on_screen.borrow_mut().clear();
+        }
         let window = &self.window;
         let state = self.state.borrow();
         let (message, error) = match &*state {

@@ -18,6 +18,8 @@ pub mod agent_harness;
 pub mod developer;
 /// A pointer gesture on the image of a device window, in surface pixels.
 pub mod window_gesture;
+/// The live video frame a device window has drawn, and a press on it in that frame's pixels.
+pub mod shown_frame;
 /// A device row's "resume the whole instance" (#524 509x): its members one after another, and the
 /// lines of those it did not resume, with no words of its own.
 pub mod device_resume;
