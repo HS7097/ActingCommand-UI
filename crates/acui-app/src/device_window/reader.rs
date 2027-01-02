@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use acui_model::window_capture;
 use acui_source::live_view::{
     Beat, ControlError, ControlState, LiveFrameRead, LivePause, LiveState, LiveView, Tick,
     WindowFailure,
@@ -58,7 +59,7 @@ fn reply(id: u64, answer: Reply) {
             let panel = ui.device_windows.open.borrow().get(&id).cloned();
             if let Some(panel) = panel.filter(|panel| !panel.closing.get()) {
                 panel.replied(answer);
-            } else if matches!(answer, Reply::Failed(error) if error.unknown) {
+            } else if matches!(&answer, Reply::Failed { error, .. } if error.unknown) {
                 ui.device_windows.control_unconfirmed.set(true);
                 ui.paint_notices();
             }
@@ -184,11 +185,20 @@ fn instruction(
         Some(Command::Release) => view.release_control().map(|()| Reply::Released),
         Some(Command::Refresh) => match view.refresh_control(|| !closing.load(Ordering::Acquire)) {
             Ok(Some(capture)) => Ok(Reply::Capture(picture(capture.frame)?, capture.expires_at_unix_ms)),
-            Ok(None) => return Ok(()),
+            // The source answers none only once `still_open` is false: the window closes, the loop
+            // ends on its next check of `closing`, and a closing panel takes no answer. Were it
+            // ever none otherwise, the window would wait for its capture for good: refuse it, and
+            // the window asks again.
+            Ok(None) if closing.load(Ordering::Acquire) => return Ok(()),
+            Ok(None) => Err(ControlError {
+                unknown: false,
+                code: "live_view_control_frame_stale".to_owned(),
+                detail: "the refresh answered no capture".to_owned(),
+            }),
             Err(error) => Err(error),
         },
-        Some(Command::Input(basis, gesture)) => view
-            .send_input(basis.sequence, basis.geometry, gesture)
+        Some(Command::Input(capture, gesture)) => view
+            .send_input(capture.frame_seq, capture.geometry_seq, gesture)
             .map(|()| Reply::Committed),
         Some(Command::Close) => return Ok(()),
     };
@@ -209,7 +219,7 @@ fn instruction(
                         "live_view_control_frame_stale" | "live_view_control_point_outside"
                         | "live_view_control_busy" | "live_view_control_unsupported")));
             report::log(THREAD, &format!("control: {}: {}", error.code, error.detail));
-            reply(id, Reply::Failed(error));
+            reply(id, Reply::Failed { error, order, lasts: recoverable });
             if recoverable { Ok(()) } else { Err(Reason::Failed("control ended".to_owned())) }
         }
     }
@@ -227,6 +237,10 @@ fn read(
     let mut state = State::Opening;
     let mut claim: Option<ControlState> = None;
     let mut poll_at = waiting_since;
+    // Held, the grant's deadline as last answered moves with a person's refresh or gesture
+    // (`acui_model::window_capture`): asked after each, and once more as it comes, before the
+    // window says control ended. A poll renews nothing.
+    let mut acted = false;
     loop {
         // The header about every half frame at the cap while video comes (`live_view_beat`), and every
         // 40 ms while none does or control is held.
@@ -252,9 +266,11 @@ fn read(
             return Ok(());
         }
         let now = Instant::now();
-        if claim.is_some_and(|state| now_ms() >= deadline(state)) {
-            reply(id, Reply::Expired);
-            return Err(Reason::Failed("control expired".to_owned()));
+        if let Some(ControlState::Waiting { expires_at_unix_ms }) = claim {
+            if now_ms() >= expires_at_unix_ms {
+                reply(id, Reply::Expired { held: false });
+                return Err(Reason::Failed("control expired".to_owned()));
+            }
         }
         // Refresh always renews immediately before capture, even if the regular
         // heartbeat is not due yet.
@@ -264,6 +280,20 @@ fn read(
         if closing.load(Ordering::Acquire) {
             return Ok(());
         }
+        // Before any instruction: the source refuses one past the deadline it last read.
+        if let Some(ControlState::Held { expires_at_unix_ms, .. }) = claim {
+            if window_capture::ask_grant(now_ms(), expires_at_unix_ms, acted) {
+                acted = false;
+                instruction(id, view, None, &mut claim, closing)?;
+                if closing.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                if claim.is_some_and(|state| window_capture::grant_ended(now_ms(), deadline(state))) {
+                    reply(id, Reply::Expired { held: true });
+                    return Err(Reason::Failed("control expired".to_owned()));
+                }
+            }
+        }
         let now = Instant::now();
         let poll = matches!(claim, Some(ControlState::Waiting { .. })) && now >= poll_at;
         if order.is_some() || poll {
@@ -271,6 +301,7 @@ fn read(
             if closing.load(Ordering::Acquire) {
                 return Ok(());
             }
+            acted |= matches!(order, Some(Command::Refresh | Command::Input(..)));
             poll_at = Instant::now() + tuned.device_window_claim_poll();
             if matches!(order, Some(Command::Release)) {
                 state = State::Opening;
@@ -297,7 +328,17 @@ fn read(
             return Err(Reason::Failed("writer heartbeat stopped".to_owned()));
         }
         if matches!(claim, Some(ControlState::Held { .. })) {
-            // A grant is not a video stream. Only a verified refresh reaches the window.
+            // A grant is not a video stream. Only a verified refresh reaches the window. The
+            // surface following no work, or video on it again, is the Runtime taking the control
+            // back by itself (its sweep, a lease lost, a group no longer available): it resumes the
+            // window's video as it detaches the control. Ask it why at once, at the claim poll's
+            // pace at most, and the window says that control ended.
+            let following = matches!(status.state, LiveState::FollowingWork { .. });
+            let video = frame.as_ref().is_some_and(|frame| frame.from_stream);
+            if window_capture::taken_back(following, video) && now >= poll_at {
+                acted = true;
+                poll_at = now + tuned.device_window_claim_poll();
+            }
             continue;
         }
         if let LiveState::Paused { pause, .. } = status.state {

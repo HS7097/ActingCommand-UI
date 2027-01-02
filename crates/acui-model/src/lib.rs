@@ -20,6 +20,9 @@ pub mod developer;
 pub mod window_gesture;
 /// The live video frame a device window has drawn, and a press on it in that frame's pixels.
 pub mod shown_frame;
+/// The capture a device window acts on under control: whether a press on it is sent, when the
+/// window renews it by itself, and the arithmetic of the Runtime's deadlines.
+pub mod window_capture;
 /// A device row's "resume the whole instance" (#524 509x): its members one after another, and the
 /// lines of those it did not resume, with no words of its own.
 pub mod device_resume;

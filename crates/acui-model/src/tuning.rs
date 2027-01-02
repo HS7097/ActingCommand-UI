@@ -99,6 +99,12 @@ whole_keys! {
     DeviceWindowClaimPoll = "device_window_claim_poll_ms", 750, 250..=5000, false;
     DeviceWindowLongTap = "device_window_long_tap_ms", 500, 200..=2000, false;
     DeviceWindowSwipeMin = "device_window_swipe_min_px", 4, 1..=32, false;
+    // Under control: the capture after an input, and its renewal while a person is at the window
+    // (`crate::window_capture`).
+    DeviceWindowAfterInput = "device_window_after_input_ms", 500, 0..=5000, false;
+    DeviceWindowRenewBefore = "device_window_renew_before_ms", 500, 0..=2000, false;
+    DeviceWindowRenewGap = "device_window_renew_gap_ms", 1000, 250..=10000, false;
+    DeviceWindowFreshGuard = "device_window_fresh_guard_ms", 150, 0..=1000, false;
     // Connection waits. `io_edit_seconds` is `io_slow_seconds` unless the file names it.
     IoLive = "io_live_seconds", 5, 2..=60, false;
     IoSlow = "io_slow_seconds", 20, 5..=60, false;
@@ -636,6 +642,29 @@ impl Tuning {
         f32::from(u16::try_from(self.value(At::DeviceWindowSwipeMin)).unwrap_or(u16::MAX))
     }
 
+    /// After an input's terminal, how many milliseconds a device window waits before it asks for
+    /// the capture that shows the input's result.
+    pub const fn device_window_after_input_ms(&self) -> u64 {
+        self.value(At::DeviceWindowAfterInput)
+    }
+
+    /// How many milliseconds before a capture runs out a press on it is no longer sent, and a
+    /// device window renews it while a person is at the window.
+    pub const fn device_window_renew_before_ms(&self) -> u64 {
+        self.value(At::DeviceWindowRenewBefore)
+    }
+
+    /// The fewest milliseconds from the end of one refresh to a renewal.
+    pub const fn device_window_renew_gap_ms(&self) -> u64 {
+        self.value(At::DeviceWindowRenewGap)
+    }
+
+    /// How many milliseconds a capture is on screen before a press on it is sent: the person has
+    /// not seen one put there sooner (the coordinator's rule of 01-02).
+    pub const fn device_window_fresh_guard_ms(&self) -> u64 {
+        self.value(At::DeviceWindowFreshGuard)
+    }
+
     // Connection waits.
 
     pub const fn io_live(&self) -> Duration {
@@ -842,7 +871,7 @@ mod tests {
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
             assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
         }
-        assert_eq!(COUNT, 76);
+        assert_eq!(COUNT, 80);
     }
 
     #[test]
@@ -867,6 +896,11 @@ mod tests {
         assert_eq!(t.live_view_beat(), Duration::from_millis(8));
         assert_eq!((t.device_window_long_tap_ms(), t.device_window_swipe_min_px()), (500, 4.0));
         assert_eq!(t.device_window_claim_poll(), Duration::from_millis(750));
+        assert_eq!(
+            (t.device_window_after_input_ms(), t.device_window_renew_before_ms(), t.device_window_renew_gap_ms()),
+            (500, 500, 1000),
+        );
+        assert_eq!(t.device_window_fresh_guard_ms(), 150);
         assert_eq!((t.io_slow(), t.io_edit()), (Duration::from_secs(20), Duration::from_secs(20)));
         assert_eq!(t.shutdown_busy_tries(), 5);
         assert_eq!(t.shutdown_busy_wait(), Duration::from_secs(1));
