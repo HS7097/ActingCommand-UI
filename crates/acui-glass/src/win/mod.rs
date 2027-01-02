@@ -10,6 +10,7 @@ mod gaussian;
 mod hittest;
 mod hwnd;
 mod pick;
+mod presence;
 mod scheme;
 mod subclass;
 mod underlay;
@@ -20,6 +21,7 @@ pub use subclass::{
 
 pub use caption::set_caption;
 pub use pick::{pick_file, pick_folder, pick_picture};
+pub use presence::attended;
 pub use scheme::system_dark;
 
 use crate::Capability;

@@ -1215,15 +1215,15 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 跟着别的键的：`status_fresh_seconds` 要大于 `status_every_seconds`，不写就是它的两倍；`explain_too_old_seconds`
 至少是 `explain_every_seconds` 的两倍，`packs_too_old_seconds` 和 `goals_too_old_seconds` 至少是各自读取间隔的
 三倍，不写就取默认值和这个倍数里大的那个；`io_edit_seconds` 不写就等于 `io_slow_seconds`；账本窗的任务框读列表
-始终用 `io_slow_seconds`。`panel_pool_tick_seconds` 和 `panel_names_every_seconds` 是总览裁定的值，只能往上调：
-小于下限的值不收，黄字写明「监控台问得太勤会压到 Runtime 的请求（大库上有的读很贵）」，用下限。
+始终用 `io_slow_seconds`。`panel_pool_tick_seconds` 和 `panel_names_every_seconds` 有下限（10 秒、120 秒），是总览在生产上量过这两个读以后定的：
+小于下限的值不收，黄字写明「监控台问得太勤会压到 Runtime 的请求（大库上有的读很贵）」，用默认值。
 
 界面上跟着这些值变的字：账本窗离线打开超时的提示写 `ledger_offline_open_seconds`（默认「60 秒」）；实时画面
 放弃重开的那句写 `live_view_reopen_window_seconds` 和 `live_view_reopen_most`（默认「一分钟里重开了三次」）；
 账本窗忙碌行的「最多约 N 秒」按 `ledger_page_io_seconds`、`ledger_page_retry_ms`、`ledger_offline_open_seconds`、
 `ledger_offline_read_seconds` 和 `ledger_facts_read_seconds` 算（默认：在线一页 161、离线一页 30、离线打开 90、
 在线打开 115、端口表 30）；「请求关闭」的「忙碌重试 n/5」和「第 n/5 次」写 `shutdown_busy_tries`；背景图太大、读太久的两句写
-`backdrop_max_mb` 和 `backdrop_load_seconds`。
+`backdrop_max_mb` 和 `backdrop_load_seconds`；手机页核对多久内可用、过期的那句写 `phones_review_seconds`（默认「一分钟」）。
 
 新鲜度：
 
@@ -1237,6 +1237,7 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `packs_probe_after_seconds` | 60 | 15–600 | Runtime 说过「没有开关」之后，再打开列表时过多久重新问一次 |
 | `picture_lookup_again_seconds` | 10 | 0–120 | 刚看过的应用再点回来，这段时间内接着原处读，不重新找帧 |
 | `pause_watch_minutes` | 10 | 3–60 | 暂停没回话时，卡片上「还在看它落没落地」最多说多久 |
+| `phones_review_seconds` | 60 | 20–600 | 带核对票的 USB 读取（「更换手机…」「整组换手机…」）之后，核对在多久内可以选手机并按住确认；状态一有变化、重新读取、取消或离开此页都会提前作废，Lab 写入时还会再核对一次核对票。读取本身收不收仍看 `status_fresh_seconds` |
 
 刷新节拍：
 
@@ -1265,8 +1266,8 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `picture_select_settle_ms` | 300 | 0–2000 | 用键盘在卡片间走动时，停多久才开始读画面 |
 | `picture_refresh_cooldown_seconds` | 5 | 0–60 | 「刷新画面」按完多久才能再按 |
 | `device_action_cooldown_seconds` | 5 | 0–60 | 体检、重启模拟器、关任务这些设备按钮落地后灰多久 |
-| `panel_pool_tick_seconds` | 30 | 30–600，只能往上调 | 两次资源读数之间至少隔多久；一次读一个应用，轮流来 |
-| `panel_names_every_seconds` | 600 | 600–3600，只能往上调 | 资源面板的名字、目标、事实多久重读 |
+| `panel_pool_tick_seconds` | 30 | 10–600，不低于 10 | 两次资源读数之间至少隔多久；一次读一个应用，轮流来 |
+| `panel_names_every_seconds` | 600 | 120–3600，不低于 120 | 资源面板的名字、目标、事实多久重读 |
 
 实时画面和设备窗：
 
@@ -1283,6 +1284,12 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `device_window_claim_poll_ms` | 750 | 250–5000 | 等控制权批下来时多久问一次 |
 | `device_window_long_tap_ms` | 500 | 200–2000 | 在设备窗里按多久算长按 |
 | `device_window_swipe_min_px` | 4 | 1–32 | 按下后挪多远算滑动、不算点 |
+| `device_window_after_input_ms` | 500 | 0–5000 | 操控时，操作确认后等多久再取显示结果的画面 |
+| `device_window_renew_before_ms` | 500 | 0–2000 | 操控时，画面离 Runtime 给它的期限只剩多久起，点在它上面的操作就不再发出；这时你若在窗口前（此窗口在前台、鼠标停在它上面），窗口就取下一张 |
+| `device_window_renew_gap_ms` | 1000 | 250–10000 | 操控时，窗口自己取的两张画面之间至少隔多久；隔得越久越省手机，手机截图时收不了操作 |
+| `device_window_fresh_guard_ms` | 150 | 0–1000 | 操控时，新画面上屏后这么久以内的点击不发出，因为你还没看清；窗口请你看清再点，也不为它另取画面 |
+
+操控时设备窗没有取画面的按钮。获准操控后取一张；每次操作确认后过 `device_window_after_input_ms` 再取一张，不管你在不在窗口前（操作被 Runtime 拒绝时马上取）；你在窗口前时，屏幕上的画面快到期就取下一张，一次只取一张。离开窗口就不取，画面标成已过期。点击只发给按下时屏幕上的那张画面，绝不换到新画面上。没发出的点击，只有屏幕上没有能操作的画面、也没有画面在路上时才取新画面，并请你再点一次；上一下操作的结果画面出来之前的点击直接不发，窗口仍写着操作已记录。Runtime 无法核实这台设备的截图和触控是否对应时，窗口明说，不再取画面，只能交还并关闭。每取一张画面、每做一次操作，窗口都向 Runtime 问一次操控还剩多久，Runtime 自己收回时马上问；操控结束时（一段时间没有操作、失去操控权限、设备组不可用），窗口明说操控已结束。
 
 连接等待：
 
@@ -1295,9 +1302,11 @@ UTF-8），红字，按默认值运行，**本次一概不保存**，绝不覆�
 | `io_edit_seconds` | 20（等于 `io_slow_seconds`） | 5–60 | 改目标、改记录时等回执多久 |
 | `io_device_seconds` | 30 | 10–60 | 体检、开关模拟器时连接的余量 |
 | `io_phone_seconds` | 10 | 5–60 | 手机页读配置用的连接 |
+| `phones_write_wait_seconds` | 600 | 60–3600 | 手机页改绑定（「更换手机…」「整组换手机…」）等 Lab 回答多久。不会结束 Lab：过了这个时间就让它继续跑，页面说明结果未知，也不会重发 |
 | `stop_wait_seconds` | 5 | 1–30 | 「关掉这个任务」时请 Runtime 最多等几秒再回话 |
 | `shutdown_busy_tries` | 5 | 1–20 | 「请求关闭」遇到忙最多发几次 |
 | `shutdown_busy_wait_ms` | 1000 | 250–10000 | 两次请求之间隔多久 |
+| `add_lab_help_seconds` | 120 | 15–600 | 「添加应用」面板读取时，向这个安装的 Lab 问每一个 `help` 最多等多久（`instance add`、`emulators`，以及 `instance remove`：添加和撤回都要看它有没有 `--hot-only`） |
 
 账本窗：
 
@@ -1761,19 +1770,27 @@ Runtime v0.12.53 起），调度器派的运行是「关闭这个任务」（UI-
 没写配置、程序不在 runtime 文件夹里、配置不是这个安装的那份；按钮和按钮不能按时的那句原因钉在左栏底下，不跟着应用列表滚；
 列表下面的说明写明面板能做什么，再下面列出这个配置文件的路径（可选中复制）。面板在打开时读一次，
 每按一次「重读」再读一次，都在自己的线程上读，不定时轮询；读的是 `acui_source::add_instance::read_panel` 对安装文件夹和它的
-Lab 读的那些，并带上监控台最近读到的 Runtime 状态（`Status` 里的 pid 和各条暂停，事实快照 `config.parameters.idle` 里生效的
+Lab 读的那些，并带上监控台最近读到的 Runtime 状态（`Status` 里的 pid、owner epoch 和各条暂停，事实快照 `config.parameters.idle` 里生效的
 空闲动作）。面板上有：添加的第一条没满足的前提，读失败、不知道时用红字；这条前提指向一次没收尾的安装操作时，下面写操作的种类和编号，
 以及去哪里看（它的操作记录已抄进技术日志，原文件在 `install\operations\` 下）；Lab 列出的 MuMu 模拟器，本安装已绑定的和别的安装
 占着的灰着并写明原因；标准包目录里的游戏和它的服，只有一个时预选；名字，按游戏和模拟器给出默认值，边打字边核；「展开高级设置」里的
 触控和截图后端，选了就核；琥珀色的、读不出但不挡添加的提示；上次没收尾的添加。
 
-面板上的「添加」按钮（片 D2）按一次就发，不再确认；按钮旁按面板预判的走法写明按下去会怎样：Runtime 在运行、构建清单声明
-`runtime-client` 21 或更新时，不重启，其他应用照常运行（Runtime 收不下这次改动时，Lab 改为按住其他应用、重启 Runtime）；
-Runtime 更早时，按住其他应用、重启 Runtime；没在运行时只改配置文件，新应用写成启动时先暂停着。只有在上次按下之后又读过一次、
-前提都满足、所选游戏和服的空闲动作过得去、名字和后端都对时才能按。按下后监控台占住这个安装的添加互斥量，别的监控台这期间不能加，
+面板上的「添加」按钮（片 D2）按一次就发，不再确认；按钮旁写明按下去会怎样。面板从不要求重启 Runtime：Runtime 在运行时，
+只发 `instance add … --hot-only`（Runtime 70ec0553，`contracts/install-cli.md`「Requiring a hot addition or removal」），
+不重启就生效，其他应用照常运行；收不下就什么都不改，面板按契约的说法写明原因、旁边带代码（只收一台不在设备组里的模拟器、
+新配置不止差这一个应用、这种改动只在启动时才收、会牵连好几个应用、换了 owner 或换了配置……），不给任何会重启的路。这要这个安装的
+Lab 在 `instance add` 上列出 `--hot-only`、Runtime 的构建清单声明 `runtime-client` 21 或更新；缺一样，或者读不出来，Lab 那条前提就写明，
+Runtime 在运行时不加。没在运行时和以前一样只改配置文件，新应用写成启动时先暂停着；这一种添加不带 `--hot-only`（它遇到停着的
+Runtime 会拒绝）。少数情况下，Runtime 恰好在按下之后、Lab 自己去看之前起来了，Lab 就按 Runtime 在跑来做这次添加：Runtime 不重启
+收不下新应用时，它会按住其他应用、重启 Runtime，这时结果会写明 Runtime 重启过一次。只有在上次按下之后又读过一次、
+前提都满足、所选游戏和服的空闲动作过得去、名字和后端都对时才能按；发之前还要安装文件夹和 Runtime 都还是那次读到的
+（停着，或者 pid 和 owner epoch 都没变的同一个）。按下后监控台占住这个安装的添加互斥量，别的监控台这期间不能加，
 再在自己的线程上以 `Lab-救急` 跑安装里 Lab 的 `instance add`（同游戏、同服有应用、而且它带着启动包、识别包、资源包或开模拟器设置时，带 `--like` 照抄这几项，面板上写明抄哪几项），最多等一小时，从不中途结束它。
-跑的时候面板写出步骤和大概要多久，不再读取；跑完用一句话说结果，除了加上了，其余结果下面都原样列出 Lab 的结果、说明和下一步
-（装后检查没过时用琥珀色，只列 Lab 的原话；新应用还没挂上暂停时，先有一句话说明，原话在下面），中断时下面给一个「重读」，读的时候会跑 `op status`，写出那次操作和它的记录在哪。
+跑的时候面板写出步骤和大概要多久，不再读取；跑完用一句话说结果（加上了时，只有 Lab 的回答写着 `added.start_paused: true`，
+或者走重启那条路时挂暂停那一步过了，才说新应用先暂停着；写的是 `false` 或者没写，就照它写的说，用琥珀色），除了加上了，其余结果下面都原样列出 Lab 的结果、说明和下一步
+（装后检查没过时用琥珀色，只列 Lab 的原话；新应用还没挂上暂停时，先有一句话说明，原话在下面），中断时写出操作编号和 Lab 给的
+`op resume` 命令，注明发出去的请求不会再发一次，下面给一个「重读」，读的时候会跑 `op status`，写出那次操作和它的记录在哪；之后面板自己重读一次。
 按下、Lab 的命令行和完整回答、结果都记进技术日志。手机上的应用仍用 `actinglab instance add` 添加。
 实例发现会随以后版本里监控台自己的添加应用页面回来。
 
@@ -1789,14 +1806,16 @@ Lab 给的下一步只列出来，从不代跑；面板不撤回操作，不换�
 
 这次打开监控台以来按下的添加，结束时新应用已经写进配置（加上了，或者加上了但之后的检查没过），添加结果下面就给「长按撤回这次添加」（片 E4），
 只对那一个应用，直到面板关上或者又开始一次添加。它会写东西，所以要长按才发，发了不再确认：以 `Lab-救急` 跑 Lab 的
-`instance remove <应用>`，占住同一个互斥量，从不中途结束；它把应用从配置里拿掉，在跑的 Runtime 不重启就放下它（Runtime
-`v0.12.139` 及以后；Lab 对它没有重启的路）。只有在上次按下之后又读过一次、没有别的在跑、Runtime 现在在回答而且那次读取时也在回答、
-那次读到的配置里还有这个应用、也没有没收尾的安装操作时才能按。按钮下面先写在跑什么、什么时候开始的，再写结果：每种拒绝都用话说出来，
-旁边带它的代码（`runtime_not_running`；`interface_edge`，这一版 Runtime 不重启移除不了；`unsupported_change`、
-`not_single_instance`、`subsystems_changed`，或者 Runtime 不认识这个请求，这时要移除得走重启的路，Lab 把它写成对它备好的那份配置的
-`config replace`；`config_base_changed`；`instance_not_quiet`；`post_check_failed`，应用已经从文件里拿掉、之后的检查没过；
-apply 没有回答，Lab 留给 `op resume`），这次挂上的暂停怎么样了，以及 Lab 的原话。长按一次只发一次：Lab 给的路（`config replace`、
-`op resume`、`release-hold`、`undo`）一条都不代走，也不重试，做完面板自己重读一次。
+`instance remove <应用> --hot-only`，占住同一个互斥量，从不中途结束；它把应用从配置里拿掉，不重启就生效，在跑的 Runtime 直接放下它，
+不给重启的路，也不给 `config replace`。只有在上次按下之后又读过一次、没有别的在跑、Runtime 现在在回答而且和那次读到的是同一个 owner、
+那次读到的配置里还有这个应用、没有没收尾的安装操作、Lab 在 `instance remove` 上列出 `--hot-only` 时才能按（没有时按钮不能按并写明原因）；
+发之前还要安装文件夹还是那次读到的。按钮旁事先写明：挂着外部程序的应用，要先卸下那个外部程序才能撤回（不然 Lab 会拒绝，
+`instance_invalid`）。按钮下面先写在跑什么、什么时候开始的，再写结果：每种拒绝都按契约的说法说出来，旁边带代码，
+什么都没改（`runtime_not_running`；`interface_edge`；`instance_invalid`，不是这份配置里一台不在设备组里的模拟器，或者挂着外部程序；`not_single_instance`、
+`subsystems_changed`、`unsupported_change`，或者 Runtime 不认识这个请求，只有重启才做得了，而 `--hot-only` 不许重启；`other_instances_affected`；
+`config_base_changed`；`hold_not_owned`；`instance_not_quiet`；……）；这次挂上的暂停怎么样了（交还了没有，交还后的自检过没过）；
+apply 没有回答时算中断，写出操作编号和 `op resume` 命令，什么都不会再发；以及 Lab 的原话。长按一次只发一次：Lab 给的路（`op resume`、
+`release-hold`、`undo`）一条都不代走，也不重试，做完面板自己重读一次。
 
 ## 安装向导 acsetup
 

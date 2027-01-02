@@ -3,9 +3,11 @@
 //! devices is a separate, explicit action: it can start the installation's device bridge.
 //! The ordinary Lab rows name only file associations. An explicit read with
 //! a verified revision 50 Runtime can compare those with effective bindings.
-//! Neither read grants write access. No device key is kept or displayed.
+//! Neither read grants write access. No device key is displayed; only a review
+//! (`binding`, G1a and G1b) keeps one, in memory, for its one write.
 //! Runtime 3376f110 contracts/device-binding.md:500-535 and
-//! crates/lab-ops/src/devices.rs:1655-1782,1846-1960.
+//! crates/lab-ops/src/devices.rs:1655-1782,1846-1960; the tickets and the writes at
+//! Runtime 70ec0553 (`binding`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -33,7 +35,12 @@ use crate::install_guard::{self, InstallState};
 use crate::workbench::backends::Drives;
 use crate::RuntimeFacts;
 
+mod binding;
 mod comparison;
+pub use binding::{
+    change, interrupted, read_reply, review_left, review_open, review_window, window_words, Ask, Choice,
+    Offers, ReadBack, Reply, Review, Shown, Subject, Written, GROUP_REVISION, SINGLE_REVISION,
+};
 pub use comparison::{Binding, Comparison, Pair, Usb};
 
 const COMPARE_REVISION: u64 = 50;
@@ -122,9 +129,26 @@ pub struct Listing {
     phones: Vec<Phone>,
     warnings: Vec<Said>,
     comparison: Option<(String, Comparison)>,
+    offers: Offers,
+    review: Option<Review>,
 }
 
 impl Listing {
+    /// What this read found the build and the Lab to offer: a way to ask a review, no more.
+    pub fn offers(&self) -> Offers {
+        self.offers
+    }
+
+    /// The review a ticket read gave, if any.
+    pub fn review(&self) -> Option<&Review> {
+        self.review.as_ref()
+    }
+
+    /// The review, taken out: one hold sends it once, and a cancel drops it.
+    pub fn take_review(&mut self) -> Option<Review> {
+        self.review.take()
+    }
+
     pub fn rows(&self) -> &[Phone] {
         &self.phones
     }
@@ -375,14 +399,15 @@ fn unsupported() -> Said {
     Said::new("此安装不支持读取手机列表", "This installation does not support listing phones")
 }
 
-fn check_list_command(root: &Path) -> Result<bool, Said> {
+/// `help devices`: its `command`, for the comparison switch and the ticket asks.
+fn list_command(root: &Path) -> Result<Value, Said> {
     let args = lab::words(&["help", "devices"]);
     let reply = lab::lab(root, &args, Duration::from_secs(60), OnTimeout::End)
         .map_err(|_| Said::new("无法核实手机列举功能", "Could not verify phone listing support"))?;
     if !reply.ok() {
         return Err(unsupported());
     }
-    can_compare(reply.member("command").ok_or_else(unsupported)?)
+    reply.member("command").cloned().ok_or_else(unsupported)
 }
 
 fn can_compare(command: &Value) -> Result<bool, Said> {
@@ -470,33 +495,46 @@ fn read_scan(line: &Value, targets: Vec<Target>) -> Result<Listing, Said> {
         }).map(str::to_owned);
         phones.push(Phone { system, model, state: state.to_owned(), bound_aliases });
     }
-    Ok(Listing { targets, phones, warnings, comparison: None })
+    Ok(Listing { targets, phones, warnings, comparison: None, offers: Offers::default(), review: None })
 }
 
 /// Exactly one discovery. The ordinary read uses a fresh salt. The comparison
 /// requires the installation's own salt and accepts no caller-supplied one.
+/// `ask` a ticket too (G1a, G1b) only when every gate of `binding` holds.
 pub fn list(
-    root: &Path, state_root: &Path, expected: &ScanSource, still_requested: impl Fn() -> bool,
+    root: &Path, state_root: &Path, expected: &ScanSource, ask: &Ask, still_requested: impl Fn() -> bool,
 ) -> Result<Listing, Said> {
     let _operation = OPERATION.try_lock().map_err(|_| busy())?;
+    read_usb(root, state_root, expected, ask, &still_requested).map(|(scan, _)| scan)
+}
+
+/// [`list`] with [`OPERATION`] held by the caller. The reply goes back beside the listing for a
+/// read-back to compare keys in, and is dropped there.
+fn read_usb(
+    root: &Path, state_root: &Path, expected: &ScanSource, ask: &Ask, still_requested: &dyn Fn() -> bool,
+) -> Result<(Listing, Value), Said> {
     if !still_requested() {
         return Err(Said::new("查询已失效，未列举设备", "The request expired before device discovery"));
     }
     let (epoch, targets, client) = read_config(state_root, expected)?;
     guard(root, state_root)?;
-    let compare = check_list_command(root)?
-        && crate::CONNECTION_GUARD.get().is_some()
-        && ConnectedBuild::verify(&client, None)
-            .map_err(|_| Said::new("无法核实运行中版本，未查询手机", "Cannot verify the running build. Phones were not queried"))?
-            .includes_client(COMPARE_REVISION);
+    let help = list_command(root)?;
+    let build = if can_compare(&help)? && crate::CONNECTION_GUARD.get().is_some() {
+        Some(ConnectedBuild::verify(&client, None)
+            .map_err(|_| Said::new("无法核实运行中版本，未查询手机", "Cannot verify the running build. Phones were not queried"))?)
+    } else {
+        None
+    };
+    let compare = build.as_ref().is_some_and(|build| build.includes_client(COMPARE_REVISION));
+    let offers = binding::offers(compare, &help, build.as_ref());
+    binding::may_ask(root, ask, offers)?;
     guard(root, state_root)?;
     client.verify_current_owner(state_root).map_err(ipc_error)?;
     if !still_requested() {
         return Err(Said::new("查询已失效，未列举设备", "The request expired before device discovery"));
     }
     let reply = if compare {
-        let args = lab::words(&["devices", "--with-runtime"]);
-        lab::lab_or_left(root, &args, TIMEOUT, OnTimeout::End, OnHeld::Take)
+        lab::lab_or_left(root, &binding::list_words(ask), TIMEOUT, OnTimeout::End, OnHeld::Take)
     } else {
         let salt = KeySalt::mint()?;
         let args = lab::words(&["devices", "--key-salt-env", SALT]);
@@ -511,10 +549,19 @@ pub fn list(
         return Err(Said::new("未能列出手机", "Could not list phones").with(reason(&line["outcome"])));
     }
     let mut scan = read_scan(&line, targets)?;
+    scan.offers = offers;
     client.verify_current_owner(state_root).map_err(ipc_error)?;
     if compare {
         match comparison::parse(&line, &epoch, &scan.targets, &scan.phones) {
-            Ok(checked) => scan.comparison = Some((epoch, checked)),
+            Ok(checked) => {
+                if let Some(build) = build.filter(|_| *ask != Ask::Plain) {
+                    match binding::review(&line, ask, &checked, &scan, &epoch, build, root, state_root) {
+                        Ok(review) => scan.review = Some(review),
+                        Err(why) => scan.warnings.push(why),
+                    }
+                }
+                scan.comparison = Some((epoch, checked));
+            }
             Err(why) => scan.warnings.push(why),
         }
     } else {
@@ -526,7 +573,7 @@ pub fn list(
     if reply.held || !reply.stderr.trim().is_empty() {
         scan.warnings.push(Said::new("设备桥返回了诊断信息或输出管道仍被占用", "Bridge diagnostics or a pipe held open after the list"));
     }
-    Ok(scan)
+    Ok((scan, line))
 }
 
 fn result_line(reply: &Answer) -> Option<Value> {
