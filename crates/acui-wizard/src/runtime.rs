@@ -119,8 +119,15 @@ pub fn actingd(root: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct CheckConfig {
     pub answer: Answer,
-    /// Exit 0 and a v2 line: `check_config_passed` (a note does not fail it).
+    /// Exit 0 and a v2 line: `check_config_passed` (a note does not fail it), and no phone's
+    /// instance left unbound ([`CheckConfig::unbound`]).
     pub passed: bool,
+    /// The aliases of the phones' instances the check notes unbound, in its order: since Runtime
+    /// 0.12.205 a handset without a binding passes check-config with the note
+    /// `device_binding_missing` (`{alias}`) among the outcome's causes, where it failed before
+    /// (Runtime PR #2537, `contracts/device-binding.md`, "A handset has no binding"). The wizard
+    /// installs no phone's instance unbound, so any one of them fails the check for it.
+    pub unbound: Vec<String>,
     /// `report.mumu_root.path`: the configured root, else the one the Runtime's own resolution
     /// found (`check_config.rs` `mumu_root_report`); without the verbatim prefix.
     pub mumu_root: Option<String>,
@@ -140,7 +147,8 @@ pub fn check_config(root: &Path, config: &Path) -> Result<CheckConfig, Said> {
         .cwd(root);
     let answer = answer(&spec, CHECK_CONFIG_TIMEOUT, OnTimeout::End)?;
     let schema = answer.member("schema_version").and_then(Value::as_str);
-    let passed = answer.ok() && schema == Some(CHECK_CONFIG_SCHEMA);
+    let unbound = answer.line.as_ref().map(unbound_handsets).unwrap_or_default();
+    let passed = answer.ok() && schema == Some(CHECK_CONFIG_SCHEMA) && unbound.is_empty();
     let mumu_root = answer
         .member("report")
         .and_then(|report| report["mumu_root"]["path"].as_str())
@@ -148,8 +156,31 @@ pub fn check_config(root: &Path, config: &Path) -> Result<CheckConfig, Said> {
     Ok(CheckConfig {
         answer,
         passed,
+        unbound,
         mumu_root,
     })
+}
+
+/// The note a check-config answer gives a phone's instance without a binding.
+pub const HANDSET_UNBOUND: &str = "device_binding_missing";
+
+/// The `alias` of every [`HANDSET_UNBOUND`] among the causes of `line`'s outcome, at any depth,
+/// in their order, each once; a cause without a text alias is named `?`, so that it still fails.
+pub fn unbound_handsets(line: &Value) -> Vec<String> {
+    fn walk(outcome: &Value, found: &mut Vec<String>) {
+        for cause in outcome["causes"].as_array().into_iter().flatten() {
+            if cause["code"].as_str() == Some(HANDSET_UNBOUND) {
+                let alias = cause["values"]["alias"].as_str().unwrap_or("?").to_owned();
+                if !found.contains(&alias) {
+                    found.push(alias);
+                }
+            }
+            walk(cause, found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(&line["outcome"], &mut found);
+    found
 }
 
 /// `actinglab --json standard-pack check --root <game root>`: the checks `package bundle` runs on
@@ -418,6 +449,28 @@ pub fn read_status(line: &Value) -> StatusRead {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_phone_left_unbound_is_named_from_the_checks_notes_at_any_depth() {
+        // Runtime PR #2537 (0.12.205): a handset without a binding passes with a note naming it.
+        let noted = json!({
+            "schema_version": CHECK_CONFIG_SCHEMA,
+            "outcome": {"code": "check_config_passed", "category": "success", "causes": [
+                {"code": "fact_reader_missing", "category": "warning", "relation": "related"},
+                {"code": HANDSET_UNBOUND, "category": "info", "relation": "note", "values": {"alias": "neutral.handset"}},
+                {"code": "install_caveat_noted", "category": "warning", "relation": "related", "causes": [
+                    {"code": HANDSET_UNBOUND, "relation": "note", "values": {"alias": "neutral.b"}},
+                    {"code": HANDSET_UNBOUND, "relation": "note", "values": {"alias": "neutral.handset"}}
+                ]}
+            ]}
+        });
+        assert_eq!(unbound_handsets(&noted), ["neutral.handset", "neutral.b"]);
+        let nameless = json!({"outcome": {"causes": [{"code": HANDSET_UNBOUND, "values": {}}]}});
+        assert_eq!(unbound_handsets(&nameless), ["?"], "a note without an alias still fails");
+        let clean = json!({"outcome": {"code": "check_config_passed", "causes": [{"code": "fact_reader_missing"}]}});
+        assert!(unbound_handsets(&clean).is_empty());
+        assert!(unbound_handsets(&json!({"outcome": "check_config_passed"})).is_empty());
+    }
 
     #[test]
     fn up_names_its_process_in_the_outcome_or_in_the_ready_start() {
