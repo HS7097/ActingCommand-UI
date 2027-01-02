@@ -36,8 +36,9 @@
 //! besides `runtime-info.json`: the panel that adds an instance (`add_instance`, Workflow #492
 //! slice C1). It reads the folder's own Lab through its read-only rows `help`, `emulators` and
 //! `op status`, the folder's configuration and standard packs, and what this machine runs;
-//! it never touches a state root. Three functions of it change the installation, through the
-//! folder's own Lab alone: `add_instance::run_add` (slice D1) runs its `instance add`,
+//! it never touches a state root. Four functions of it change the installation, through the
+//! folder's own Lab alone: `add_instance::run_add` (slice D1) runs its `instance add`, with
+//! `--hot-only` while the Runtime runs, `run_remove` (slice E4) its `instance remove --hot-only`,
 //! `run_release` and `run_finish` (slice E2) its `pause`, `release-hold` and `op resume`. The
 //! ledger window's problem report runs the folder's Lab too (`report_export`, Workflow #467
 //! UI-RPT-1): its `report export`, which writes one archive into a folder a person picked and
