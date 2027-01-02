@@ -666,12 +666,18 @@ export struct AddChoice {
     selected: bool,
 }
 
-// Read-only rows, without device keys, handles or interactive selection.
+// Rows without device keys or handles. #518 G1a/G1b: a row may carry one button, `action`, its
+// press naming the row by `key` (`app:<alias>`, or `usb:<place in this list>` in a review), never a
+// key or a handle; `picked` edges the phone picked.
 export struct PhoneInfo {
     title: string,
     note: string,
     why: string,
     warning: bool,
+    key: string,
+    action: string,
+    action-enabled: bool,
+    picked: bool,
 }
 
 export struct PhonesData {
@@ -692,6 +698,26 @@ export struct PhonesData {
     groups: string,
     usb-hint: string,
     notes: string,
+    // #518 G1a/G1b: the open review (its subject, where the phone is now and the time left, the
+    // unbinding choice when offered, the cancel, the held confirm with what one hold does or why it
+    // is off), and how the write goes or went, red when it is not known to be in effect.
+    review: bool,
+    review-title: string,
+    review-note: string,
+    // Whether the applications changed are paused now, amber when one is not (or is not known to be),
+    // and that the console does not check the account signed in on the phone.
+    review-pause: string,
+    review-pause-warning: bool,
+    review-account: string,
+    unbind: string,
+    cancel: string,
+    confirm: string,
+    confirm-enabled: bool,
+    confirm-after: string,
+    confirm-off: string,
+    write-status: string,
+    write-failed: bool,
+    write-busy: bool,
 }
 
 // The panel "add an instance" (Workflow #492 C2), in words: whether it is open; whether a read is
@@ -5572,15 +5598,17 @@ component AddChoiceView inherits Rectangle {
     }
 }
 
-// Workflow #518. Application health comes from the Runtime. USB rows identify only
-// file associations and never act as controls, even to an accessibility client.
+// Workflow #518. Application health comes from the Runtime. A row is no control itself; its one
+// button, when it has one (G1a/G1b: ask a review of an application, or pick a phone of the open
+// review), names the row by its key.
 component PhoneLine inherits Rectangle {
     in property <PhoneInfo> item;
+    callback act(string);
     vertical-stretch: 0;
     background: Look.control-background;
     border-radius: Look.radius;
-    border-width: 1px;
-    border-color: Look.control-border;
+    border-width: root.item.picked ? 2px : 1px;
+    border-color: root.item.picked ? Look.accent : Look.control-border;
     VerticalLayout {
         padding: 8px;
         spacing: 3px;
@@ -5591,6 +5619,16 @@ component PhoneLine inherits Rectangle {
             font-size: Scale.grey-font;
             warning: root.item.warning;
         }
+        if root.item.action != "": HorizontalLayout {
+            alignment: LayoutAlignment.start;
+            SkinButton {
+                text: root.item.action;
+                enabled: root.item.action-enabled;
+                clicked => {
+                    root.act(root.item.key);
+                }
+            }
+        }
     }
 }
 
@@ -5600,6 +5638,8 @@ component PhonesPage {
     in property <[PhoneInfo]> devices;
     callback refresh();
     callback scan();
+    callback act(string);
+    callback confirm();
     VerticalLayout {
         spacing: 8px;
         Card {
@@ -5635,6 +5675,59 @@ component PhonesPage {
                     text: root.data.status;
                     failed: root.data.failed;
                 }
+                if root.data.write-status != "": Notice {
+                    text: root.data.write-status;
+                    failed: root.data.write-failed;
+                }
+                // One hold sends one write; Return and Space do not hold it.
+                if root.data.review: VerticalLayout {
+                    spacing: 6px;
+                    AddHeading { text: root.data.review-title; }
+                    Notice { text: root.data.review-note; }
+                    Notice {
+                        text: root.data.review-pause;
+                        warning: root.data.review-pause-warning;
+                    }
+                    Notice {
+                        text: root.data.review-account;
+                        warning: root.data.review-pause-warning;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: LayoutAlignment.start;
+                        if root.data.unbind != "": SkinButton {
+                            text: root.data.unbind;
+                            enabled: !root.data.busy;
+                            clicked => {
+                                root.act("unbind");
+                            }
+                        }
+                        SkinButton {
+                            text: root.data.cancel;
+                            enabled: !root.data.busy;
+                            clicked => {
+                                root.act("cancel");
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        HoldButton {
+                            text: root.data.confirm;
+                            enabled: root.data.confirm-enabled;
+                            held => {
+                                root.confirm();
+                            }
+                        }
+                        Notice {
+                            text: root.data.confirm-after;
+                            vertical-alignment: center;
+                            min-width: 40px * Scale.factor;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    if root.data.confirm-off != "": Notice { text: root.data.confirm-off; }
+                }
             }
         }
         ScrollView {
@@ -5652,7 +5745,12 @@ component PhonesPage {
                             spacing: 6px;
                             AddHeading { text: root.data.apps-title; }
                             if root.data.groups != "": Notice { text: root.data.groups; }
-                            for row in root.applications: PhoneLine { item: row; }
+                            for entry in root.applications: PhoneLine {
+                                item: entry;
+                                act(key) => {
+                                    root.act(key);
+                                }
+                            }
                             Rectangle { vertical-stretch: 1; }
                         }
                     }
@@ -5665,7 +5763,12 @@ component PhonesPage {
                             AddHeading { text: root.data.usb-title; }
                             if root.data.usb-hint != "": Notice { text: root.data.usb-hint; }
                             if root.data.notes != "": Notice { text: root.data.notes; warning: true; }
-                            for row in root.devices: PhoneLine { item: row; }
+                            for entry in root.devices: PhoneLine {
+                                item: entry;
+                                act(key) => {
+                                    root.act(key);
+                                }
+                            }
                             Rectangle { vertical-stretch: 1; }
                         }
                     }
@@ -7338,6 +7441,9 @@ export component WorkbenchWindow inherits Window {
     callback phones-open();
     callback phones-refresh();
     callback phones-scan();
+    // #518 G1a/G1b: a row's button or a review's choice by its key, and the held confirm.
+    callback phones-act(string);
+    callback phones-confirm();
     // Among the advanced ones, while the Runtime takes a change of it: the field of the
     // evidence days, then the advanced rows after it. The field holds what is typed, else the
     // value in effect, both ways; what it says when empty; in grey the value while the field
@@ -7753,10 +7859,12 @@ export component WorkbenchWindow inherits Window {
                                 root.open-ledger();
                             }
                         }
-                        // Says where it goes: to the settings, or back from them.
+                        // Says where it goes: to the settings, or back from them. Not while a
+                        // phone binding is being changed (#518 G1a/G1b).
                         SkinButton {
                             text: root.phones.open ? root.phones.back
                                 : root.page == WorkbenchPage.settings ? Strings.back-to-workbench : Strings.open-settings;
+                            enabled: !(root.phones.open && root.phones.write-busy);
                             clicked => {
                                 root.page-picked(root.page == WorkbenchPage.settings ? WorkbenchPage.main : WorkbenchPage.settings);
                             }
@@ -8910,6 +9018,8 @@ export component WorkbenchWindow inherits Window {
                     devices: root.phone-devices;
                     refresh => { root.phones-refresh(); }
                     scan => { root.phones-scan(); }
+                    act(key) => { root.phones-act(key); }
+                    confirm => { root.phones-confirm(); }
                 }
 
                 // the settings page: the Runtime's settings, the Runtime (Request Shutdown,

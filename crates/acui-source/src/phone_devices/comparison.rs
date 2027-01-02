@@ -41,7 +41,7 @@ pub struct Usb {
     pub effective_aliases: Vec<String>,
 }
 
-fn incomplete() -> Said {
+pub(super) fn incomplete() -> Said {
     Said::new(
         "绑定核对结果不完整或互相矛盾，无法判断是否一致。请重新查找手机。",
         "The binding comparison is incomplete or inconsistent. List phones again to verify it.",
@@ -55,7 +55,7 @@ fn registration() -> Said {
     )
 }
 
-fn name(system: System) -> &'static str {
+pub(super) fn name(system: System) -> &'static str {
     match system {
         System::Android => "android",
         System::Ios => "ios",
@@ -299,6 +299,16 @@ pub(super) fn parse(
                 "The running process could not be tied to this installation. Only file associations are shown.",
             ),
             Some("instance_registry_mismatch" | "handset_registry_mismatch" | "binding_group_mismatch") => registration(),
+            // A ticket asked of a group that cannot move whole, or of a Runtime without its revision
+            // (Runtime 70ec0553 contracts/device-binding.md:791-793, 856-859).
+            Some("binding_source_invalid") => Said::new(
+                "这个设备组现在不能整组换手机：须是具名组，且全部成员已绑定到同一台手机。本次不显示核对结果。",
+                "This device group cannot move as a whole now: it must be a named group with every member bound to one phone. No comparison is shown.",
+            ),
+            Some("runtime_operation_unsupported") => Said::new(
+                "运行中的 Runtime 不支持所请求的核对票。本次不显示核对结果。",
+                "The running Runtime does not support the review ticket asked. No comparison is shown.",
+            ),
             None | Some("") => incomplete(),
             Some(_) => Said::new(
                 "本次没有取得可核实的运行中绑定，不能从文件推断在线状态。",
