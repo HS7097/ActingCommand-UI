@@ -84,9 +84,12 @@ whole_keys! {
     PictureSelectSettle = "picture_select_settle_ms", 300, 0..=2000, false;
     PictureRefreshCooldown = "picture_refresh_cooldown_seconds", 5, 0..=60, false;
     DeviceActionCooldown = "device_action_cooldown_seconds", 5, 0..=60, false;
-    // The coordinator's rulings of 12-13 and 12-12: these only go up.
-    PanelPoolTick = "panel_pool_tick_seconds", 30, 30..=600, true;
-    PanelNamesEvery = "panel_names_every_seconds", 600, 600..=3600, true;
+    // Floors the coordinator set on 01-02 from the two reads timed in production (Runtime
+    // 0.12.205, a 140 GiB ledger, nine running applications, three times each): a `PoolView`
+    // 78-230 ms and up to 30 KB under the scheduler's locks, one application a tick; a
+    // `GoalView` 243-448 ms and up to 137 KB. The defaults stay as ruled on 12-13 and 12-12.
+    PanelPoolTick = "panel_pool_tick_seconds", 30, 10..=600, true;
+    PanelNamesEvery = "panel_names_every_seconds", 600, 120..=3600, true;
     // The live view and the device window.
     LiveViewMaxFps = "live_view_max_fps", 60, 1..=60, false;
     LiveViewMaxEdge = "live_view_max_edge", 1280, 320..=1280, false;
@@ -170,8 +173,8 @@ pub enum Refusal {
     /// Not a whole number from `least` to `most`, in the key's unit.
     Range { least: u64, most: u64 },
     /// Under `floor`: the console would ask the Runtime too often, and some of its reads are
-    /// costly on a large ledger. The floor is the default, which is used.
-    Floor { floor: u64 },
+    /// costly on a large ledger. The key's default, `used`, is taken instead.
+    Floor { floor: u64, used: u64 },
     /// Not more than the key `of`, which is `other`.
     Above { of: &'static str, other: u64 },
     /// Less than `times` times the key `of`, which is `other`.
@@ -344,7 +347,7 @@ impl Tuning {
                     self.written[index] = false;
                     let under = value.parse::<u64>().is_ok_and(|number| number < entry.least);
                     Err(if entry.floor && under {
-                        Refusal::Floor { floor: entry.least }
+                        Refusal::Floor { floor: entry.least, used: entry.default }
                     } else {
                         Refusal::Range { least: entry.least, most: entry.most }
                     })
@@ -951,22 +954,27 @@ mod tests {
     }
 
     #[test]
-    fn the_two_ruled_reads_only_go_up_and_a_value_under_the_floor_says_why() {
-        let (tuning, refused) = read(&[("panel_pool_tick_seconds", "10"), ("panel_names_every_seconds", "300")]);
+    fn the_two_timed_reads_have_floors_and_a_value_under_one_says_why() {
+        // Under the floors (10 and 120): refused, and the default is used, not the floor.
+        let (tuning, refused) = read(&[("panel_pool_tick_seconds", "9"), ("panel_names_every_seconds", "119")]);
         assert_eq!(tuning.panel_pool_tick(), Duration::from_secs(30));
         assert_eq!(tuning.panel_names_every(), Duration::from_secs(600));
         assert_eq!(refused, vec![
-            ("panel_pool_tick_seconds", Refusal::Floor { floor: 30 }),
-            ("panel_names_every_seconds", Refusal::Floor { floor: 600 }),
+            ("panel_pool_tick_seconds", Refusal::Floor { floor: 10, used: 30 }),
+            ("panel_names_every_seconds", Refusal::Floor { floor: 120, used: 600 }),
         ]);
+        // The floors themselves are taken, so they may now go below the defaults.
+        let (tuning, refused) = read(&[("panel_pool_tick_seconds", "10"), ("panel_names_every_seconds", "120")]);
+        assert!(refused.is_empty());
+        assert_eq!((tuning.panel_pool_tick(), tuning.panel_names_every()), (Duration::from_secs(10), Duration::from_secs(120)));
         let (tuning, refused) = read(&[("panel_pool_tick_seconds", "90"), ("panel_names_every_seconds", "1200")]);
         assert!(refused.is_empty());
         assert_eq!((tuning.panel_pool_tick(), tuning.panel_names_every()), (Duration::from_secs(90), Duration::from_secs(1200)));
         // Over the most, or not a number, is out of range, not under the floor.
         let (_, refused) = read(&[("panel_pool_tick_seconds", "601"), ("panel_names_every_seconds", "soon")]);
         assert_eq!(refused, vec![
-            ("panel_pool_tick_seconds", Refusal::Range { least: 30, most: 600 }),
-            ("panel_names_every_seconds", Refusal::Range { least: 600, most: 3600 }),
+            ("panel_pool_tick_seconds", Refusal::Range { least: 10, most: 600 }),
+            ("panel_names_every_seconds", Refusal::Range { least: 120, most: 3600 }),
         ]);
         // A key with no floor says a value under its least is out of range.
         let (_, refused) = read(&[("panel_every_seconds", "5")]);

@@ -299,9 +299,8 @@ impl SettingsIssue {
                     Refusal::Range { least, most } => {
                         with(labels.settings_refused_range, &[&least.to_string(), &most.to_string()])
                     }
-                    Refusal::Floor { floor } => {
-                        let floor = floor.to_string();
-                        with(labels.settings_refused_floor, &[&floor, &floor])
+                    Refusal::Floor { floor, used } => {
+                        with(labels.settings_refused_floor, &[&floor.to_string(), &used.to_string()])
                     }
                     Refusal::Above { of, other } => {
                         with(labels.settings_refused_above, &[*of, &other.to_string()])

@@ -1934,9 +1934,10 @@ twice it when not written; `explain_too_old_seconds` is at least twice `explain_
 `packs_too_old_seconds` and `goals_too_old_seconds` at least three times their own reads', and when
 not written each is its default or that multiple, whichever is more; `io_edit_seconds` is
 `io_slow_seconds` when not written; the ledger window's task box always reads at `io_slow_seconds`.
-`panel_pool_tick_seconds` and `panel_names_every_seconds` are the coordinator's rulings and only go
-up: a value under the floor is refused, the amber note says that a console that asks too often weighs
-on the Runtime's requests (some reads are expensive on a large ledger), and the floor is used.
+`panel_pool_tick_seconds` and `panel_names_every_seconds` have floors the coordinator set from the
+two reads timed in production (10 and 120 seconds): a value under the floor is refused, the amber
+note says that a console that asks too often weighs on the Runtime's requests (some reads are
+expensive on a large ledger), and the default is used.
 
 The words that follow these values: the ledger window's hint on an offline opening out of time says
 `ledger_offline_open_seconds` ("60 s" by default); the live view's line that gave up reopening says
@@ -1988,8 +1989,8 @@ Read pace:
 | `picture_select_settle_ms` | 300 | 0–2000 | How long the keyboard has to rest on a card before its picture is read |
 | `picture_refresh_cooldown_seconds` | 5 | 0–60 | How soon after Refresh Picture it can be pressed again |
 | `device_action_cooldown_seconds` | 5 | 0–60 | How long the device buttons (check, restart the emulator, close the task) stay off after one lands |
-| `panel_pool_tick_seconds` | 30 | 30–600, only up | The least time between two resource readings; one application a time, in turn |
-| `panel_names_every_seconds` | 600 | 600–3600, only up | How often the resource panel's names, goals and facts are read again |
+| `panel_pool_tick_seconds` | 30 | 10–600, not under 10 | The least time between two resource readings; one application a time, in turn |
+| `panel_names_every_seconds` | 600 | 120–3600, not under 120 | How often the resource panel's names, goals and facts are read again |
 
 Live view and device window:
 
