@@ -1487,7 +1487,8 @@ pub struct Labels {
     pub phones_review_group: &'static str,
     pub phones_review_current: &'static str,
     /// How long the review stays open and the seconds left: the first `{}` is
-    /// `phones_review_seconds` in words (`phone_devices::window_words`), 「一分钟」 / "a minute" by default.
+    /// `phones_review_seconds` in words (`phone_devices::window_words`), 「 3 分钟」 / "3 minutes" by
+    /// default.
     pub phones_review_window: &'static str,
     pub phones_review_none: &'static str,
     /// The review closed by that window, the same words in its `{}`.
@@ -1498,6 +1499,23 @@ pub struct Labels {
     pub phones_review_paused: &'static str,
     pub phones_review_unpaused: &'static str,
     pub phones_review_account: &'static str,
+    /// The phones the review offers, listed in its card, each with its own pick (the same selection
+    /// as the USB list's): the heading, and one phone, 「第 n 台 · 型号」, the bridge's model word or
+    /// else the system.
+    pub phones_review_choices: &'static str,
+    pub phones_candidate: &'static str,
+    /// A new ticket read of the same review that keeps what is picked, offered once the review is
+    /// near its end (`phones_review_reread_seconds`) or over: the button; beside it what it does and
+    /// does not; after the review closed, what was picked; and how the new read came out (the phone
+    /// there, or unbinding, picked again; not in this read; no review given).
+    pub phones_reread: &'static str,
+    pub phones_reread_after: &'static str,
+    pub phones_reread_held: &'static str,
+    pub phones_reread_kept: &'static str,
+    pub phones_reread_kept_unbind: &'static str,
+    pub phones_reread_gone: &'static str,
+    pub phones_reread_unbind_gone: &'static str,
+    pub phones_reread_no_review: &'static str,
     pub phones_confirm_pick: &'static str,
     pub phones_confirm_pick_unbind: &'static str,
     pub phones_confirm_after: &'static str,
@@ -5331,8 +5349,18 @@ pub const ZH: Labels = Labels {
     phones_review_paused: "现在暂停着：{}。绑好后要等恢复调度才会派任务。",
     phones_review_unpaused: "没有暂停（或读不到暂停状态）：{}。绑好后调度会直接在这台手机上派任务，用手机上登着的账号做，可能花掉东西。要稳妥，先回主页暂停它再来。",
     phones_review_account: "监控台不核对目标手机上登的是哪个游戏账号。",
-    phones_confirm_pick: "先在 USB 列表里选一台手机。",
-    phones_confirm_pick_unbind: "先在 USB 列表里选一台手机，或选择解除绑定。",
+    phones_review_choices: "可选的手机（同系统、未绑定）：",
+    phones_candidate: "第 {} 台 · {}",
+    phones_reread: "重新读取并保留所选",
+    phones_reread_after: "再读取一次 USB 设备并索取新的核对票，不会发送更改。所选的手机还在新列表里就重新选上，之后仍要核对并按住确认。",
+    phones_reread_held: "刚才选的是：{}。",
+    phones_reread_kept: "已重新读取：所选的手机（{}）在这次读取中，已重新选上。请核对后按住确认。",
+    phones_reread_kept_unbind: "已重新读取：这次读取仍可解除绑定，已重新选上「解除绑定」。请核对后按住确认。",
+    phones_reread_gone: "已重新读取：所选的手机不在这次读取中，已取消选择。请重新选一台。",
+    phones_reread_unbind_gone: "已重新读取：这次读取不能解除绑定，已取消选择。",
+    phones_reread_no_review: "已重新读取，但这次读取没有给出核对，已取消选择。原因见「USB 设备」下的提示。",
+    phones_confirm_pick: "先选一台手机：在上面的列表或 USB 列表里按「选这台」。",
+    phones_confirm_pick_unbind: "先选一台手机（在上面的列表或 USB 列表里按「选这台」），或选择解除绑定。",
     phones_confirm_after: "按住后：{}。不会重启 Runtime，也不会改暂停；一次按住只发送一次。",
     phones_usb_phone: "本次 USB 第 {} 台（{}）",
     phones_what_bind: "把「{}」绑定到{}",
@@ -8390,8 +8418,18 @@ pub const EN: Labels = Labels {
     phones_review_paused: "Paused now: {}. Once bound, no task is sent until scheduling resumes.",
     phones_review_unpaused: "Not paused (or its pause cannot be read): {}. Once bound, scheduling sends tasks on this phone at once, under whatever account the phone is signed in to, and may spend resources. To be safe, pause it on the main page first.",
     phones_review_account: "The console does not check which game account is signed in on the target phone.",
-    phones_confirm_pick: "Pick a phone in the USB list first.",
-    phones_confirm_pick_unbind: "Pick a phone in the USB list, or choose Unbind.",
+    phones_review_choices: "Phones you can pick (same system, not bound):",
+    phones_candidate: "USB {} · {}",
+    phones_reread: "Read Again and Keep Selection",
+    phones_reread_after: "Reads USB devices once more with a new review ticket and sends no change. If the phone you picked is in the new list, it is selected again; you still check it and hold Confirm.",
+    phones_reread_held: "You picked: {}.",
+    phones_reread_kept: "Read again: the phone you picked ({}) is in this read and is selected again. Check it, then hold Confirm.",
+    phones_reread_kept_unbind: "Read again: this read still offers Unbind, and it is selected again. Check it, then hold Confirm.",
+    phones_reread_gone: "Read again: the phone you picked is not in this read, so nothing is selected. Pick a phone again.",
+    phones_reread_unbind_gone: "Read again: this read does not offer Unbind, so nothing is selected.",
+    phones_reread_no_review: "Read again, but this read gave no review, so nothing is selected. The notes under USB Devices say why.",
+    phones_confirm_pick: "Pick a phone first: choose Use This Phone in the list above or in the USB list.",
+    phones_confirm_pick_unbind: "Pick a phone first (choose Use This Phone in the list above or in the USB list), or choose Unbind.",
     phones_confirm_after: "On hold: {}. The Runtime is not restarted and no pause changes. One hold sends once.",
     phones_usb_phone: "USB {} in this list ({})",
     phones_what_bind: "bind \"{}\" to {}",

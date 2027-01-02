@@ -60,7 +60,8 @@ whole_keys! {
     PacksProbeAfter = "packs_probe_after_seconds", 60, 15..=600, false;
     PictureLookupAgain = "picture_lookup_again_seconds", 10, 0..=120, false;
     PauseWatch = "pause_watch_minutes", 10, 3..=60, false;
-    PhonesReview = "phones_review_seconds", 60, 20..=600, false;
+    PhonesReview = "phones_review_seconds", 180, 20..=600, false;
+    PhonesReviewReread = "phones_review_reread_seconds", 60, 0..=600, false;
     // Read pace: the workbench's reading threads.
     StatusEvery = "status_every_seconds", 3, 1..=30, false;
     StatusMinimizedEvery = "status_minimized_every_seconds", 30, 5..=600, false;
@@ -483,10 +484,21 @@ impl Tuning {
     }
 
     /// How long after its ticket read a phone binding review stays open for a person to pick a phone
-    /// and hold Confirm (#518; the coordinator's ruling on #327). The Lab checks the ticket again as
-    /// it writes; accepting the read itself stays `status_fresh`.
+    /// and hold Confirm (#518; the coordinator's ruling on #327): three minutes unless the file says
+    /// otherwise, since a person may have to scroll the USB list to the row's "Use This Phone". A
+    /// longer review is safe. The Lab's ticket never expires by time: it is evidence to compare only,
+    /// and a write whose baseline or USB list changed since the read is refused with
+    /// `binding_ticket_changed` (Runtime 7cc0893a `crates/lab-ops/src/devices/guarded.rs:4,
+    /// 133-138, 323-347`), so a longer review can at worst be refused, never write the wrong phone.
+    /// Accepting the read itself stays `status_fresh`.
     pub const fn phones_review(&self) -> Duration {
         self.seconds(At::PhonesReview)
+    }
+
+    /// How long before that review closes its card offers "Read Again and Keep Selection" for what
+    /// is picked; it is offered once the review closed as well, and only then at 0.
+    pub const fn phones_review_reread(&self) -> Duration {
+        self.seconds(At::PhonesReviewReread)
     }
 
     // Read pace.
@@ -898,7 +910,7 @@ mod tests {
             assert!(WHOLE[index + 1..].iter().all(|other| other.key != entry.key), "{}", entry.key);
             assert!(![PICTURE_RETRY, QUIET_FORM_START, QUIET_FORM_END, REPORT_EXPORT_DEFAULT].contains(&entry.key));
         }
-        assert_eq!(COUNT, 83);
+        assert_eq!(COUNT, 84);
     }
 
     #[test]
@@ -913,7 +925,8 @@ mod tests {
         assert_eq!(t.explain_too_old(), Duration::from_secs(60));
         assert_eq!((t.packs_too_old(), t.goals_too_old()), (Duration::from_secs(180), Duration::from_secs(180)));
         assert_eq!(t.pause_watch(), Duration::from_secs(600));
-        assert_eq!(t.phones_review(), Duration::from_secs(60));
+        assert_eq!(t.phones_review(), Duration::from_secs(180));
+        assert_eq!(t.phones_review_reread(), Duration::from_secs(60));
         assert_eq!(t.phones_write_wait(), Duration::from_secs(600));
         assert_eq!(t.start_report_tries(), 3);
         assert_eq!(t.picture_retry(), [5, 15, 30].map(Duration::from_secs));
@@ -979,14 +992,33 @@ mod tests {
         }
         for wrong in ["19", "601", "0", "a minute", "-5"] {
             let (tuning, refused) = read(&[("phones_review_seconds", wrong)]);
-            assert_eq!(tuning.phones_review(), Duration::from_secs(60), "{wrong:?}");
+            assert_eq!(tuning.phones_review(), Duration::from_secs(180), "{wrong:?}");
             assert_eq!(refused, vec![("phones_review_seconds", Refusal::Range { least: 20, most: 600 })]);
         }
-        // The read the review is of is accepted by its own key, which this one does not move.
+        // The read the review is of is accepted by its own key, which this one does not move, and
+        // the offer of a new read keeps its own.
         let (tuning, _) = read(&[("phones_review_seconds", "300")]);
         assert_eq!(tuning.status_fresh(), Duration::from_secs(6));
+        assert_eq!(tuning.phones_review_reread(), Duration::from_secs(60));
         assert_eq!(span(tuning.phones_review().as_secs()), Span::Minutes(5));
-        assert_eq!(span(DEFAULT.phones_review().as_secs()), Span::Minutes(1));
+        assert_eq!(span(DEFAULT.phones_review().as_secs()), Span::Minutes(3));
+    }
+
+    #[test]
+    fn the_phone_review_offers_a_new_read_as_long_before_its_end_as_the_file_says() {
+        for (value, seconds) in [("0", 0), ("30", 30), ("600", 600)] {
+            let (tuning, refused) = read(&[("phones_review_reread_seconds", value)]);
+            assert!(refused.is_empty(), "{value}");
+            assert_eq!(tuning.phones_review_reread(), Duration::from_secs(seconds));
+        }
+        for wrong in ["601", "-1", "a minute", ""] {
+            let (tuning, refused) = read(&[("phones_review_reread_seconds", wrong)]);
+            assert_eq!(tuning.phones_review_reread(), Duration::from_secs(60), "{wrong:?}");
+            assert_eq!(refused, vec![("phones_review_reread_seconds", Refusal::Range { least: 0, most: 600 })]);
+        }
+        // It does not move the review's own window.
+        let (tuning, _) = read(&[("phones_review_reread_seconds", "600")]);
+        assert_eq!(tuning.phones_review(), Duration::from_secs(180));
     }
 
     #[test]

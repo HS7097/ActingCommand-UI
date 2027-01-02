@@ -22,7 +22,9 @@
 //!   original request and never send another (`install-cli.md:2069-2083, 2107-2123`).
 //!
 //! The ticket and the device keys stay in a [`Review`], in memory, between the read and its one
-//! write: never in a view, a log line (the command line shows `<redacted>`) or a file.
+//! write: never in a view, a log line (the command line shows `<redacted>`) or a file. A pick kept
+//! for one new ticket read of the same subject ([`Kept`]) holds its phone's key the same way, only
+//! to find that phone in the new read; the person picks from and confirms that read as from any.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -44,12 +46,21 @@ use crate::connected_build::ConnectedBuild;
 use crate::install_guard::{self, InstallState};
 
 /// How long a review stays open after its ticket read finished (the coordinator's ruling on #327):
-/// `phones_review_seconds` of the settings file (`acui_model::tuning`), a minute unless it says
-/// otherwise. The contract gives a ticket no lifetime, and the Lab checks it again at the write
-/// (`binding_ticket_changed`, `binding_not_submitted`), so this bounds only how old the list a person
-/// picks from may be. Accepting a read's result keeps its own key, `status_fresh_seconds`.
+/// `phones_review_seconds` of the settings file (`acui_model::tuning`), three minutes unless it says
+/// otherwise, time to scroll the USB list to a row's pick. The ticket never expires by time: it is
+/// evidence to compare only, and a write whose baseline or USB list changed after the read is refused
+/// with `binding_ticket_changed` (Runtime 7cc0893a `crates/lab-ops/src/devices/guarded.rs:4, 133-138,
+/// 323-347`). So this bounds only how old the list a person picks from may be: a longer review can at
+/// worst be refused, never write the wrong phone. Accepting a read's result keeps its own key,
+/// `status_fresh_seconds`.
 pub fn review_window() -> Duration {
     acui_model::tuning::get().phones_review()
+}
+
+/// How long before the review closes its card offers a new ticket read that keeps what is picked
+/// ([`Kept`]): `phones_review_reread_seconds`, a minute unless the settings file says otherwise.
+pub fn reread_before() -> Duration {
+    acui_model::tuning::get().phones_review_reread()
 }
 
 /// Whether a review whose read finished at `completed` is still open at `now`: the two clocks
@@ -66,9 +77,9 @@ pub fn review_left(completed: ReadTime, now: ReadTime, tolerance: Duration, wind
     })
 }
 
-/// `window` as a sentence counts it (`acui_model::tuning::span`): 「一分钟」 and "a minute" at the
-/// default. A number in the Chinese is spaced from the Han text before it, which every sentence
-/// that takes it has.
+/// `window` as a sentence counts it (`acui_model::tuning::span`): 「 3 分钟」 and "3 minutes" at the
+/// default, 「一分钟」 and "a minute" at 60. A number in the Chinese is spaced from the Han text
+/// before it, which every sentence that takes it has.
 pub fn window_words(window: Duration) -> Said {
     match span(window.as_secs()) {
         Span::Minutes(1) => Said::new("一分钟", "a minute"),
@@ -129,6 +140,14 @@ impl Subject {
         }
     }
 
+    /// The ticket a new read of the same applications asks: by the alias, or by the group.
+    pub fn ask(&self) -> Ask {
+        match self {
+            Self::Single { alias, .. } => Ask::Single(alias.clone()),
+            Self::Group { group, .. } => Ask::Group(group.clone()),
+        }
+    }
+
     /// The same applications, of the same system and grouping, in the Status read now.
     fn matches(&self, targets: &[Target], system: System) -> bool {
         let named: Vec<&Target> = match self {
@@ -168,6 +187,80 @@ struct Parts {
     ticket: Secret,
     phones: Vec<(usize, Secret)>,
     unbind: bool,
+}
+
+/// A phone a review offers, as its card lists it beside the USB list: its place in the read's USB
+/// list, its system and the bridge's short model word (Android only). Never its key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub at: usize,
+    pub system: System,
+    pub model: Option<String>,
+}
+
+/// What was picked in one review, kept for one new ticket read of the same subject so that the same
+/// phone can be picked again there: the subject, and the phone by its device key, or unbinding.
+/// The key stays in memory and has no way to be printed, shown or logged. Picking again only
+/// selects: the person still checks the new review and holds Confirm, and nothing is sent.
+#[derive(Debug)]
+pub struct Kept {
+    subject: Subject,
+    pick: Picked,
+}
+
+#[derive(Debug)]
+enum Picked {
+    Phone(Secret),
+    Unbind,
+}
+
+impl Kept {
+    /// The ticket the new read asks, the same subject's.
+    pub fn ask(&self) -> Ask {
+        self.subject.ask()
+    }
+
+    /// Whether what was kept is unbinding rather than a phone.
+    pub fn unbind(&self) -> bool {
+        matches!(self.pick, Picked::Unbind)
+    }
+}
+
+impl Parts {
+    /// The offered phones in list order, each with what `rows` (the read's own USB list) says of it.
+    fn candidates(&self, rows: &[Phone]) -> Vec<Candidate> {
+        self.phones.iter().filter_map(|(at, _)| {
+            let phone = rows.get(*at)?;
+            Some(Candidate { at: *at, system: phone.system, model: phone.model.clone() })
+        }).collect()
+    }
+
+    /// `choice` kept for a new read, when this review offers it.
+    fn keep(&self, choice: Choice) -> Option<Kept> {
+        let pick = match choice {
+            Choice::Phone(at) => {
+                let (_, key) = self.phones.iter().find(|(offered, _)| *offered == at)?;
+                Picked::Phone(Secret(key.0.clone()))
+            }
+            Choice::Unbind if self.unbind => Picked::Unbind,
+            Choice::Unbind => return None,
+        };
+        Some(Kept { subject: self.subject.clone(), pick })
+    }
+
+    /// The same pick in this review, of the same subject: the offered phone whose device key is the
+    /// kept one, wherever it is in this list, or unbinding when this review offers it.
+    fn again(&self, kept: &Kept) -> Option<Choice> {
+        if self.subject != kept.subject {
+            return None;
+        }
+        match &kept.pick {
+            Picked::Phone(key) => {
+                self.phones.iter().find(|(_, offered)| offered.0 == key.0).map(|(at, _)| Choice::Phone(*at))
+            }
+            Picked::Unbind => self.unbind.then_some(Choice::Unbind),
+        }
+    }
 }
 
 /// One review: its subject, what it offers, and the evidence a write is checked against.
@@ -210,6 +303,23 @@ impl Review {
             Choice::Phone(at) => self.parts.phones.iter().any(|(i, _)| *i == at),
             Choice::Unbind => self.parts.unbind,
         }
+    }
+
+    /// The phones offered, as the card lists them: the same phones, in the same order, as the USB
+    /// list's picks. `rows` is this read's own list ([`super::Listing::rows`]).
+    pub fn candidates(&self, rows: &[Phone]) -> Vec<Candidate> {
+        self.parts.candidates(rows)
+    }
+
+    /// `choice`, kept for one new read of the same subject ([`Review::again`]).
+    pub fn keep(&self, choice: Choice) -> Option<Kept> {
+        self.parts.keep(choice)
+    }
+
+    /// What was kept from an earlier review, found again in this one by the phone's device key:
+    /// `None` when this review is of another subject or does not offer it.
+    pub fn again(&self, kept: &Kept) -> Option<Choice> {
+        self.parts.again(kept)
     }
 
     fn revision(&self) -> u64 {
@@ -1354,6 +1464,98 @@ mod tests {
         assert!(review_of(&solo, &read, &Ask::Single("solo".into())).is_err());
     }
 
+    /// The card lists the phones the review offers, the USB list's picks: of the same system, free
+    /// in effect and in the file, ready, not the one bound now, in list order, each by its place and
+    /// the bridge's model word, and never a key.
+    #[test]
+    fn the_card_lists_each_offered_phone_by_its_place_and_model_and_no_other() {
+        let apps = [app("alpha", None, Some(1)), app("beta", None, Some(5)), app("gamma", None, None)];
+        let usb = [
+            (System::Android, "device", 1),
+            (System::Android, "device", 2),
+            (System::Android, "offline", 3),
+            (System::Ios, "listed", 4),
+            (System::Android, "device", 5),
+            (System::Android, "device", 6),
+        ];
+        let mut read = line(&apps, &usb, json!({"binding_ticket": ticket("b1:")}));
+        // One model on the phone bound now, a free one and another application's; the last free
+        // one reports none.
+        for at in [0_usize, 1, 4] {
+            read["devices"][at]["model"] = json!("Neutral 7");
+        }
+        let scan = read_scan(&read, targets(&apps)).expect("the listing reads");
+        let alpha = review_of(&apps, &read, &Ask::Single("alpha".into())).expect("a review");
+        let listed = alpha.candidates(scan.rows());
+        assert_eq!(listed, [
+            Candidate { at: 1, system: System::Android, model: Some("Neutral 7".into()) },
+            Candidate { at: 5, system: System::Android, model: None },
+        ]);
+        let places: Vec<usize> = listed.iter().map(|candidate| candidate.at).collect();
+        assert_eq!(places, offered(&alpha));
+        let printed = format!("{listed:?}");
+        assert!(!printed.contains("sha256:"), "{printed}");
+        // An unbound application is offered the same free phones.
+        let gamma = review_of(&apps, &read, &Ask::Single("gamma".into())).expect("a review");
+        assert_eq!(gamma.candidates(scan.rows()), listed);
+        // None free: the card lists none.
+        let full = [app("alpha", None, Some(1)), app("beta", None, Some(2))];
+        let busy = line(&full, &usb[..2], json!({"binding_ticket": ticket("b1:")}));
+        let busy_scan = read_scan(&busy, targets(&full)).expect("the listing reads");
+        let none = review_of(&full, &busy, &Ask::Single("alpha".into())).expect("a review");
+        assert!(none.candidates(busy_scan.rows()).is_empty());
+        assert!(none.unbind);
+    }
+
+    /// "Read Again and Keep Selection": the pick is found again in the new read by its device key,
+    /// wherever the phone is in the new list, and not when it is gone, not ready, taken, or the
+    /// review is of another subject; unbinding only where it is offered again. No key prints.
+    #[test]
+    fn a_kept_pick_is_found_again_by_its_device_key_only() {
+        // A nested fn, not a closure, for the borrowed rows it takes.
+        fn single(apps: &[App], usb: &[(System, &str, u32)], alias: &str) -> Parts {
+            let read = line(apps, usb, json!({"binding_ticket": ticket("b1:")}));
+            review_of(apps, &read, &Ask::Single(alias.into())).expect("a review")
+        }
+        let apps = [app("alpha", None, Some(1)), app("gamma", None, None), app("delta", None, None)];
+        let (a, offline) = (System::Android, "offline");
+        let first = single(&apps, &[(a, "device", 1), (a, "device", 2), (a, "device", 3)], "gamma");
+        assert_eq!(offered(&first), [1, 2]);
+        let kept = first.keep(Choice::Phone(2)).expect("an offered phone is kept");
+        assert_eq!(kept.ask(), Ask::Single("gamma".into()));
+        assert!(!kept.unbind());
+        let printed = format!("{kept:?}");
+        assert!(!printed.contains("sha256:") && !printed.contains(&key(3)), "{printed}");
+        // Not offered, so not kept: the phone bound elsewhere, a place past the list, unbinding an
+        // unbound application.
+        assert!(first.keep(Choice::Phone(0)).is_none());
+        assert!(first.keep(Choice::Phone(7)).is_none());
+        assert!(first.keep(Choice::Unbind).is_none());
+        // The same phone at another place of the new list: picked again there.
+        let moved = single(&apps, &[(a, "device", 3), (a, "device", 1), (a, "device", 2)], "gamma");
+        assert_eq!(moved.again(&kept), Some(Choice::Phone(0)));
+        assert_eq!(first.again(&kept), Some(Choice::Phone(2)));
+        // Unplugged, or not ready now: not in this read.
+        assert_eq!(single(&apps, &[(a, "device", 1), (a, "device", 2)], "gamma").again(&kept), None);
+        assert_eq!(single(&apps, &[(a, "device", 1), (a, "device", 2), (a, offline, 3)], "gamma").again(&kept), None);
+        // Another application's review never takes it, though it offers the same phone.
+        let other = single(&apps, &[(a, "device", 1), (a, "device", 2), (a, "device", 3)], "delta");
+        assert_eq!(offered(&other), [1, 2]);
+        assert_eq!(other.again(&kept), None);
+        // Bound to another application since: not free, so not in this read.
+        let taken = [app("alpha", None, Some(3)), app("gamma", None, None), app("delta", None, None)];
+        assert_eq!(single(&taken, &[(a, "device", 1), (a, "device", 2), (a, "device", 3)], "gamma").again(&kept), None);
+        // Unbinding is kept, and found again only where it is offered.
+        let alpha = single(&apps, &[(a, "device", 1), (a, "device", 2)], "alpha");
+        let unbind = alpha.keep(Choice::Unbind).expect("unbinding is offered");
+        assert!(unbind.unbind());
+        assert_eq!(unbind.ask(), Ask::Single("alpha".into()));
+        assert_eq!(single(&apps, &[(a, "device", 1), (a, "device", 3)], "alpha").again(&unbind), Some(Choice::Unbind));
+        assert_eq!(first.again(&unbind), None);
+        // A group's new read asks the group's ticket.
+        assert_eq!(pair().ask(), Ask::Group("pair".into()));
+    }
+
     fn envelope(code: &str, category: &str, values: Value) -> Value {
         json!({"schema_version": "actingcommand.outcome.v1", "code": code, "category": category, "values": values})
     }
@@ -1607,45 +1809,48 @@ mod tests {
         }.shown(&what);
         assert!(refused.failed && !refused.sticky && refused.said.en.contains("binding_ticket_changed"));
         let late = Written::NotSent(lapsed()).shown(&what);
-        assert!(late.failed && !late.sticky && late.said.zh.contains("已过一分钟") && late.said.en.contains("more than a minute old"), "{}", late.said);
+        assert!(late.failed && !late.sticky && late.said.zh.contains("已过 3 分钟") && late.said.en.contains("more than 3 minutes old"), "{}", late.said);
     }
 
     #[test]
     fn a_review_stays_open_for_its_window_after_its_read_unless_the_clocks_disagree() {
         // A read is accepted only within `status_fresh_seconds`; picking from it is bound by
-        // `phones_review_seconds` instead, a minute unless the settings file says otherwise.
+        // `phones_review_seconds` instead, three minutes unless the settings file says otherwise.
         let tolerance = Duration::from_secs(6);
         let window = review_window();
-        assert_eq!(window, Duration::from_secs(60));
+        assert_eq!(window, Duration::from_secs(180));
+        assert_eq!(reread_before(), Duration::from_secs(60));
         let done = ReadTime { at: std::time::Instant::now(), unix_ms: 100_000 };
         let later = |secs: u64, unix_ms: u64| ReadTime { at: done.at + Duration::from_secs(secs), unix_ms };
         assert!(review_open(done, later(7, 107_000), tolerance, window));
-        assert!(review_open(done, later(59, 159_000), tolerance, window));
-        assert!(!review_open(done, later(60, 160_000), tolerance, window));
-        assert!(!review_open(done, later(61, 161_000), tolerance, window));
-        // A longer window the file sets holds past a minute; a shorter one closes before it.
+        assert!(review_open(done, later(179, 279_000), tolerance, window));
+        assert!(!review_open(done, later(180, 280_000), tolerance, window));
+        assert!(!review_open(done, later(181, 281_000), tolerance, window));
+        // A longer window the file sets holds past three minutes; a shorter one closes before it.
         assert!(review_open(done, later(299, 399_000), tolerance, Duration::from_secs(300)));
         assert!(!review_open(done, later(30, 130_000), tolerance, Duration::from_secs(20)));
         // The wall clock jumped 20 s ahead of the monotonic one, or went back, or reads 0.
         assert!(!review_open(done, later(10, 130_000), tolerance, window));
         assert!(!review_open(done, later(10, 90_000), tolerance, window));
         assert!(!review_open(done, later(10, 0), tolerance, window));
-        assert_eq!(review_left(done, later(7, 107_000), tolerance, window), 53);
+        assert_eq!(review_left(done, later(7, 107_000), tolerance, window), 173);
         let at = ReadTime { at: done.at + Duration::from_millis(7_400), unix_ms: 107_400 };
-        assert_eq!(review_left(done, at, tolerance, window), 53);
+        assert_eq!(review_left(done, at, tolerance, window), 173);
         assert_eq!(review_left(done, later(7, 107_000), tolerance, Duration::from_secs(90)), 83);
-        assert_eq!(review_left(done, later(60, 160_000), tolerance, window), 0);
+        assert_eq!(review_left(done, later(120, 220_000), tolerance, window), 60);
+        assert_eq!(review_left(done, later(180, 280_000), tolerance, window), 0);
         assert_eq!(review_left(done, later(10, 130_000), tolerance, window), 0);
     }
 
     #[test]
     fn the_window_is_said_as_the_settings_file_sets_it() {
+        assert_eq!(window_words(Duration::from_secs(180)), Said::new(" 3 分钟", "3 minutes"));
         assert_eq!(window_words(Duration::from_secs(60)), Said::new("一分钟", "a minute"));
         assert_eq!(window_words(Duration::from_secs(300)), Said::new(" 5 分钟", "5 minutes"));
         assert_eq!(window_words(Duration::from_secs(90)), Said::new(" 90 秒", "90 seconds"));
         let said = lapsed();
-        assert_eq!(said.zh, "这次读取已过一分钟，或状态已变化，未发送。请重新读取 USB 设备。");
-        assert!(said.en.starts_with("This read is more than a minute old"), "{said}");
+        assert_eq!(said.zh, "这次读取已过 3 分钟，或状态已变化，未发送。请重新读取 USB 设备。");
+        assert!(said.en.starts_with("This read is more than 3 minutes old"), "{said}");
         let five = window_words(Duration::from_secs(300));
         assert_eq!(format!("这次读取已过{}，", five.zh), "这次读取已过 5 分钟，");
     }

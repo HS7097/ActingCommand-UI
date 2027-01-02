@@ -709,6 +709,16 @@ export struct PhonesData {
     review-pause: string,
     review-pause-warning: bool,
     review-account: string,
+    // The heading over the phones the review offers, listed in its card (the window's
+    // `phone-candidates`), each its own pick, the same selection as the USB list's.
+    review-choices: string,
+    // "Read Again and Keep Selection" when it is offered (near the review's end, or after it
+    // closed), beside it what it does; what was picked, or how such a read came out, amber when the
+    // pick was not kept.
+    reread: string,
+    reread-after: string,
+    reread-note: string,
+    reread-warning: bool,
     unbind: string,
     cancel: string,
     confirm: string,
@@ -5640,10 +5650,40 @@ component PhoneLine inherits Rectangle {
     }
 }
 
+// #518: one phone an open review offers, in its card: 「第 n 台 · 型号」 and its own pick, which is
+// the same selection as the USB list's; `picked` edges the one picked.
+component PhoneChoiceLine inherits Rectangle {
+    in property <PhoneInfo> item;
+    callback act(string);
+    vertical-stretch: 0;
+    background: Look.control-background;
+    border-radius: Look.radius;
+    border-width: root.item.picked ? 2px : 1px;
+    border-color: root.item.picked ? Look.accent : Look.control-border;
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 8px;
+        Notice {
+            text: root.item.title;
+            vertical-alignment: center;
+            min-width: 40px * Scale.factor;
+            horizontal-stretch: 1;
+        }
+        SkinButton {
+            text: root.item.action;
+            enabled: root.item.action-enabled;
+            clicked => {
+                root.act(root.item.key);
+            }
+        }
+    }
+}
+
 component PhonesPage {
     in property <PhonesData> data;
     in property <[PhoneInfo]> applications;
     in property <[PhoneInfo]> devices;
+    in property <[PhoneInfo]> candidates;
     callback refresh();
     callback scan();
     callback act(string);
@@ -5687,11 +5727,41 @@ component PhonesPage {
                     text: root.data.write-status;
                     failed: root.data.write-failed;
                 }
+                if root.data.reread-note != "": Notice {
+                    text: root.data.reread-note;
+                    warning: root.data.reread-warning;
+                }
+                // After the review closed by its time: the new read that keeps what was picked. It
+                // sends nothing.
+                if !root.data.review && root.data.reread != "": HorizontalLayout {
+                    spacing: 12px;
+                    SkinButton {
+                        text: root.data.reread;
+                        enabled: !root.data.busy;
+                        clicked => {
+                            root.act("reread");
+                        }
+                    }
+                    Notice {
+                        text: root.data.reread-after;
+                        vertical-alignment: center;
+                        min-width: 40px * Scale.factor;
+                        horizontal-stretch: 1;
+                    }
+                }
                 // One hold sends one write; Return and Space do not hold it.
                 if root.data.review: VerticalLayout {
                     spacing: 6px;
                     AddHeading { text: root.data.review-title; }
                     Notice { text: root.data.review-note; }
+                    // The phones it offers, each its own pick: the same selection as the USB list's.
+                    if root.data.review-choices != "": Notice { text: root.data.review-choices; }
+                    for entry in root.candidates: PhoneChoiceLine {
+                        item: entry;
+                        act(key) => {
+                            root.act(key);
+                        }
+                    }
                     Notice {
                         text: root.data.review-pause;
                         warning: root.data.review-pause-warning;
@@ -5717,7 +5787,16 @@ component PhonesPage {
                                 root.act("cancel");
                             }
                         }
+                        // Near the review's end: a new read that keeps what is picked. It sends nothing.
+                        if root.data.reread != "": SkinButton {
+                            text: root.data.reread;
+                            enabled: !root.data.busy;
+                            clicked => {
+                                root.act("reread");
+                            }
+                        }
                     }
+                    if root.data.reread != "": Notice { text: root.data.reread-after; }
                     HorizontalLayout {
                         spacing: 12px;
                         HoldButton {
@@ -7456,6 +7535,8 @@ export component WorkbenchWindow inherits Window {
     in property <PhonesData> phones;
     in property <[PhoneInfo]> phone-applications;
     in property <[PhoneInfo]> phone-devices;
+    // #518: the phones the open review offers, listed in its card.
+    in property <[PhoneInfo]> phone-candidates;
     callback phones-open();
     callback phones-refresh();
     callback phones-scan();
@@ -9034,6 +9115,7 @@ export component WorkbenchWindow inherits Window {
                     data: root.phones;
                     applications: root.phone-applications;
                     devices: root.phone-devices;
+                    candidates: root.phone-candidates;
                     refresh => { root.phones-refresh(); }
                     scan => { root.phones-scan(); }
                     act(key) => { root.phones-act(key); }

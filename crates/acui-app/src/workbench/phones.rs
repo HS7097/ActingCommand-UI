@@ -7,6 +7,12 @@
 //! unbinding) and one hold send one conditional write through the Lab. The review is taken by that
 //! hold and never sent again; any change of the page's evidence voids it. The ticket and the keys
 //! stay inside `acui_source::phone_devices::Review`.
+//!
+//! The review's card lists the phones it offers, each with its own pick, the same selection as the
+//! USB list's. Near the review's end, or once it closed by its time, "Read Again and Keep Selection"
+//! asks one new ticket read of the same review and picks the same phone there again, found by its
+//! device key (`phone_devices::Kept`, in memory only): the person still checks and holds Confirm,
+//! and the new read sends nothing.
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -16,8 +22,9 @@ use std::time::{Duration, Instant};
 
 use acui_rows::format_second;
 use acui_source::phone_devices::{
-    self, review_left, review_open, review_window, window_words, Ask, Binding, Choice, Lang, Listing, Pair,
-    Phone, ReadTime, Review, Said, ScanSource, Shown, Subject, System, Target, Usb, Written,
+    self, reread_before, review_left, review_open, review_window, window_words, Ask, Binding, Choice, Kept,
+    Lang, Listing, Pair, Phone, ReadTime, Review, Said, ScanSource, Shown, Subject, System, Target, Usb,
+    Written,
 };
 
 use super::model::{Model, Page};
@@ -86,6 +93,17 @@ enum Write {
     Done(Shown),
 }
 
+/// How a read asked by "Read Again and Keep Selection" came out for what was picked.
+#[derive(Clone, Copy)]
+enum Reread {
+    /// The same phone (by its device key), or unbinding, picked again: where it is in the new read.
+    Kept(Choice),
+    /// Not in this read, so nothing is picked.
+    Gone { unbind: bool },
+    /// The read gave no review; its notes say why.
+    NoReview,
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
     pending: Option<Arc<Request>>,
@@ -95,8 +113,15 @@ pub(super) struct Panel {
     /// What is picked in the open review; any change of the page drops it.
     choice: Option<Choice>,
     write: Option<Write>,
-    /// A review closed because its read grew a minute old; said until the next read.
+    /// A review closed because its read grew `phones_review_seconds` old; said until the next read.
     lapsed: bool,
+    /// What was picked in that review, and where in its list, for one new read to pick again;
+    /// any other read or change of the page drops it.
+    held: Option<(Kept, Choice)>,
+    /// What the read out now is to pick again, until it settles.
+    carry: Option<Kept>,
+    /// How that read came out; said until the next pick, cancel, hold or read.
+    reread: Option<Reread>,
 }
 
 fn read_time() -> ReadTime {
@@ -110,7 +135,7 @@ fn limit() -> Duration {
     acui_model::tuning::get().status_fresh()
 }
 
-/// A review closed by its window, in words that follow `phones_review_seconds`: 「这次读取已过一分钟，
+/// A review closed by its window, in words that follow `phones_review_seconds`: 「这次读取已过 3 分钟，
 /// 请重新读取 USB 设备。」 at the default.
 fn lapsed_words(labels: &Labels, lang: Lang) -> String {
     fill(labels.phones_review_stale, &[window_words(review_window()).in_lang(lang)])
@@ -141,25 +166,59 @@ impl Panel {
         }
         self.choice = None;
         self.lapsed = false;
+        self.held = None;
+        self.carry = None;
+        self.reread = None;
         if self.report.take().is_some() || self.pending.is_some() {
             self.expired = true;
         }
     }
 
-    /// Closes the open review once its read is `phones_review_seconds` old; the list stays. True when it
-    /// closed one now.
+    /// Closes the open review once its read is `phones_review_seconds` old; the list stays, and what
+    /// was picked is held for "Read Again and Keep Selection". A review voided (its read no longer
+    /// active) holds nothing. True when it closed one now.
     fn close_lapsed_review(&mut self, now: ReadTime) -> bool {
         let Some(report) = &mut self.report else { return false };
         if report.timely(now) {
             return false;
         }
+        let active = report.request.active.load(Ordering::Acquire);
         let Snapshot::Usb(listing) = &mut report.snapshot else { return false };
-        if listing.take_review().is_none() {
-            return false;
-        }
+        let Some(review) = listing.take_review() else { return false };
+        self.held = self.choice.filter(|_| active)
+            .and_then(|choice| review.keep(choice).map(|kept| (kept, choice)));
         self.choice = None;
+        self.reread = None;
         self.lapsed = true;
         true
+    }
+
+    /// Whether "Read Again and Keep Selection" is offered: nothing out and no end only the Lab
+    /// settles; a pick held from a review closed by its time, or a pick in the open review with
+    /// `phones_review_reread_seconds` or less left.
+    fn reread_offered(&self, now: ReadTime) -> bool {
+        if self.pending.is_some() || self.writing() || self.sticky() || self.expired {
+            return false;
+        }
+        if self.held.is_some() {
+            return self.lapsed && self.report.is_some();
+        }
+        let (Some(report), Some(choice)) = (&self.report, self.choice) else { return false };
+        let Some(review) = report.listing().and_then(Listing::review) else { return false };
+        let left = review_left(report.completed, now, limit(), review_window());
+        review.offers(choice) && (!report.timely(now) || Duration::from_secs(left) <= reread_before())
+    }
+
+    /// What that read keeps, when it is offered: the pick held, or the open review's.
+    fn take_carry(&mut self, now: ReadTime) -> Option<Kept> {
+        if !self.reread_offered(now) {
+            return None;
+        }
+        if let Some((kept, _)) = self.held.take() {
+            return Some(kept);
+        }
+        let choice = self.choice?;
+        self.review()?.keep(choice)
     }
 
     // A paint or a click can notice a gap before the timer does. Withdraw
@@ -200,18 +259,18 @@ pub fn install(window: &WorkbenchWindow) {
             if model.page() == Page::Settings && model.phones.is_none() {
                 model.phones = Some(Panel::default());
                 drop(model);
-                refresh(&ui, Read::Configured);
+                refresh(&ui, Read::Configured, None);
             }
         }
     });
     window.on_phones_refresh(|| {
         if let Some(ui) = current() {
-            refresh(&ui, Read::Configured);
+            refresh(&ui, Read::Configured, None);
         }
     });
     window.on_phones_scan(|| {
         if let Some(ui) = current() {
-            refresh(&ui, Read::Usb(Ask::Plain));
+            refresh(&ui, Read::Usb(Ask::Plain), None);
         }
     });
     window.on_phones_act(|key| {
@@ -259,7 +318,9 @@ pub(super) fn check_freshness(ui: &Ui) {
     }
 }
 
-fn refresh(ui: &Ui, read: Read) {
+/// One read. `carry` is what "Read Again and Keep Selection" picks again in it, when it asked it;
+/// every other read drops what was held.
+fn refresh(ui: &Ui, read: Read, carry: Option<Kept>) {
     let mut model = ui.model.borrow_mut();
     let source = model.phone_source();
     let Some(panel) = &mut model.phones else { return };
@@ -269,6 +330,8 @@ fn refresh(ui: &Ui, read: Read) {
     panel.error = None;
     panel.choice = None;
     panel.lapsed = false;
+    panel.held = None;
+    panel.reread = None;
     if !panel.sticky() {
         panel.write = None;
     }
@@ -287,6 +350,7 @@ fn refresh(ui: &Ui, read: Read) {
     panel.pending = Some(Arc::clone(&token));
     panel.report = None;
     panel.expired = false;
+    panel.carry = carry;
     drop(model);
     let Ok(launcher) = &ui.launcher else {
         settle(ui, &token, Err(Said::new(ZH.runners_no_settings, EN.runners_no_settings)));
@@ -344,12 +408,29 @@ fn settle(ui: &Ui, token: &Arc<Request>, result: Result<(Snapshot, ReadTime), Sa
         return;
     }
     panel.pending = None;
+    let carry = panel.carry.take();
     match result {
         Ok((snapshot, completed)) if !panel.expired && token.active.load(Ordering::Acquire)
             && token.source.accepts(source.as_ref(), token.started, completed, read_time(), limit()) =>
         {
             panel.report = Some(Report { request: Arc::clone(token), completed, snapshot });
             panel.choice = None;
+            if let Some(kept) = carry {
+                let again = panel.report.as_ref().and_then(Report::listing).and_then(Listing::review)
+                    .map(|review| review.again(&kept));
+                let (outcome, logged) = match again {
+                    Some(Some(choice)) => (Reread::Kept(choice), "the pick is in the new read and is selected again"),
+                    Some(None) => (Reread::Gone { unbind: kept.unbind() }, "the pick is not in the new read"),
+                    None => (Reread::NoReview, "the new read gave no review"),
+                };
+                if let Reread::Kept(choice) = outcome {
+                    panel.choice = Some(choice);
+                }
+                panel.reread = Some(outcome);
+                // What became of the pick only, never the phone, its key, serial or place; the page
+                // says the rest, so it does not by itself put the log's place on the window.
+                report::log_quiet(THREAD, &format!("phone review read again: {logged}"));
+            }
         }
         Ok(_) => panel.expired = true,
         Err(why) => panel.error = Some(why),
@@ -383,8 +464,9 @@ fn offer(listing: &Listing, target: &Target) -> Option<Ask> {
     }
 }
 
-/// A row's button or a review's choice: `app:<alias>` asks a review, `usb:<place>` or `unbind` picks,
-/// `cancel` drops the review.
+/// A row's button or a review's choice: `app:<alias>` asks a review, `usb:<place>` (in the card or
+/// in the USB list, the same selection) or `unbind` picks, `cancel` drops the review, `reread` asks
+/// one new ticket read of the same review that picks the same phone again, and sends nothing.
 fn act(ui: &Ui, key: &str) {
     let mut model = ui.model.borrow_mut();
     let Some(panel) = &mut model.phones else { return };
@@ -401,7 +483,16 @@ fn act(ui: &Ui, key: &str) {
         };
         drop(model);
         if let Some(ask) = ask {
-            refresh(ui, Read::Usb(ask));
+            refresh(ui, Read::Usb(ask), None);
+        }
+        return;
+    }
+    if key == "reread" {
+        let carry = panel.take_carry(read_time());
+        drop(model);
+        match carry {
+            Some(kept) => refresh(ui, Read::Usb(kept.ask()), Some(kept)),
+            None => paint(ui),
         }
         return;
     }
@@ -416,12 +507,15 @@ fn act(ui: &Ui, key: &str) {
     match choice {
         None => {
             panel.choice = None;
+            panel.held = None;
+            panel.reread = None;
             if let Some(Report { snapshot: Snapshot::Usb(listing), .. }) = &mut panel.report {
                 listing.take_review();
             }
         }
         Some(choice) if panel.review().is_some_and(|review| review.offers(choice)) => {
             panel.choice = Some(choice);
+            panel.reread = None;
         }
         Some(_) => {}
     }
@@ -481,6 +575,8 @@ fn confirm(ui: &Ui) {
     let what = describe(&review, choice, listing);
     let open = Arc::new(AtomicBool::new(true));
     panel.report = None;
+    panel.held = None;
+    panel.reread = None;
     panel.write = Some(Write::Pending { read: Arc::clone(&read), open: Arc::clone(&open), what: what.clone() });
     drop(model);
     paint(ui);
@@ -672,17 +768,69 @@ pub fn paint(ui: &Ui) {
     let mut data = PhonesData { title: labels.phones_title.into(), ..PhonesData::default() };
     let mut apps = Vec::new();
     let mut devices = Vec::new();
+    let mut candidates = Vec::new();
     {
         let model = ui.model.borrow();
         if let Some(panel) = &model.phones {
-            view(&model, panel, labels, &mut data, &mut apps, &mut devices);
+            let mut lists = Rows { apps: &mut apps, devices: &mut devices, candidates: &mut candidates };
+            view(&model, panel, labels, &mut data, &mut lists);
         }
     }
     sync(window.get_phone_applications(), apps, |rows| window.set_phone_applications(rows));
     sync(window.get_phone_devices(), devices, |rows| window.set_phone_devices(rows));
+    sync(window.get_phone_candidates(), candidates, |rows| window.set_phone_candidates(rows));
     if window.get_phones() != data {
         window.set_phones(data);
     }
+}
+
+/// The page's three lists: the applications, the USB phones, and the phones the open review's card
+/// offers.
+struct Rows<'a> {
+    apps: &'a mut Vec<PhoneInfo>,
+    devices: &'a mut Vec<PhoneInfo>,
+    candidates: &'a mut Vec<PhoneInfo>,
+}
+
+/// One phone as the review's card lists it, 「第 n 台 · 型号」: the bridge's model word, else its
+/// system.
+fn phone_choice(at: usize, kind: System, model: Option<&str>, labels: &Labels) -> String {
+    fill(labels.phones_candidate, &[&(at + 1).to_string(), model.unwrap_or(system(kind))])
+}
+
+/// A pick as the card names it: the phone at its place in `listing`, or unbinding.
+fn pick_words(choice: Choice, listing: &Listing, labels: &Labels) -> String {
+    match choice {
+        Choice::Phone(at) => listing.rows().get(at)
+            .map(|phone| phone_choice(at, phone.system, phone.model.as_deref(), labels))
+            .unwrap_or_else(|| fill(labels.phones_usb_entry, &[&(at + 1).to_string()])),
+        Choice::Unbind => labels.phones_unbind.to_owned(),
+    }
+}
+
+/// "Read Again and Keep Selection" when it is offered: beside it what it does, and above, once the
+/// review closed, what was picked; then how such a read came out.
+fn reread_view(panel: &Panel, listing: Option<&Listing>, now: ReadTime, labels: &Labels, data: &mut PhonesData) {
+    if panel.reread_offered(now) {
+        data.reread = labels.phones_reread.into();
+        data.reread_after = labels.phones_reread_after.into();
+        if let (Some((_, choice)), Some(list)) = (&panel.held, listing) {
+            data.reread_note = fill(labels.phones_reread_held, &[&pick_words(*choice, list, labels)]).into();
+        }
+    }
+    let Some(outcome) = panel.reread else { return };
+    let (note, warning) = match (outcome, listing) {
+        (Reread::Kept(Choice::Unbind), _) => (labels.phones_reread_kept_unbind.to_owned(), false),
+        (Reread::Kept(choice), Some(list)) => {
+            (fill(labels.phones_reread_kept, &[&pick_words(choice, list, labels)]), false)
+        }
+        (Reread::Kept(_), None) => return,
+        (Reread::Gone { unbind: true }, _) => (labels.phones_reread_unbind_gone.to_owned(), true),
+        (Reread::Gone { unbind: false }, _) => (labels.phones_reread_gone.to_owned(), true),
+        (Reread::NoReview, _) => (labels.phones_reread_no_review.to_owned(), true),
+    };
+    data.reread_note = note.into();
+    data.reread_warning = warning;
 }
 
 /// The open review's card: its subject, where the phone is now and the time left, unbinding when
@@ -736,14 +884,7 @@ fn review_card(
     }
 }
 
-fn view(
-    model: &Model,
-    panel: &Panel,
-    labels: &Labels,
-    data: &mut PhonesData,
-    apps: &mut Vec<PhoneInfo>,
-    devices: &mut Vec<PhoneInfo>,
-) {
+fn view(model: &Model, panel: &Panel, labels: &Labels, data: &mut PhonesData, lists: &mut Rows<'_>) {
     let lang = match labels.tongue {
         Language::Zh => Lang::Zh,
         Language::En => Lang::En,
@@ -849,7 +990,7 @@ fn view(
             .into();
             info.action_enabled = true;
         }
-        apps.push(info);
+        lists.apps.push(info);
     }
     if targets.is_empty() {
         members.push(labels.phones_empty.to_owned());
@@ -863,7 +1004,7 @@ fn view(
         Some(rows) if rows.is_empty() => data.usb_hint = labels.phones_no_usb.into(),
         Some(rows) => {
             data.usb_title = format!("{} · {at}", labels.phones_usb).into();
-            devices.extend(rows.iter().enumerate().map(|(index, phone)| {
+            lists.devices.extend(rows.iter().enumerate().map(|(index, phone)| {
                 let row = comparison.and_then(|checked| {
                     checked.usb.get(index).map(|row| (row, checked.file_present))
                 });
@@ -883,11 +1024,28 @@ fn view(
     }
     if let (Some(review), Some(list)) = (review, listing) {
         review_card(review, panel.choice, list, report, now, labels, lang, data);
+        // The same phones the USB list offers its picks at, each with its own: one selection.
+        let offered = review.candidates(list.rows());
+        if !offered.is_empty() {
+            data.review_choices = labels.phones_review_choices.into();
+        }
+        lists.candidates.extend(offered.iter().map(|candidate| {
+            let picked = panel.choice == Some(Choice::Phone(candidate.at));
+            PhoneInfo {
+                title: phone_choice(candidate.at, candidate.system, candidate.model.as_deref(), labels).into(),
+                key: format!("usb:{}", candidate.at).into(),
+                action: if picked { labels.phones_picked } else { labels.phones_pick }.into(),
+                action_enabled: timely,
+                picked,
+                ..PhoneInfo::default()
+            }
+        }));
         let (pause, unpaused) = review_pauses(model, review, global, labels);
         data.review_pause = pause.into();
         data.review_pause_warning = unpaused;
         data.review_account = labels.phones_review_account.into();
     }
+    reread_view(panel, listing, now, labels, data);
 }
 
 /// Whether each application the review changes is paused now, by the status the page reads: a
