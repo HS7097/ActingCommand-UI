@@ -396,6 +396,7 @@ impl Panel {
                 LivePause::DeviceLent => labels.device_lent,
             }.to_owned(), true),
             State::Failed(why) => (open_error(labels, why), true),
+            State::Lost if self.control_ended() => (labels.device_control_over.to_owned(), true),
             State::Lost => (labels.device_lost.to_owned(), true),
         };
         if self.paint_control(labels) {
